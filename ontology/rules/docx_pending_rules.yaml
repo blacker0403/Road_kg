@@ -1,0 +1,621 @@
+rule_set: docx_pending_rules
+transform_version: 0.4.0-p4
+rule_count: 15
+rules:
+- id: RULE_DOCX_A12_EST_PCI_PSSI_COND
+  rule_id: RULE_DOCX_A12_EST_PCI_PSSI_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_EST_SEAL
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pssi
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: pci
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_2
+  source_clause_number: 表A.1-2
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=1(表A.1-2)
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt
+  priority: 60
+  raw_source_excerpt: 表A.1-2 EST抗滑封层适用路段：原路面存在轻微裂缝，路面PSSI≥85、PCI≥85。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 源自《养护措施费用.docx》表A.1-2项目资料（发布年份未注明且材料厚度0.5cm与正文'仅1cm'存在差异），保留为pending_review不自动启用。
+  conflict_note: 表A.1-4中重、特重交通下CAP/EST全列标记为'不推荐'。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_PSSI
+- id: RULE_DOCX_A11_HIR_RUT_LEN_REC
+  rule_id: RULE_DOCX_A11_HIR_RUT_LEN_REC
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HOT_IN_PLACE_RECYCLING
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: rut_continuous_length_m
+      operator: '>='
+      value: 500.0
+      unit: m
+    - field: rut_total_length_m
+      operator: '>='
+      value: 4000.0
+      unit: m
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_1
+  source_clause_number: 表A.1-1
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=0(表A.1-1)
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt
+  priority: 50
+  raw_source_excerpt: 表A.1-1 就地热再生特点（5）：考虑就地热再生工艺特点，路面车辙病害单幅连续长度≥500m、单幅总长≥4km，优先推荐采用就地热再生技术。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 源自《养护措施费用.docx》表A.1-1经验性施工规模推荐条件，待工程专家复核后决定是否启用。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_DOCX_A14_HETYA_HEAVY_EXCL_ZEROSLOPE
+  rule_id: RULE_DOCX_A14_HETYA_HEAVY_EXCL_ZEROSLOPE
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HET_Y_A
+  rule_modality: exclusion_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+    - field: drainage_zero_slope_poor
+      operator: '='
+      value: true
+  missing_field_policy: skip_optional
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: highway_grade=expressway;traffic_load_class=heavy,extra_heavy
+  priority: 60
+  raw_source_excerpt: 表A.1-4（重、特重交通）HET-Y（A）：路基段沥青-排水不畅的零坡段 = '不推荐'。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 矩阵自动抽取自《养护措施费用.docx》表A.1-4，按P4.4要求未经人工审核不自动启用。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_DOCX_A14_HETYA_RUT_THK_REC
+  rule_id: RULE_DOCX_A14_HETYA_RUT_THK_REC
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HET_Y_A
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+    - field: rut_depth_mm
+      operator: between
+      value:
+      - 12.0
+      - 15.0
+      unit: mm
+    - field: treatment_thickness_cm
+      operator: '>='
+      value: 2.0
+      unit: cm
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: highway_grade=expressway;traffic_load_class=heavy,extra_heavy
+  priority: 55
+  raw_source_excerpt: 表A.1-4（重、特重交通）HET-Y（A）：车辙深度(12~15mm)='推荐(2cm以上)'，车辙深度(大于15mm)='推荐(3cm以上)'。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 矩阵自动抽取自《养护措施费用.docx》表A.1-4，待人工复核。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_DOCX_A14_UTAC_HEAVY_EXCL_ZEROSLOPE
+  rule_id: RULE_DOCX_A14_UTAC_HEAVY_EXCL_ZEROSLOPE
+  knowledge_kind: normative_rule
+  treatment_id: TRT_UTAC
+  rule_modality: exclusion_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+    - field: drainage_zero_slope_poor
+      operator: '='
+      value: true
+  missing_field_policy: skip_optional
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: highway_grade=expressway;traffic_load_class=heavy,extra_heavy
+  priority: 60
+  raw_source_excerpt: 表A.1-4（重、特重交通）UTAC：路基段沥青-排水不畅的零坡段 = '不推荐'。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 矩阵自动抽取自《养护措施费用.docx》表A.1-4，按P4.4要求未经人工审核不自动启用。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_DOCX_A14_UTAC_RUT_THK_REC
+  rule_id: RULE_DOCX_A14_UTAC_RUT_THK_REC
+  knowledge_kind: normative_rule
+  treatment_id: TRT_UTAC
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+    - field: rut_depth_mm
+      operator: between
+      value:
+      - 12.0
+      - 15.0
+      unit: mm
+    - field: treatment_thickness_cm
+      operator: '>='
+      value: 2.0
+      unit: cm
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: highway_grade=expressway;traffic_load_class=heavy,extra_heavy
+  priority: 55
+  raw_source_excerpt: 表A.1-4（重、特重交通）UTAC：车辙深度(12~15mm)='推荐(2cm以上)'，车辙深度(大于15mm)='推荐(3cm以上)'。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 矩阵自动抽取自《养护措施费用.docx》表A.1-4，待人工复核。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_DOCX_A14_HETYC_DRAINAGE_EXCL
+  rule_id: RULE_DOCX_A14_HETYC_DRAINAGE_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HET_Y_C
+  rule_modality: exclusion_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+    - logic: any
+      conditions:
+      - field: rut_depth_mm
+        operator: '>='
+        value: 12.0
+        unit: mm
+      - field: dominant_distress
+        operator: in
+        value:
+        - cracking_frequent
+        - rutting_moderate
+        - rutting_severe
+  missing_field_policy: skip_optional
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: highway_grade=expressway;traffic_load_class=heavy,extra_heavy
+  priority: 60
+  raw_source_excerpt: 表A.1-4（重、特重交通）HET-Y（C）：裂缝较多='不推荐'，车辙深度(12~15mm)='不推荐'，路基段水泥='不推荐'（注：与表A.1-3适用路段写'水泥路面'存在内部张力）。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 矩阵自动抽取自《养护措施费用.docx》表A.1-4，且路基段水泥与表A.1-3文字描述需人工复核。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_DOCX_A14_NOVACHIP_DRAINAGE_EXCL
+  rule_id: RULE_DOCX_A14_NOVACHIP_DRAINAGE_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_NOVACHIP
+  rule_modality: exclusion_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+    - logic: any
+      conditions:
+      - field: rut_depth_mm
+        operator: '>='
+        value: 12.0
+        unit: mm
+      - field: dominant_distress
+        operator: in
+        value:
+        - cracking_frequent
+        - rutting_moderate
+        - rutting_severe
+  missing_field_policy: skip_optional
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: highway_grade=expressway;traffic_load_class=heavy,extra_heavy
+  priority: 60
+  raw_source_excerpt: 表A.1-4（重、特重交通）Novachip：裂缝较多='不推荐'，车辙深度(12~15mm)='不推荐'，路基段水泥='不推荐'（注：与表A.1-3适用路段写'水泥路面'存在内部张力）。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 矩阵自动抽取自《养护措施费用.docx》表A.1-4，且路基段水泥与表A.1-3文字描述需人工复核。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_DOCX_A14_UHPP_DRAINAGE_EXCL
+  rule_id: RULE_DOCX_A14_UHPP_DRAINAGE_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_UHPP
+  rule_modality: exclusion_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+    - logic: any
+      conditions:
+      - field: rut_depth_mm
+        operator: '>='
+        value: 12.0
+        unit: mm
+      - field: dominant_distress
+        operator: in
+        value:
+        - cracking_frequent
+        - rutting_moderate
+        - rutting_severe
+  missing_field_policy: skip_optional
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: highway_grade=expressway;traffic_load_class=heavy,extra_heavy
+  priority: 60
+  raw_source_excerpt: 表A.1-4（重、特重交通）UHPP：裂缝较多='不推荐'，车辙深度(12~15mm)='不推荐'，路基段水泥='不推荐'（注：与表A.1-3适用路段写'水泥路面'存在内部张力）。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 矩阵自动抽取自《养护措施费用.docx》表A.1-4，且路基段水泥与表A.1-3文字描述需人工复核。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_DOCX_A14_LIKETIE_DRAINAGE_EXCL
+  rule_id: RULE_DOCX_A14_LIKETIE_DRAINAGE_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_LIKETIE_WARM_MIX
+  rule_modality: exclusion_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+    - logic: any
+      conditions:
+      - field: rut_depth_mm
+        operator: '>='
+        value: 12.0
+        unit: mm
+      - field: dominant_distress
+        operator: in
+        value:
+        - cracking_frequent
+        - rutting_moderate
+        - rutting_severe
+  missing_field_policy: skip_optional
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: highway_grade=expressway;traffic_load_class=heavy,extra_heavy
+  priority: 60
+  raw_source_excerpt: 表A.1-4（重、特重交通）沥可贴（温拌）：裂缝较多='不推荐'，车辙深度(12~15mm)='不推荐'，路基段水泥='不推荐'（注：与表A.1-3适用路段写'水泥路面'存在内部张力）。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 矩阵自动抽取自《养护措施费用.docx》表A.1-4，且路基段水泥与表A.1-3文字描述需人工复核。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_DOCX_A14_HETYB_TUNNEL_RUT_EXCL
+  rule_id: RULE_DOCX_A14_HETYB_TUNNEL_RUT_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HET_Y_B
+  rule_modality: exclusion_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+    - logic: any
+      conditions:
+      - field: structure_category
+        operator: '='
+        value: tunnel
+      - field: rut_depth_mm
+        operator: '>='
+        value: 12.0
+        unit: mm
+      - field: rqi
+        operator: <
+        value: 80.0
+        unit: index_0_100
+  missing_field_policy: skip_optional
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: highway_grade=expressway;traffic_load_class=heavy,extra_heavy
+  priority: 60
+  raw_source_excerpt: 表A.1-4（重、特重交通）HET-Y（B）：隧道='不推荐'，车辙深度(12~15mm)='不推荐'，行驶质量(中/次差)='不推荐'。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 矩阵自动抽取自《养护措施费用.docx》表A.1-4（注：表A.1-1适用路段含'隧道路段'，与表A.1-4重特重交通隧道'不推荐'存在细分差异），待复核。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_RQI
+- id: RULE_DOCX_A14_HTUT_TUNNEL_RUT_EXCL
+  rule_id: RULE_DOCX_A14_HTUT_TUNNEL_RUT_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HIGH_TOUGHNESS_ULTRA_THIN
+  rule_modality: exclusion_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+    - logic: any
+      conditions:
+      - field: structure_category
+        operator: '='
+        value: tunnel
+      - field: rut_depth_mm
+        operator: '>='
+        value: 12.0
+        unit: mm
+      - field: rqi
+        operator: <
+        value: 80.0
+        unit: index_0_100
+  missing_field_policy: skip_optional
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: highway_grade=expressway;traffic_load_class=heavy,extra_heavy
+  priority: 60
+  raw_source_excerpt: 表A.1-4（重、特重交通）高韧：隧道='不推荐'，车辙深度(12~15mm)='不推荐'，行驶质量(中/次差)='不推荐'。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 矩阵自动抽取自《养护措施费用.docx》表A.1-4（注：表A.1-1适用路段含'隧道路段'，与表A.1-4重特重交通隧道'不推荐'存在细分差异），待复核。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_RQI
+- id: RULE_DOCX_A22_GROUT_OVL_COND
+  rule_id: RULE_DOCX_A22_GROUT_OVL_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_GROUT_PLUS_OVERLAY
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+    - field: dominant_distress
+      operator: '='
+      value: base_void_or_settlement
+    - field: elevation_constrained
+      operator: '='
+      value: false
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_2_2
+  source_clause_number: 表A.2-2
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=6(表A.2-2)
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=structural_rehab
+  priority: 55
+  raw_source_excerpt: 表A.2-2 基层或路基注浆补强后加铺罩面适用范围：基层存在裂缝、脱空等病害，路面整体结构强度不足；路基不均匀沉降；路面标高可抬高。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 源自《养护措施费用.docx》表A.2-2定性结构组合适用条件，待人工复核后启用。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_DOCX_A22_FULL_RECON_COND
+  rule_id: RULE_DOCX_A22_FULL_RECON_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_FULL_DEPTH_RECONSTRUCTION
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: base_intact
+      operator: '='
+      value: false
+    - field: dominant_distress
+      operator: '='
+      value: base_structural_failure
+    - field: elevation_constrained
+      operator: '='
+      value: true
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_2_2
+  source_clause_number: 表A.2-2
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=6(表A.2-2)
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=structural_rehab
+  priority: 55
+  raw_source_excerpt: 表A.2-2 铣刨面层，挖除基层，重铺面层及基层适用范围：基层结构破坏严重；原基层材料不适宜再生利用；原路面标高受限。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 源自《养护措施费用.docx》表A.2-2定性结构组合适用条件，待人工复核后启用。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_JTGT5310_2026_PREV_TRIGGER_SRI
+  rule_id: RULE_JTGT5310_2026_PREV_TRIGGER_SRI
+  knowledge_kind: normative_rule
+  treatment_id: TRT_MICRO_SURFACING
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pci
+      operator: '>='
+      value: 90.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 90.0
+      unit: index_0_100
+    - field: sri
+      operator: <
+      value: 75.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTGT_5310_2026
+  standard_version: JTG/T 5310-2026
+  effective_year: 2026
+  valid_from: '2026-06-01'
+  source_clause_id: CLS_JTGT_5310_2026_0194_B_1
+  source_clause_number: 表B-1
+  source_id: SRC_0136
+  source_locator: data/standard/JTG_T 5310-2026 公路养护决策技术规范.md#L783-L794
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=preventive
+  priority: 70
+  raw_source_excerpt: JTG/T 5310-2026 第5.3.2条预防养护阈值建议（高速公路 PCI≥90、RQI≥90、SRI<75）及表B-1微表处适用于抗滑性能下降路段（2026-06-01实施）。
+  synthetic: false
+  review_status: pending_review
+  review_basis: 2026年6月1日实施的新规范建议阈值，对2020-2025年历史工程截面不得回溯适用，暂置pending_review。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RQI
+  - IND_SRI

@@ -1,0 +1,937 @@
+rule_set: verified_standard_rules
+transform_version: 0.4.0-p4
+rule_count: 21
+rules:
+- id: RULE_JTGT5142_2021_MICRO_EXP_COND
+  rule_id: RULE_JTGT5142_2021_MICRO_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_MICRO_SURFACING
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 90.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 90.0
+      unit: index_0_100
+    - field: rdi
+      operator: '>='
+      value: 60.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0086_5_2_5
+  source_clause_number: 表5.2.5
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L562-L567
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=preventive
+  priority: 100
+  raw_source_excerpt: 表5.2.5 微表处适用的各等级公路路况水平：高速公路 PCI、RQI ≥90，RDI ≥90（注a：当60≤RDI<90时，应采用微表处车辙填充后再进行微表处封层）。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG/T 5142-01-2021 第5.2.5条及表5.2.5原文及表注a。
+  conflict_note: 与 JTG 5142-2019 表8.4.1（高速公路 PCI、RQI ≥85，未单列RDI下限）存在跨版本阈值差异，参见冲突表
+    CONF_002。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+- id: RULE_JTG5142_2019_MICRO_EXP_COND
+  rule_id: RULE_JTG5142_2019_MICRO_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_MICRO_SURFACING
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0221_8_4_1
+  source_clause_number: 表8.4.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1129-L1133
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=general_maintenance
+  priority: 90
+  raw_source_excerpt: 8.4.1 微表处适用于二级及二级以上公路、需要改善抗滑等使用性能的沥青路面；表8.4.1 高速公路 PCI、RQI ≥85。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第8.4.1条及表8.4.1原文（2019-09-01实施，适用于2020-2021历史截面及一般养护）。
+  conflict_note: 当 85≤PCI<90 或 85≤RQI<90 时，满足 JTG 5142-2019 表8.4.1 但不满足 JTG/T 5142-01-2021
+    表5.2.5。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RQI
+- id: RULE_JTG5142_2019_MICRO_RUT_EXCL
+  rule_id: RULE_JTG5142_2019_MICRO_RUT_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_MICRO_SURFACING
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: rut_depth_mm
+      operator: '>'
+      value: 30.0
+      unit: mm
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+  missing_field_policy: skip_optional
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0137_6_4_6
+  source_clause_number: 表6.4.6
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L690-L696
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt
+  priority: 110
+  raw_source_excerpt: 表6.4.6 车辙处治措施选用：RD>30mm 直接填充为'×（不推荐）'；8.4.11 深度为15~30mm的车辙填补应采用专用V形摊铺箱分两层摊铺；8.1.5
+    施工前应处治原路面病害。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 表6.4.6、第8.4.11条与第8.1.5条原文。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_JTGT5142_2021_FOG_EXP_COND
+  rule_id: RULE_JTGT5142_2021_FOG_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CAP_FOG_SEAL
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 93.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 93.0
+      unit: index_0_100
+    - field: rdi
+      operator: '>='
+      value: 93.0
+      unit: index_0_100
+    - field: sri
+      operator: '>='
+      value: 80.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0080_5_2_2
+  source_clause_number: 表5.2.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L512-L517
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=preventive
+  priority: 100
+  raw_source_excerpt: 5.2.2 雾封层用于高速公路、一级公路时，应采用含砂雾封层；表5.2.2 高速公路 PCI、RQI、RDI ≥93，SRI
+    ≥80。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG/T 5142-01-2021 第5.2.2条及表5.2.2原文。
+  conflict_note: 与 JTG 5142-2019 表8.2.1（高速公路 PCI、RQI、RDI ≥90，SRI ≥75）存在阈值差异，见冲突表 CONF_001。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  - IND_SRI
+- id: RULE_JTG5142_2019_FOG_EXP_COND
+  rule_id: RULE_JTG5142_2019_FOG_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CAP_FOG_SEAL
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 90.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 90.0
+      unit: index_0_100
+    - field: rdi
+      operator: '>='
+      value: 90.0
+      unit: index_0_100
+    - field: sri
+      operator: '>='
+      value: 75.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0187_8_2_1
+  source_clause_number: 表8.2.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L860-L865
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=general_maintenance
+  priority: 90
+  raw_source_excerpt: 8.2.1 含砂雾封层适用的各等级公路路况水平应符合表8.2.1的规定：高速公路 PCI、RQI、RDI ≥90，SRI
+    ≥75。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第8.2.1条及表8.2.1原文。
+  conflict_note: 与 JTG/T 5142-01-2021 表5.2.2 存在阈值差异，见冲突表 CONF_001。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  - IND_SRI
+- id: RULE_JTG5142_2019_FOG_ACIDIC_EXCL
+  rule_id: RULE_JTG5142_2019_FOG_ACIDIC_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CAP_FOG_SEAL
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: aggregate_type
+      operator: in
+      value:
+      - acidic_rock
+      - pebble_crushed
+    - field: sri
+      operator: <
+      value: 75.0
+      unit: index_0_100
+  missing_field_policy: skip_optional
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0186_8_2_1
+  source_clause_number: 8.2.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L858-L859 (p.24)
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt
+  priority: 115
+  raw_source_excerpt: 8.2.1 含砂雾封层适用于表面有松散麻面、渗水、沥青老化且抗滑性能较好的沥青路面，但不适用于由酸性岩石、鹅卵石等破碎集料铺筑的沥青路面；表4.4.2
+    抗滑损失为×（不适用）。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第8.2.1条及 JTG/T 5142-01-2021 表4.4.2原文。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_SRI
+- id: RULE_JTGT5142_2021_HIR_EXP_COND
+  rule_id: RULE_JTGT5142_2021_HIR_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HOT_IN_PLACE_RECYCLING
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: in
+      value:
+      - expressway
+      - class_1
+      - class_2
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: rdi
+      operator: '>='
+      value: 75.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0098_5_4_2
+  source_clause_number: 表5.4.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L649-L660
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=preventive
+  priority: 100
+  raw_source_excerpt: 5.4.2 就地热再生可用于二级及二级以上公路；表5.4.2 高速公路 PCI、RQI ≥85，RDI ≥75，原路面沥青层厚度≥(再生深度+30)mm，25℃针入度≥20(0.1mm)，沥青含量≥3.8%。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG/T 5142-01-2021 第5.4.2条及表5.4.2原文。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+- id: RULE_JTGT5142_2021_HIR_MATERIAL_COND
+  rule_id: RULE_JTGT5142_2021_HIR_MATERIAL_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HOT_IN_PLACE_RECYCLING
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: pavement_type
+      operator: '='
+      value: cement
+    - field: aged_asphalt_penetration_01mm
+      operator: <
+      value: 20.0
+    - field: aged_asphalt_content_pct
+      operator: <
+      value: 3.8
+      unit: pct
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+  missing_field_policy: skip_optional
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0098_5_4_2
+  source_clause_number: 表5.4.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L649-L660
+  applicable_scope: highway_grade=expressway
+  priority: 115
+  raw_source_excerpt: 表5.4.2 就地热再生适用条件：再生深度范围内沥青25℃针入度(0.1mm)≥20，沥青含量(%)≥3.8，路面病害主要集中在再生深度范围内；4.1.2
+    路面整体结构强度应满足要求。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG/T 5142-01-2021 表5.4.2 及第4.1.2条原文。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_JTGT5142_2021_UTO_HTUT_COND
+  rule_id: RULE_JTGT5142_2021_UTO_HTUT_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HIGH_TOUGHNESS_ULTRA_THIN
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 88.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 88.0
+      unit: index_0_100
+    - field: rdi
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: treatment_thickness_cm
+      operator: <
+      value: 2.5
+      unit: cm
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0092_5_3_2
+  source_clause_number: 表5.3.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L602-L610
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=preventive
+  priority: 100
+  raw_source_excerpt: 表5.3.2 薄层罩面和超薄罩面适用的各等级公路路况水平：高速公路超薄罩面 PCI、RQI ≥88，RDI ≥85；2.1.6/JTG
+    5142-2019 9.1.2 超薄罩面铺筑厚度小于25mm。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG/T 5142-01-2021 表5.3.2 与 JTG 5142-2019 第9.1.2条超薄罩面定义。
+  conflict_note: 与 JTG 5142-2019 表9.2.1（高速公路超薄罩面 PCI、RQI ≥85，RDI ≥80）存在阈值差异，见冲突表 CONF_003。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+- id: RULE_JTG5142_2019_UTO_HTUT_COND
+  rule_id: RULE_JTG5142_2019_UTO_HTUT_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HIGH_TOUGHNESS_ULTRA_THIN
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: rdi
+      operator: '>='
+      value: 80.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0295_9_2_1
+  source_clause_number: 表9.2.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1589-L1594
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=general_maintenance
+  priority: 90
+  raw_source_excerpt: 9.2.1 超薄罩面适用于预防或部分修复病害、需要改善抗滑等使用性能的沥青路面；表9.2.1 高速公路 PCI、RQI
+    ≥85，RDI ≥80。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第9.2.1条及表9.2.1原文。
+  conflict_note: 与 JTG/T 5142-01-2021 表5.3.2 存在阈值差异，见冲突表 CONF_003。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+- id: RULE_JTG5142_2019_UTO_HTUT_EXCL
+  rule_id: RULE_JTG5142_2019_UTO_HTUT_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HIGH_TOUGHNESS_ULTRA_THIN
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+    - field: untreated_heavy_deformation
+      operator: '='
+      value: true
+  missing_field_policy: skip_optional
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0291_9_1_5
+  source_clause_number: 9.1.5
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1573-L1578 (p.40)
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt
+  priority: 115
+  raw_source_excerpt: 9.1.1 功能性罩面适用于结构强度满足使用要求的沥青路面；9.1.5 超过轻度裂缝、轻度松散、轻微泛油及高差10mm变形的病害，应先进行原路面病害处治后再实施。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第9.1.1条与第9.1.5条原文。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_JTGT5142_2021_UTO_NOVACHIP_COND
+  rule_id: RULE_JTGT5142_2021_UTO_NOVACHIP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_NOVACHIP
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 88.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 88.0
+      unit: index_0_100
+    - field: rdi
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: treatment_thickness_cm
+      operator: <
+      value: 2.5
+      unit: cm
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0092_5_3_2
+  source_clause_number: 表5.3.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L602-L610
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=preventive
+  priority: 100
+  raw_source_excerpt: 表5.3.2 薄层罩面和超薄罩面适用的各等级公路路况水平：高速公路超薄罩面 PCI、RQI ≥88，RDI ≥85；2.1.6/JTG
+    5142-2019 9.1.2 超薄罩面铺筑厚度小于25mm。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG/T 5142-01-2021 表5.3.2 与 JTG 5142-2019 第9.1.2条超薄罩面定义。
+  conflict_note: 与 JTG 5142-2019 表9.2.1（高速公路超薄罩面 PCI、RQI ≥85，RDI ≥80）存在阈值差异，见冲突表 CONF_003。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+- id: RULE_JTG5142_2019_UTO_NOVACHIP_COND
+  rule_id: RULE_JTG5142_2019_UTO_NOVACHIP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_NOVACHIP
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: rdi
+      operator: '>='
+      value: 80.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0295_9_2_1
+  source_clause_number: 表9.2.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1589-L1594
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=general_maintenance
+  priority: 90
+  raw_source_excerpt: 9.2.1 超薄罩面适用于预防或部分修复病害、需要改善抗滑等使用性能的沥青路面；表9.2.1 高速公路 PCI、RQI
+    ≥85，RDI ≥80。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第9.2.1条及表9.2.1原文。
+  conflict_note: 与 JTG/T 5142-01-2021 表5.3.2 存在阈值差异，见冲突表 CONF_003。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+- id: RULE_JTG5142_2019_UTO_NOVACHIP_EXCL
+  rule_id: RULE_JTG5142_2019_UTO_NOVACHIP_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_NOVACHIP
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+    - field: untreated_heavy_deformation
+      operator: '='
+      value: true
+  missing_field_policy: skip_optional
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0291_9_1_5
+  source_clause_number: 9.1.5
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1573-L1578 (p.40)
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt
+  priority: 115
+  raw_source_excerpt: 9.1.1 功能性罩面适用于结构强度满足使用要求的沥青路面；9.1.5 超过轻度裂缝、轻度松散、轻微泛油及高差10mm变形的病害，应先进行原路面病害处治后再实施。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第9.1.1条与第9.1.5条原文。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_JTGT5142_2021_UTO_OGFC10_COND
+  rule_id: RULE_JTGT5142_2021_UTO_OGFC10_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_OGFC_10
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 88.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 88.0
+      unit: index_0_100
+    - field: rdi
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: treatment_thickness_cm
+      operator: <
+      value: 2.5
+      unit: cm
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0092_5_3_2
+  source_clause_number: 表5.3.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L602-L610
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=preventive
+  priority: 100
+  raw_source_excerpt: 表5.3.2 薄层罩面和超薄罩面适用的各等级公路路况水平：高速公路超薄罩面 PCI、RQI ≥88，RDI ≥85；2.1.6/JTG
+    5142-2019 9.1.2 超薄罩面铺筑厚度小于25mm。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG/T 5142-01-2021 表5.3.2 与 JTG 5142-2019 第9.1.2条超薄罩面定义。
+  conflict_note: 与 JTG 5142-2019 表9.2.1（高速公路超薄罩面 PCI、RQI ≥85，RDI ≥80）存在阈值差异，见冲突表 CONF_003。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+- id: RULE_JTG5142_2019_UTO_OGFC10_COND
+  rule_id: RULE_JTG5142_2019_UTO_OGFC10_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_OGFC_10
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 85.0
+      unit: index_0_100
+    - field: rdi
+      operator: '>='
+      value: 80.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0295_9_2_1
+  source_clause_number: 表9.2.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1589-L1594
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=general_maintenance
+  priority: 90
+  raw_source_excerpt: 9.2.1 超薄罩面适用于预防或部分修复病害、需要改善抗滑等使用性能的沥青路面；表9.2.1 高速公路 PCI、RQI
+    ≥85，RDI ≥80。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第9.2.1条及表9.2.1原文。
+  conflict_note: 与 JTG/T 5142-01-2021 表5.3.2 存在阈值差异，见冲突表 CONF_003。
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+- id: RULE_JTG5142_2019_UTO_OGFC10_EXCL
+  rule_id: RULE_JTG5142_2019_UTO_OGFC10_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_OGFC_10
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+    - field: untreated_heavy_deformation
+      operator: '='
+      value: true
+  missing_field_policy: skip_optional
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0291_9_1_5
+  source_clause_number: 9.1.5
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1573-L1578 (p.40)
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt
+  priority: 115
+  raw_source_excerpt: 9.1.1 功能性罩面适用于结构强度满足使用要求的沥青路面；9.1.5 超过轻度裂缝、轻度松散、轻微泛油及高差10mm变形的病害，应先进行原路面病害处治后再实施。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第9.1.1条与第9.1.5条原文。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_JTG5142_2019_OVERLAY_EXP_COND
+  rule_id: RULE_JTG5142_2019_OVERLAY_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_DIRECT_OVERLAY
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: highway_grade
+      operator: '='
+      value: expressway
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: pci
+      operator: '>='
+      value: 80.0
+      unit: index_0_100
+    - field: rqi
+      operator: '>='
+      value: 80.0
+      unit: index_0_100
+    - field: structural_strength_adequate
+      operator: '='
+      value: true
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0329_9_4_1
+  source_clause_number: 表9.4.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1897-L1901
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=functional_rehab
+  priority: 100
+  raw_source_excerpt: 9.1.1 功能性罩面适用于结构强度满足使用要求的沥青路面；9.4.1 罩面可分为直接罩面和沥青表面层铣刨后罩面，表9.4.1
+    高速公路 PCI、RQI ≥80。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第9.1.1条、第9.4.1条及表9.4.1原文。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RQI
+- id: RULE_JTG5421_2018_DIRECT_OVERLAY_EXCL
+  rule_id: RULE_JTG5421_2018_DIRECT_OVERLAY_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_DIRECT_OVERLAY
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: elevation_constrained
+      operator: '='
+      value: true
+    - field: base_intact
+      operator: '='
+      value: false
+  missing_field_policy: skip_optional
+  standard_id: STD_JTG_5421_2018
+  standard_version: JTG 5421-2018
+  effective_year: 2019
+  valid_from: '2019-03-01'
+  source_clause_id: CLS_JTG_5421_2018_0113_5_6_2
+  source_clause_number: 表5.6.2
+  source_id: SRC_0134
+  source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L613-L623
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt
+  priority: 110
+  raw_source_excerpt: JTG 5421-2018 表5.6.2：功能性修复直接加铺罩面要求基层及中下面层保持完好、整体结构强度满足；标高受限或面层较大面积损坏时不宜直接加铺而宜铣刨重铺。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5421-2018 表5.6.2 与第6.2.4条高程受限规定。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_JTG5421_2018_MILL_REPAVE_GAC_COND
+  rule_id: RULE_JTG5421_2018_MILL_REPAVE_GAC_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_MILL_REPAVE_GAC
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: base_intact
+      operator: '='
+      value: true
+    - field: structural_strength_adequate
+      operator: '='
+      value: true
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5421_2018
+  standard_version: JTG 5421-2018
+  effective_year: 2019
+  valid_from: '2019-03-01'
+  source_clause_id: CLS_JTG_5421_2018_0113_5_6_2
+  source_clause_number: 表5.6.2
+  source_id: SRC_0134
+  source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L613-L623
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=functional_rehab
+  priority: 100
+  raw_source_excerpt: 表5.6.2 路面修复养护类型划分及养护对策选择：基层及中下面层保持完好、表面层发生较大面积损坏且整体结构强度满足时，建议表面层铣刨重铺；基层完好、面层整体损坏且整体结构强度满足时，建议沥青面层铣刨重铺。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5421-2018 表5.6.2 与 JTG 5142-2019 第6.4.6条（RD>15mm推荐铣刨重铺）。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_JTG5142_2019_STRUCT_REHAB_THK_COND
+  rule_id: RULE_JTG5142_2019_STRUCT_REHAB_THK_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_LOCAL_BASE_REPAIR_STRENGTHEN
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+    - field: treatment_thickness_cm
+      operator: '>='
+      value: 6.0
+      unit: cm
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0341_10_1_2
+  source_clause_number: 10.1.2
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1939-L1940 (p.49)
+  applicable_scope: highway_grade=expressway;pavement_type=asphalt;maintenance_stage=structural_rehab
+  priority: 100
+  raw_source_excerpt: 10.1.1 结构性补强适用于路面结构强度不足、旧路病害严重、需要改善使用性能的沥青路面；10.1.2 结构性补强应通过结构验算确定路面结构组合与厚度，并采用铺筑总厚度不小于6cm的双层或双层以上路面结构。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第10.1.1条与第10.1.2条原文。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []

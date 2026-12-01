@@ -1,0 +1,363 @@
+# ==============================================================================
+# 高速公路养护领域本体 - 关系类型、头尾类型约束与基数定义 (ontology/relationships.yaml)
+# 设计原则：
+# 1. 严格定义关系方向、允许的头尾实体 Label 集合、基数约束及边属性。
+# 2. 时间不明确（如 evaluation_year == reported_year）或事件冲突时，禁止实例化 BEFORE_INSPECTION / AFTER_INSPECTION。
+# 3. 简单 APPLICABLE_TO 边仅表达有明确文本来源的概括关联，不得替代 ApplicabilityRule 多条件组合。
+# ==============================================================================
+
+ontology_version: "0.3.1-p3"
+
+relationships:
+  HAS_LANE:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Route]
+    tail_labels: [Lane]
+    cardinality: one_to_many
+    description: "管养路段包含特定方向下的行车车道"
+    required_properties: {}
+    optional_properties: {}
+
+  HAS_SEGMENT:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Route]
+    tail_labels: [Segment]
+    cardinality: one_to_many
+    description: "管养路段包含百米车道空间单元"
+    required_properties: {}
+    optional_properties: {}
+
+  BELONGS_TO_LANE:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Segment]
+    tail_labels: [Lane]
+    cardinality: many_to_one
+    description: "百米车道单元归属特定方向车道"
+    required_properties: {}
+    optional_properties: {}
+
+  ADJACENT_TO:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Segment]
+    tail_labels: [Segment]
+    cardinality: one_to_one
+    description: "同一路段、同一方向、同一车道内桩号首尾相接的顺向相邻单元（prev.end_stake_m == next.start_stake_m）"
+    required_properties:
+      shared_stake_m: {type: float, unit: m}
+    optional_properties: {}
+
+  HAS_STRUCTURE:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Segment]
+    tail_labels: [Structure]
+    cardinality: many_to_many
+    description: "百米单元与方向级路面/桥隧结构区间的半开区间交集关联"
+    required_properties:
+      overlap_length_m: {type: float, unit: m, min: 0.000001}
+      coverage_ratio: {type: float, unit: ratio_0_1, min: 0.0, max: 1.0}
+      confidence_status: {type: string, enum: confidence_status}
+      source_coverage_ratio: {type: float, unit: ratio_0_1, min: 0, max: 1}
+    optional_properties:
+      match_method: {type: string}
+
+  HAS_LAYER:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Structure]
+    tail_labels: [StructureLayer]
+    cardinality: one_to_many
+    description: "路面结构区间包含按自上而下顺序排列的单层构造"
+    required_properties:
+      layer_order: {type: integer, min: 1}
+    optional_properties: {}
+
+  CONTAINS_MATERIAL:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Structure, StructureLayer]
+    tail_labels: [Material]
+    cardinality: many_to_many
+    description: "路面结构或单层结构采用的标准路面/基层材料"
+    required_properties: {}
+    optional_properties:
+      horizon_role: {type: string}
+      thickness_cm: {type: float, unit: cm}
+
+  COVERED_BY:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Segment]
+    tail_labels: [TrafficSection]
+    cardinality: many_to_many
+    description: "百米单元被收费站间交通统计断面或全段汇总断面覆盖"
+    required_properties:
+      overlap_length_m: {type: float, unit: m, min: 0.000001}
+      coverage_ratio: {type: float, unit: ratio_0_1, min: 0.0, max: 1.0}
+      source_granularity: {type: string}
+      source_coverage_ratio: {type: float, unit: ratio_0_1, min: 0, max: 1}
+      confidence_status: {type: string, enum: confidence_status}
+      traffic_year: {type: integer, unit: year}
+      traffic_record_id: {type: string}
+    optional_properties: {}
+
+  HAS_TRAFFIC_RECORD:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [TrafficSection]
+    tail_labels: [TrafficRecord]
+    cardinality: one_to_many
+    description: "交通统计断面拥有历年自然交通量与重车观测记录"
+    required_properties:
+      traffic_year: {type: integer, unit: year}
+    optional_properties: {}
+
+  HAS_INSPECTION:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Segment]
+    tail_labels: [Inspection]
+    cardinality: many_to_many
+    description: "百米单元关联历年各表口径（PQI/沥青PCI/水泥PCI精确匹配，MQI方向级候选关联）的检测记录"
+    required_properties:
+      evaluation_year: {type: integer, unit: year}
+      overlap_length_m: {type: float, unit: m, min: 0.000001}
+      coverage_ratio: {type: float, unit: ratio_0_1, min: 0.0, max: 1.0}
+      match_method: {type: string}
+      confidence_status: {type: string, enum: confidence_status}
+      source_coverage_ratio: {type: float, unit: ratio_0_1, min: 0, max: 1}
+    optional_properties: {}
+
+  NEXT_INSPECTION:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Inspection]
+    tail_labels: [Inspection]
+    cardinality: one_to_one
+    description: "同一空间单元在同一指标通道内按时间严格递增的相邻下一期检测（curr_year < next_year）"
+    required_properties:
+      metric_channel: {type: string}
+      year_gap: {type: integer, min: 1}
+      is_consecutive_year: {type: boolean}
+    optional_properties:
+      pavement_type_changed: {type: boolean}
+
+  HAS_DISTRESS:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Inspection]
+    tail_labels: [DistressType]
+    cardinality: many_to_many
+    description: "PCI检测记录观测到已记录的病害或修补痕迹测量项（可为实测零）（细粒度明细同步存于 DuckDB distress_records）"
+    required_properties:
+      severity: {type: string}
+      measured_value: {type: float, min: 0.0}
+      unit: {type: string}
+      is_patch_trace: {type: boolean}
+    optional_properties:
+      value_state: {type: string}
+      source_locator: {type: string}
+      distress_record_id: {type: string}
+      norm_weight: {type: float}
+      repaired_weight: {type: float}
+
+  EVALUATED_AS:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Inspection]
+    tail_labels: [ConditionGrade]
+    cardinality: many_to_many
+    description: "检测记录在指定指标口径（PQI/规范PCI/修补后PCI/MQI）下评定的技术状况等级"
+    required_properties:
+      indicator_code: {type: string}
+    optional_properties: {}
+
+  AFFECTED_BY:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [Segment]
+    tail_labels: [MaintenanceEvent]
+    cardinality: many_to_many
+    description: "百米单元受到候选养护事件覆盖或方向级候选关联影响"
+    required_properties:
+      overlap_length_m: {type: float, unit: m, min: 0.000001}
+      coverage_ratio: {type: float, unit: ratio_0_1, min: 0.0, max: 1.0}
+      source_granularity: {type: string}
+      confidence_status: {type: string, enum: confidence_status}
+      source_coverage_ratio: {type: float, unit: ratio_0_1, min: 0, max: 1}
+    optional_properties:
+      match_method: {type: string}
+
+  CONSOLIDATED_FROM:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [MaintenanceEvent]
+    tail_labels: [MaintenanceObservation]
+    cardinality: one_to_many
+    description: "候选养护事件由一个或多个空间相邻的去重单元养护标注归并构成"
+    required_properties: {}
+    optional_properties: {}
+
+  USES_TREATMENT:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [MaintenanceEvent, MaintenanceObservation]
+    tail_labels: [Treatment]
+    cardinality: many_to_one
+    description: "养护事件或养护标注所采用的工法概念"
+    required_properties: {}
+    optional_properties:
+      reported_thickness_cm: {type: float, unit: cm}
+
+  AFTER_INSPECTION:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [MaintenanceEvent]
+    tail_labels: [Inspection]
+    cardinality: many_to_many
+    description: "头实体养护事件明确发生在尾实体检测之后（即尾实体为事件前最近明确前测：event_year > inspection_year 且无冲突）"
+    required_properties:
+      year_gap: {type: integer, min: 0}
+      temporal_order_basis: {type: string, description: "exact_date / strict_year_order"}
+      segment_id: {type: string}
+    optional_properties:
+      has_other_same_year_event: {type: boolean}
+      has_intervening_event_before_to_after: {type: boolean}
+      has_conflicting_event_on_segment: {type: boolean}
+
+  BEFORE_INSPECTION:
+    subgraph: road_temporal_instance_subgraph
+    head_labels: [MaintenanceEvent]
+    tail_labels: [Inspection]
+    cardinality: many_to_many
+    description: "头实体养护事件明确发生在尾实体检测之前（即尾实体为事件后首个明确后测：event_year < inspection_year 且无冲突）"
+    required_properties:
+      year_gap: {type: integer, min: 0}
+      temporal_order_basis: {type: string, description: "exact_date / strict_year_order"}
+      segment_id: {type: string}
+    optional_properties:
+      has_other_same_year_event: {type: boolean}
+      has_intervening_event_before_to_after: {type: boolean}
+      has_conflicting_event_on_segment: {type: boolean}
+
+  BELONGS_TO_CATEGORY:
+    subgraph: domain_concept_subgraph
+    head_labels: [Treatment]
+    tail_labels: [TreatmentCategory]
+    cardinality: many_to_one
+    description: "工法归属初步技术工艺类别"
+    required_properties: {}
+    optional_properties: {}
+
+  VARIANT_OF:
+    subgraph: domain_concept_subgraph
+    head_labels: [Treatment]
+    tail_labels: [Treatment]
+    cardinality: many_to_one
+    description: "工法变体归属父工法概念（如 HET-Y(A)钢渣 -> HET-Y(A)）"
+    required_properties: {}
+    optional_properties: {}
+
+  HAS_RULE:
+    subgraph: domain_concept_subgraph
+    head_labels: [Treatment]
+    tail_labels: [ApplicabilityRule]
+    cardinality: one_to_many
+    description: "工法关联条件化可执行适用性规则节点"
+    required_properties: {}
+    optional_properties: {}
+
+  APPLICABLE_TO:
+    subgraph: domain_concept_subgraph
+    head_labels: [Treatment]
+    tail_labels: [DistressType]
+    cardinality: many_to_many
+    description: "仅有明确规范或资料证据支持的工法对病害类型的概括性关联（不得代替多条件 ApplicabilityRule）"
+    required_properties:
+      evidence_source_id: {type: string}
+      is_unconditional_recommendation: {type: boolean, const: false, description: "固定为 False，具体适用须经 ApplicabilityRule 校验"}
+    optional_properties:
+      target_severities: {type: string_list}
+
+  HAS_COST_REFERENCE:
+    subgraph: domain_concept_subgraph
+    head_labels: [Treatment]
+    tail_labels: [CostReference]
+    cardinality: one_to_many
+    description: "工法关联资料参考单价条目"
+    required_properties: {}
+    optional_properties: {}
+
+  HAS_LIFE_REFERENCE:
+    subgraph: domain_concept_subgraph
+    head_labels: [Treatment]
+    tail_labels: [ServiceLifeReference]
+    cardinality: one_to_many
+    description: "工法关联资料一般使用年限参考条目"
+    required_properties: {}
+    optional_properties: {}
+
+  CONTAINS_CLAUSE:
+    subgraph: domain_concept_subgraph
+    head_labels: [Standard]
+    tail_labels: [Clause]
+    cardinality: one_to_many
+    description: "规范文档包含章节、条款或附表"
+    required_properties: {}
+    optional_properties: {}
+
+  HAS_SUBCLAUSE:
+    subgraph: domain_concept_subgraph
+    head_labels: [Clause]
+    tail_labels: [Clause]
+    cardinality: one_to_many
+    description: "父条款包含子条款或款项层级"
+    required_properties: {}
+    optional_properties: {}
+
+  EVALUATES_INDICATOR:
+    subgraph: domain_concept_subgraph
+    head_labels: [Clause, ApplicabilityRule]
+    tail_labels: [PerformanceIndicator]
+    cardinality: many_to_many
+    description: "规范条款或适用性规则引用/约束特定性能评定指标"
+    required_properties: {}
+    optional_properties: {}
+
+  SUPPORTED_BY:
+    subgraph: domain_concept_subgraph
+    head_labels: [ApplicabilityRule, CostReference, ServiceLifeReference]
+    tail_labels: [Clause, Source]
+    cardinality: many_to_many
+    description: "适用性规则或参考造价/寿命由规范条款或参考文档提供原文依据"
+    required_properties: {}
+    optional_properties: {}
+
+  BASED_ON_EVENT:
+    subgraph: historical_case_subgraph
+    head_labels: [MaintenanceCase]
+    tail_labels: [MaintenanceEvent]
+    cardinality: many_to_one
+    description: "历史工程案例基于特定候选/核实养护事件构建"
+    required_properties: {}
+    optional_properties: {}
+
+  PART_OF_CASE:
+    subgraph: historical_case_subgraph
+    head_labels: [MaintenanceCase]
+    tail_labels: [MaintenanceCase]
+    cardinality: many_to_one
+    description: "百米单元级子案例归属工程区间级父案例（unit_subcase -> parent_corridor_case）"
+    required_properties: {}
+    optional_properties: {}
+
+  DERIVED_FROM:
+    subgraph: provenance_subgraph
+    head_labels:
+      - Route
+      - Structure
+      - StructureLayer
+      - TrafficRecord
+      - Inspection
+      - MaintenanceObservation
+      - MaintenanceEvent
+      - MaintenanceCase
+      - Standard
+      - Clause
+      - ApplicabilityRule
+      - CostReference
+      - ServiceLifeReference
+    tail_labels: [Source]
+    cardinality: many_to_many
+    description: "工程事实、案例、规范条款与规则追溯至可核验的原始文件/工作表行列/文档位置证据"
+    required_properties: {}
+    optional_properties:
+      source_locator: {type: string}
+      extraction_method: {type: string}

@@ -1,0 +1,17 @@
+{
+  "questions": 100,
+  "sha256": "4d61b0ca8759e0ef2ca870ca112ee357dbec83a8f933e65630955452eb02f2d0",
+  "evaluated_scope": "literal archive facts only; no independent engineering adjudication",
+  "split_counts": {
+    "dev:historical_state": 12,
+    "dev:missing_conflict": 9,
+    "dev:single_fact": 9,
+    "test:historical_state": 28,
+    "test:missing_conflict": 21,
+    "test:single_fact": 21
+  },
+  "skipped_raw_rows": {},
+  "seed": 42,
+  "excluded_kilometre_groups": 240,
+  "workbook_count": 12
+}

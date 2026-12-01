@@ -1,0 +1,10 @@
+﻿method,antecedent_stratum,n,antecedent_matches,branch_matches,conditional_status_matches,unsupported_confirmations,false_antecedent_rule_executions
+legacy,verified_true,6,,6,,0,0
+legacy,verified_false,6,,0,,0,6
+legacy,unknown,10,,0,,10,0
+fixed,verified_true,6,6,6,,0,0
+fixed,verified_false,6,6,6,,0,0
+fixed,unknown,10,10,10,10,0,0
+adaptive,verified_true,6,6,6,,0,0
+adaptive,verified_false,6,6,6,,0,0
+adaptive,unknown,10,10,10,10,0,0

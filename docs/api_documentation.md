@@ -1,0 +1,102 @@
+# P9 知识服务接口
+
+默认监听本机 `127.0.0.1:8000`。首页为轻量演示，`/docs` 提供交互式接口说明，`/openapi.json` 提供机器可读契约。
+
+## 启动
+
+```powershell
+uv sync --frozen
+uv run --frozen python scripts/09_start_service.py doctor
+uv run --frozen python scripts/09_start_service.py serve
+```
+
+沿用本地 Neo4j 库。数据库配置包括 `PK_DUCKDB_PATH`、`PK_RETRIEVAL_INDEX_DIR` 和 `NEO4J_URI/USER/PASSWORD/DATABASE`。本地模型位置和解释器通过检索 YAML 或 `PK_EMBEDDING_PATH`、`PK_EMBEDDING_PYTHON` 配置。根目录 `.env` 提供本机默认值，进程变量优先。DuckDB 使用只读连接，嵌入式 Qdrant 由一个服务进程持有。[环境配置模板](../.env.example)
+
+## 请求与响应
+
+14 项知识操作均为 `POST /api/v1/{操作名}`，接受 UTF-8 JSON。常用字段包括 `text`、`segment_id`、`route_id`、`year`、`as_of_date`（YYYY-MM-DD）、`knowledge_time_mode`、`limit`、`page`。规则的数值条件在 `inputs` 中使用 `{"value": 6, "unit": "cm"}`，布尔及分类条件使用布尔值或字符串。
+
+响应含 `status`、`data`、`source_ids`、`message`、`page`。列表位于 `data.items`，页码从 1 开始，单页最多 50 条，响应给出当前候选池的总数和 `has_next`。文本和案例在深度 50 的候选池中分页。图谱按锚点和模板分别限量。道路区间最多展开 50 个单元，图谱锚定最多 10 个单元。综合上下文使用单次限量，各类结果可用独立操作翻页。
+
+- `ok` 有响应，`no_data` 当前时间或范围内无匹配数据。
+- `partial` 综合查询缺少部分通道，其余可用证据仍返回。
+- `unavailable` 本地依赖不可用，单通道调用返回 HTTP 503。
+- `invalid_request` 参数无法通过校验，返回 HTTP 422。
+
+`strict_as_of` 需要明确的截止日期。当前工程档案和案例缺少核实的资料可用日期时，接口会说明原因并停止返回相关历史证据。已审核条款还需满足发布与生效时间约束。回顾性数据保留原始年份、空间粒度和冲突状态。调用方提交的规则输入与自动取得的检测指标通过轨迹中的检测 ID 区分。
+
+| 操作 | 主要参数 | 返回 |
+| --- | --- | --- |
+| `get_segment_info` | `segment_id`、`route_id` 或道路定位文本 | 单元与道路档案 |
+| `get_inspection_history` | 道路定位，可选 `year` | 历年检测指标与口径 |
+| `get_distress_history` | 道路定位，可选 `year` | 病害严重度、数量、单位 |
+| `get_structure_info` | 道路定位 | 路面结构与区间覆盖率 |
+| `get_traffic_history` | 道路定位和可选截止日 | 交通断面、年份及原粒度 |
+| `get_maintenance_history` | 道路定位和可选截止日 | 历史养护标注、冲突及来源 |
+| `get_treatment_info` | `treatment_id` 或工法文本 | 工法字典、别名 |
+| `get_cost_reference` | `treatment_id` 或工法文本 | 参考费用、寿命与审核状态 |
+| `retrieve_standard` | `text` 或 `treatment_id`，可选 `standard` | 条款、版次和排名 |
+| `retrieve_similar_cases` | `case_id`、`features` 或单元条件 | 案例分项、覆盖率与过滤计数 |
+| `retrieve_knowledge_graph` | 道路、病害或工法，可选 `hops`、`year` | 一至三跳路径与图服务状态 |
+| `check_applicability` | 工法、`inputs`、可选 `segment_id` | 四态判定及逐条件轨迹 |
+| `get_knowledge_context` | 综合问题、道路、案例或工法 | P7 四通道证据、缺失与冲突信息 |
+| `get_source_evidence` | 已登记的 `source_id` 或 `locator` | 规范原文、来源登记或原始表行及单元格 |
+
+`retrieve_similar_cases` 与 `get_knowledge_context` 的回顾性案例结果还提供养护标注年 `reported_year`、前后测年份 `before_eval_year` 和 `after_eval_year`，以及 PQI、规范 PCI、RQI、RDI、SRI、PSSI 的前测和后测值。技术状况指标的观测差采用案例库已记录的值。缺失值保留为 `null`，网页通过「可选显示列」展开。
+
+路线 A 的综合查询可以在请求中指定 `retrieval_strategy: "adaptive"` 使用自适应路由，指定 `"fixed"` 使用同底层的固定通道。省略时使用 `"legacy"`。新策略返回 `route_trace`、`subqueries`、`evidence_groups`、`unified_evidence` 和 `derived_assertions`。可用 `reasoning_enabled` 控制派生通道，并选择 `case_ranker` 的 `E3-5`、`E3-6` 或 `E3-7`。条款扩展默认关闭，`clause_expansion_enabled: true` 只沿具有人工审核凭据的边遍历。新排序不适用旧 Platt 校准。
+
+可核实的条件前件示例为 `若2023年 RDI ≥ 90，校核微表处适用条件`，须同时绑定可定位的同车道原表记录。轨迹给出前件状态和检测来源 ID，未核实的前件只返回条件性校核。`legacy` 接口中显式假设的规则结果也标记为 `insufficient_information`，原假设分支判定保留在 `conditional_status`。规范原文总预算为 6,000 字，规则条款优先进入预算。超出预算的规则引文 ID 返回在 `route_trace.rule_evidence_omitted_by_budget`。
+
+`GET /api/v1/health` 为连通性及索引快照检查，`GET /api/v1/catalog` 返回演示目录。`GET /api/v1/experiments` 的 `summary` 和 `figures` 保留 P8 冻结指标、旧科研图链接及 P3 Schema 图。新增 `research_topics` 供「实验结果」页按主题展示 P0—P17 图件、表格和出处。目录由 `configs/research_results.yaml` 维护，`/research/artifacts/` 仅读取目录中登记的研究文件。可从 `http://127.0.0.1:8000/#experiments` 直接进入，实验使用各自的冻结版本和数据口径。
+
+`GET /api/v1/rrf_calibration` 返回当前索引对应的 RRF 校准参数。演示对无日期及版次限制的回顾性规范检索前 8 条结果，在开发集分数范围内显示「标注相关概率」。它估计条款命中 P8 已有相关标注的可能性。拟合使用开发题，验证使用冻结的测试题，标签未覆盖的条款按未命中已有标注计。校准报告保留样本数、Brier 分数和分箱频率。[校准评估](../results/delivery/rrf_calibration.json) · [逐条预测](../results/delivery/rrf_calibration_predictions.jsonl)
+
+重建规范索引或更新条款有效范围后，先停止占用本地向量索引的服务，再运行 `uv run --frozen python scripts/calibrate_rrf.py`，完成后重启知识服务。
+
+## 真实调用示例
+
+```powershell
+$base = 'http://127.0.0.1:8000/api/v1'
+$body = @{segment_id='S51_YUNLUO_UP_A_36400_36500'; year=2023} | ConvertTo-Json
+$r = Invoke-RestMethod "$base/get_inspection_history" -Method Post -ContentType 'application/json' -Body $body
+$sample = $r.data.items | Where-Object source_table_type -EQ 'PQI'
+$sample | Select-Object rdi,source_record_id,source_locator
+$evidence = @{source_id=$sample.source_record_id} | ConvertTo-Json
+Invoke-RestMethod "$base/get_source_evidence" -Method Post -ContentType 'application/json' -Body $evidence
+```
+
+该单元 2023 年原表 V830 的 RDI 是 97.33。使用来源登记的工作簿、工作表与单元格组成定位符，也可直接复核该值。
+
+以下请求用于 `check_applicability`。结构性补强的 6 cm 单层测试方案返回 `not_applicable`，并引用 JTG 5142-2019 第 10.1.2 条。
+
+```json
+{
+  "treatment_id": "TRT_LOCAL_BASE_REPAIR_STRENGTHEN",
+  "inputs": {
+    "highway_grade": "expressway", "maintenance_stage": "structural_rehab",
+    "pavement_type": "asphalt", "structural_strength_adequate": false,
+    "treatment_thickness_cm": {"value": 6, "unit": "cm"},
+    "layer_count": {"value": 1, "unit": "count"}, "structural_design_verified": true
+  }
+}
+```
+
+Python 工具使用 `KnowledgeService.invoke(operation, request)` 共享同一验证与业务实现。该接口及 `KnowledgeRequest.model_json_schema()` 可作为 LangChain Tool 或 LangGraph 节点的调用边界。用完调用 `close()`。
+
+## 构建与维护
+
+```powershell
+# 查看全流程执行顺序
+uv run --frozen python scripts/09_start_service.py pipeline --to-stage 8 --plan
+
+# 沿用 P0—P3，刷新规范、图、案例与索引
+uv run --frozen python scripts/09_start_service.py pipeline --from-stage 4 --to-stage 7
+
+# 使用冻结问题复测 P8 已知缺陷
+uv run --frozen python scripts/09_retest.py
+```
+
+P5 采用幂等 MERGE，P6 回填后同步 Neo4j，P7 按语料、案例、模型与配置快照复用或更新索引。删除上游记录后须单独规划图谱清理。更新或命令行检索前先退出持有嵌入式索引的服务进程。阶段 8 的新评估写入 `results/evaluation_replay`。冻结输入变更时会明确中止，历史基线留在 `results/evaluation`。
+
+可用 `doctor` 检查数据表、Neo4j 连通性及语料快照，模型权重与完整索引签名在实际打开索引时验证。Neo4j 暂停期间，结构化事实接口仍可使用。

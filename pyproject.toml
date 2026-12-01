@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling>=1.24.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pavement-knowledge"
+version = "0.9.0"
+description = "Expressway pavement maintenance multi-source knowledge layer: data governance, temporal KG, case base, hybrid retrieval, and applicability rule reasoning."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=2.0.1",
+    "fastapi>=0.165.0",
+    "matplotlib>=3.11.2",
+    "neo4j>=6.4.1",
+    "openpyxl>=3.1.5",
+    "pandas>=2.2.0",
+    "pyarrow>=26.0.1",
+    "pydantic>=2.8.0",
+    "python-docx>=1.1.2",
+    "pyyaml>=6.0.2",
+    "qdrant-client>=1.20.0",
+    "rank-bm25>=0.2.2",
+    "uvicorn>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=8.3.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pavement_knowledge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q --basetemp=.pytest_tmp"

@@ -1,0 +1,427 @@
+topics:
+- id: foundation
+  title: 研究框架与数据基础
+  nav: 数据基础
+  intro: 从原始工程档案到可回查的养护知识，交代研究范围、记录粒度和来源核验。
+  findings:
+  - - P0/P1 · 来源与清洗
+    - 7 个管养路段，448.382 km
+    - 136,370 行源表全部登记处理状态与定位，形成 134,714 条检测记录。原表行数与检测记录数分列。
+  - - P10 · 基线完整性
+    - 137/137 份来源文件哈希一致
+    - P8 冻结结果离线重算 7,414 行汇总指标，数值差异为 0。P10 的重算图沿用各主题下的 P8 图件。
+  figures:
+  - - results/route_a/p17/figures/01_research_framework
+    - 总体研究框架
+    - P17 · 设计示意
+    - 说明档案治理、知识组织、检索推理和评价的依赖关系。
+  - - results/route_a/p17/figures/02_stage_roadmap
+    - P0—P17 阶段衔接
+    - P17 · 设计示意
+    - 从数据审计到模块对照、可信性回归和论文交接。
+  - - results/route_a/p17/figures/03_data_evidence_flow
+    - 数据与证据流
+    - P17 · 设计示意
+    - 展示原始行、标准实体、检索证据与可追溯结论。
+  links:
+    docs/route_A_evaluation_protocol.md: 评价协议
+    docs/route_A_annotation_guidelines.md: 标注指南
+- id: alignment
+  title: 空间匹配与时间关联
+  nav: 时空关联
+  intro: 检查检测单元、结构区间、交通断面和养护标注能否按正确的道路范围与时间先后关联。
+  findings:
+  - - P11 · 候选池内规则一致性
+    - Micro-F1 0.076 → 1.000
+    - 180 道测试题对比精确起桩和完整约束。原参考标签由近似规则产生，独立工程准确率等待逐候选盲审。
+  - - P2/P16 · 截止日期
+    - 按记录有效期与可用日过滤
+    - 缺少同期可用性证明时保留未知。T4 对迟到同年资料和未来冲突证据的复验列在可信性主题。
+  figures:
+  - - results/route_a/p10/figures/p10_pilot_alignment_comparison
+    - 关联先导方法对照
+    - P10 · 开发集 32 题
+    - 用于核对流程和指标可计算性。
+  - - results/route_a/p11/figures/01_alignment_prf1_comparison
+    - 时空匹配查准、召回与 F1
+    - P11 · 测试 n=180
+    - 比较精确起桩、区间重叠和完整护栏。参考状态按候选规则核对。
+  - - results/route_a/p11/figures/02_error_rates_by_stratum
+    - 分层错配率
+    - P11 · 自然 n=109／困难 n=71
+    - 观察错向错车道、时间不符及仅端点相接等错误。
+  - - results/route_a/p11/figures/03_coverage_recall_tradeoff
+    - 覆盖与召回权衡
+    - P11 · 测试集
+    - 分开读候选覆盖、有效关联召回和过滤带来的影响。
+  tables:
+  - title: P11 测试集方法对照
+    path: results/route_a/p11/method_comparison.csv
+    where:
+      split:
+      - test
+      scope:
+      - ALL
+    columns:
+      method: 方法
+      queries: 测试题数
+      micro_precision: 查准率
+      micro_recall: 召回率
+      micro_f1: Micro-F1
+      state_macro_f1: 状态 Macro-F1
+  links:
+    results/route_a/p11/paired_bootstrap.csv: 配对置信区间
+- id: graph
+  title: 知识图谱、多跳与派生
+  nav: 图谱与派生
+  intro: 分别核查图谱结构与来源、等信息量查询的返回一致性，以及派生状态的实现表现。
+  findings:
+  - - P3/P5/P8 · 图谱质量
+    - 305,381 个节点 · 925,991 条关系
+    - 冻结库存统计。P8 原表及原文抽核为实体 44/44、关系 60/60、属性 132/132。
+  - - P8/P9 · 路径预算回归
+    - 8/20 → 20/20
+    - 原排序截断遗漏了已存在的路径。修正后按同一批已知问题回放。
+  - - P12/P16 · 查询与派生
+    - SQL/Cypher 44/44 一致；派生 21/22
+    - SQL 提供多跳参考元组，一致性可说明实现等价。派生数值来自 P16 继承题回归。
+  figures:
+  - - results/ontology/schema_paths
+    - 知识图谱 Schema
+    - P3 · 本体设计
+    - 展示道路、检测、规范和案例之间的主要类型关系。
+  - - results/route_a/p12/figures/01_sql_vs_cypher_equivalence
+    - SQL/Cypher 等信息量对照
+    - P12 · 多跳测试 n=34
+    - 比较关系元组集合及检索指标。参考元组由同一 SQL 生成。
+  - - results/route_a/p12/figures/02_dk_confusion_matrix
+    - 派生状态混淆矩阵
+    - P12 · 派生测试 n=26
+    - 观察各状态的判定与错误分布。与 P16 的 22 道子集回归分列。
+  - - results/route_a/p12/figures/03_latency_distribution
+    - 查询耗时分布
+    - P12 · 本地运行
+    - 计时取决于模板与运行环境，配合返回集合一致性解读。
+  tables:
+  - title: P12 多跳测试对照
+    path: results/route_a/p12/multihop_comparison.csv
+    where:
+      split:
+      - test
+    columns:
+      method: 方法
+      queries: 题数
+      path_recall_at_10: 路径召回@10
+      exact_set_match_rate: 完全集合匹配率
+      p50_ms: P50（ms）
+      p95_ms: P95（ms）
+  - title: P16 派生状态回归矩阵
+    path: results/route_a/p16/dk_state_confusion.csv
+    columns:
+      expected: 参考状态
+      actual: 输出状态
+      count: 题数
+  links:
+    results/delivery/p9_regression_summary.json: P9 同题回归
+- id: standards
+  title: 规范条款检索与版本约束
+  nav: 规范检索
+  intro: 对照关键词、向量和混合检索，并核查条款范围、证据预算与规范版本。
+  findings:
+  - - P4/P7 · 规范语料与索引
+    - 9 份登记资料 · 2,675 条款 · 4,001 索引块
+    - 条款和索引块分别计数，冲突资料与待审附录保留审核状态。
+  - - P8 · 20 道规范测试题
+    - nDCG@10 为 0.672／0.661／0.735
+    - 方法依次为 BM25、向量检索、混合检索。P9 默认回顾性范围的分数校准测试 Brier 为 0.087，恒定概率基线为 0.110。
+  - - P14 · 同题预算核验
+    - 0/240 预算或版本范围违规
+    - 40 题 × 6 方法，组合题必要证据组覆盖率均为 0.621（E4-2 与 E4-5）。当前关系启用数量为 0。官方正本另行归档，等待条文核验。
+  figures:
+  - - results/evaluation/figures/01_text_comparison
+    - 规范检索方法对比
+    - P8 · 回顾性测试集
+    - 比较 BM25、Dense、Hybrid 的查准率、召回率、MRR 和 nDCG。
+  - - results/evaluation/figures/02_text_top_k
+    - 规范检索 Top-K 曲线
+    - P8 · 回顾性测试集
+    - 比较前 1、3、5、10 条结果的排序表现。
+  - - results/route_a/p14/resumed/figures/01_compositional_evidence_coverage
+    - 组合证据组覆盖
+    - P14 · 预算修正回归，组合测试 n=11
+    - 同用 6,000 字上限，已隔离全部待审关系。
+  - - results/route_a/p14/resumed/figures/02_single_clause_ranking
+    - 单条款排序
+    - P14 · 预算修正回归，单条款测试 n=7
+    - 对照无扩展与证据角色重排，点线为估计值和组级置信区间。
+  - - results/route_a/p14/figures/01_compositional_vs_single_clause
+    - 原组合题与单条款对照
+    - P14 · 历史探索
+    - 原试跑中有 39/240 条超出字数预算，且存在关系与题目交叉，仅供审计追溯。
+  - - results/route_a/p14/figures/02_overall_coverage_and_precision
+    - 原总体覆盖与准确性
+    - P14 · 历史探索
+    - 与同预算修正回归区分呈现，正式关系扩展效果继续待测。
+  p8_tasks:
+  - text
+  tables:
+  - title: P14 修正后组合题与单条款对照
+    path: results/route_a/p14/resumed/budget_corrected_comparison.csv
+    where:
+      split:
+      - test
+      scope:
+      - compositional
+      - single_clause
+    columns:
+      scope: 题型
+      method: 方法
+      ndcg_10_n: 有效题数
+      ndcg_10: nDCG@10
+      recall_10: Recall@10
+      evidence_group_coverage: 证据组覆盖
+      complete_evidence_pass: 完整证据通过率
+  links:
+    results/delivery/rrf_calibration.json: P9 检索分数校准数据
+    results/route_a/p14/resumed/budget_corrected_paired_differences.csv: 配对差值与区间
+- id: cases
+  title: 历史案例与工程组覆盖
+  nav: 案例检索
+  intro: 查看两级案例索引、养护前特征、候选多样性和缺失信息对检索的影响。
+  findings:
+  - - P6 · 两级案例库
+    - 771 个区间父案例 · 3,993 个百米子案例
+    - 4,764 条案例按候选工程组和空间块管理，案例排序采用养护前状态。
+  - - P8 · 基线与消融
+    - 六维检索 nDCG@10 为 0.711
+    - 在 16 道有正例的测试题计算。18 项消融比较特征、等权、过滤和工程组去重。
+  - - P13 · 代理标签探索
+    - 子案例工程组 Recall@10 为 0.421 → 0.675
+    - 无去重 E3-4 对照工程组去重 E3-5。有效正例测试题只有 4 道子案例、2 道父案例，专家盲审待补。
+  figures:
+  - - results/evaluation/figures/03_case_ablation
+    - 案例检索消融
+    - P8 · 回顾性测试集
+    - 分别比较特征、筛选、去重与排序设置。
+  - - results/evaluation/figures/04_coverage_sensitivity
+    - 信息覆盖敏感性
+    - P8 · 开发集
+    - 比较覆盖阈值、惩罚指数对 nDCG@10 的影响。
+  - - results/evaluation/figures/05_weight_sensitivity
+    - 单维权重敏感性
+    - P8 · 开发集
+    - 在开发集扰动一维权重，在测试集验证所选方案。
+  - - results/route_a/p13/figures/01_case_pareto_tradeoff
+    - 条目排名与工程组覆盖权衡
+    - P13 · 代理标签探索
+    - 同时考察条目排名和不同工程组的覆盖。
+  - - results/route_a/p13/figures/02_ranker_ablation_by_level
+    - 父子案例分别消融
+    - P13 · 有效正例子 4／父 2
+    - 总查询数和可计分分母须分别解读。
+  - - results/route_a/p13/figures/03_sensitivity_and_missingness
+    - 排序敏感性与信息缺失
+    - P13 · 小样本探索
+    - 保持前状态与候选约束，考察配置敏感性。
+  p8_tasks:
+  - case
+  - sensitivity_test
+  tables:
+  - title: P13 代理参考下的测试结果
+    path: results/route_a/p13/ranker_comparison.csv
+    where:
+      split:
+      - test
+    columns:
+      case_level: 层级
+      method: 方法
+      queries: 查询总数
+      valid_positive_queries: 可计分题
+      ndcg_10: nDCG@10
+      group_recall_10: 工程组召回@10
+      unjudged_fraction_10: 未判定比例
+  links:
+    results/route_a/p13/paired_differences.csv: 案例配对区间
+- id: fusion
+  title: 多源证据融合、消融与效率
+  nav: 证据融合
+  intro: 比较图谱、案例和规则的增量，以及固定与自适应路由在共同预算下的效率和证据质量。
+  findings:
+  - - P8 · 134 道回顾性可计分题
+    - 完整证据命中 69/134 → 116/134
+    - 逐步加入图谱、案例和规则，平均证据覆盖率由 68.5% 到 93.2%。
+  - - P15 · 59 道开发题
+    - 同题通过率 60.0%／60.0%
+    - 可配对 n=30，热 P95 为固定 1829.6 ms、自适应 1528.4 ms。
+  - - P16 · 111 道继承测试题
+    - 同题通过率 53.2%／53.2%
+    - 可配对 n=77，热 P95 为固定 1676.8 ms、自适应 1333.1 ms。独立综合工程结论仍待审核。
+  figures:
+  - - results/evaluation/figures/09_fusion_evidence
+    - 多源证据融合对比
+    - P8 · 冻结测试基线
+    - 观察逐步加入图谱、案例和规则时完整证据命中率的变化。
+  - - results/route_a/p15/figures/fusion_quality_efficiency
+    - 融合质量与效率
+    - P15 · 开发题，时延 n=59
+    - 查询向量预编码后的热查询耗时，配对通过率 n=30。
+  - - results/route_a/p15/figures/fusion_routing_ablation
+    - 路由与模块消融
+    - P15 · 开发集
+    - 分题型比较需要的通道是否启动，逐一关闭图谱、案例、规则和派生模块。
+  p8_tasks:
+  - fusion
+  tables:
+  - title: P15 开发集方法与查询耗时
+    path: results/route_a/p15/fusion_efficiency.csv
+    columns:
+      method: 方法
+      n: 计时题数
+      complete_pass: 参考证据通过率
+      coverage: 证据覆盖率
+      p50_ms: P50（ms）
+      p95_ms: P95（ms）
+      backend_calls: 平均调用数
+  - title: P16 继承测试回归与查询耗时
+    path: results/route_a/p16/fusion_efficiency.csv
+    columns:
+      method: 方法
+      n: 计时题数
+      complete_pass: 参考证据通过率
+      coverage: 证据覆盖率
+      p50_ms: P50（ms）
+      p95_ms: P95（ms）
+      backend_calls: 平均调用数
+  links:
+    results/route_a/p15/paired_differences.csv: 开发集配对差值
+    results/route_a/p16/paired_differences.csv: 继承测试配对差值
+- id: rules
+  title: 适用性规则与复合条件
+  nav: 规则校核
+  intro: 查看适用、不适用、信息不足和冲突四类判断，追溯错例和前件未核实场景。
+  findings:
+  - - P8/P9 · 真实规范与假设工况
+    - 24/31 → 31/31
+    - P9 修正规则必要条件后复跑 P8 同题。P8 测试宏平均 F1 为 0.798。
+  - - P16 · 两处原表来源与受控假设
+    - 固定与自适应各 22/22
+    - 三种配置共 66 条观察。前件真 6、假 6、未知 10。旧引擎直接运行匹配 6/22，修复后服务保留假设性结果。
+  figures:
+  - - results/evaluation/figures/06_rule_confusion
+    - 规则四态混淆矩阵
+    - P8 · 假设工况测试 n=31
+    - 对角线为正确判定，矩阵保留信息不足和冲突。
+  - - results/evaluation/figures/08_test_errors
+    - 回顾性错例分布
+    - P8 · 冻结测试集
+    - 分开查看事实、路径和规则错误，用同题回归追踪修复。
+  p8_tasks:
+  - rule
+  tables:
+  - title: P16 按前件状态分层的规则判断
+    path: results/route_a/p16/compound_comparison.csv
+    columns:
+      method: 策略
+      antecedent_stratum: 参考前件状态
+      n: 受控情景数
+      antecedent_matches: 前件判对
+      branch_matches: 分支判对
+      unsupported_confirmations: 无依据确定结论
+      false_antecedent_rule_executions: 前件为假仍执行规则
+  links:
+    results/evaluation/rule_confusion.json: P8 四态数据
+    results/delivery/p9_regression_summary.json: P9 同题修复回归
+- id: credibility
+  title: 独立原表核对与受控鲁棒性
+  nav: 可信性与鲁棒性
+  intro: 区分新增原表核对、继承题回归与受控扰动，报告实际样本量与严格历史拒绝的边界。
+  findings:
+  - - P8 · 冻结基线
+    - 268 道题（开发 114／测试 154）
+    - 回顾性规范、案例、规则等测试与严格历史截面使用不同评价指标。
+  - - P16 · 题集与原表
+    - 300 道登记题；新增原表测试 70/70
+    - 登记包含 200 道继承专项题和 100 道新原表题。单项事实 21/21、跨年度值 28/28、PSSI 原表空白 21/21。
+  - - P16 · T1–T6
+    - 497 条受控观察；时间干扰 10/12 → 12/12
+    - 包含随机缺失、关键字段缺失、空间干扰、时间干扰、冲突及库外问题。严格历史工程正例准确率暂不可计分。
+  figures:
+  - - results/route_a/p16/figures/benchmark_distribution
+    - 题目登记与分区
+    - P16 · 开发 97／测试 203
+    - 继承题和新增原表题分开评价，图示为全量登记构成。
+  - - results/route_a/p16/figures/raw_cell_verification
+    - 新增原表题测试结果
+    - P16 · 新增原表测试 n=70
+    - 先核对工作簿值与定位，再读取系统结果，数值与空白按各自口径计。
+  - - results/route_a/p16/robustness_t1_ndcg
+    - 随机缺失退化曲线
+    - P16 · 代理正例子 4／父 2
+    - 基于 25 道继承题生成 450 个掩蔽变体，nDCG 有效题数随层级标注。
+  p8_tasks:
+  - availability
+  tables:
+  - title: P16 原表分任务核查
+    path: results/route_a/p16/raw_cell_metrics.csv
+    columns:
+      task_category: 题型
+      n: 有效题数
+      groups: 分组数
+      mean: 匹配率
+      ci_low: 区间下界
+      ci_high: 区间上界
+  - title: P16 关键缺项、空间、时间、冲突和库外干扰
+    path: results/route_a/p16/robustness.csv
+    where:
+      experiment:
+      - T2
+      - T3
+      - T4
+      - T5
+      - T6
+      metric:
+      - expected_outcome_rate
+      - critical_missing_recall
+      - conflict_f1
+    columns:
+      experiment: 实验
+      method: 方法
+      metric: 指标
+      n: 有效样本数
+      passed: 通过数
+      mean: 指标值
+      false_confirmation: 错误确认
+  links:
+    results/evaluation/metrics.csv: P8 全指标源表
+    results/route_a/p16/benchmark_inventory.json: P16 题目登记清单
+    results/route_a/p16/raw_cell_freeze.json: 原表核验封存
+    results/route_a/p16/robustness_report.md: 六类受控实验报告
+    results/route_a/p16/blockers.md: 独立综合评价待补材料
+- id: evidence
+  title: 真实工程证据与科研交付
+  nav: 实例与复现
+  intro: 查阅实际工程回放、论文主张的证据强度、图表源数据和复现入口。
+  examples:
+  - - 档案事实 · 单元格溯源
+    - 从检测记录回查原工作簿与单元格，用于验证整条证据链。
+  - - 规则校核 · 工况缺项
+    - 必要条件缺失时，服务返回信息不足和待补字段。
+  - - 严格历史 · 资料可用性
+    - 来源可用日期缺乏核实证据时，服务保留判断。
+  findings:
+  - - P17 · 工程回放与兼容
+    - 93 项测试通过；14 项 API · 34 项 Demo 资源
+    - 使用独立索引副本回放旧接口与页面资源，统计属于 2026-12-01 交付快照。
+  figures: []
+  tables:
+  - title: P17 主张与证据矩阵
+    path: results/route_a/p17/claim_evidence_matrix.csv
+    columns:
+      claim: 研究主张
+      status: 证据状态
+      metric: 实测或待测指标
+      n_or_ci: 分母及区间
+      limitation: 适用边界
+  links:
+    results/route_a/p17/research_summary.md: 论文研究摘要
+    results/route_a/p17/limitations.md: 证据边界与待补材料

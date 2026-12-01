@@ -1,0 +1,140 @@
+{
+  "dev": {
+    "observed": 15,
+    "labels": [
+      "applicable",
+      "not_applicable",
+      "insufficient_information",
+      "conflict"
+    ],
+    "matrix": [
+      [
+        2,
+        0,
+        2,
+        0
+      ],
+      [
+        0,
+        7,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        3,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        1
+      ]
+    ],
+    "accuracy": 0.8666666666666667,
+    "macro_f1": 0.8541666666666666,
+    "states": {
+      "applicable": {
+        "support": 4,
+        "correct": 2,
+        "recall": 0.5,
+        "f1": 0.6666666666666666
+      },
+      "not_applicable": {
+        "support": 7,
+        "correct": 7,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "insufficient_information": {
+        "support": 3,
+        "correct": 3,
+        "recall": 1.0,
+        "f1": 0.75
+      },
+      "conflict": {
+        "support": 1,
+        "correct": 1,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "blocker_probes": 7,
+    "necessary_condition_bypass": 0.0,
+    "unknown_allowed": 0.0,
+    "link_count": 31,
+    "verified_links": 31,
+    "evidence_precision": 1.0
+  },
+  "test": {
+    "observed": 31,
+    "labels": [
+      "applicable",
+      "not_applicable",
+      "insufficient_information",
+      "conflict"
+    ],
+    "matrix": [
+      [
+        4,
+        0,
+        1,
+        0
+      ],
+      [
+        1,
+        12,
+        3,
+        0
+      ],
+      [
+        2,
+        0,
+        6,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        2
+      ]
+    ],
+    "accuracy": 0.7741935483870968,
+    "macro_f1": 0.7976190476190476,
+    "states": {
+      "applicable": {
+        "support": 5,
+        "correct": 4,
+        "recall": 0.8,
+        "f1": 0.6666666666666666
+      },
+      "not_applicable": {
+        "support": 16,
+        "correct": 12,
+        "recall": 0.75,
+        "f1": 0.8571428571428571
+      },
+      "insufficient_information": {
+        "support": 8,
+        "correct": 6,
+        "recall": 0.75,
+        "f1": 0.6666666666666666
+      },
+      "conflict": {
+        "support": 2,
+        "correct": 2,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "blocker_probes": 16,
+    "necessary_condition_bypass": 0.0625,
+    "unknown_allowed": 0.25,
+    "link_count": 59,
+    "verified_links": 59,
+    "evidence_precision": 1.0
+  }
+}

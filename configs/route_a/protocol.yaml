@@ -1,0 +1,116 @@
+# Route A (P10-P17) Pre-registered Scientific Protocol Configuration
+version: "1.0.0-route-a"
+frozen_at_stage: "P10"
+seeds:
+  primary: 42
+  robustness_seeds: [42, 123, 3407]
+  p8_legacy_seed: 20261201
+bootstrap:
+  repeats: 2000
+  confidence_level: 0.95
+  cluster_unit: "group_id"
+
+# Partitioning inherits P8 route split to prevent cross-benchmark dev/test contamination:
+# No test route from P8 ever enters Route A dev tuning, and vice versa.
+split_policy:
+  dev_routes:
+    - G2518_YUNLUO
+    - S14_XINYANG_EAST
+    - S14_XINYANG_WEST
+  test_routes:
+    - G80_GUANGYUN
+    - S51_YUNLUO
+    - G0422_XINBO
+    - S6_HEHUIGUAN
+  normative_dev_ratio_target: 0.30
+  enforce_connected_group_isolation: true
+
+budgets:
+  top_k_cutoffs: [1, 3, 5, 10]
+  primary_k: 10
+  text_candidate_depth: 40
+  clause_expansion_seed_m: 8
+  clause_expansion_max_per_seed: 4
+  clause_expansion_max_total: 24
+  graph_max_hops: 3
+  graph_per_template_limit: 10
+  fusion_max_clauses: 8
+  fusion_max_cases: 5
+  fusion_max_paths: 15
+  fusion_max_char_budget: 6000
+
+alignment_p11:
+  eps_m: 1.0e-6
+  nearest_stake_candidate_thresholds_m: [25.0, 50.0, 100.0, 200.0]
+  min_positive_overlap_m: 1.0e-6
+  preregistered_recall_drop_tolerance: 0.05
+
+reasoning_p12:
+  target_macro_f1: 0.85
+  target_traceability_rate: 1.00
+  enabled_dk_rules: ["DK01", "DK02", "DK03", "DK04", "DK05", "DK06", "DK07"]
+
+case_retrieval_p13:
+  baseline_weights:
+    condition: 0.30
+    distress: 0.30
+    structure: 0.15
+    traffic: 0.10
+    history: 0.10
+    semantic: 0.05
+  task_profiles:
+    default_general:
+      condition: 0.30
+      distress: 0.30
+      structure: 0.15
+      traffic: 0.10
+      history: 0.10
+      semantic: 0.05
+    rutting_focused:
+      condition: 0.20
+      distress: 0.35
+      structure: 0.20
+      traffic: 0.10
+      history: 0.10
+      semantic: 0.05
+    structural_distress:
+      condition: 0.15
+      distress: 0.25
+      structure: 0.40
+      traffic: 0.10
+      history: 0.05
+      semantic: 0.05
+    preventive_experience:
+      condition: 0.30
+      distress: 0.20
+      structure: 0.10
+      traffic: 0.10
+      history: 0.25
+      semantic: 0.05
+  candidate_coverage_exponents: [0.0, 0.5, 1.0, 2.0]
+  candidate_coverage_thresholds: [0.25, 0.35, 0.50]
+  candidate_mmr_lambdas: [0.5, 0.7, 0.9]
+  preregistered_non_inferiority_margin: 0.03
+  relevance_positive_threshold: 2
+
+standard_retrieval_p14:
+  rrf_k: 60
+  enabled_relation_types_default: ["REFERENCES", "DEFINES", "REQUIRES", "EXCLUDES", "APPLIES_TO"]
+  preregistered_group_coverage_gain_target: 0.05
+  preregistered_ndcg_drop_tolerance: 0.03
+
+fusion_p15:
+  preregistered_pass_rate_drop_tolerance: 0.03
+  preregistered_redundancy_or_p95_reduction_target: 0.15
+
+credibility_p16:
+  targets:
+    evidence_coverage_min: 0.90
+    complete_pass_rate_min: 0.85
+    state_macro_f1_min: 0.85
+    missing_condition_recall_min: 0.90
+    citation_accuracy_min: 0.95
+    confirmed_traceability_min: 1.00
+    critical_false_confirmation_max: 0
+  robustness:
+    random_missing_rates: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]

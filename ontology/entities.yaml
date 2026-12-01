@@ -1,0 +1,545 @@
+# ==============================================================================
+# 高速公路养护领域本体 - 实体类型定义 (ontology/entities.yaml)
+# 设计原则：
+# 1. 覆盖三个关联子图（领域概念与规则、道路时序实例、历史工程案例）及统一证据溯源层。
+# 2. 连续检测数值保留在节点属性及 DuckDB 权威事实表中通过主键关联，不将每个数值拆分为冗余节点。
+# 3. 保留可扩展性：允许在配置中新增实体类型或可选属性，无需改动硬编码校验逻辑。
+# ==============================================================================
+
+ontology_version: "0.3.1-p3"
+
+entities:
+  # ============================================================================
+  # 子图一：领域概念、规范条款、工法分类与适用性规则子图 (domain_concept_subgraph)
+  # ============================================================================
+  Standard:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: normative_clause
+    id_prefix: "STD_"
+    duckdb_table: null
+    description: "国家/行业/地方公路养护技术规范、评定标准或技术指南文档"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      standard_code: {type: string, description: "标准编号，如 JTG 5210-2018"}
+      title: {type: string, description: "标准正式名称"}
+      validity_status: {type: string, description: "effective / superseded / unverified"}
+      review_status: {type: string, enum: review_status}
+    optional_properties:
+      publish_year: {type: integer, unit: year}
+      effective_year: {type: integer, unit: year}
+      superseded_year: {type: integer, unit: year}
+      applicable_scope: {type: string}
+      file_sha256: {type: string}
+
+  Clause:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: normative_clause
+    id_prefix: "CLS_"
+    duckdb_table: null
+    description: "规范文档中的章节、条文、款项、公式说明或结构化附表单元"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      standard_id: {type: string}
+      clause_number: {type: string, description: "条款号或表号，如 4.2.1 或 表A.1-4"}
+      raw_text: {type: string, description: "忠实于原件的条款/表格正文"}
+      review_status: {type: string, enum: review_status}
+    optional_properties:
+      section_title: {type: string}
+      page_or_location: {type: string}
+      clause_type: {type: string, description: "text_clause / table / formula / note"}
+      pavement_type: {type: string, enum: pavement_type}
+      effective_year: {type: integer, unit: year}
+
+  PerformanceIndicator:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: domain_concept
+    id_prefix: "IND_"
+    duckdb_table: null
+    description: "公路与路面技术状况评定指标概念（如 MQI、PQI、规范PCI、修补后PCI、RQI、RDI、SRI、PSSI）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      indicator_code: {type: string}
+      name_cn: {type: string}
+      unit: {type: string}
+      is_length_weightable: {type: boolean}
+    optional_properties:
+      min_valid: {type: float, unit_from: unit}
+      max_valid: {type: float, unit_from: unit}
+      calculation_scope_note: {type: string, description: "区分规范PCI与修补折减PCI、车道级PQI与方向级MQI"}
+
+  ConditionGrade:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: domain_concept
+    id_prefix: "GRD_"
+    duckdb_table: null
+    description: "技术状况评定等级概念（优、良、中、次、差）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      grade_code: {type: string, enum: condition_grade_code}
+      label_cn: {type: string}
+      rank_order: {type: integer, min: 1, max: 5}
+    optional_properties:
+      min_score_inclusive: {type: float, unit: index_0_100}
+      max_score_exclusive: {type: float, unit: index_0_100}
+
+  DistressType:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: domain_concept
+    id_prefix: "DST_"
+    duckdb_table: "distress_records (via distress_code)"
+    description: "沥青路面与水泥混凝土路面病害类型及修补痕迹概念（两套独立分类体系）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      distress_code: {type: string}
+      name_cn: {type: string}
+      pavement_type: {type: string, enum: pavement_type}
+      distress_category: {type: string}
+      is_patch_trace: {type: boolean, description: "True表示条状/块状修补痕迹，不得等同于有日期的养护事件"}
+      measurement_unit: {type: string}
+    optional_properties:
+      aliases: {type: string_list}
+      severity_levels: {type: string_list}
+      norm_weights_by_severity: {type: json_object}
+      repaired_weights_by_severity: {type: json_object}
+      potential_causes_note: {type: string, description: "一般成因参考，非具体路段确诊结论"}
+
+  Material:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: domain_concept
+    id_prefix: "MAT_"
+    duckdb_table: "structure_layers (via material_code)"
+    description: "路面面层、基层、底基层、垫层及养护混合料材料概念"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      material_code: {type: string}
+      standard_name: {type: string}
+      material_family: {type: string}
+      review_status: {type: string, enum: review_status}
+    optional_properties:
+      gradation: {type: string}
+      is_modified_binder: {type: boolean}
+      binder_or_modifier: {type: string}
+      nominal_max_aggregate_mm: {type: integer, unit: mm}
+
+  TreatmentCategory:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: domain_concept
+    id_prefix: "TCAT_"
+    duckdb_table: null
+    description: "养护工法技术工艺分类（如表面处治、超薄罩面、就地再生、面层修复、结构补强）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      category_code: {type: string}
+      name_cn: {type: string}
+    optional_properties:
+      parent_maintenance_class_note: {type: string, description: "正式预防/修复养护归属需结合规范条款与工程目的判定"}
+      description: {type: string}
+
+  Treatment:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: domain_concept
+    id_prefix: "TRT_"
+    duckdb_table: "treatment_dictionary"
+    description: "具体养护处治工法或材料工艺变体概念"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      treatment_id: {type: string}
+      standard_name: {type: string}
+      process_type: {type: string}
+      review_status: {type: string, enum: review_status}
+    optional_properties:
+      aliases: {type: string_list}
+      material_family: {type: string}
+      variant_code: {type: string}
+      gradation_code: {type: string}
+      nominal_max_aggregate_mm: {type: integer, unit: mm}
+      aggregate_special: {type: string}
+      typical_thickness_min_cm: {type: float, unit: cm}
+      typical_thickness_max_cm: {type: float, unit: cm}
+      note: {type: string}
+
+  CostReference:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: reference_parameter
+    id_prefix: "CREF_"
+    duckdb_table: null
+    description: "工法造价参考记录（源自《养护措施费用.docx》，严格区分于实际工程结算价）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      raw_price_text: {type: string}
+      raw_unit: {type: string, description: "原样保留单位（如 元/m² 或待核实的 元/m1）"}
+      is_reference_only: {type: boolean, const: true}
+      review_status: {type: string, enum: review_status}
+    optional_properties:
+      price_min: {type: float}
+      price_max: {type: float}
+      reference_thickness_cm: {type: float, unit: cm}
+      condition_variant: {type: string, description: "如 白加黑 / 密级配 / 半开级配"}
+      price_year: {type: integer, unit: year}
+      source_table_code: {type: string}
+
+  ServiceLifeReference:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: reference_parameter
+    id_prefix: "LREF_"
+    duckdb_table: null
+    description: "工法一般使用年限/耐久性参考记录（非实测服役寿命）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      raw_life_text: {type: string}
+      is_reference_only: {type: boolean, const: true}
+      review_status: {type: string, enum: review_status}
+    optional_properties:
+      life_min_years: {type: float, unit: year}
+      life_max_years: {type: float, unit: year}
+      is_open_upper_bound: {type: boolean, description: "如 '6年以上' 标记为 True"}
+      source_table_code: {type: string}
+
+  ApplicabilityRule:
+    subgraph: domain_concept_subgraph
+    default_knowledge_kind: normative_rule
+    id_prefix: "RULE_"
+    duckdb_table: null
+    description: "承载多条件组合（结构+交通+病害+指标阈值+排除条件）的可执行适用性规则节点"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      rule_id: {type: string}
+      treatment_id: {type: string}
+      rule_modality: {type: string, enum: rule_modality}
+      logic_operator: {type: string, description: "all / any / not / composite_ast"}
+      conditions_ast: {type: json_object}
+      missing_field_policy: {type: string, description: "insufficient_information / skip_optional"}
+      synthetic: {type: boolean, description: "单元测试合成规则必须为 True 且禁止作为正式已审核知识启用"}
+      review_status: {type: string, enum: review_status}
+    optional_properties:
+      applicable_scope: {type: string}
+      priority: {type: integer}
+      raw_source_excerpt: {type: string}
+      conflict_note: {type: string}
+
+  # ============================================================================
+  # 子图二：道路空间实体与时序观测实例子图 (road_temporal_instance_subgraph)
+  # ============================================================================
+  Route:
+    subgraph: road_temporal_instance_subgraph
+    default_knowledge_kind: empirical_observation
+    id_prefix: ""
+    duckdb_table: "routes"
+    description: "独立管养高速公路路段实例（7条路段）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      route_id: {type: string}
+      route_code: {type: string}
+      raw_route_name: {type: string}
+      display_name: {type: string}
+      management_unit: {type: string}
+      opening_year: {type: integer, unit: year}
+      start_stake_m: {type: float, unit: m}
+      end_stake_m: {type: float, unit: m}
+      route_length_km: {type: float, unit: km, min: 0.001}
+      lane_count: {type: integer}
+      rehab_year_status: {type: string}
+    optional_properties:
+      secondary_unit: {type: string}
+      design_deflection_001mm: {type: float, unit: "0.01mm"}
+      design_cumulative_axle_loads: {type: float, unit: axle_times}
+      last_major_rehab_year: {type: integer, unit: year}
+
+  Lane:
+    subgraph: road_temporal_instance_subgraph
+    default_knowledge_kind: empirical_observation
+    id_prefix: "LANE_"
+    duckdb_table: "segment_master (distinct route_id, direction_code, lane_code)"
+    description: "路段特定方向下的行车车道实例（保留原表 A-F 编码，不猜测内外侧车道功能）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      route_id: {type: string}
+      direction_code: {type: string, enum: direction_code}
+      lane_code: {type: string}
+    optional_properties:
+      raw_direction: {type: string}
+      is_in_common_ab_set: {type: boolean}
+      lane_role_status: {type: string, description: "默认 unverified_original_code"}
+
+  Segment:
+    subgraph: road_temporal_instance_subgraph
+    default_knowledge_kind: empirical_observation
+    id_prefix: ""
+    duckdb_table: "segment_master"
+    description: "百米车道基本空间单元实例（允许起终点非整百米及跨年分界变体）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      segment_id: {type: string}
+      route_id: {type: string}
+      direction_code: {type: string, enum: direction_code}
+      lane_code: {type: string}
+      start_stake_m: {type: float, unit: m}
+      end_stake_m: {type: float, unit: m}
+      segment_length_m: {type: float, unit: m, min: 0.001}
+      is_canonical_non_overlapping_grid: {type: boolean}
+      is_common_ab_comparable_set: {type: boolean}
+    optional_properties:
+      pavement_types_observed: {type: string}
+      has_pavement_type_shift: {type: boolean}
+      years_observed_pqi: {type: string}
+      years_observed_pci: {type: string}
+
+  Structure:
+    subgraph: road_temporal_instance_subgraph
+    default_knowledge_kind: empirical_observation
+    id_prefix: "STR_"
+    duckdb_table: "pavement_structures"
+    description: "方向级路面与桥隧构造物结构区间实例"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      structure_id: {type: string}
+      route_id: {type: string}
+      direction_code: {type: string, enum: direction_code}
+      pavement_type: {type: string, enum: pavement_type}
+      structure_category: {type: string, enum: structure_category}
+      structure_layer_type: {type: string}
+      start_stake_m: {type: float, unit: m}
+      end_stake_m: {type: float, unit: m}
+      interval_length_m: {type: float, unit: m, min: 0.001}
+      has_thickness_conflict: {type: boolean}
+      effective_time_status: {type: string}
+    optional_properties:
+      bridge_tunnel_name: {type: string}
+      base_category: {type: string}
+      surface_thickness_cm: {type: float, unit: cm}
+      parsed_surface_layers_sum_cm: {type: float, unit: cm}
+      base_thickness_cm: {type: float, unit: cm}
+      cushion_thickness_cm: {type: float, unit: cm}
+      total_thickness_cm: {type: float, unit: cm}
+      thickness_conflict_detail: {type: string}
+      raw_remark: {type: string}
+
+  StructureLayer:
+    subgraph: road_temporal_instance_subgraph
+    default_knowledge_kind: empirical_observation
+    id_prefix: "LYR_"
+    duckdb_table: "structure_layers"
+    description: "路面结构区间内的单层构造实例（承载层位、层序、单层厚度与改性细节）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      layer_id: {type: string}
+      structure_id: {type: string}
+      horizon_group: {type: string}
+      horizon_role: {type: string}
+      layer_order: {type: integer, min: 1}
+      raw_layer_text: {type: string}
+    optional_properties:
+      parsed_thickness_cm: {type: float, unit: cm}
+      is_modified_binder: {type: boolean}
+      modifier_or_binder_detail: {type: string}
+
+  TrafficSection:
+    subgraph: road_temporal_instance_subgraph
+    default_knowledge_kind: empirical_observation
+    id_prefix: "TSEC_"
+    duckdb_table: "traffic_records (distinct route_id, direction_code, toll_section_name, start_stake_m, end_stake_m)"
+    description: "收费站间交通统计断面或全路段汇总断面空间实体"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      route_id: {type: string}
+      direction_code: {type: string, enum: direction_code}
+      toll_section_name: {type: string}
+      spatial_granularity: {type: string}
+      start_stake_m: {type: float, unit: m}
+      end_stake_m: {type: float, unit: m}
+    optional_properties:
+      section_length_m: {type: float, unit: m}
+      management_unit: {type: string}
+
+  TrafficRecord:
+    subgraph: road_temporal_instance_subgraph
+    default_knowledge_kind: empirical_observation
+    id_prefix: "TRF_"
+    duckdb_table: "traffic_records"
+    description: "交通断面特定年度的自然交通量与分车型观测记录"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      traffic_record_id: {type: string}
+      route_id: {type: string}
+      traffic_year: {type: integer, unit: year}
+      direction_code: {type: string, enum: direction_code}
+      traffic_metric_unit: {type: string}
+      has_quality_flag: {type: boolean}
+    optional_properties:
+      natural_traffic_veh_per_day: {type: float, unit: veh_per_day}
+      heavy_vehicle_veh_per_day: {type: float, unit: veh_per_day}
+      heavy_vehicle_ratio_pct: {type: float, unit: pct}
+      quality_flags: {type: string}
+
+  Inspection:
+    subgraph: road_temporal_instance_subgraph
+    default_knowledge_kind: empirical_observation
+    id_prefix: "INSP_"
+    duckdb_table: "inspections"
+    description: "特定年份与表口径（PQI/沥青PCI/水泥PCI/MQI）的路况检测记录节点；细粒度病害数值保存在 DuckDB distress_records"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      inspection_id: {type: string}
+      route_id: {type: string}
+      source_table_type: {type: string}
+      spatial_granularity: {type: string}
+      evaluation_year: {type: integer, unit: year}
+      date_precision: {type: string}
+      available_time_status: {type: string, enum: available_time_status}
+      direction_code: {type: string, enum: direction_code}
+      start_stake_m: {type: float, unit: m}
+      end_stake_m: {type: float, unit: m}
+      pavement_type: {type: string, enum: pavement_type}
+      distress_observation_status: {type: string}
+      maintenance_history_status: {type: string}
+      has_quality_flag: {type: boolean}
+    optional_properties:
+      inspection_date: {type: string}
+      lane_status: {type: string}
+      lane_code: {type: string}
+      pci_domain: {type: string}
+      inspected_area_m2: {type: float, unit: m2}
+      mqi: {type: float, unit: index_0_100}
+      sci: {type: float, unit: index_0_100}
+      bci: {type: float, unit: index_0_100}
+      tci: {type: float, unit: index_0_100}
+      pqi: {type: float, unit: index_0_100}
+      pci_standard: {type: float, unit: index_0_100}
+      pci_repaired: {type: float, unit: index_0_100}
+      dr_standard_pct: {type: float, unit: pct}
+      dr_repaired_pct: {type: float, unit: pct}
+      rqi: {type: float, unit: index_0_100}
+      rdi: {type: float, unit: index_0_100}
+      pbi: {type: float, unit: index_0_100}
+      pwi: {type: float, unit: index_0_100}
+      sri: {type: float, unit: index_0_100}
+      pssi: {type: float, unit: index_0_100}
+      distress_item_count: {type: integer}
+      patch_trace_item_count: {type: integer}
+      quality_flags: {type: string}
+
+  MaintenanceObservation:
+    subgraph: road_temporal_instance_subgraph
+    default_knowledge_kind: empirical_observation
+    id_prefix: "MOBS_"
+    duckdb_table: "maintenance_observations"
+    description: "从评定表D列拆分并跨年去重后的单元级原始养护标注观测"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      observation_id: {type: string}
+      route_id: {type: string}
+      spatial_granularity: {type: string}
+      direction_code: {type: string, enum: direction_code}
+      start_stake_m: {type: float, unit: m}
+      end_stake_m: {type: float, unit: m}
+      reported_year: {type: integer, unit: year}
+      raw_measure_name: {type: string}
+      has_backfill_occurrence: {type: boolean}
+      available_time_status: {type: string, enum: available_time_status}
+    optional_properties:
+      lane_code: {type: string}
+      thickness_cm: {type: float, unit: cm}
+      source_occurrences_count: {type: integer}
+      first_seen_eval_year: {type: integer, unit: year}
+      earliest_non_backfill_eval_year: {type: integer, unit: year}
+
+  MaintenanceEvent:
+    subgraph: road_temporal_instance_subgraph
+    default_knowledge_kind: candidate_event
+    id_prefix: "MEVT_"
+    duckdb_table: "maintenance_events"
+    description: "同方向同车道同措施空间相邻区间归并而成的候选养护工程事件（不等同于独立施工合同）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      event_id: {type: string}
+      route_id: {type: string}
+      spatial_granularity: {type: string}
+      direction_code: {type: string, enum: direction_code}
+      start_stake_m: {type: float, unit: m}
+      end_stake_m: {type: float, unit: m}
+      interval_length_m: {type: float, unit: m, min: 0.001}
+      reported_year: {type: integer, unit: year}
+      date_precision: {type: string}
+      is_candidate_contiguous_merge: {type: boolean}
+      raw_measure_name: {type: string}
+      event_status: {type: string, enum: event_status}
+      available_time_status: {type: string, enum: available_time_status}
+    optional_properties:
+      lane_code: {type: string}
+      start_date: {type: string}
+      end_date: {type: string}
+      contract_no: {type: string}
+      thickness_cm: {type: float, unit: cm}
+      gradation_code: {type: string}
+      conflict_reason: {type: string}
+      constituent_observation_count: {type: integer}
+
+  # ============================================================================
+  # 子图三：历史工程案例与统一证据溯源子图 (historical_case_subgraph & provenance_subgraph)
+  # ============================================================================
+  MaintenanceCase:
+    subgraph: historical_case_subgraph
+    default_knowledge_kind: descriptive_case
+    id_prefix: "CASE_"
+    duckdb_table: "maintenance_cases (P6)"
+    description: "工程区间级父案例与百米单元级子案例（严格分离检索前测特征与返回措施/后测观测变化）"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      case_id: {type: string}
+      case_level: {type: string, description: "parent_corridor_case / unit_subcase"}
+      case_group_id: {type: string, description: "用于防评估泄漏的父工程候选组ID"}
+      route_id: {type: string}
+      case_quality_grade: {type: string, enum: case_quality_grade}
+      is_causal_effect_claimed: {type: boolean, const: false, description: "固定为 False，观测差不解释为因果效应"}
+    optional_properties:
+      segment_id: {type: string}
+      reported_year: {type: integer, unit: year}
+      before_eval_year: {type: integer, unit: year}
+      after_eval_year: {type: integer, unit: year}
+      observed_pci_delta: {type: float, unit: index_0_100}
+      observed_rqi_delta: {type: float, unit: index_0_100}
+      observed_rdi_delta: {type: float, unit: index_0_100}
+      observed_sri_delta: {type: float, unit: index_0_100}
+      summary_text: {type: string}
+
+  Source:
+    subgraph: provenance_subgraph
+    default_knowledge_kind: source_evidence
+    id_prefix: ""
+    id_prefixes: [SREC_, SRC_]  # 工程源行 / 文件清单
+    duckdb_table: "source_records"
+    description: "可精确定位至原始文件、SHA-256、工作表行列或DOCX/规范页码表格的数据与知识来源节点"
+    required_properties:
+      id: {type: string}
+      knowledge_kind: {type: string, enum: knowledge_kind}
+      source_type: {type: string, description: "excel_row / excel_cell / cost_table / standard_text"}
+      relative_path: {type: string}
+      source_locator: {type: string}
+    optional_properties:
+      file_sha256: {type: string}
+      source_id: {type: string}
+      sheet_or_table: {type: string}
+      row_number: {type: integer}
+      transform_version: {type: string}

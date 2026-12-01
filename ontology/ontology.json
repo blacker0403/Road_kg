@@ -1,0 +1,3655 @@
+{
+  "categories": [
+    {
+      "category_code": "surface_treatment",
+      "description": "含微表处、超级微表处、精表处、雾封层、抗滑封层等冷拌薄层封层工艺",
+      "id": "TCAT_SURFACE_TREATMENT",
+      "name_cn": "表面处治与封层类",
+      "typical_maintenance_nature_note": "常用于预防养护或轻度表观功能封水抗滑处治"
+    },
+    {
+      "category_code": "thin_wearing_course",
+      "description": "厚度约1cm级的特种改性乳化沥青或薄层磨耗加铺工艺（如超粘磨耗层）",
+      "id": "TCAT_THIN_WEARING",
+      "name_cn": "薄层磨耗层类",
+      "typical_maintenance_nature_note": "常用于预防养护或表层抗滑磨耗恢复"
+    },
+    {
+      "category_code": "ultra_thin_overlay",
+      "description": "含高韧超薄、Novachip、HET-Y(A/B/C)、HET-P、UHPP、UTAC、OGFC-10、温拌沥可贴等密级配/间断级配/大孔隙排水超薄罩面",
+      "id": "TCAT_ULTRA_THIN_OVERLAY",
+      "name_cn": "超薄罩面类",
+      "typical_maintenance_nature_note": "常用于预防养护或轻度功能性修复（典型厚度1.0~3.0cm）"
+    },
+    {
+      "category_code": "recycling",
+      "description": "对旧沥青面层或基层进行就地热再生或厂拌/就地基层再生利用",
+      "id": "TCAT_RECYCLING",
+      "name_cn": "再生处治类",
+      "typical_maintenance_nature_note": "视再生深度与加铺设计可归属预防养护或功能/结构性修复养护"
+    },
+    {
+      "category_code": "functional_restoration",
+      "description": "不增加结构层厚度的机械/物理纹理恢复工艺（如激光纹理雕刻）",
+      "id": "TCAT_FUNCTIONAL_RESTORATION",
+      "name_cn": "非加铺功能恢复类",
+      "typical_maintenance_nature_note": "针对抗滑构造深度衰减的专项表面纹理处治"
+    },
+    {
+      "category_code": "surface_rehabilitation",
+      "description": "直接加铺罩面、表面层铣刨重铺、多面层铣刨重铺或铣刨调平（如4cm/5cm/10cm GAC、SMA）",
+      "id": "TCAT_SURFACE_REHABILITATION",
+      "name_cn": "面层铣刨与加铺修复类",
+      "typical_maintenance_nature_note": "主要对应功能性修复养护或局部面层病害处治"
+    },
+    {
+      "category_code": "structural_strengthening",
+      "description": "含DCG注浆、基层/路基注浆补强后罩面、挖除基层重铺及基层局部补强重铺",
+      "id": "TCAT_STRUCTURAL_STRENGTHENING",
+      "name_cn": "基层注浆与结构补强重铺类",
+      "typical_maintenance_nature_note": "主要对应隐蔽病害处治或结构性修复养护"
+    },
+    {
+      "category_code": "pending_verification",
+      "description": "用于隔离原表语义不完整的历史标注（如 '4cmGAC-16'）",
+      "id": "TCAT_PENDING_VERIFICATION",
+      "name_cn": "施工工艺待核实类",
+      "typical_maintenance_nature_note": "原文仅记载材料与厚度，缺失铣刨/加铺工艺描述，待工程台账核实"
+    }
+  ],
+  "common_properties": {
+    "available_date": {
+      "description": "资料实际可用日期（ISO 8601）；未知时留空",
+      "type": "string"
+    },
+    "available_time_status": {
+      "enum": "available_time_status",
+      "type": "string"
+    },
+    "id": {
+      "description": "全局唯一确定性实体标识符",
+      "required": true,
+      "type": "string"
+    },
+    "knowledge_kind": {
+      "description": "认识论知识类别（严格区分概念、规范规则、实测观测、参考值与候选推断）",
+      "enum": "knowledge_kind",
+      "required": true,
+      "type": "string"
+    },
+    "review_status": {
+      "description": "知识或待审术语的审核状态",
+      "enum": "review_status",
+      "required": false,
+      "type": "string"
+    },
+    "transform_version": {
+      "description": "数据清洗或知识抽取构建版本号",
+      "required": false,
+      "type": "string"
+    },
+    "valid_from": {
+      "description": "有依据的有效期起始日期（ISO 8601）",
+      "type": "string"
+    },
+    "valid_to": {
+      "description": "有依据的有效期终止日期（ISO 8601）",
+      "type": "string"
+    }
+  },
+  "condition_grades": [
+    {
+      "grade_code": "excellent",
+      "id": "GRD_EXCELLENT",
+      "label_cn": "优",
+      "max_score_exclusive": 100.0001,
+      "min_score_inclusive": 90.0,
+      "rank_order": 1
+    },
+    {
+      "grade_code": "good",
+      "id": "GRD_GOOD",
+      "label_cn": "良",
+      "max_score_exclusive": 90.0,
+      "min_score_inclusive": 80.0,
+      "rank_order": 2
+    },
+    {
+      "grade_code": "medium",
+      "id": "GRD_MEDIUM",
+      "label_cn": "中",
+      "max_score_exclusive": 80.0,
+      "min_score_inclusive": 70.0,
+      "rank_order": 3
+    },
+    {
+      "grade_code": "inferior",
+      "id": "GRD_INFERIOR",
+      "label_cn": "次",
+      "max_score_exclusive": 70.0,
+      "min_score_inclusive": 60.0,
+      "rank_order": 4
+    },
+    {
+      "grade_code": "poor",
+      "id": "GRD_POOR",
+      "label_cn": "差",
+      "max_score_exclusive": 60.0,
+      "min_score_inclusive": 0.0,
+      "rank_order": 5
+    }
+  ],
+  "data_types": [
+    "string",
+    "integer",
+    "float",
+    "boolean",
+    "string_list",
+    "json_object"
+  ],
+  "dictionary_nodes": {
+    "ConditionGrade": "condition_grades",
+    "DistressType": "distress_types",
+    "PerformanceIndicator": "performance_indicators",
+    "Standard": "registered_standards_overview.items",
+    "Treatment": "treatments",
+    "TreatmentCategory": "categories"
+  },
+  "disambiguation_rules": [
+    {
+      "rule": "必须依据原表路面类型消歧至 asphalt 或 cement 独立概念（如 DST_ASPHALT_PATCH_BLOCK vs DST_CEMENT_PATCH_BLOCK），严禁跨路面类型合并。",
+      "term": "裂缝 / 条状修补 / 块状修补"
+    },
+    {
+      "rule": "必须显式消歧为 IND_PCI_STD（规范口径）与 IND_PCI_REP（修补折减口径），以及车道级百米PCI与MQI表方向级PCI分项。",
+      "term": "PCI"
+    },
+    {
+      "rule": "路线编码 S14 同时对应 S14_XINYANG_EAST（新阳东）与 S14_XINYANG_WEST（新阳西），实体链接必须结合路段名或桩号范围消歧。",
+      "term": "S14"
+    },
+    {
+      "rule": "区分断面日均自然交通量（veh/day，来自《路面交通流量.xlsx》）、路段设计年限累计标准轴载次数（来自《路段信息.xlsx》）以及评定表内嵌非权威快照列（已隔离）。",
+      "term": "交通量"
+    }
+  ],
+  "distress_types": [
+    {
+      "aliases": [
+        "网裂"
+      ],
+      "distress_category": "裂缝类",
+      "distress_code": "ASPHALT_ALLIGATOR_CRACK",
+      "id": "DST_ASPHALT_ALLIGATOR_CRACK",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "龟裂",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6,
+        "medium": 0.8
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "heavy": 0.1,
+        "light": 0.1,
+        "medium": 0.1
+      },
+      "severity_levels": [
+        "light",
+        "medium",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [
+        "块裂"
+      ],
+      "distress_category": "裂缝类",
+      "distress_code": "ASPHALT_BLOCK_CRACK",
+      "id": "DST_ASPHALT_BLOCK_CRACK",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "块状裂缝",
+      "norm_weights_by_severity": {
+        "heavy": 0.8,
+        "light": 0.6
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "heavy": 0.1,
+        "light": 0.1
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [
+        "纵裂"
+      ],
+      "distress_category": "裂缝类",
+      "distress_code": "ASPHALT_LONG_CRACK",
+      "id": "DST_ASPHALT_LONG_CRACK",
+      "is_patch_trace": false,
+      "measurement_unit": "m",
+      "name_cn": "纵向裂缝",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "heavy": 0.1,
+        "light": 0.1
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [
+        "横裂"
+      ],
+      "distress_category": "裂缝类",
+      "distress_code": "ASPHALT_TRANS_CRACK",
+      "id": "DST_ASPHALT_TRANS_CRACK",
+      "is_patch_trace": false,
+      "measurement_unit": "m",
+      "name_cn": "横向裂缝",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "heavy": 0.1,
+        "light": 0.1
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "松散类",
+      "distress_code": "ASPHALT_POTHOLE",
+      "id": "DST_ASPHALT_POTHOLE",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "坑槽",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.8
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "heavy": 0.1,
+        "light": 0.1
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [
+        "麻面",
+        "掉粒"
+      ],
+      "distress_category": "松散类",
+      "distress_code": "ASPHALT_RAVELING",
+      "id": "DST_ASPHALT_RAVELING",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "松散",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "变形类",
+      "distress_code": "ASPHALT_SUBSIDENCE",
+      "id": "DST_ASPHALT_SUBSIDENCE",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "沉陷",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "变形类",
+      "distress_code": "ASPHALT_RUTTING",
+      "id": "DST_ASPHALT_RUTTING",
+      "is_patch_trace": false,
+      "measurement_unit": "m",
+      "name_cn": "车辙",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [
+        "拥包",
+        "波浪"
+      ],
+      "distress_category": "变形类",
+      "distress_code": "ASPHALT_SHOVING",
+      "id": "DST_ASPHALT_SHOVING",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "波浪拥包",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "其它类",
+      "distress_code": "ASPHALT_BLEEDING",
+      "id": "DST_ASPHALT_BLEEDING",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "泛油",
+      "norm_weights_by_severity": {
+        "none": 0.2
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "none": 0.2
+      },
+      "severity_levels": [
+        "none"
+      ]
+    },
+    {
+      "aliases": [
+        "纵裂灌缝修补"
+      ],
+      "distress_category": "修补痕迹",
+      "distress_code": "ASPHALT_PATCH_STRIP_LONG",
+      "id": "DST_ASPHALT_PATCH_STRIP_LONG",
+      "is_patch_trace": true,
+      "measurement_unit": "m",
+      "name_cn": "条状修补(纵裂)",
+      "norm_weights_by_severity": {
+        "none": 0.1
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "none": 0.1
+      },
+      "severity_levels": [
+        "none"
+      ]
+    },
+    {
+      "aliases": [
+        "横裂灌缝修补"
+      ],
+      "distress_category": "修补痕迹",
+      "distress_code": "ASPHALT_PATCH_STRIP_TRANS",
+      "id": "DST_ASPHALT_PATCH_STRIP_TRANS",
+      "is_patch_trace": true,
+      "measurement_unit": "m",
+      "name_cn": "条状修补(横裂)",
+      "norm_weights_by_severity": {
+        "none": 0.1
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "none": 0.1
+      },
+      "severity_levels": [
+        "none"
+      ]
+    },
+    {
+      "aliases": [
+        "块状修补"
+      ],
+      "distress_category": "修补痕迹",
+      "distress_code": "ASPHALT_PATCH_BLOCK",
+      "id": "DST_ASPHALT_PATCH_BLOCK",
+      "is_patch_trace": true,
+      "measurement_unit": "m2",
+      "name_cn": "块状修补(沥青)",
+      "norm_weights_by_severity": {
+        "none": 0.1
+      },
+      "pavement_type": "asphalt",
+      "repaired_weights_by_severity": {
+        "none": 0.1
+      },
+      "severity_levels": [
+        "none"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "水泥混凝土面板病害",
+      "distress_code": "CEMENT_SHATTERED_SLAB",
+      "id": "DST_CEMENT_SHATTERED_SLAB",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "破碎板",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.8
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.8
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [
+        "裂缝"
+      ],
+      "distress_category": "水泥混凝土面板病害",
+      "distress_code": "CEMENT_CRACK",
+      "id": "DST_CEMENT_CRACK",
+      "is_patch_trace": false,
+      "measurement_unit": "m",
+      "name_cn": "水泥板裂缝",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6,
+        "medium": 0.8
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "heavy": 0.1,
+        "light": 0.1,
+        "medium": 0.1
+      },
+      "severity_levels": [
+        "light",
+        "medium",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "水泥混凝土面板病害",
+      "distress_code": "CEMENT_CORNER_BREAK",
+      "id": "DST_CEMENT_CORNER_BREAK",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "板角断裂",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6,
+        "medium": 0.8
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6,
+        "medium": 0.8
+      },
+      "severity_levels": [
+        "light",
+        "medium",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "水泥混凝土面板病害",
+      "distress_code": "CEMENT_FAULTING",
+      "id": "DST_CEMENT_FAULTING",
+      "is_patch_trace": false,
+      "measurement_unit": "m",
+      "name_cn": "错台",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "水泥混凝土面板病害",
+      "distress_code": "CEMENT_PUMPING",
+      "id": "DST_CEMENT_PUMPING",
+      "is_patch_trace": false,
+      "measurement_unit": "m",
+      "name_cn": "唧泥",
+      "norm_weights_by_severity": {
+        "none": 1.0
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "none": 1.0
+      },
+      "severity_levels": [
+        "none"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "水泥混凝土面板病害",
+      "distress_code": "CEMENT_SPALLING",
+      "id": "DST_CEMENT_SPALLING",
+      "is_patch_trace": false,
+      "measurement_unit": "m",
+      "name_cn": "边角剥落",
+      "norm_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6,
+        "medium": 0.8
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "heavy": 1.0,
+        "light": 0.6,
+        "medium": 0.8
+      },
+      "severity_levels": [
+        "light",
+        "medium",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "水泥混凝土面板病害",
+      "distress_code": "CEMENT_JOINT_SEAL_DAMAGE",
+      "id": "DST_CEMENT_JOINT_SEAL_DAMAGE",
+      "is_patch_trace": false,
+      "measurement_unit": "m",
+      "name_cn": "接缝料损坏",
+      "norm_weights_by_severity": {
+        "heavy": 0.6,
+        "light": 0.4
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "heavy": 0.6,
+        "light": 0.4
+      },
+      "severity_levels": [
+        "light",
+        "heavy"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "水泥混凝土面板病害",
+      "distress_code": "CEMENT_POTHOLE",
+      "id": "DST_CEMENT_POTHOLE",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "坑洞",
+      "norm_weights_by_severity": {
+        "none": 1.0
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "none": 1.0
+      },
+      "severity_levels": [
+        "none"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "水泥混凝土面板病害",
+      "distress_code": "CEMENT_BLOWUP",
+      "id": "DST_CEMENT_BLOWUP",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "拱起",
+      "norm_weights_by_severity": {
+        "none": 1.0
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "none": 1.0
+      },
+      "severity_levels": [
+        "none"
+      ]
+    },
+    {
+      "aliases": [],
+      "distress_category": "水泥混凝土面板病害",
+      "distress_code": "CEMENT_EXPOSED_AGGREGATE",
+      "id": "DST_CEMENT_EXPOSED_AGGREGATE",
+      "is_patch_trace": false,
+      "measurement_unit": "m2",
+      "name_cn": "露骨",
+      "norm_weights_by_severity": {
+        "none": 0.3
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "none": 0.3
+      },
+      "severity_levels": [
+        "none"
+      ]
+    },
+    {
+      "aliases": [
+        "条状修补"
+      ],
+      "distress_category": "修补痕迹",
+      "distress_code": "CEMENT_PATCH_STRIP",
+      "id": "DST_CEMENT_PATCH_STRIP",
+      "is_patch_trace": true,
+      "measurement_unit": "m",
+      "name_cn": "条状修补(水泥)",
+      "norm_weights_by_severity": {
+        "none": 0.1
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "none": 0.1
+      },
+      "severity_levels": [
+        "none"
+      ]
+    },
+    {
+      "aliases": [
+        "块状修补"
+      ],
+      "distress_category": "修补痕迹",
+      "distress_code": "CEMENT_PATCH_BLOCK",
+      "id": "DST_CEMENT_PATCH_BLOCK",
+      "is_patch_trace": true,
+      "measurement_unit": "m2",
+      "name_cn": "块状修补(水泥)",
+      "norm_weights_by_severity": {
+        "none": 0.1
+      },
+      "pavement_type": "cement",
+      "repaired_weights_by_severity": {
+        "none": 0.1
+      },
+      "severity_levels": [
+        "none"
+      ]
+    }
+  ],
+  "edges": {
+    "ADJACENT_TO": "select a.segment_id as head, b.segment_id as tail, a.end_stake_m as shared_stake_m from segment_master a join segment_master b using(route_id, direction_code, lane_code) where a.is_canonical_non_overlapping_grid and b.is_canonical_non_overlapping_grid and a.end_stake_m=b.start_stake_m",
+    "AFFECTED_BY": "select segment_id as head, event_id as tail, * from segment_maintenance_mapping",
+    "AFTER_INSPECTION": "select * from (select event_id as head, unnest([nearest_before_pqi_id, nearest_before_pci_id]) as tail, before_year_gap as year_gap, segment_id, has_other_same_year_event, has_intervening_event_before_to_after, has_conflicting_event_on_segment, 'strict_year_order' as temporal_order_basis from event_inspection_temporal_links where before_status='clear_before_by_year' and source_granularity='lane_segment') t where tail is not null",
+    "BEFORE_INSPECTION": "select * from (select event_id as head, unnest([first_after_pqi_id, first_after_pci_id]) as tail, after_year_gap as year_gap, segment_id, has_other_same_year_event, has_intervening_event_before_to_after, has_conflicting_event_on_segment, 'strict_year_order' as temporal_order_basis from event_inspection_temporal_links where after_status='clear_after_by_year' and source_granularity='lane_segment') t where tail is not null",
+    "BELONGS_TO_LANE": "select segment_id as head, 'LANE_' || route_id || '_' || direction_code || '_' || lane_code as tail from segment_master",
+    "CONSOLIDATED_FROM": "select event_id as head, observation_id as tail from maintenance_event_observations",
+    "CONTAINS_MATERIAL": "select layer_id as head, material_code as tail, horizon_role, parsed_thickness_cm as thickness_cm from structure_layers",
+    "COVERED_BY": "select m.segment_id as head, s.id as tail, m.* from segment_traffic_mapping m left join (select traffic_record_id, 'TSEC_' || sha256(to_json([route_id, direction_code, spatial_granularity, toll_section_name, cast(start_stake_m as varchar), cast(end_stake_m as varchar)])) as id from traffic_records) s using(traffic_record_id)",
+    "DERIVED_FROM": "select route_id as head, source_record_id as tail, source_locator from routes union all select structure_id as head, source_record_id as tail, source_locator from pavement_structures union all select layer_id as head, source_record_id as tail, source_locator from structure_layers union all select inspection_id as head, source_record_id as tail, source_locator from inspections union all select traffic_record_id as head, source_record_id as tail, source_locator from traffic_records union all select observation_id,source_record_id,source_locator from maintenance_observation_sources",
+    "EVALUATED_AS": "select inspection_id as head, 'GRD_' || upper(grade) as tail, upper(indicator_code) as indicator_code from (unpivot inspections on mqi_grade as mqi, pqi_grade as pqi, pci_standard_grade as pci_standard, pci_repaired_grade as pci_repaired into name indicator_code value grade)",
+    "HAS_DISTRESS": "select inspection_id as head, 'DST_' || distress_code as tail, * from distress_records",
+    "HAS_INSPECTION": "select segment_id as head, inspection_id as tail, * from segment_inspection_mapping",
+    "HAS_LANE": "select distinct route_id as head, 'LANE_' || route_id || '_' || direction_code || '_' || lane_code as tail from segment_master",
+    "HAS_LAYER": "select structure_id as head, layer_id as tail, layer_order from structure_layers",
+    "HAS_SEGMENT": "select route_id as head, segment_id as tail from segment_master",
+    "HAS_STRUCTURE": "select segment_id as head, structure_id as tail, * from segment_structure_mapping",
+    "HAS_TRAFFIC_RECORD": "select 'TSEC_' || sha256(to_json([route_id, direction_code, spatial_granularity, toll_section_name, cast(start_stake_m as varchar), cast(end_stake_m as varchar)])) as head, traffic_record_id as tail, traffic_year from traffic_records",
+    "NEXT_INSPECTION": "select curr_inspection_id as head, next_inspection_id as tail, * from inspection_temporal_links",
+    "USES_TREATMENT": "select event_id as head,treatment_id as tail,thickness_cm as reported_thickness_cm from maintenance_events union all select observation_id,treatment_id,thickness_cm from maintenance_observations"
+  },
+  "entities": {
+    "ApplicabilityRule": {
+      "default_knowledge_kind": "normative_rule",
+      "description": "承载多条件组合（结构+交通+病害+指标阈值+排除条件）的可执行适用性规则节点",
+      "duckdb_table": null,
+      "id_prefix": "RULE_",
+      "optional_properties": {
+        "applicable_scope": {
+          "type": "string"
+        },
+        "conflict_note": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "raw_source_excerpt": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "conditions_ast": {
+          "type": "json_object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "logic_operator": {
+          "description": "all / any / not / composite_ast",
+          "type": "string"
+        },
+        "missing_field_policy": {
+          "description": "insufficient_information / skip_optional",
+          "type": "string"
+        },
+        "review_status": {
+          "enum": "review_status",
+          "type": "string"
+        },
+        "rule_id": {
+          "type": "string"
+        },
+        "rule_modality": {
+          "enum": "rule_modality",
+          "type": "string"
+        },
+        "synthetic": {
+          "description": "单元测试合成规则必须为 True 且禁止作为正式已审核知识启用",
+          "type": "boolean"
+        },
+        "treatment_id": {
+          "type": "string"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    },
+    "Clause": {
+      "default_knowledge_kind": "normative_clause",
+      "description": "规范文档中的章节、条文、款项、公式说明或结构化附表单元",
+      "duckdb_table": null,
+      "id_prefix": "CLS_",
+      "optional_properties": {
+        "clause_type": {
+          "description": "text_clause / table / formula / note",
+          "type": "string"
+        },
+        "effective_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "page_or_location": {
+          "type": "string"
+        },
+        "pavement_type": {
+          "enum": "pavement_type",
+          "type": "string"
+        },
+        "section_title": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "clause_number": {
+          "description": "条款号或表号，如 4.2.1 或 表A.1-4",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "raw_text": {
+          "description": "忠实于原件的条款/表格正文",
+          "type": "string"
+        },
+        "review_status": {
+          "enum": "review_status",
+          "type": "string"
+        },
+        "standard_id": {
+          "type": "string"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    },
+    "ConditionGrade": {
+      "default_knowledge_kind": "domain_concept",
+      "description": "技术状况评定等级概念（优、良、中、次、差）",
+      "duckdb_table": null,
+      "id_prefix": "GRD_",
+      "optional_properties": {
+        "max_score_exclusive": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "min_score_inclusive": {
+          "type": "float",
+          "unit": "index_0_100"
+        }
+      },
+      "required_properties": {
+        "grade_code": {
+          "enum": "condition_grade_code",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "label_cn": {
+          "type": "string"
+        },
+        "rank_order": {
+          "max": 5,
+          "min": 1,
+          "type": "integer"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    },
+    "CostReference": {
+      "default_knowledge_kind": "reference_parameter",
+      "description": "工法造价参考记录（源自《养护措施费用.docx》，严格区分于实际工程结算价）",
+      "duckdb_table": null,
+      "id_prefix": "CREF_",
+      "optional_properties": {
+        "condition_variant": {
+          "description": "如 白加黑 / 密级配 / 半开级配",
+          "type": "string"
+        },
+        "price_max": {
+          "type": "float"
+        },
+        "price_min": {
+          "type": "float"
+        },
+        "price_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "reference_thickness_cm": {
+          "type": "float",
+          "unit": "cm"
+        },
+        "source_table_code": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "id": {
+          "type": "string"
+        },
+        "is_reference_only": {
+          "const": true,
+          "type": "boolean"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "raw_price_text": {
+          "type": "string"
+        },
+        "raw_unit": {
+          "description": "原样保留单位（如 元/m² 或待核实的 元/m1）",
+          "type": "string"
+        },
+        "review_status": {
+          "enum": "review_status",
+          "type": "string"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    },
+    "DistressType": {
+      "default_knowledge_kind": "domain_concept",
+      "description": "沥青路面与水泥混凝土路面病害类型及修补痕迹概念（两套独立分类体系）",
+      "duckdb_table": "distress_records (via distress_code)",
+      "id_prefix": "DST_",
+      "optional_properties": {
+        "aliases": {
+          "type": "string_list"
+        },
+        "norm_weights_by_severity": {
+          "type": "json_object"
+        },
+        "potential_causes_note": {
+          "description": "一般成因参考，非具体路段确诊结论",
+          "type": "string"
+        },
+        "repaired_weights_by_severity": {
+          "type": "json_object"
+        },
+        "severity_levels": {
+          "type": "string_list"
+        }
+      },
+      "required_properties": {
+        "distress_category": {
+          "type": "string"
+        },
+        "distress_code": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "is_patch_trace": {
+          "description": "True表示条状/块状修补痕迹，不得等同于有日期的养护事件",
+          "type": "boolean"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "measurement_unit": {
+          "type": "string"
+        },
+        "name_cn": {
+          "type": "string"
+        },
+        "pavement_type": {
+          "enum": "pavement_type",
+          "type": "string"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    },
+    "Inspection": {
+      "default_knowledge_kind": "empirical_observation",
+      "description": "特定年份与表口径（PQI/沥青PCI/水泥PCI/MQI）的路况检测记录节点；细粒度病害数值保存在 DuckDB distress_records",
+      "duckdb_table": "inspections",
+      "id_prefix": "INSP_",
+      "optional_properties": {
+        "bci": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "distress_item_count": {
+          "type": "integer"
+        },
+        "dr_repaired_pct": {
+          "type": "float",
+          "unit": "pct"
+        },
+        "dr_standard_pct": {
+          "type": "float",
+          "unit": "pct"
+        },
+        "inspected_area_m2": {
+          "type": "float",
+          "unit": "m2"
+        },
+        "inspection_date": {
+          "type": "string"
+        },
+        "lane_code": {
+          "type": "string"
+        },
+        "lane_status": {
+          "type": "string"
+        },
+        "mqi": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "patch_trace_item_count": {
+          "type": "integer"
+        },
+        "pbi": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "pci_domain": {
+          "type": "string"
+        },
+        "pci_repaired": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "pci_standard": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "pqi": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "pssi": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "pwi": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "quality_flags": {
+          "type": "string"
+        },
+        "rdi": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "rqi": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "sci": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "sri": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "tci": {
+          "type": "float",
+          "unit": "index_0_100"
+        }
+      },
+      "required_properties": {
+        "available_time_status": {
+          "enum": "available_time_status",
+          "type": "string"
+        },
+        "date_precision": {
+          "type": "string"
+        },
+        "direction_code": {
+          "enum": "direction_code",
+          "type": "string"
+        },
+        "distress_observation_status": {
+          "type": "string"
+        },
+        "end_stake_m": {
+          "type": "float",
+          "unit": "m"
+        },
+        "evaluation_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "has_quality_flag": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "inspection_id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "maintenance_history_status": {
+          "type": "string"
+        },
+        "pavement_type": {
+          "enum": "pavement_type",
+          "type": "string"
+        },
+        "route_id": {
+          "type": "string"
+        },
+        "source_table_type": {
+          "type": "string"
+        },
+        "spatial_granularity": {
+          "type": "string"
+        },
+        "start_stake_m": {
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph"
+    },
+    "Lane": {
+      "default_knowledge_kind": "empirical_observation",
+      "description": "路段特定方向下的行车车道实例（保留原表 A-F 编码，不猜测内外侧车道功能）",
+      "duckdb_table": "segment_master (distinct route_id, direction_code, lane_code)",
+      "id_prefix": "LANE_",
+      "optional_properties": {
+        "is_in_common_ab_set": {
+          "type": "boolean"
+        },
+        "lane_role_status": {
+          "description": "默认 unverified_original_code",
+          "type": "string"
+        },
+        "raw_direction": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "direction_code": {
+          "enum": "direction_code",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "lane_code": {
+          "type": "string"
+        },
+        "route_id": {
+          "type": "string"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph"
+    },
+    "MaintenanceCase": {
+      "default_knowledge_kind": "descriptive_case",
+      "description": "工程区间级父案例与百米单元级子案例（严格分离检索前测特征与返回措施/后测观测变化）",
+      "duckdb_table": "maintenance_cases (P6)",
+      "id_prefix": "CASE_",
+      "optional_properties": {
+        "after_eval_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "before_eval_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "observed_pci_delta": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "observed_rdi_delta": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "observed_rqi_delta": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "observed_sri_delta": {
+          "type": "float",
+          "unit": "index_0_100"
+        },
+        "reported_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "segment_id": {
+          "type": "string"
+        },
+        "summary_text": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "case_group_id": {
+          "description": "用于防评估泄漏的父工程候选组ID",
+          "type": "string"
+        },
+        "case_id": {
+          "type": "string"
+        },
+        "case_level": {
+          "description": "parent_corridor_case / unit_subcase",
+          "type": "string"
+        },
+        "case_quality_grade": {
+          "enum": "case_quality_grade",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "is_causal_effect_claimed": {
+          "const": false,
+          "description": "固定为 False，观测差不解释为因果效应",
+          "type": "boolean"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "route_id": {
+          "type": "string"
+        }
+      },
+      "subgraph": "historical_case_subgraph"
+    },
+    "MaintenanceEvent": {
+      "default_knowledge_kind": "candidate_event",
+      "description": "同方向同车道同措施空间相邻区间归并而成的候选养护工程事件（不等同于独立施工合同）",
+      "duckdb_table": "maintenance_events",
+      "id_prefix": "MEVT_",
+      "optional_properties": {
+        "conflict_reason": {
+          "type": "string"
+        },
+        "constituent_observation_count": {
+          "type": "integer"
+        },
+        "contract_no": {
+          "type": "string"
+        },
+        "end_date": {
+          "type": "string"
+        },
+        "gradation_code": {
+          "type": "string"
+        },
+        "lane_code": {
+          "type": "string"
+        },
+        "start_date": {
+          "type": "string"
+        },
+        "thickness_cm": {
+          "type": "float",
+          "unit": "cm"
+        }
+      },
+      "required_properties": {
+        "available_time_status": {
+          "enum": "available_time_status",
+          "type": "string"
+        },
+        "date_precision": {
+          "type": "string"
+        },
+        "direction_code": {
+          "enum": "direction_code",
+          "type": "string"
+        },
+        "end_stake_m": {
+          "type": "float",
+          "unit": "m"
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "event_status": {
+          "enum": "event_status",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "interval_length_m": {
+          "min": 0.001,
+          "type": "float",
+          "unit": "m"
+        },
+        "is_candidate_contiguous_merge": {
+          "type": "boolean"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "raw_measure_name": {
+          "type": "string"
+        },
+        "reported_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "route_id": {
+          "type": "string"
+        },
+        "spatial_granularity": {
+          "type": "string"
+        },
+        "start_stake_m": {
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph"
+    },
+    "MaintenanceObservation": {
+      "default_knowledge_kind": "empirical_observation",
+      "description": "从评定表D列拆分并跨年去重后的单元级原始养护标注观测",
+      "duckdb_table": "maintenance_observations",
+      "id_prefix": "MOBS_",
+      "optional_properties": {
+        "earliest_non_backfill_eval_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "first_seen_eval_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "lane_code": {
+          "type": "string"
+        },
+        "source_occurrences_count": {
+          "type": "integer"
+        },
+        "thickness_cm": {
+          "type": "float",
+          "unit": "cm"
+        }
+      },
+      "required_properties": {
+        "available_time_status": {
+          "enum": "available_time_status",
+          "type": "string"
+        },
+        "direction_code": {
+          "enum": "direction_code",
+          "type": "string"
+        },
+        "end_stake_m": {
+          "type": "float",
+          "unit": "m"
+        },
+        "has_backfill_occurrence": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "observation_id": {
+          "type": "string"
+        },
+        "raw_measure_name": {
+          "type": "string"
+        },
+        "reported_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "route_id": {
+          "type": "string"
+        },
+        "spatial_granularity": {
+          "type": "string"
+        },
+        "start_stake_m": {
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph"
+    },
+    "Material": {
+      "default_knowledge_kind": "domain_concept",
+      "description": "路面面层、基层、底基层、垫层及养护混合料材料概念",
+      "duckdb_table": "structure_layers (via material_code)",
+      "id_prefix": "MAT_",
+      "optional_properties": {
+        "binder_or_modifier": {
+          "type": "string"
+        },
+        "gradation": {
+          "type": "string"
+        },
+        "is_modified_binder": {
+          "type": "boolean"
+        },
+        "nominal_max_aggregate_mm": {
+          "type": "integer",
+          "unit": "mm"
+        }
+      },
+      "required_properties": {
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "material_code": {
+          "type": "string"
+        },
+        "material_family": {
+          "type": "string"
+        },
+        "review_status": {
+          "enum": "review_status",
+          "type": "string"
+        },
+        "standard_name": {
+          "type": "string"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    },
+    "PerformanceIndicator": {
+      "default_knowledge_kind": "domain_concept",
+      "description": "公路与路面技术状况评定指标概念（如 MQI、PQI、规范PCI、修补后PCI、RQI、RDI、SRI、PSSI）",
+      "duckdb_table": null,
+      "id_prefix": "IND_",
+      "optional_properties": {
+        "calculation_scope_note": {
+          "description": "区分规范PCI与修补折减PCI、车道级PQI与方向级MQI",
+          "type": "string"
+        },
+        "max_valid": {
+          "type": "float",
+          "unit_from": "unit"
+        },
+        "min_valid": {
+          "type": "float",
+          "unit_from": "unit"
+        }
+      },
+      "required_properties": {
+        "id": {
+          "type": "string"
+        },
+        "indicator_code": {
+          "type": "string"
+        },
+        "is_length_weightable": {
+          "type": "boolean"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "name_cn": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    },
+    "Route": {
+      "default_knowledge_kind": "empirical_observation",
+      "description": "独立管养高速公路路段实例（7条路段）",
+      "duckdb_table": "routes",
+      "id_prefix": "",
+      "optional_properties": {
+        "design_cumulative_axle_loads": {
+          "type": "float",
+          "unit": "axle_times"
+        },
+        "design_deflection_001mm": {
+          "type": "float",
+          "unit": "0.01mm"
+        },
+        "last_major_rehab_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "secondary_unit": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "display_name": {
+          "type": "string"
+        },
+        "end_stake_m": {
+          "type": "float",
+          "unit": "m"
+        },
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "lane_count": {
+          "type": "integer"
+        },
+        "management_unit": {
+          "type": "string"
+        },
+        "opening_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "raw_route_name": {
+          "type": "string"
+        },
+        "rehab_year_status": {
+          "type": "string"
+        },
+        "route_code": {
+          "type": "string"
+        },
+        "route_id": {
+          "type": "string"
+        },
+        "route_length_km": {
+          "min": 0.001,
+          "type": "float",
+          "unit": "km"
+        },
+        "start_stake_m": {
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph"
+    },
+    "Segment": {
+      "default_knowledge_kind": "empirical_observation",
+      "description": "百米车道基本空间单元实例（允许起终点非整百米及跨年分界变体）",
+      "duckdb_table": "segment_master",
+      "id_prefix": "",
+      "optional_properties": {
+        "has_pavement_type_shift": {
+          "type": "boolean"
+        },
+        "pavement_types_observed": {
+          "type": "string"
+        },
+        "years_observed_pci": {
+          "type": "string"
+        },
+        "years_observed_pqi": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "direction_code": {
+          "enum": "direction_code",
+          "type": "string"
+        },
+        "end_stake_m": {
+          "type": "float",
+          "unit": "m"
+        },
+        "id": {
+          "type": "string"
+        },
+        "is_canonical_non_overlapping_grid": {
+          "type": "boolean"
+        },
+        "is_common_ab_comparable_set": {
+          "type": "boolean"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "lane_code": {
+          "type": "string"
+        },
+        "route_id": {
+          "type": "string"
+        },
+        "segment_id": {
+          "type": "string"
+        },
+        "segment_length_m": {
+          "min": 0.001,
+          "type": "float",
+          "unit": "m"
+        },
+        "start_stake_m": {
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph"
+    },
+    "ServiceLifeReference": {
+      "default_knowledge_kind": "reference_parameter",
+      "description": "工法一般使用年限/耐久性参考记录（非实测服役寿命）",
+      "duckdb_table": null,
+      "id_prefix": "LREF_",
+      "optional_properties": {
+        "is_open_upper_bound": {
+          "description": "如 '6年以上' 标记为 True",
+          "type": "boolean"
+        },
+        "life_max_years": {
+          "type": "float",
+          "unit": "year"
+        },
+        "life_min_years": {
+          "type": "float",
+          "unit": "year"
+        },
+        "source_table_code": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "id": {
+          "type": "string"
+        },
+        "is_reference_only": {
+          "const": true,
+          "type": "boolean"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "raw_life_text": {
+          "type": "string"
+        },
+        "review_status": {
+          "enum": "review_status",
+          "type": "string"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    },
+    "Source": {
+      "default_knowledge_kind": "source_evidence",
+      "description": "可精确定位至原始文件、SHA-256、工作表行列或DOCX/规范页码表格的数据与知识来源节点",
+      "duckdb_table": "source_records",
+      "id_prefix": "",
+      "id_prefixes": [
+        "SREC_",
+        "SRC_"
+      ],
+      "optional_properties": {
+        "file_sha256": {
+          "type": "string"
+        },
+        "row_number": {
+          "type": "integer"
+        },
+        "sheet_or_table": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "transform_version": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "relative_path": {
+          "type": "string"
+        },
+        "source_locator": {
+          "type": "string"
+        },
+        "source_type": {
+          "description": "excel_row / excel_cell / cost_table / standard_text",
+          "type": "string"
+        }
+      },
+      "subgraph": "provenance_subgraph"
+    },
+    "Standard": {
+      "default_knowledge_kind": "normative_clause",
+      "description": "国家/行业/地方公路养护技术规范、评定标准或技术指南文档",
+      "duckdb_table": null,
+      "id_prefix": "STD_",
+      "optional_properties": {
+        "applicable_scope": {
+          "type": "string"
+        },
+        "effective_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "file_sha256": {
+          "type": "string"
+        },
+        "publish_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "superseded_year": {
+          "type": "integer",
+          "unit": "year"
+        }
+      },
+      "required_properties": {
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "review_status": {
+          "enum": "review_status",
+          "type": "string"
+        },
+        "standard_code": {
+          "description": "标准编号，如 JTG 5210-2018",
+          "type": "string"
+        },
+        "title": {
+          "description": "标准正式名称",
+          "type": "string"
+        },
+        "validity_status": {
+          "description": "effective / superseded / unverified",
+          "type": "string"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    },
+    "Structure": {
+      "default_knowledge_kind": "empirical_observation",
+      "description": "方向级路面与桥隧构造物结构区间实例",
+      "duckdb_table": "pavement_structures",
+      "id_prefix": "STR_",
+      "optional_properties": {
+        "base_category": {
+          "type": "string"
+        },
+        "base_thickness_cm": {
+          "type": "float",
+          "unit": "cm"
+        },
+        "bridge_tunnel_name": {
+          "type": "string"
+        },
+        "cushion_thickness_cm": {
+          "type": "float",
+          "unit": "cm"
+        },
+        "parsed_surface_layers_sum_cm": {
+          "type": "float",
+          "unit": "cm"
+        },
+        "raw_remark": {
+          "type": "string"
+        },
+        "surface_thickness_cm": {
+          "type": "float",
+          "unit": "cm"
+        },
+        "thickness_conflict_detail": {
+          "type": "string"
+        },
+        "total_thickness_cm": {
+          "type": "float",
+          "unit": "cm"
+        }
+      },
+      "required_properties": {
+        "direction_code": {
+          "enum": "direction_code",
+          "type": "string"
+        },
+        "effective_time_status": {
+          "type": "string"
+        },
+        "end_stake_m": {
+          "type": "float",
+          "unit": "m"
+        },
+        "has_thickness_conflict": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "interval_length_m": {
+          "min": 0.001,
+          "type": "float",
+          "unit": "m"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "pavement_type": {
+          "enum": "pavement_type",
+          "type": "string"
+        },
+        "route_id": {
+          "type": "string"
+        },
+        "start_stake_m": {
+          "type": "float",
+          "unit": "m"
+        },
+        "structure_category": {
+          "enum": "structure_category",
+          "type": "string"
+        },
+        "structure_id": {
+          "type": "string"
+        },
+        "structure_layer_type": {
+          "type": "string"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph"
+    },
+    "StructureLayer": {
+      "default_knowledge_kind": "empirical_observation",
+      "description": "路面结构区间内的单层构造实例（承载层位、层序、单层厚度与改性细节）",
+      "duckdb_table": "structure_layers",
+      "id_prefix": "LYR_",
+      "optional_properties": {
+        "is_modified_binder": {
+          "type": "boolean"
+        },
+        "modifier_or_binder_detail": {
+          "type": "string"
+        },
+        "parsed_thickness_cm": {
+          "type": "float",
+          "unit": "cm"
+        }
+      },
+      "required_properties": {
+        "horizon_group": {
+          "type": "string"
+        },
+        "horizon_role": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "layer_order": {
+          "min": 1,
+          "type": "integer"
+        },
+        "raw_layer_text": {
+          "type": "string"
+        },
+        "structure_id": {
+          "type": "string"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph"
+    },
+    "TrafficRecord": {
+      "default_knowledge_kind": "empirical_observation",
+      "description": "交通断面特定年度的自然交通量与分车型观测记录",
+      "duckdb_table": "traffic_records",
+      "id_prefix": "TRF_",
+      "optional_properties": {
+        "heavy_vehicle_ratio_pct": {
+          "type": "float",
+          "unit": "pct"
+        },
+        "heavy_vehicle_veh_per_day": {
+          "type": "float",
+          "unit": "veh_per_day"
+        },
+        "natural_traffic_veh_per_day": {
+          "type": "float",
+          "unit": "veh_per_day"
+        },
+        "quality_flags": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "direction_code": {
+          "enum": "direction_code",
+          "type": "string"
+        },
+        "has_quality_flag": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "route_id": {
+          "type": "string"
+        },
+        "traffic_metric_unit": {
+          "type": "string"
+        },
+        "traffic_record_id": {
+          "type": "string"
+        },
+        "traffic_year": {
+          "type": "integer",
+          "unit": "year"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph"
+    },
+    "TrafficSection": {
+      "default_knowledge_kind": "empirical_observation",
+      "description": "收费站间交通统计断面或全路段汇总断面空间实体",
+      "duckdb_table": "traffic_records (distinct route_id, direction_code, toll_section_name, start_stake_m, end_stake_m)",
+      "id_prefix": "TSEC_",
+      "optional_properties": {
+        "management_unit": {
+          "type": "string"
+        },
+        "section_length_m": {
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "required_properties": {
+        "direction_code": {
+          "enum": "direction_code",
+          "type": "string"
+        },
+        "end_stake_m": {
+          "type": "float",
+          "unit": "m"
+        },
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "route_id": {
+          "type": "string"
+        },
+        "spatial_granularity": {
+          "type": "string"
+        },
+        "start_stake_m": {
+          "type": "float",
+          "unit": "m"
+        },
+        "toll_section_name": {
+          "type": "string"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph"
+    },
+    "Treatment": {
+      "default_knowledge_kind": "domain_concept",
+      "description": "具体养护处治工法或材料工艺变体概念",
+      "duckdb_table": "treatment_dictionary",
+      "id_prefix": "TRT_",
+      "optional_properties": {
+        "aggregate_special": {
+          "type": "string"
+        },
+        "aliases": {
+          "type": "string_list"
+        },
+        "gradation_code": {
+          "type": "string"
+        },
+        "material_family": {
+          "type": "string"
+        },
+        "nominal_max_aggregate_mm": {
+          "type": "integer",
+          "unit": "mm"
+        },
+        "note": {
+          "type": "string"
+        },
+        "typical_thickness_max_cm": {
+          "type": "float",
+          "unit": "cm"
+        },
+        "typical_thickness_min_cm": {
+          "type": "float",
+          "unit": "cm"
+        },
+        "variant_code": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "process_type": {
+          "type": "string"
+        },
+        "review_status": {
+          "enum": "review_status",
+          "type": "string"
+        },
+        "standard_name": {
+          "type": "string"
+        },
+        "treatment_id": {
+          "type": "string"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    },
+    "TreatmentCategory": {
+      "default_knowledge_kind": "domain_concept",
+      "description": "养护工法技术工艺分类（如表面处治、超薄罩面、就地再生、面层修复、结构补强）",
+      "duckdb_table": null,
+      "id_prefix": "TCAT_",
+      "optional_properties": {
+        "description": {
+          "type": "string"
+        },
+        "parent_maintenance_class_note": {
+          "description": "正式预防/修复养护归属需结合规范条款与工程目的判定",
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "category_code": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "knowledge_kind": {
+          "enum": "knowledge_kind",
+          "type": "string"
+        },
+        "name_cn": {
+          "type": "string"
+        }
+      },
+      "subgraph": "domain_concept_subgraph"
+    }
+  },
+  "enums": {
+    "available_time_status": [
+      "verified_contemporary",
+      "unknown_retrospective"
+    ],
+    "case_quality_grade": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "condition_grade_code": [
+      "excellent",
+      "good",
+      "medium",
+      "inferior",
+      "poor"
+    ],
+    "confidence_status": [
+      "verified_lane_unit",
+      "verified_direction_interval",
+      "verified_section_direction",
+      "shared_corridor_summary",
+      "reported_lane_annotation",
+      "candidate_direction_level",
+      "candidate_unknown_lane",
+      "partial_boundary_shift",
+      "pending_process_review",
+      "outlier_flagged_traffic",
+      "conflict_thickness_mismatch",
+      "conflict_unverified_direction",
+      "conflict"
+    ],
+    "direction_code": [
+      "UP",
+      "DOWN",
+      "BOTH",
+      "UNKNOWN"
+    ],
+    "event_status": [
+      "reported",
+      "verified",
+      "conflict",
+      "unknown"
+    ],
+    "knowledge_kind": [
+      "domain_concept",
+      "normative_clause",
+      "normative_rule",
+      "reference_parameter",
+      "empirical_observation",
+      "candidate_event",
+      "descriptive_case",
+      "source_evidence"
+    ],
+    "pavement_type": [
+      "asphalt",
+      "cement",
+      "composite",
+      "unknown"
+    ],
+    "review_status": [
+      "draft",
+      "pending_review",
+      "approved",
+      "active",
+      "conflict",
+      "rejected"
+    ],
+    "rule_modality": [
+      "required_condition",
+      "recommended_condition",
+      "exclusion_condition"
+    ],
+    "structure_category": [
+      "subgrade",
+      "bridge",
+      "tunnel",
+      "unknown"
+    ],
+    "subgraph": [
+      "domain_concept_subgraph",
+      "road_temporal_instance_subgraph",
+      "historical_case_subgraph",
+      "provenance_subgraph"
+    ]
+  },
+  "evidence_tables": {
+    "data_conflicts": "按 standard_table、record_id 与定位符保留冲突明细，仅作证据侧表。",
+    "treatment_dictionary": "与术语表按 treatment_id 对账，字段及别名详情按 ID 回查。"
+  },
+  "facility_classes": {
+    "bridge": "桥梁",
+    "subgrade": "路基",
+    "tunnel": "隧道"
+  },
+  "knowledge_review": {
+    "quantitative_terms": "草案中的等级边界、权重、可加权标记及典型用途均待按指标口径核对原文，不启用为规则。",
+    "vocabulary": "工法审核状态仅描述名称和分类，规范依据另行审核。"
+  },
+  "layer_groups": {
+    "base": "基层",
+    "cushion": "垫层",
+    "surface": "面层"
+  },
+  "material_families": {
+    "asphalt_mixture": "沥青混合料",
+    "asphalt_treated_base": "沥青稳定基层",
+    "cement_concrete": "水泥混凝土",
+    "cement_stabilized_base": "水泥稳定基层",
+    "roller_compacted_concrete": "碾压混凝土",
+    "unbound_granular": "无结合料粒料"
+  },
+  "nodes": {
+    "Inspection": "select inspection_id as id, * from inspections",
+    "Lane": "select distinct 'LANE_' || route_id || '_' || direction_code || '_' || lane_code as id, route_id, direction_code, lane_code from segment_master",
+    "MaintenanceEvent": "select event_id as id, * from maintenance_events",
+    "MaintenanceObservation": "select observation_id as id, * from maintenance_observations",
+    "Material": "select distinct material_code as id, material_code, standard_material_name as standard_name, material_family, review_status from structure_layers",
+    "Route": "select route_id as id, * from routes",
+    "Segment": "select segment_id as id, * from segment_master",
+    "Source": "select source_record_id as id, 'excel_row' as source_type, sheet_name as sheet_or_table, * from source_records",
+    "Structure": "select structure_id as id, * from pavement_structures",
+    "StructureLayer": "select layer_id as id, * from structure_layers",
+    "TrafficRecord": "select traffic_record_id as id, * from traffic_records",
+    "TrafficSection": "select distinct 'TSEC_' || sha256(to_json([route_id, direction_code, spatial_granularity, toll_section_name, cast(start_stake_m as varchar), cast(end_stake_m as varchar)])) as id, route_id, direction_code, spatial_granularity, toll_section_name, start_stake_m, end_stake_m from traffic_records"
+  },
+  "one_projection_per_row": {
+    "distress_records": "HAS_DISTRESS",
+    "inspection_temporal_links": "NEXT_INSPECTION",
+    "inspections": "Inspection",
+    "maintenance_event_observations": "CONSOLIDATED_FROM",
+    "maintenance_events": "MaintenanceEvent",
+    "maintenance_observations": "MaintenanceObservation",
+    "pavement_structures": "Structure",
+    "routes": "Route",
+    "segment_inspection_mapping": "HAS_INSPECTION",
+    "segment_maintenance_mapping": "AFFECTED_BY",
+    "segment_master": "Segment",
+    "segment_structure_mapping": "HAS_STRUCTURE",
+    "segment_traffic_mapping": "COVERED_BY",
+    "structure_layers": "StructureLayer",
+    "traffic_records": "TrafficRecord"
+  },
+  "ontology_version": "0.3.1-p3",
+  "performance_indicators": [
+    {
+      "calculation_scope_note": "方向级分段综合指数，不得冒充百米车道实测值",
+      "id": "IND_MQI",
+      "indicator_code": "MQI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "公路技术状况指数",
+      "unit": "index_0_100"
+    },
+    {
+      "id": "IND_SCI",
+      "indicator_code": "SCI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路基技术状况指数",
+      "unit": "index_0_100"
+    },
+    {
+      "id": "IND_BCI",
+      "indicator_code": "BCI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "桥隧构造物技术状况指数",
+      "unit": "index_0_100"
+    },
+    {
+      "id": "IND_TCI",
+      "indicator_code": "TCI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "沿线设施技术状况指数",
+      "unit": "index_0_100"
+    },
+    {
+      "calculation_scope_note": "区分PQI百米车道表与MQI方向级表中的PQI子列",
+      "id": "IND_PQI",
+      "indicator_code": "PQI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面技术状况指数",
+      "unit": "index_0_100"
+    },
+    {
+      "calculation_scope_note": "严格区分沥青PCI与水泥PCI，严禁与修补折减PCI混算",
+      "id": "IND_PCI_STD",
+      "indicator_code": "PCI_STANDARD",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面损坏状况指数(规范口径)",
+      "unit": "index_0_100"
+    },
+    {
+      "calculation_scope_note": "原表将裂缝/坑槽等折算权重调低至0.1后的修补后PCI",
+      "id": "IND_PCI_REP",
+      "indicator_code": "PCI_REPAIRED",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面损坏状况指数(修补后口径)",
+      "unit": "index_0_100"
+    },
+    {
+      "id": "IND_DR_STD",
+      "indicator_code": "DR_STANDARD",
+      "is_length_weightable": false,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面破损率(规范口径)",
+      "unit": "pct"
+    },
+    {
+      "id": "IND_DR_REP",
+      "indicator_code": "DR_REPAIRED",
+      "is_length_weightable": false,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面破损率(修补后口径)",
+      "unit": "pct"
+    },
+    {
+      "id": "IND_RQI",
+      "indicator_code": "RQI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面行驶质量指数",
+      "unit": "index_0_100"
+    },
+    {
+      "id": "IND_RDI",
+      "indicator_code": "RDI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面车辙深度指数",
+      "unit": "index_0_100"
+    },
+    {
+      "id": "IND_PBI",
+      "indicator_code": "PBI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面跳车指数",
+      "unit": "index_0_100"
+    },
+    {
+      "id": "IND_PWI",
+      "indicator_code": "PWI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面磨耗指数",
+      "unit": "index_0_100"
+    },
+    {
+      "id": "IND_SRI",
+      "indicator_code": "SRI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面抗滑性能指数",
+      "unit": "index_0_100"
+    },
+    {
+      "id": "IND_PSSI",
+      "indicator_code": "PSSI",
+      "is_length_weightable": true,
+      "max_valid": 100.0,
+      "min_valid": 0.0,
+      "name_cn": "路面结构强度指数",
+      "unit": "index_0_100"
+    }
+  ],
+  "registered_standards_overview": {
+    "items": [
+      {
+        "domain_role": "MQI/PQI/PCI/RQI/RDI/PBI/PWI/SRI/PSSI 指标计算与等级划分依据",
+        "id": "STD_JTG_5210_2018",
+        "relative_path": "data/standard/JTG 5210-2018 公路技术状况评定标准.md",
+        "standard_code": "JTG 5210-2018",
+        "title": "公路技术状况评定标准"
+      },
+      {
+        "domain_role": "沥青路面日常养护、预防养护、修复养护技术要求",
+        "id": "STD_JTG_5142_2019",
+        "relative_path": "data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md",
+        "standard_code": "JTG 5142-2019",
+        "title": "公路沥青路面养护技术规范"
+      },
+      {
+        "domain_role": "预防养护时机、路况阈值与处治对策选择",
+        "id": "STD_JTGT_5142_01_2021",
+        "relative_path": "data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md",
+        "standard_code": "JTG/T 5142-01-2021",
+        "title": "公路沥青路面预防养护技术规范"
+      },
+      {
+        "domain_role": "功能性与结构性修复养护调查评价与结构组合设计",
+        "id": "STD_JTG_5421_2018",
+        "relative_path": "data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md",
+        "standard_code": "JTG 5421-2018",
+        "title": "公路沥青路面养护设计规范"
+      },
+      {
+        "domain_role": "公路养护工程分类（预防、修复、专项、应急）总体标准",
+        "id": "STD_JTG_5110_2023",
+        "relative_path": "data/standard/JTG 5110-2023 公路养护技术标准.md",
+        "standard_code": "JTG 5110-2023",
+        "title": "公路养护技术标准"
+      },
+      {
+        "domain_role": "养护工程施工质量检验标准",
+        "id": "STD_JTG_5220_2020",
+        "relative_path": "data/standard/JTG 5220-2020 公路养护工程质量检验评定标准 第一册 土建工程.md",
+        "standard_code": "JTG 5220-2020",
+        "title": "公路养护工程质量检验评定标准 第一册 土建工程"
+      },
+      {
+        "domain_role": "养护需求分析与科学决策技术规范（2026版，历史回测须注意生效年份过滤）",
+        "id": "STD_JTGT_5310_2026",
+        "relative_path": "data/standard/JTG_T 5310-2026 公路养护决策技术规范.md",
+        "standard_code": "JTG/T 5310-2026",
+        "title": "公路养护决策技术规范"
+      },
+      {
+        "domain_role": "广东省地方高速公路管养管理要求",
+        "id": "STD_GD_EXPRESSWAY_ADMIN",
+        "relative_path": "data/standard/广东省高速公路养护管理办法.md",
+        "standard_code": "GD-ADMIN-MEASURES",
+        "title": "广东省高速公路养护管理办法"
+      }
+    ],
+    "note": "P3登记规范概念标识与版本边界；正式条款切分与条件抽取在P4核实后执行。"
+  },
+  "relationships": {
+    "ADJACENT_TO": {
+      "cardinality": "one_to_one",
+      "description": "同一路段、同一方向、同一车道内桩号首尾相接的顺向相邻单元（prev.end_stake_m == next.start_stake_m）",
+      "head_labels": [
+        "Segment"
+      ],
+      "optional_properties": {},
+      "required_properties": {
+        "shared_stake_m": {
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Segment"
+      ]
+    },
+    "AFFECTED_BY": {
+      "cardinality": "many_to_many",
+      "description": "百米单元受到候选养护事件覆盖或方向级候选关联影响",
+      "head_labels": [
+        "Segment"
+      ],
+      "optional_properties": {
+        "match_method": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "confidence_status": {
+          "enum": "confidence_status",
+          "type": "string"
+        },
+        "coverage_ratio": {
+          "max": 1.0,
+          "min": 0.0,
+          "type": "float",
+          "unit": "ratio_0_1"
+        },
+        "overlap_length_m": {
+          "min": 1e-06,
+          "type": "float",
+          "unit": "m"
+        },
+        "source_coverage_ratio": {
+          "max": 1,
+          "min": 0,
+          "type": "float",
+          "unit": "ratio_0_1"
+        },
+        "source_granularity": {
+          "type": "string"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "MaintenanceEvent"
+      ]
+    },
+    "AFTER_INSPECTION": {
+      "cardinality": "many_to_many",
+      "description": "头实体养护事件明确发生在尾实体检测之后（即尾实体为事件前最近明确前测：event_year > inspection_year 且无冲突）",
+      "head_labels": [
+        "MaintenanceEvent"
+      ],
+      "optional_properties": {
+        "has_conflicting_event_on_segment": {
+          "type": "boolean"
+        },
+        "has_intervening_event_before_to_after": {
+          "type": "boolean"
+        },
+        "has_other_same_year_event": {
+          "type": "boolean"
+        }
+      },
+      "required_properties": {
+        "segment_id": {
+          "type": "string"
+        },
+        "temporal_order_basis": {
+          "description": "exact_date / strict_year_order",
+          "type": "string"
+        },
+        "year_gap": {
+          "min": 0,
+          "type": "integer"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Inspection"
+      ]
+    },
+    "APPLICABLE_TO": {
+      "cardinality": "many_to_many",
+      "description": "仅有明确规范或资料证据支持的工法对病害类型的概括性关联（不得代替多条件 ApplicabilityRule）",
+      "head_labels": [
+        "Treatment"
+      ],
+      "optional_properties": {
+        "target_severities": {
+          "type": "string_list"
+        }
+      },
+      "required_properties": {
+        "evidence_source_id": {
+          "type": "string"
+        },
+        "is_unconditional_recommendation": {
+          "const": false,
+          "description": "固定为 False，具体适用须经 ApplicabilityRule 校验",
+          "type": "boolean"
+        }
+      },
+      "subgraph": "domain_concept_subgraph",
+      "tail_labels": [
+        "DistressType"
+      ]
+    },
+    "BASED_ON_EVENT": {
+      "cardinality": "many_to_one",
+      "description": "历史工程案例基于特定候选/核实养护事件构建",
+      "head_labels": [
+        "MaintenanceCase"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "historical_case_subgraph",
+      "tail_labels": [
+        "MaintenanceEvent"
+      ]
+    },
+    "BEFORE_INSPECTION": {
+      "cardinality": "many_to_many",
+      "description": "头实体养护事件明确发生在尾实体检测之前（即尾实体为事件后首个明确后测：event_year < inspection_year 且无冲突）",
+      "head_labels": [
+        "MaintenanceEvent"
+      ],
+      "optional_properties": {
+        "has_conflicting_event_on_segment": {
+          "type": "boolean"
+        },
+        "has_intervening_event_before_to_after": {
+          "type": "boolean"
+        },
+        "has_other_same_year_event": {
+          "type": "boolean"
+        }
+      },
+      "required_properties": {
+        "segment_id": {
+          "type": "string"
+        },
+        "temporal_order_basis": {
+          "description": "exact_date / strict_year_order",
+          "type": "string"
+        },
+        "year_gap": {
+          "min": 0,
+          "type": "integer"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Inspection"
+      ]
+    },
+    "BELONGS_TO_CATEGORY": {
+      "cardinality": "many_to_one",
+      "description": "工法归属初步技术工艺类别",
+      "head_labels": [
+        "Treatment"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "domain_concept_subgraph",
+      "tail_labels": [
+        "TreatmentCategory"
+      ]
+    },
+    "BELONGS_TO_LANE": {
+      "cardinality": "many_to_one",
+      "description": "百米车道单元归属特定方向车道",
+      "head_labels": [
+        "Segment"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Lane"
+      ]
+    },
+    "CONSOLIDATED_FROM": {
+      "cardinality": "one_to_many",
+      "description": "候选养护事件由一个或多个空间相邻的去重单元养护标注归并构成",
+      "head_labels": [
+        "MaintenanceEvent"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "MaintenanceObservation"
+      ]
+    },
+    "CONTAINS_CLAUSE": {
+      "cardinality": "one_to_many",
+      "description": "规范文档包含章节、条款或附表",
+      "head_labels": [
+        "Standard"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "domain_concept_subgraph",
+      "tail_labels": [
+        "Clause"
+      ]
+    },
+    "CONTAINS_MATERIAL": {
+      "cardinality": "many_to_many",
+      "description": "路面结构或单层结构采用的标准路面/基层材料",
+      "head_labels": [
+        "Structure",
+        "StructureLayer"
+      ],
+      "optional_properties": {
+        "horizon_role": {
+          "type": "string"
+        },
+        "thickness_cm": {
+          "type": "float",
+          "unit": "cm"
+        }
+      },
+      "required_properties": {},
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Material"
+      ]
+    },
+    "COVERED_BY": {
+      "cardinality": "many_to_many",
+      "description": "百米单元被收费站间交通统计断面或全段汇总断面覆盖",
+      "head_labels": [
+        "Segment"
+      ],
+      "optional_properties": {},
+      "required_properties": {
+        "confidence_status": {
+          "enum": "confidence_status",
+          "type": "string"
+        },
+        "coverage_ratio": {
+          "max": 1.0,
+          "min": 0.0,
+          "type": "float",
+          "unit": "ratio_0_1"
+        },
+        "overlap_length_m": {
+          "min": 1e-06,
+          "type": "float",
+          "unit": "m"
+        },
+        "source_coverage_ratio": {
+          "max": 1,
+          "min": 0,
+          "type": "float",
+          "unit": "ratio_0_1"
+        },
+        "source_granularity": {
+          "type": "string"
+        },
+        "traffic_record_id": {
+          "type": "string"
+        },
+        "traffic_year": {
+          "type": "integer",
+          "unit": "year"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "TrafficSection"
+      ]
+    },
+    "DERIVED_FROM": {
+      "cardinality": "many_to_many",
+      "description": "工程事实、案例、规范条款与规则追溯至可核验的原始文件/工作表行列/文档位置证据",
+      "head_labels": [
+        "Route",
+        "Structure",
+        "StructureLayer",
+        "TrafficRecord",
+        "Inspection",
+        "MaintenanceObservation",
+        "MaintenanceEvent",
+        "MaintenanceCase",
+        "Standard",
+        "Clause",
+        "ApplicabilityRule",
+        "CostReference",
+        "ServiceLifeReference"
+      ],
+      "optional_properties": {
+        "extraction_method": {
+          "type": "string"
+        },
+        "source_locator": {
+          "type": "string"
+        }
+      },
+      "required_properties": {},
+      "subgraph": "provenance_subgraph",
+      "tail_labels": [
+        "Source"
+      ]
+    },
+    "EVALUATED_AS": {
+      "cardinality": "many_to_many",
+      "description": "检测记录在指定指标口径（PQI/规范PCI/修补后PCI/MQI）下评定的技术状况等级",
+      "head_labels": [
+        "Inspection"
+      ],
+      "optional_properties": {},
+      "required_properties": {
+        "indicator_code": {
+          "type": "string"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "ConditionGrade"
+      ]
+    },
+    "EVALUATES_INDICATOR": {
+      "cardinality": "many_to_many",
+      "description": "规范条款或适用性规则引用/约束特定性能评定指标",
+      "head_labels": [
+        "Clause",
+        "ApplicabilityRule"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "domain_concept_subgraph",
+      "tail_labels": [
+        "PerformanceIndicator"
+      ]
+    },
+    "HAS_COST_REFERENCE": {
+      "cardinality": "one_to_many",
+      "description": "工法关联资料参考单价条目",
+      "head_labels": [
+        "Treatment"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "domain_concept_subgraph",
+      "tail_labels": [
+        "CostReference"
+      ]
+    },
+    "HAS_DISTRESS": {
+      "cardinality": "many_to_many",
+      "description": "PCI检测记录观测到已记录的病害或修补痕迹测量项（可为实测零）（细粒度明细同步存于 DuckDB distress_records）",
+      "head_labels": [
+        "Inspection"
+      ],
+      "optional_properties": {
+        "distress_record_id": {
+          "type": "string"
+        },
+        "norm_weight": {
+          "type": "float"
+        },
+        "repaired_weight": {
+          "type": "float"
+        },
+        "source_locator": {
+          "type": "string"
+        },
+        "value_state": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "is_patch_trace": {
+          "type": "boolean"
+        },
+        "measured_value": {
+          "min": 0.0,
+          "type": "float"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "DistressType"
+      ]
+    },
+    "HAS_INSPECTION": {
+      "cardinality": "many_to_many",
+      "description": "百米单元关联历年各表口径（PQI/沥青PCI/水泥PCI精确匹配，MQI方向级候选关联）的检测记录",
+      "head_labels": [
+        "Segment"
+      ],
+      "optional_properties": {},
+      "required_properties": {
+        "confidence_status": {
+          "enum": "confidence_status",
+          "type": "string"
+        },
+        "coverage_ratio": {
+          "max": 1.0,
+          "min": 0.0,
+          "type": "float",
+          "unit": "ratio_0_1"
+        },
+        "evaluation_year": {
+          "type": "integer",
+          "unit": "year"
+        },
+        "match_method": {
+          "type": "string"
+        },
+        "overlap_length_m": {
+          "min": 1e-06,
+          "type": "float",
+          "unit": "m"
+        },
+        "source_coverage_ratio": {
+          "max": 1,
+          "min": 0,
+          "type": "float",
+          "unit": "ratio_0_1"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Inspection"
+      ]
+    },
+    "HAS_LANE": {
+      "cardinality": "one_to_many",
+      "description": "管养路段包含特定方向下的行车车道",
+      "head_labels": [
+        "Route"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Lane"
+      ]
+    },
+    "HAS_LAYER": {
+      "cardinality": "one_to_many",
+      "description": "路面结构区间包含按自上而下顺序排列的单层构造",
+      "head_labels": [
+        "Structure"
+      ],
+      "optional_properties": {},
+      "required_properties": {
+        "layer_order": {
+          "min": 1,
+          "type": "integer"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "StructureLayer"
+      ]
+    },
+    "HAS_LIFE_REFERENCE": {
+      "cardinality": "one_to_many",
+      "description": "工法关联资料一般使用年限参考条目",
+      "head_labels": [
+        "Treatment"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "domain_concept_subgraph",
+      "tail_labels": [
+        "ServiceLifeReference"
+      ]
+    },
+    "HAS_RULE": {
+      "cardinality": "one_to_many",
+      "description": "工法关联条件化可执行适用性规则节点",
+      "head_labels": [
+        "Treatment"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "domain_concept_subgraph",
+      "tail_labels": [
+        "ApplicabilityRule"
+      ]
+    },
+    "HAS_SEGMENT": {
+      "cardinality": "one_to_many",
+      "description": "管养路段包含百米车道空间单元",
+      "head_labels": [
+        "Route"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Segment"
+      ]
+    },
+    "HAS_STRUCTURE": {
+      "cardinality": "many_to_many",
+      "description": "百米单元与方向级路面/桥隧结构区间的半开区间交集关联",
+      "head_labels": [
+        "Segment"
+      ],
+      "optional_properties": {
+        "match_method": {
+          "type": "string"
+        }
+      },
+      "required_properties": {
+        "confidence_status": {
+          "enum": "confidence_status",
+          "type": "string"
+        },
+        "coverage_ratio": {
+          "max": 1.0,
+          "min": 0.0,
+          "type": "float",
+          "unit": "ratio_0_1"
+        },
+        "overlap_length_m": {
+          "min": 1e-06,
+          "type": "float",
+          "unit": "m"
+        },
+        "source_coverage_ratio": {
+          "max": 1,
+          "min": 0,
+          "type": "float",
+          "unit": "ratio_0_1"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Structure"
+      ]
+    },
+    "HAS_SUBCLAUSE": {
+      "cardinality": "one_to_many",
+      "description": "父条款包含子条款或款项层级",
+      "head_labels": [
+        "Clause"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "domain_concept_subgraph",
+      "tail_labels": [
+        "Clause"
+      ]
+    },
+    "HAS_TRAFFIC_RECORD": {
+      "cardinality": "one_to_many",
+      "description": "交通统计断面拥有历年自然交通量与重车观测记录",
+      "head_labels": [
+        "TrafficSection"
+      ],
+      "optional_properties": {},
+      "required_properties": {
+        "traffic_year": {
+          "type": "integer",
+          "unit": "year"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "TrafficRecord"
+      ]
+    },
+    "NEXT_INSPECTION": {
+      "cardinality": "one_to_one",
+      "description": "同一空间单元在同一指标通道内按时间严格递增的相邻下一期检测（curr_year < next_year）",
+      "head_labels": [
+        "Inspection"
+      ],
+      "optional_properties": {
+        "pavement_type_changed": {
+          "type": "boolean"
+        }
+      },
+      "required_properties": {
+        "is_consecutive_year": {
+          "type": "boolean"
+        },
+        "metric_channel": {
+          "type": "string"
+        },
+        "year_gap": {
+          "min": 1,
+          "type": "integer"
+        }
+      },
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Inspection"
+      ]
+    },
+    "PART_OF_CASE": {
+      "cardinality": "many_to_one",
+      "description": "百米单元级子案例归属工程区间级父案例（unit_subcase -> parent_corridor_case）",
+      "head_labels": [
+        "MaintenanceCase"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "historical_case_subgraph",
+      "tail_labels": [
+        "MaintenanceCase"
+      ]
+    },
+    "SUPPORTED_BY": {
+      "cardinality": "many_to_many",
+      "description": "适用性规则或参考造价/寿命由规范条款或参考文档提供原文依据",
+      "head_labels": [
+        "ApplicabilityRule",
+        "CostReference",
+        "ServiceLifeReference"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "domain_concept_subgraph",
+      "tail_labels": [
+        "Clause",
+        "Source"
+      ]
+    },
+    "USES_TREATMENT": {
+      "cardinality": "many_to_one",
+      "description": "养护事件或养护标注所采用的工法概念",
+      "head_labels": [
+        "MaintenanceEvent",
+        "MaintenanceObservation"
+      ],
+      "optional_properties": {
+        "reported_thickness_cm": {
+          "type": "float",
+          "unit": "cm"
+        }
+      },
+      "required_properties": {},
+      "subgraph": "road_temporal_instance_subgraph",
+      "tail_labels": [
+        "Treatment"
+      ]
+    },
+    "VARIANT_OF": {
+      "cardinality": "many_to_one",
+      "description": "工法变体归属父工法概念（如 HET-Y(A)钢渣 -> HET-Y(A)）",
+      "head_labels": [
+        "Treatment"
+      ],
+      "optional_properties": {},
+      "required_properties": {},
+      "subgraph": "domain_concept_subgraph",
+      "tail_labels": [
+        "Treatment"
+      ]
+    }
+  },
+  "source_types": {
+    "cost_table": "费用参考表",
+    "excel_cell": "工程单元格",
+    "excel_row": "工程原表行",
+    "standard_text": "规范文档"
+  },
+  "treatments": [
+    {
+      "aliases": [
+        "1cm普通微表",
+        "普通微表"
+      ],
+      "category_id": "TCAT_SURFACE_TREATMENT",
+      "id": "TRT_MICRO_SURFACING",
+      "in_cost_docx": false,
+      "in_historical_data": true,
+      "process_type": "cold_slurry_surfacing",
+      "review_status": "approved",
+      "standard_name": "普通微表处"
+    },
+    {
+      "aliases": [
+        "1cm超级微表",
+        "超级微表"
+      ],
+      "category_id": "TCAT_SURFACE_TREATMENT",
+      "id": "TRT_SUPER_MICRO_SURFACING",
+      "in_cost_docx": true,
+      "in_historical_data": true,
+      "process_type": "fiber_modified_micro_surfacing",
+      "review_status": "approved",
+      "standard_name": "超级微表处"
+    },
+    {
+      "aliases": [
+        "1cm精表处",
+        "精表处"
+      ],
+      "category_id": "TCAT_SURFACE_TREATMENT",
+      "id": "TRT_FINE_SURFACE_TREATMENT",
+      "in_cost_docx": false,
+      "in_historical_data": true,
+      "process_type": "fine_surface_dressing",
+      "review_status": "approved",
+      "standard_name": "精表处"
+    },
+    {
+      "aliases": [
+        "1cm超粘磨耗层",
+        "超粘磨耗层"
+      ],
+      "category_id": "TCAT_THIN_WEARING",
+      "id": "TRT_ULTRA_BOND_WEARING",
+      "in_cost_docx": true,
+      "in_historical_data": true,
+      "process_type": "cold_ultra_bond_overlay",
+      "review_status": "approved",
+      "standard_name": "超粘磨耗层"
+    },
+    {
+      "aliases": [
+        "1.2cm高韧超薄磨耗层",
+        "高韧超薄",
+        "高韧"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_HIGH_TOUGHNESS_ULTRA_THIN",
+      "in_cost_docx": true,
+      "in_historical_data": true,
+      "process_type": "hot_ultra_thin_overlay",
+      "review_status": "approved",
+      "standard_name": "高韧超薄磨耗层"
+    },
+    {
+      "aliases": [
+        "2cmNovachip",
+        "Novachip"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_NOVACHIP",
+      "in_cost_docx": true,
+      "in_historical_data": true,
+      "process_type": "synchronous_bonded_ultra_thin_overlay",
+      "review_status": "approved",
+      "standard_name": "Novachip超薄磨耗层"
+    },
+    {
+      "aliases": [
+        "2cmHET-P",
+        "HET-P"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_HET_P",
+      "in_cost_docx": true,
+      "in_historical_data": true,
+      "process_type": "hot_open_graded_ultra_thin_overlay",
+      "review_status": "approved",
+      "standard_name": "HET-P高弹排水超薄罩面"
+    },
+    {
+      "aliases": [
+        "2cmHET-Y（A）",
+        "HET-Y（A）"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_HET_Y_A",
+      "in_cost_docx": true,
+      "in_historical_data": true,
+      "process_type": "hot_dense_ultra_thin_overlay",
+      "review_status": "approved",
+      "standard_name": "HET-Y(A)密级配超薄罩面"
+    },
+    {
+      "aggregate_special": "steel_slag",
+      "aliases": [
+        "2cmHET-Y（A）钢渣"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_HET_Y_A_STEEL_SLAG",
+      "in_cost_docx": false,
+      "in_historical_data": true,
+      "parent_treatment_id": "TRT_HET_Y_A",
+      "process_type": "hot_dense_ultra_thin_overlay",
+      "review_status": "approved",
+      "standard_name": "HET-Y(A)钢渣超薄罩面"
+    },
+    {
+      "aliases": [
+        "HET-Y（B）"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_HET_Y_B",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "hot_ultra_thin_overlay",
+      "review_status": "approved",
+      "standard_name": "HET-Y(B)超薄罩面"
+    },
+    {
+      "aliases": [
+        "HET-Y（C）"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_HET_Y_C",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "hot_drainage_ultra_thin_overlay",
+      "review_status": "approved",
+      "standard_name": "HET-Y(C)静音排水超薄罩面"
+    },
+    {
+      "aliases": [
+        "2cmUHPP",
+        "UHPP",
+        "UHPP高性能排水路面"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_UHPP",
+      "in_cost_docx": true,
+      "in_historical_data": true,
+      "process_type": "hot_open_graded_drainage_overlay",
+      "review_status": "approved",
+      "standard_name": "UHPP高性能排水路面罩面"
+    },
+    {
+      "aliases": [
+        "2cmOGFC-10",
+        "OGFC-10"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_OGFC_10",
+      "in_cost_docx": false,
+      "in_historical_data": true,
+      "process_type": "open_graded_friction_course",
+      "review_status": "approved",
+      "standard_name": "OGFC-10开级配抗滑磨耗层"
+    },
+    {
+      "aliases": [
+        "就地热再生"
+      ],
+      "category_id": "TCAT_RECYCLING",
+      "id": "TRT_HOT_IN_PLACE_RECYCLING",
+      "in_cost_docx": true,
+      "in_historical_data": true,
+      "process_type": "hot_in_place_recycling",
+      "review_status": "approved",
+      "standard_name": "就地热再生"
+    },
+    {
+      "aliases": [
+        "激光纹理雕刻"
+      ],
+      "category_id": "TCAT_FUNCTIONAL_RESTORATION",
+      "id": "TRT_LASER_TEXTURING",
+      "in_cost_docx": false,
+      "in_historical_data": true,
+      "process_type": "surface_laser_texturing",
+      "review_status": "approved",
+      "standard_name": "激光纹理雕刻"
+    },
+    {
+      "aliases": [
+        "铣刨重铺4cmGAC",
+        "铣刨重铺4cmGAC-16",
+        "铣刨重铺5cmGAC-13",
+        "铣刨重铺5cmGAC-16"
+      ],
+      "category_id": "TCAT_SURFACE_REHABILITATION",
+      "id": "TRT_MILL_REPAVE_GAC",
+      "in_cost_docx": true,
+      "in_historical_data": true,
+      "process_type": "mill_and_repave",
+      "review_status": "approved",
+      "standard_name": "铣刨重铺GAC沥青面层"
+    },
+    {
+      "aliases": [
+        "铣刨调平10cmGAC"
+      ],
+      "category_id": "TCAT_SURFACE_REHABILITATION",
+      "id": "TRT_MILL_LEVEL_GAC",
+      "in_cost_docx": false,
+      "in_historical_data": true,
+      "process_type": "mill_and_leveling",
+      "review_status": "approved",
+      "standard_name": "铣刨调平GAC沥青层"
+    },
+    {
+      "aliases": [
+        "DCG注浆"
+      ],
+      "category_id": "TCAT_STRUCTURAL_STRENGTHENING",
+      "id": "TRT_DCG_GROUTING",
+      "in_cost_docx": false,
+      "in_historical_data": true,
+      "process_type": "base_or_subgrade_grouting",
+      "review_status": "approved",
+      "standard_name": "DCG注浆补强"
+    },
+    {
+      "aliases": [
+        "4cmGAC-16"
+      ],
+      "category_id": "TCAT_PENDING_VERIFICATION",
+      "id": "TRT_UNVERIFIED_4CM_GAC16",
+      "in_cost_docx": false,
+      "in_historical_data": true,
+      "process_type": "unknown_mill_or_overlay",
+      "review_status": "pending_review",
+      "standard_name": "4cmGAC-16面层措施(工艺待核实)"
+    },
+    {
+      "aliases": [
+        "含砂雾封层（CAP）",
+        "CAP"
+      ],
+      "category_id": "TCAT_SURFACE_TREATMENT",
+      "id": "TRT_CAP_FOG_SEAL",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "sand_fog_seal",
+      "review_status": "pending_review",
+      "standard_name": "含砂雾封层(CAP)"
+    },
+    {
+      "aliases": [
+        "EST抗滑封层",
+        "EST"
+      ],
+      "category_id": "TCAT_SURFACE_TREATMENT",
+      "id": "TRT_EST_SEAL",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "synchronous_anti_skid_seal",
+      "review_status": "pending_review",
+      "standard_name": "EST抗滑封层"
+    },
+    {
+      "aliases": [
+        "UTAC",
+        "UTAC-8型"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_UTAC",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "hot_gap_graded_ultra_thin_overlay",
+      "review_status": "pending_review",
+      "standard_name": "UTAC超薄沥青混凝土罩面"
+    },
+    {
+      "aliases": [
+        "沥可贴（温拌）"
+      ],
+      "category_id": "TCAT_ULTRA_THIN_OVERLAY",
+      "id": "TRT_LIKETIE_WARM_MIX",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "warm_mix_drainage_overlay",
+      "review_status": "pending_review",
+      "standard_name": "沥可贴(温拌排水罩面)"
+    },
+    {
+      "aliases": [
+        "直接加铺"
+      ],
+      "category_id": "TCAT_SURFACE_REHABILITATION",
+      "id": "TRT_DIRECT_OVERLAY",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "direct_asphalt_overlay",
+      "review_status": "pending_review",
+      "standard_name": "直接加铺罩面"
+    },
+    {
+      "aliases": [
+        "面层铣刨加铺"
+      ],
+      "category_id": "TCAT_SURFACE_REHABILITATION",
+      "id": "TRT_SURFACE_COURSE_MILL_REPAVE",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "multi_layer_mill_and_repave",
+      "review_status": "pending_review",
+      "standard_name": "面层铣刨加铺"
+    },
+    {
+      "aliases": [
+        "表面层铣刨加铺"
+      ],
+      "category_id": "TCAT_SURFACE_REHABILITATION",
+      "id": "TRT_WEARING_COURSE_MILL_REPAVE",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "upper_surface_mill_and_repave",
+      "review_status": "pending_review",
+      "standard_name": "表面层铣刨加铺"
+    },
+    {
+      "aliases": [
+        "基层或路基注浆补强后加铺罩面"
+      ],
+      "category_id": "TCAT_STRUCTURAL_STRENGTHENING",
+      "id": "TRT_GROUT_PLUS_OVERLAY",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "grouting_plus_direct_overlay",
+      "review_status": "pending_review",
+      "standard_name": "基层或路基注浆补强后加铺罩面"
+    },
+    {
+      "aliases": [
+        "基层或路基注浆补强后铣刨罩面"
+      ],
+      "category_id": "TCAT_STRUCTURAL_STRENGTHENING",
+      "id": "TRT_GROUT_PLUS_MILL_REPAVE",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "grouting_plus_mill_and_repave",
+      "review_status": "pending_review",
+      "standard_name": "基层或路基注浆补强后铣刨罩面"
+    },
+    {
+      "aliases": [
+        "铣刨面层，挖除基层，重铺面层及基层"
+      ],
+      "category_id": "TCAT_STRUCTURAL_STRENGTHENING",
+      "id": "TRT_FULL_DEPTH_RECONSTRUCTION",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "full_depth_remove_and_rebuild",
+      "review_status": "pending_review",
+      "standard_name": "铣刨面层挖除基层重铺"
+    },
+    {
+      "aliases": [
+        "铣刨面层，原基层再生，重铺面层及基层"
+      ],
+      "category_id": "TCAT_STRUCTURAL_STRENGTHENING",
+      "id": "TRT_BASE_RECYCLING_RECONSTRUCTION",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "base_in_place_recycling_and_repave",
+      "review_status": "pending_review",
+      "standard_name": "铣刨面层原基层再生重铺"
+    },
+    {
+      "aliases": [
+        "铣刨面层，基层局部处理，加铺基层补强，重铺沥青面层"
+      ],
+      "category_id": "TCAT_STRUCTURAL_STRENGTHENING",
+      "id": "TRT_LOCAL_BASE_REPAIR_STRENGTHEN",
+      "in_cost_docx": true,
+      "in_historical_data": false,
+      "process_type": "local_base_repair_plus_structural_overlay",
+      "review_status": "pending_review",
+      "standard_name": "铣刨面层基层局部处理加铺补强"
+    }
+  ],
+  "uncovered_or_pending_terms": [
+    {
+      "location": "广云 MQI 2020-2023 (标注年 2013/2014/2016/2017)",
+      "raw_term": "4cmGAC-16",
+      "reason": "仅注明厚度与混合料级配，未指明是铣刨重铺还是直接罩面，保留为 TRT_UNVERIFIED_4CM_GAC16，不归入已核实修复工艺。",
+      "status": "pending_review"
+    },
+    {
+      "location": "6份《路面结构信息.xlsx》Y列",
+      "raw_term": "备注列 '4.0' / '6.0' / '4' / '6'",
+      "reason": "数值与主线车道数吻合但原表无表头说明，仅作为 Structure.raw_remark 原文保留，不映射为车道实体。",
+      "status": "unverified_preserved"
+    },
+    {
+      "location": "《养护措施费用.docx》表A.1-1 UTAC 价格栏",
+      "raw_term": "2cm的55元/m1左右",
+      "reason": "单位写为 '元/m1'，保留 raw_unit='元/m1'，P4人工核实前不自动改写为 元/m²。",
+      "status": "pending_review"
+    },
+    {
+      "location": "《养护措施费用.docx》表A.1-1~A.1-5",
+      "raw_term": "沥可贴（温拌）、UTAC、含砂雾封层（CAP）、EST抗滑封层",
+      "reason": "在参考对策集中出现，但在7条高速2013-2025年历史养护标注中出现次数为0；在工法分类树中登记为参考工法概念，无历史案例实例。",
+      "status": "reference_only_zero_historical_instances"
+    }
+  ],
+  "units": {
+    "0.01mm": {
+      "description": "0.01毫米（设计弯沉值）",
+      "dimension": "deflection",
+      "symbol": "0.01mm"
+    },
+    "axle_times": {
+      "description": "设计年限内累计标准轴载作用次数",
+      "dimension": "axle_load_count",
+      "symbol": "次"
+    },
+    "cm": {
+      "description": "厘米（路面结构层与罩面处治厚度）",
+      "dimension": "thickness",
+      "symbol": "cm"
+    },
+    "index_0_100": {
+      "description": "0-100无量纲路况评定指数",
+      "dimension": "index",
+      "symbol": "score"
+    },
+    "km": {
+      "description": "千米（路线总里程）",
+      "dimension": "length",
+      "symbol": "km"
+    },
+    "m": {
+      "description": "米（桩号、单元长度、线状病害长度）",
+      "dimension": "length",
+      "symbol": "m"
+    },
+    "m2": {
+      "description": "平方米（检测面积、面状病害与块状修补面积）",
+      "dimension": "area",
+      "symbol": "m²"
+    },
+    "mm": {
+      "description": "毫米（集料公称最大粒径、车辙深度）",
+      "dimension": "length",
+      "symbol": "mm"
+    },
+    "pct": {
+      "description": "百分比（破损率DR、重车比例）",
+      "dimension": "ratio",
+      "symbol": "%"
+    },
+    "ratio_0_1": {
+      "description": "[0, 1] 空间覆盖比例或病害折算权重",
+      "dimension": "ratio",
+      "symbol": "ratio"
+    },
+    "raw_unit_preserved": {
+      "description": "原样保留待核实单位（如UTAC '元/m1'）",
+      "dimension": "unverified_unit",
+      "symbol": "raw"
+    },
+    "veh_per_day": {
+      "description": "日均自然交通量（非当量轴载）",
+      "dimension": "traffic_flow",
+      "symbol": "辆/日"
+    },
+    "year": {
+      "description": "日历年份或参考使用年限",
+      "dimension": "time_year",
+      "symbol": "年"
+    },
+    "yuan_per_m2": {
+      "description": "每平方米参考造价",
+      "dimension": "unit_cost",
+      "symbol": "元/m²"
+    }
+  }
+}

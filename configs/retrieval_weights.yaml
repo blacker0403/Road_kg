@@ -1,0 +1,52 @@
+version: 0.7.0-p7
+# 该已审核规则的原文表5.2.5注a在P4条件树中仅编码了最低RDI。
+# P7/P9 在已审核规则上补充原文限定条件，沿用原适用范围、版本和来源。
+rule_qualification:
+  fields:
+    rut_filled_before_sealing: {type: boolean}
+    aged_asphalt_penetration_01mm: {unit: "0.1mm"}
+    aggregate_type: {aliases: {limestone: alkaline_crushed_stone}}
+    original_asphalt_thickness_mm: {type: numeric, unit: mm, min: 0, input_alias: existing_asphalt_thickness_mm}
+    recycling_depth_mm: {type: numeric, unit: mm, min: 0}
+    distress_within_recycling_depth: {type: boolean}
+    layer_count: {type: numeric, unit: count, min: 0, integer: true}
+    structural_design_verified: {type: boolean}
+  conditions:
+    RULE_JTGT5142_2021_MICRO_EXP_COND:
+      logic: any
+      conditions:
+        - {field: rdi, operator: ">=", unit: index_0_100, value: 90}
+        - {field: rut_filled_before_sealing, operator: "=", value: true}
+    # JTG/T 5142-01-2021 表5.4.2；针入度和沥青含量继续由原材料条件核验。
+    RULE_JTGT5142_2021_HIR_EXP_COND:
+      logic: all
+      conditions:
+        - field: original_asphalt_thickness_mm
+          operator: ">="
+          unit: mm
+          value_from: {field: recycling_depth_mm, offset: 30}
+        - {field: distress_within_recycling_depth, operator: "=", value: true}
+    # JTG 5142-2019 第10.1.2条。
+    RULE_JTG5142_2019_STRUCT_REHAB_THK_COND:
+      logic: all
+      conditions:
+        - {field: layer_count, operator: ">=", unit: count, value: 2}
+        - {field: structural_design_verified, operator: "=", value: true}
+embedding:
+  python: D:/anaconda3/envs/asphalt-rag/python.exe
+  model: D:/models/bge-m3
+  batch_size: 8
+  max_tokens: 256
+text:
+  chunk_chars: 180
+  overlap_chars: 24
+  candidates: 40
+  rrf_k: 60
+case_weights: {condition: 0.30, distress: 0.30, structure: 0.15, traffic: 0.10, history: 0.10, semantic: 0.05}
+case_policy:
+  minimum_coverage: 0.35
+  coverage_power: 1.0
+  incompatible: [pre_pavement_type, pre_structure_category]
+  allowed_grades: [A, B]
+  # 指标工程量程与相似距离尺度；这些初始尺度不作为规范阈值。
+  scales: {pre_pci_standard: 100, pre_rqi: 100, pre_rdi: 100, pre_sri: 100, pre_heavy_vehicle_ratio_pct: 100, pre_natural_traffic_veh_per_day: 50000, pre_service_age_years: 30, pre_prior_treatment_count: 10}

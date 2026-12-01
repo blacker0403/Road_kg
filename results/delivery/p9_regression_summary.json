@@ -1,0 +1,27 @@
+{
+  "benchmark_sha256": "c07f254dd226f76dca8bae85b819cf33dd04aedeaeb9ab543cf46e87f76baa5a",
+  "baseline_observations_sha256": "6ffda934fe92f961dae14f112c1288e774d01e26027458b6fdc33db0e0596195",
+  "rules_dev": {
+    "total": 15,
+    "before": 13,
+    "after": 15,
+    "false_applicable": 0
+  },
+  "rules_test": {
+    "total": 31,
+    "before": 24,
+    "after": 31,
+    "false_applicable": 0
+  },
+  "multi_hop": {
+    "total": 20,
+    "before": 8,
+    "after": 20,
+    "graph_unavailable": 0
+  },
+  "strict_engineering": {
+    "total": 15,
+    "abstentions": 15,
+    "leaked_records": 0
+  }
+}

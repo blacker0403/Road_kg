@@ -1,0 +1,45 @@
+# 高速公路养护知识层研究 - 项目全局配置 (configs/project.yaml)
+project:
+  name: pavement-knowledge
+  version: "0.9.0"
+  phase: P9
+
+paths:
+  raw_dir: data/raw
+  # 兼容实际仓库已有 data/standard 与建议目录 data/standards
+  standards_dirs:
+    - data/standard
+    - data/standards
+  literature_dir: data/literature
+  intermediate_dir: data/intermediate
+  processed_dir: data/processed
+  benchmark_dir: data/benchmark
+  audit_output_dir: results/audit
+  preprocessing_output_dir: results/preprocessing
+  alignment_output_dir: results/alignment
+  duckdb_path: databases/pavement_knowledge.duckdb
+  retrieval_index_dir: databases/p7_index
+  field_mapping_config: configs/field_mapping.yaml
+  standardization_config: configs/standardization.yaml
+
+audit:
+  exclude_globs:
+    - "~$*"
+    - "*.tmp"
+    - "*.bak"
+    - "*.swp"
+    - ".DS_Store"
+    - "Thumbs.db"
+  summary_markdown: data/raw/历年路段养护与检测数据汇总.md
+  cost_reference_docx: data/raw/养护措施费用.docx
+  summary_reference_counts:
+    road_directories: 5
+    routes_count: 7
+    total_route_length_km: 448.382
+    excel_files_total: 127
+    annual_evaluation_excels: 109
+    basic_info_excels: 18
+    cost_docx_files: 1
+    raw_data_rows_total: 136370
+    maintenance_annotated_rows: 25839
+    maintenance_merged_groups: 52

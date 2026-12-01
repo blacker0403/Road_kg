@@ -1,0 +1,527 @@
+rule_set: conflict_rules
+transform_version: 0.4.0-p4
+rule_count: 15
+rules:
+- id: RULE_CONFLICT_DOCX_A15_HET_Y_A
+  rule_id: RULE_CONFLICT_DOCX_A15_HET_Y_A
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HET_Y_A
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：HET-Y（A）
+    / HET-Y（B））。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_HET_Y_B
+  rule_id: RULE_CONFLICT_DOCX_A15_HET_Y_B
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HET_Y_B
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：HET-Y（A）
+    / HET-Y（B））。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_HIGH_TOUGHNESS_ULTRA_THIN
+  rule_id: RULE_CONFLICT_DOCX_A15_HIGH_TOUGHNESS_ULTRA_THIN
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HIGH_TOUGHNESS_ULTRA_THIN
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：高韧）。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_UTAC
+  rule_id: RULE_CONFLICT_DOCX_A15_UTAC
+  knowledge_kind: normative_rule
+  treatment_id: TRT_UTAC
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：UTAC）。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_HET_Y_C
+  rule_id: RULE_CONFLICT_DOCX_A15_HET_Y_C
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HET_Y_C
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：HET-Y（C））。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_NOVACHIP
+  rule_id: RULE_CONFLICT_DOCX_A15_NOVACHIP
+  knowledge_kind: normative_rule
+  treatment_id: TRT_NOVACHIP
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：Novachip）。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_UHPP
+  rule_id: RULE_CONFLICT_DOCX_A15_UHPP
+  knowledge_kind: normative_rule
+  treatment_id: TRT_UHPP
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：UHPP）。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_LIKETIE_WARM_MIX
+  rule_id: RULE_CONFLICT_DOCX_A15_LIKETIE_WARM_MIX
+  knowledge_kind: normative_rule
+  treatment_id: TRT_LIKETIE_WARM_MIX
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：沥可贴（温拌））。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_HOT_IN_PLACE_RECYCLING
+  rule_id: RULE_CONFLICT_DOCX_A15_HOT_IN_PLACE_RECYCLING
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HOT_IN_PLACE_RECYCLING
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：就地热再生）。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_SUPER_MICRO_SURFACING
+  rule_id: RULE_CONFLICT_DOCX_A15_SUPER_MICRO_SURFACING
+  knowledge_kind: normative_rule
+  treatment_id: TRT_SUPER_MICRO_SURFACING
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：超级微表）。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_ULTRA_BOND_WEARING
+  rule_id: RULE_CONFLICT_DOCX_A15_ULTRA_BOND_WEARING
+  knowledge_kind: normative_rule
+  treatment_id: TRT_ULTRA_BOND_WEARING
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：超粘磨耗层）。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_CAP_FOG_SEAL
+  rule_id: RULE_CONFLICT_DOCX_A15_CAP_FOG_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CAP_FOG_SEAL
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：CAP/EST）。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A15_EST_SEAL
+  rule_id: RULE_CONFLICT_DOCX_A15_EST_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_EST_SEAL
+  rule_modality: recommended_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - light
+      - medium
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_5
+  source_clause_number: 表A.1-5
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=4(表A.1-5)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 段落标题：'表A.1-5 各预防性养护方案适用情况（中、轻交通）'；但表内R00首行交通等级全部为：['重、特重']（行措施：CAP/EST）。
+  synthetic: false
+  review_status: conflict
+  review_basis: 《养护措施费用.docx》表A.1-5表名写'中、轻交通'而表头单元格全为'重、特重'，真实适用交通等级不明，严禁启用。
+  conflict_note: CONF_004：表A.1-5标题'中、轻交通'与表头首行'重、特重'直接矛盾。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A14_SUPER_MICRO_HEAVY_EXCL
+  rule_id: RULE_CONFLICT_DOCX_A14_SUPER_MICRO_HEAVY_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_SUPER_MICRO_SURFACING
+  rule_modality: exclusion_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 表A.1-4（重、特重交通）超级微表在全部13列工况下均标注为'不推荐'。
+  synthetic: false
+  review_status: conflict
+  review_basis: 与行业标准 JTG/T 5142-01-2021 表4.4.1（微表处/薄层罩面在重、特重、极重交通荷载等级下均为'✓适用'）及广东高速实际大量应用记录冲突，暂置conflict待人工裁定。
+  conflict_note: CONF_005：项目参考表A.1-4冷拌措施重特重交通全列'不推荐'与行标 JTG/T 5142-01-2021 表4.4.1
+    冲突。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
+- id: RULE_CONFLICT_DOCX_A14_ULTRA_BOND_HEAVY_EXCL
+  rule_id: RULE_CONFLICT_DOCX_A14_ULTRA_BOND_HEAVY_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_ULTRA_BOND_WEARING
+  rule_modality: exclusion_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: traffic_load_class
+      operator: in
+      value:
+      - heavy
+      - extra_heavy
+  missing_field_policy: insufficient_information
+  standard_id: STD_GD_APPENDIX_A_COST
+  standard_version: GD-APPENDIX-A-COST
+  effective_year: null
+  valid_from: null
+  source_clause_id: CLS_GD_APPENDIX_A_A_1_4
+  source_clause_number: 表A.1-4
+  source_id: SRC_0022
+  source_locator: data/raw/养护措施费用.docx#table=3(表A.1-4)
+  applicable_scope: conflict_disabled
+  priority: 0
+  raw_source_excerpt: 表A.1-4（重、特重交通）超粘磨耗层在全部13列工况下均标注为'不推荐'。
+  synthetic: false
+  review_status: conflict
+  review_basis: 与行业标准 JTG/T 5142-01-2021 表4.4.1（微表处/薄层罩面在重、特重、极重交通荷载等级下均为'✓适用'）及广东高速实际大量应用记录冲突，暂置conflict待人工裁定。
+  conflict_note: CONF_005：项目参考表A.1-4冷拌措施重特重交通全列'不推荐'与行标 JTG/T 5142-01-2021 表4.4.1
+    冲突。
+  transform_version: 0.4.0-p4
+  referenced_indicators: []

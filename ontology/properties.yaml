@@ -1,0 +1,149 @@
+# ==============================================================================
+# 高速公路养护领域本体 - 属性、数据类型、单位与受控枚举定义 (ontology/properties.yaml)
+# 版本: 0.3.1-p3
+# ==============================================================================
+
+ontology_version: "0.3.1-p3"
+
+data_types:
+  - string
+  - integer
+  - float
+  - boolean
+  - string_list
+  - json_object
+
+units:
+  m: {symbol: "m", dimension: length, description: "米（桩号、单元长度、线状病害长度）"}
+  km: {symbol: "km", dimension: length, description: "千米（路线总里程）"}
+  cm: {symbol: "cm", dimension: thickness, description: "厘米（路面结构层与罩面处治厚度）"}
+  mm: {symbol: "mm", dimension: length, description: "毫米（集料公称最大粒径、车辙深度）"}
+  "0.01mm": {symbol: "0.01mm", dimension: deflection, description: "0.01毫米（设计弯沉值）"}
+  m2: {symbol: "m²", dimension: area, description: "平方米（检测面积、面状病害与块状修补面积）"}
+  pct: {symbol: "%", dimension: ratio, description: "百分比（破损率DR、重车比例）"}
+  index_0_100: {symbol: "score", dimension: index, description: "0-100无量纲路况评定指数"}
+  veh_per_day: {symbol: "辆/日", dimension: traffic_flow, description: "日均自然交通量（非当量轴载）"}
+  axle_times: {symbol: "次", dimension: axle_load_count, description: "设计年限内累计标准轴载作用次数"}
+  yuan_per_m2: {symbol: "元/m²", dimension: unit_cost, description: "每平方米参考造价"}
+  raw_unit_preserved: {symbol: "raw", dimension: unverified_unit, description: "原样保留待核实单位（如UTAC '元/m1'）"}
+  year: {symbol: "年", dimension: time_year, description: "日历年份或参考使用年限"}
+  ratio_0_1: {symbol: "ratio", dimension: ratio, description: "[0, 1] 空间覆盖比例或病害折算权重"}
+
+enums:
+  subgraph:
+    - domain_concept_subgraph
+    - road_temporal_instance_subgraph
+    - historical_case_subgraph
+    - provenance_subgraph
+
+  knowledge_kind:
+    - domain_concept          # 领域概念/术语分类定义
+    - normative_clause        # 规范原文条款/表格
+    - normative_rule          # 条件化适用性规则
+    - reference_parameter     # 资料参考单价/参考寿命（非实测结算）
+    - empirical_observation   # 历史工程实测/报表观测事实
+    - candidate_event         # 基于历史标注归并的候选养护事件
+    - descriptive_case        # 历史案例描述与观测前后变化（非因果效应）
+    - source_evidence         # 原始文件/工作表/单元格/文档证据
+
+  review_status:
+    - draft
+    - pending_review
+    - approved
+    - active
+    - conflict
+    - rejected
+
+  confidence_status:
+    - verified_lane_unit
+    - verified_direction_interval
+    - verified_section_direction
+    - shared_corridor_summary
+    - reported_lane_annotation
+    - candidate_direction_level
+    - candidate_unknown_lane
+    - partial_boundary_shift
+    - pending_process_review
+    - outlier_flagged_traffic
+    - conflict_thickness_mismatch
+    - conflict_unverified_direction
+    - conflict
+
+  available_time_status:
+    - verified_contemporary
+    - unknown_retrospective
+
+  direction_code:
+    - UP
+    - DOWN
+    - BOTH
+    - UNKNOWN
+
+  pavement_type:
+    - asphalt
+    - cement
+    - composite
+    - unknown
+
+  structure_category:
+    - subgrade
+    - bridge
+    - tunnel
+    - unknown
+
+  condition_grade_code:
+    - excellent
+    - good
+    - medium
+    - inferior
+    - poor
+
+  event_status:
+    - reported
+    - verified
+    - conflict
+    - unknown
+
+  case_quality_grade:
+    - A   # 时间核实且前后检测完整无干扰
+    - B   # 时间基本明确（按年度前后测完整）、部分背景或次要工况缺失
+    - C   # 仅历史标注、缺前测或后测或同年顺序不明，仅限历史应用位置查询
+    - D   # 存在明显年份/方向/厚度冲突，禁止用于推荐检索
+
+  rule_modality:
+    - required_condition
+    - recommended_condition
+    - exclusion_condition
+
+common_properties:
+  id:
+    type: string
+    required: true
+    description: "全局唯一确定性实体标识符"
+  knowledge_kind:
+    type: string
+    enum: knowledge_kind
+    required: true
+    description: "认识论知识类别（严格区分概念、规范规则、实测观测、参考值与候选推断）"
+  review_status:
+    type: string
+    enum: review_status
+    required: false
+    description: "知识或待审术语的审核状态"
+  transform_version:
+    type: string
+    required: false
+    description: "数据清洗或知识抽取构建版本号"
+
+  available_time_status:
+    type: string
+    enum: available_time_status
+  available_date:
+    type: string
+    description: "资料实际可用日期（ISO 8601）；未知时留空"
+  valid_from:
+    type: string
+    description: "有依据的有效期起始日期（ISO 8601）"
+  valid_to:
+    type: string
+    description: "有依据的有效期终止日期（ISO 8601）"

@@ -1,0 +1,482 @@
+# ==============================================================================
+# 高速公路养护知识层研究 - P1/P2 数据清洗、术语映射与时空关联配置 (configs/standardization.yaml)
+# 说明：
+# 1. 所有路段标识、枚举编码、材料映射、工法别名、异常校验范围与时空匹配规则均在此配置化管理，允许后续扩展。
+# 2. 严格遵守 AGENTS.md 不可违反约束：
+#    - 路线编号不单独作为唯一键（如 S14 拆分为 S14_XINYANG_EAST 与 S14_XINYANG_WEST）；
+#    - 4cmGAC-16 等工艺不明标注设为 pending_review，严禁擅自认定为铣刨重铺；
+#    - 空白养护历史、空白最近大修年编码为 unknown，严禁视为未养护；
+#    - 半开区间交集 [start, end)，仅端点接触不计入重叠。
+# ==============================================================================
+
+transform_version: "0.2.0-p1p2"
+
+routes:
+  - route_id: G80_GUANGYUN
+    raw_route_names: ["广云_G80"]
+    route_code: G80
+    corridor_name_cn: 广云高速
+    display_name: "广云 G80"
+    directory: 广云
+  - route_id: S51_YUNLUO
+    raw_route_names: ["云罗_S51"]
+    route_code: S51
+    corridor_name_cn: 云罗高速(S51段)
+    display_name: "云罗 S51"
+    directory: 云罗
+  - route_id: G2518_YUNLUO
+    raw_route_names: ["云罗_G2518"]
+    route_code: G2518
+    corridor_name_cn: 云罗高速(G2518段)
+    display_name: "云罗 G2518"
+    directory: 云罗
+  - route_id: G0422_XINBO
+    raw_route_names: ["新博_G0422"]
+    route_code: G0422
+    corridor_name_cn: 新博高速
+    display_name: "新博 G0422"
+    directory: 新博
+  - route_id: S14_XINYANG_EAST
+    raw_route_names: ["新阳东", "新阳东_S14"]
+    route_code: S14
+    corridor_name_cn: 汕湛高速新阳东段
+    display_name: "新阳东 S14"
+    directory: 新阳
+  - route_id: S14_XINYANG_WEST
+    raw_route_names: ["新阳西", "新阳西_S14"]
+    route_code: S14
+    corridor_name_cn: 汕湛高速新阳西段
+    display_name: "新阳西 S14"
+    directory: 新阳
+  - route_id: S6_HEHUIGUAN
+    raw_route_names: ["河惠莞_S6"]
+    route_code: S6
+    corridor_name_cn: 河惠莞高速
+    display_name: "河惠莞 S6"
+    directory: 河惠莞
+
+enums:
+  direction:
+    上行: UP
+    下行: DOWN
+  pavement_type:
+    沥青: asphalt
+    水泥: cement
+  structure_category:
+    路基: subgrade
+    桥梁: bridge
+    隧道: tunnel
+  base_category:
+    半刚性基层: semi_rigid_base
+    刚性基层: rigid_base
+    组合式基层: composite_base
+    水泥路面: cement_pavement_slab
+  condition_grade:
+    优: excellent
+    良: good
+    中: medium
+    次: inferior
+    差: poor
+
+validation_thresholds:
+  indicator_min: 0.0
+  indicator_max: 100.0
+  stake_length_tolerance_m: 1.0
+  thickness_sum_tolerance_cm: 0.05
+  extreme_natural_traffic_veh_per_day: 40000.0
+
+# 历史养护工法标准字典与别名映射（覆盖全部20种实测原文及扩展变体）
+treatments:
+  - treatment_id: TRT_MICRO_SURFACING
+    standard_name: 普通微表处
+    preliminary_category: surface_treatment
+    process_type: cold_slurry_surfacing
+    material_family: micro_surfacing
+    variant_code: standard
+    review_status: approved
+    aliases:
+      - raw_alias: "1cm普通微表"
+        thickness_cm: 1.0
+      - raw_alias: "普通微表"
+        thickness_cm: null
+
+  - treatment_id: TRT_SUPER_MICRO_SURFACING
+    standard_name: 超级微表处
+    preliminary_category: surface_treatment
+    process_type: fiber_modified_micro_surfacing
+    material_family: super_micro_surfacing
+    variant_code: super
+    review_status: approved
+    aliases:
+      - raw_alias: "1cm超级微表"
+        thickness_cm: 1.0
+      - raw_alias: "超级微表"
+        thickness_cm: null
+
+  - treatment_id: TRT_FINE_SURFACE_TREATMENT
+    standard_name: 精表处
+    preliminary_category: surface_treatment
+    process_type: fine_surface_dressing
+    material_family: seal_coat
+    variant_code: standard
+    review_status: approved
+    aliases:
+      - raw_alias: "1cm精表处"
+        thickness_cm: 1.0
+      - raw_alias: "精表处"
+        thickness_cm: null
+
+  - treatment_id: TRT_ULTRA_BOND_WEARING
+    standard_name: 超粘磨耗层
+    preliminary_category: thin_wearing_course
+    process_type: cold_ultra_bond_overlay
+    material_family: ultra_bond_emulsion_mix
+    variant_code: standard
+    review_status: approved
+    aliases:
+      - raw_alias: "1cm超粘磨耗层"
+        thickness_cm: 1.0
+      - raw_alias: "超粘磨耗层"
+        thickness_cm: null
+
+  - treatment_id: TRT_HIGH_TOUGHNESS_ULTRA_THIN
+    standard_name: 高韧超薄磨耗层
+    preliminary_category: ultra_thin_overlay
+    process_type: hot_ultra_thin_overlay
+    material_family: high_toughness_asphalt
+    variant_code: standard
+    review_status: approved
+    aliases:
+      - raw_alias: "1.2cm高韧超薄磨耗层"
+        thickness_cm: 1.2
+      - raw_alias: "高韧超薄"
+        thickness_cm: null
+
+  - treatment_id: TRT_NOVACHIP
+    standard_name: Novachip超薄磨耗层
+    preliminary_category: ultra_thin_overlay
+    process_type: synchronous_bonded_ultra_thin_overlay
+    material_family: novachip_gap_graded
+    variant_code: Type-B
+    review_status: approved
+    aliases:
+      - raw_alias: "2cmNovachip"
+        thickness_cm: 2.0
+      - raw_alias: "Novachip"
+        thickness_cm: null
+
+  - treatment_id: TRT_HET_P
+    standard_name: HET-P高弹排水超薄罩面
+    preliminary_category: ultra_thin_overlay
+    process_type: hot_open_graded_ultra_thin_overlay
+    material_family: HET-P
+    variant_code: HET-P
+    review_status: approved
+    aliases:
+      - raw_alias: "2cmHET-P"
+        thickness_cm: 2.0
+      - raw_alias: "HET-P"
+        thickness_cm: null
+
+  - treatment_id: TRT_HET_Y_A
+    standard_name: HET-Y(A)密级配超薄罩面
+    preliminary_category: ultra_thin_overlay
+    process_type: hot_dense_ultra_thin_overlay
+    material_family: HET-Y
+    variant_code: HET-Y(A)
+    review_status: approved
+    aliases:
+      - raw_alias: "2cmHET-Y（A）"
+        thickness_cm: 2.0
+      - raw_alias: "2cmHET-Y(A)"
+        thickness_cm: 2.0
+      - raw_alias: "HET-Y（A）"
+        thickness_cm: null
+
+  - treatment_id: TRT_HET_Y_A_STEEL_SLAG
+    standard_name: HET-Y(A)钢渣超薄罩面
+    parent_treatment_id: TRT_HET_Y_A
+    preliminary_category: ultra_thin_overlay
+    process_type: hot_dense_ultra_thin_overlay
+    material_family: HET-Y
+    variant_code: HET-Y(A)-STEEL-SLAG
+    aggregate_special: steel_slag
+    review_status: approved
+    aliases:
+      - raw_alias: "2cmHET-Y（A）钢渣"
+        thickness_cm: 2.0
+      - raw_alias: "2cmHET-Y(A)钢渣"
+        thickness_cm: 2.0
+
+  - treatment_id: TRT_HET_Y_B
+    standard_name: HET-Y(B)超薄罩面
+    preliminary_category: ultra_thin_overlay
+    process_type: hot_ultra_thin_overlay
+    material_family: HET-Y
+    variant_code: HET-Y(B)
+    review_status: approved
+    aliases:
+      - raw_alias: "HET-Y（B）"
+        thickness_cm: null
+      - raw_alias: "HET-Y(B)"
+        thickness_cm: null
+
+  - treatment_id: TRT_HET_Y_C
+    standard_name: HET-Y(C)静音排水超薄罩面
+    preliminary_category: ultra_thin_overlay
+    process_type: hot_drainage_ultra_thin_overlay
+    material_family: HET-Y
+    variant_code: HET-Y(C)
+    review_status: approved
+    aliases:
+      - raw_alias: "HET-Y（C）"
+        thickness_cm: null
+      - raw_alias: "HET-Y(C)"
+        thickness_cm: null
+
+  - treatment_id: TRT_UHPP
+    standard_name: UHPP高性能排水路面罩面
+    preliminary_category: ultra_thin_overlay
+    process_type: hot_open_graded_drainage_overlay
+    material_family: UHPP
+    variant_code: UHPP-2
+    review_status: approved
+    aliases:
+      - raw_alias: "2cmUHPP"
+        thickness_cm: 2.0
+      - raw_alias: "UHPP"
+        thickness_cm: null
+      - raw_alias: "UHPP高性能排水路面"
+        thickness_cm: null
+
+  - treatment_id: TRT_OGFC_10
+    standard_name: OGFC-10开级配抗滑磨耗层
+    preliminary_category: ultra_thin_overlay
+    process_type: open_graded_friction_course
+    material_family: OGFC
+    gradation_code: OGFC-10
+    nominal_max_aggregate_mm: 10
+    review_status: approved
+    aliases:
+      - raw_alias: "2cmOGFC-10"
+        thickness_cm: 2.0
+      - raw_alias: "OGFC-10"
+        thickness_cm: null
+
+  - treatment_id: TRT_HOT_IN_PLACE_RECYCLING
+    standard_name: 就地热再生
+    preliminary_category: recycling
+    process_type: hot_in_place_recycling
+    material_family: recycled_asphalt_mixture
+    variant_code: standard
+    review_status: approved
+    aliases:
+      - raw_alias: "就地热再生"
+        thickness_cm: null
+
+  - treatment_id: TRT_LASER_TEXTURING
+    standard_name: 激光纹理雕刻
+    preliminary_category: functional_restoration
+    process_type: surface_laser_texturing
+    material_family: none_mechanical_texturing
+    variant_code: standard
+    review_status: approved
+    aliases:
+      - raw_alias: "激光纹理雕刻"
+        thickness_cm: null
+
+  - treatment_id: TRT_MILL_REPAVE_GAC
+    standard_name: 铣刨重铺GAC沥青面层
+    preliminary_category: surface_rehabilitation
+    process_type: mill_and_repave
+    material_family: GAC
+    variant_code: GAC_general
+    review_status: approved
+    aliases:
+      - raw_alias: "铣刨重铺4cmGAC"
+        thickness_cm: 4.0
+        gradation_code: GAC
+        nominal_max_aggregate_mm: null
+      - raw_alias: "铣刨重铺4cmGAC-16"
+        thickness_cm: 4.0
+        gradation_code: GAC-16
+        nominal_max_aggregate_mm: 16
+      - raw_alias: "铣刨重铺5cmGAC-13"
+        thickness_cm: 5.0
+        gradation_code: GAC-13
+        nominal_max_aggregate_mm: 13
+      - raw_alias: "铣刨重铺5cmGAC-16"
+        thickness_cm: 5.0
+        gradation_code: GAC-16
+        nominal_max_aggregate_mm: 16
+
+  - treatment_id: TRT_MILL_LEVEL_GAC
+    standard_name: 铣刨调平GAC沥青层
+    preliminary_category: surface_rehabilitation
+    process_type: mill_and_leveling
+    material_family: GAC
+    variant_code: GAC_leveling
+    review_status: approved
+    aliases:
+      - raw_alias: "铣刨调平10cmGAC"
+        thickness_cm: 10.0
+        gradation_code: GAC
+        nominal_max_aggregate_mm: null
+
+  - treatment_id: TRT_DCG_GROUTING
+    standard_name: DCG注浆补强
+    preliminary_category: structural_strengthening
+    process_type: base_or_subgrade_grouting
+    material_family: DCG_grout
+    variant_code: DCG
+    review_status: approved
+    aliases:
+      - raw_alias: "DCG注浆"
+        thickness_cm: null
+
+  - treatment_id: TRT_UNVERIFIED_4CM_GAC16
+    standard_name: "4cmGAC-16面层措施(工艺待核实)"
+    preliminary_category: pending_verification
+    process_type: unknown_mill_or_overlay
+    material_family: GAC
+    gradation_code: GAC-16
+    nominal_max_aggregate_mm: 16
+    review_status: pending_review
+    note: "原表仅记'4cmGAC-16'(广云MQI 2013/2014/2016/2017)，未写明铣刨重铺或直接罩面，依约束保留待核实状态"
+    aliases:
+      - raw_alias: "4cmGAC-16"
+        thickness_cm: 4.0
+        gradation_code: GAC-16
+        nominal_max_aggregate_mm: 16
+
+# 路面结构层材料术语映射规则
+material_patterns:
+  - code: MAT_GAC_13C_MOD
+    match_regex: "GAC-13C"
+    standard_name: 细粒式改性沥青混凝土(GAC-13C)
+    material_family: asphalt_mixture
+    gradation: GAC-13C
+    is_modified: true
+  - code: MAT_GAC_16C_MOD
+    match_regex: "GAC-16C"
+    standard_name: 中粒式改性沥青混凝土(GAC-16C)
+    material_family: asphalt_mixture
+    gradation: GAC-16C
+    is_modified: true
+  - code: MAT_GAC_20C_MOD
+    match_regex: "GAC-20C"
+    standard_name: 中粒式改性沥青混凝土(GAC-20C)
+    material_family: asphalt_mixture
+    gradation: GAC-20C
+    is_modified: true
+  - code: MAT_GAC_25C
+    match_regex: "GAC-25C"
+    standard_name: 粗粒式沥青混凝土(GAC-25C)
+    material_family: asphalt_mixture
+    gradation: GAC-25C
+    is_modified: false
+  - code: MAT_GAC_25
+    match_regex: "GAC-25(?!C)"
+    standard_name: 粗粒式沥青混凝土(GAC-25)
+    material_family: asphalt_mixture
+    gradation: GAC-25
+    is_modified: false
+  - code: MAT_SMA_13_MOD
+    match_regex: "SMA-13"
+    standard_name: 改性沥青玛蹄脂碎石混合料(SMA-13)
+    material_family: asphalt_mixture
+    gradation: SMA-13
+    is_modified: true
+  - code: MAT_AC_13_SBS
+    match_regex: "AC-13"
+    standard_name: 细粒式SBS改性沥青混凝土(AC-13)
+    material_family: asphalt_mixture
+    gradation: AC-13
+    is_modified: true
+  - code: MAT_AC_20C_MOD
+    match_regex: "AC-20C"
+    standard_name: 中粒式改性沥青混凝土(AC-20C)
+    material_family: asphalt_mixture
+    gradation: AC-20C
+    is_modified: true
+  - code: MAT_AC_20_SBS
+    match_regex: "AC-20(?!C)"
+    standard_name: 中粒式SBS改性沥青混凝土(AC-20)
+    material_family: asphalt_mixture
+    gradation: AC-20
+    is_modified: true
+  - code: MAT_AC_25
+    match_regex: "AC-25"
+    standard_name: 粗粒式沥青混凝土(AC-25)
+    material_family: asphalt_mixture
+    gradation: AC-25
+    is_modified: false
+  - code: MAT_ATB_25
+    match_regex: "ATB-25"
+    standard_name: 密级配沥青稳定碎石(ATB-25)
+    material_family: asphalt_treated_base
+    gradation: ATB-25
+    is_modified: false
+  - code: MAT_PCC_SURFACE
+    match_regex: "水泥混凝土面层"
+    standard_name: 水泥混凝土面层
+    material_family: cement_concrete
+    gradation: PCC
+    is_modified: false
+  - code: MAT_RCC_BASE
+    match_regex: "碾压混凝土"
+    standard_name: 碾压混凝土基层(RCC)
+    material_family: roller_compacted_concrete
+    gradation: RCC
+    is_modified: false
+  - code: MAT_C40_CONCRETE
+    match_regex: "C40"
+    standard_name: C40水泥混凝土基层
+    material_family: cement_concrete
+    gradation: C40
+    is_modified: false
+  - code: MAT_C20_CONCRETE
+    match_regex: "C20"
+    standard_name: C20素混凝土底基层/整平层
+    material_family: cement_concrete
+    gradation: C20
+    is_modified: false
+  - code: MAT_CTB
+    match_regex: "水泥稳定(级配)?(碎石|粒料)"
+    standard_name: 水泥稳定碎石/粒料
+    material_family: cement_stabilized_base
+    gradation: CTB
+    is_modified: false
+  - code: MAT_GRADED_CRUSHED_STONE
+    match_regex: "(?<!水泥稳定)级配碎石"
+    standard_name: 级配碎石柔性基层/垫层
+    material_family: unbound_granular
+    gradation: GCS
+    is_modified: false
+  - code: MAT_UNSCREENED_CRUSHED_STONE
+    match_regex: "未筛分碎石"
+    standard_name: 未筛分碎石垫层
+    material_family: unbound_granular
+    gradation: UCS
+    is_modified: false
+
+alignment:
+  min_overlap_epsilon_m: 1.0e-6
+  canonical_grid_preferred_years: [2020, 2024, 2025]
+  length_weightable_indicators:
+    - pqi
+    - pci_standard
+    - pci_repaired
+    - rqi
+    - rdi
+    - pbi
+    - pwi
+    - sri
+    - pssi
+    - mqi
+    - sci
+    - bci
+    - tci
+  non_splittable_quantities:
+    - distress_measured_value
+    - patch_trace_value

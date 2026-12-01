@@ -1,0 +1,50 @@
+# Deterministic Problem-Driven Multi-Source Routing Configuration (Route A - Stage P15)
+version: "1.0.0-p15"
+fallback_policy: "fixed_all_channels"
+
+intent_patterns:
+  single_fact:
+    keywords: ["厚度", "通车", "长度", "车道数", "多少分", "是多少", "RDI", "RQI", "SRI", "PQI", "PCI", "交通量", "重车"]
+    primary_channels: ["structured_facts"]
+    auxiliary_channels: ["provenance"]
+
+  multi_hop_relation:
+    keywords: ["结构层", "各层材料", "关联路径", "关系图", "支撑条款", "来源路径", "三跳", "两跳", "多跳"]
+    primary_channels: ["knowledge_graph", "structured_facts"]
+    auxiliary_channels: ["provenance"]
+
+  temporal_state:
+    keywords: ["历年", "变化", "前后", "差值", "演化", "连续", "新记录", "新出现", "期间", "趋势"]
+    primary_channels: ["structured_facts", "derived_knowledge"]
+    auxiliary_channels: ["provenance"]
+
+  normative_clause:
+    keywords: ["规范", "标准", "条款", "哪张表", "哪一表", "附录", "定义", "术语", "要求", "规定", "年限", "频率"]
+    primary_channels: ["standard_text"]
+    auxiliary_channels: ["clause_expansion", "provenance"]
+
+  similar_case:
+    keywords: ["相似", "案例", "同类工程", "参考工程"]
+    primary_channels: ["case_retrieval"]
+    auxiliary_channels: ["structured_facts", "provenance"]
+
+  applicability_check:
+    keywords: ["适用", "能否", "可否", "校核", "满足条件", "排除条件"]
+    primary_channels: ["applicability_rules", "derived_knowledge"]
+    auxiliary_channels: ["structured_facts", "standard_text", "provenance"]
+
+  missing_or_conflict:
+    keywords: ["冲突", "矛盾", "不一致", "缺失", "缺少", "信息不足", "待核实", "回填"]
+    primary_channels: ["structured_facts", "derived_knowledge", "conflict_registry"]
+    auxiliary_channels: ["applicability_rules", "provenance"]
+
+  compound_conditional:
+    markers: ["如果", "若", "否则", "同时", "并且", "并校核", "既要"]
+    decompose_subqueries: true
+
+quotas:
+  mandatory_rule_clauses_min: 3
+  max_clauses: 8
+  max_cases: 5
+  max_graph_paths: 15
+  max_char_budget: 6000

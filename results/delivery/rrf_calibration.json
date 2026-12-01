@@ -1,0 +1,96 @@
+{
+  "target": "p8_annotated_relevance",
+  "query_scope": "retrospective/exact default filters/top-8",
+  "method": "platt_scaling_l2_1",
+  "benchmark_sha256": "c07f254dd226f76dca8bae85b819cf33dd04aedeaeb9ab543cf46e87f76baa5a",
+  "index_manifest_sha256": "9225f2f4674498aea6f669f171626542e211f6b25e0743545647d416868270f2",
+  "standards_sha256": "00b11b34e6872caff3a00212f643b77970906829160fee3e1eef58b96f5ecbe6",
+  "model": {
+    "intercept": -2.0891089094420443,
+    "slope": 1.258939185346009,
+    "score_center": 0.029500382843478525,
+    "score_scale": 0.002984789537995679,
+    "score_min": 0.015625,
+    "score_max": 0.03278688524590164
+  },
+  "dev": {
+    "questions": 11,
+    "candidates": 88,
+    "positives": 13,
+    "in_range": 88,
+    "in_range_positives": 13,
+    "brier": 0.11072360031563346,
+    "constant_brier": 0.12590392561983468,
+    "log_loss": 0.3662956570181172,
+    "reliability": [
+      {
+        "low": 0,
+        "high": 0.1,
+        "n": 35,
+        "predicted": 0.06140338960801192,
+        "observed": 0.05714285714285714
+      },
+      {
+        "low": 0.1,
+        "high": 0.2,
+        "n": 29,
+        "predicted": 0.14748986579591095,
+        "observed": 0.06896551724137931
+      },
+      {
+        "low": 0.2,
+        "high": 0.3,
+        "n": 16,
+        "predicted": 0.2528402736764902,
+        "observed": 0.375
+      },
+      {
+        "low": 0.3,
+        "high": 0.5,
+        "n": 8,
+        "predicted": 0.31602885960179006,
+        "observed": 0.375
+      }
+    ]
+  },
+  "test": {
+    "questions": 20,
+    "candidates": 160,
+    "positives": 20,
+    "in_range": 160,
+    "in_range_positives": 20,
+    "brier": 0.08682412481261993,
+    "constant_brier": 0.10989152892561985,
+    "log_loss": 0.3011467672148894,
+    "reliability": [
+      {
+        "low": 0,
+        "high": 0.1,
+        "n": 73,
+        "predicted": 0.052358731759554904,
+        "observed": 0.0273972602739726
+      },
+      {
+        "low": 0.1,
+        "high": 0.2,
+        "n": 46,
+        "predicted": 0.13824272875133856,
+        "observed": 0.043478260869565216
+      },
+      {
+        "low": 0.2,
+        "high": 0.3,
+        "n": 30,
+        "predicted": 0.24258423637416648,
+        "observed": 0.2
+      },
+      {
+        "low": 0.3,
+        "high": 0.5,
+        "n": 11,
+        "predicted": 0.32456124502608313,
+        "observed": 0.9090909090909091
+      }
+    ]
+  }
+}

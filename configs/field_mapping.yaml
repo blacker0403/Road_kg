@@ -1,0 +1,380 @@
+# ==============================================================================
+# 高速公路养护知识层研究 - P0 原始表头字段映射候选配置 (configs/field_mapping.yaml)
+# 说明：
+# 1. 本配置基于对 127 份 Excel 与 1 份 DOCX 的真实扫描结果建立，供 P1 标准化与审计追溯使用。
+# 2. 严格保留所有未映射字段、冗余快照字段及空模板列，通过 mapping_status 明确语义状态：
+#    - candidate_mapped: 具有明确标准字段候选，可在 P1 解析入库
+#    - snapshot_context_non_authoritative: 评定表导出的平台快照关联列（如内嵌交通量），不作为当期实测权威值
+#    - redundant_subsegment_field: 路段信息表“路段一”子表字段（含设计弯沉、累计轴载等关键补充属性）
+#    - empty_template_column: 路段信息表“路段二~五”等全空预留模板列，原样登记但不生成空实体
+#    - unverified_preserved: 含义待核实字段（如结构表“备注”列中的数字），保留原值不臆测
+# 3. 任何未在此配置中出现的动态新列，审计器会自动归入 unrecognized_fields 并完整记录。
+# ==============================================================================
+
+schema_version: "0.1.0-p0"
+
+route_identifier_conventions:
+  note: "路线编码（如 S14）不能单独作为唯一键；新阳东与新阳西同属 S14 但分属不同管养区段。"
+  known_corridors:
+    - route_id_candidate: G80_GUANGYUN
+      raw_route_name: 广云_G80
+      route_code: G80
+      directory: 广云
+    - route_id_candidate: S51_YUNLUO
+      raw_route_name: 云罗_S51
+      route_code: S51
+      directory: 云罗
+    - route_id_candidate: G2518_YUNLUO
+      raw_route_name: 云罗_G2518
+      route_code: G2518
+      directory: 云罗
+    - route_id_candidate: G0422_XINBO
+      raw_route_name: 新博_G0422
+      route_code: G0422
+      directory: 新博
+    - route_id_candidate: S14_XINYANG_EAST
+      raw_route_name: 新阳东
+      route_code: S14
+      directory: 新阳
+    - route_id_candidate: S14_XINYANG_WEST
+      raw_route_name: 新阳西
+      route_code: S14
+      directory: 新阳
+    - route_id_candidate: S6_HEHUIGUAN
+      raw_route_name: 河惠莞_S6
+      route_code: S6
+      directory: 河惠莞
+
+excel_tables:
+  route_info:
+    sheet_names: ["Sheet1"]
+    target_table_candidate: routes
+    granularity: management_route
+    fields:
+      二级单位: {candidate_field: secondary_unit, type: string, unit: null, mapping_status: candidate_mapped}
+      项目名称: {candidate_field: project_name, type: string, unit: null, mapping_status: candidate_mapped}
+      路段名称: {candidate_field: raw_route_name, type: string, unit: null, mapping_status: candidate_mapped}
+      路线编码: {candidate_field: route_code, type: string, unit: null, mapping_status: candidate_mapped}
+      管养单位: {candidate_field: management_unit, type: string, unit: null, mapping_status: candidate_mapped}
+      通车时间: {candidate_field: opening_year, type: integer, unit: year, mapping_status: candidate_mapped}
+      起点桩号: {candidate_field: start_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      终点桩号: {candidate_field: end_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      路线长度: {candidate_field: route_length_km, type: float, unit: km, mapping_status: candidate_mapped}
+      车道数: {candidate_field: lane_count, type: integer, unit: lane, mapping_status: candidate_mapped}
+      最近一次全线大修年: {candidate_field: last_major_rehab_year, type: integer, unit: year, mapping_status: candidate_mapped, note: "6份原表全部为空，标记为 unknown 而非未大修"}
+      路段一: {candidate_field: subroute_1_name, type: string, unit: null, mapping_status: redundant_subsegment_field}
+      路线编码一: {candidate_field: subroute_1_code, type: string, unit: null, mapping_status: redundant_subsegment_field}
+      通车时间一: {candidate_field: subroute_1_opening_year, type: integer, unit: year, mapping_status: redundant_subsegment_field}
+      起点桩号一: {candidate_field: subroute_1_start_stake_m, type: float, unit: m, mapping_status: redundant_subsegment_field}
+      终点桩号一: {candidate_field: subroute_1_end_stake_m, type: float, unit: m, mapping_status: redundant_subsegment_field}
+      路段长度（km）一: {candidate_field: subroute_1_length_km, type: float, unit: km, mapping_status: redundant_subsegment_field}
+      设计弯沉（0.01mm）一: {candidate_field: design_deflection_001mm, type: float, unit: "0.01mm", mapping_status: candidate_mapped, note: "主表前11列无此字段，需从路段一提取并核对起讫范围一致性"}
+      设计年限内累计轴载次数一: {candidate_field: design_cumulative_axle_loads, type: float, unit: axle_times, mapping_status: candidate_mapped, note: "主表前11列无此字段，为设计累计轴载而非实测年度轴载"}
+      车道数一: {candidate_field: subroute_1_lane_count, type: integer, unit: lane, mapping_status: redundant_subsegment_field}
+    template_column_patterns:
+      - pattern: "^(路段|路线编码|通车时间|起点桩号|终点桩号|路段长度（km）|设计弯沉（0\\.01mm）|设计年限内累计轴载次数|车道数)(二|三|四|五)$"
+        mapping_status: empty_template_column
+        note: "原表第21至56列仅有表头无任何数据；第57至16384列为空白格式列"
+
+  PQI:
+    sheet_names: ["路面评定结果汇总"]
+    target_table_candidate: inspections
+    granularity: lane_segment_year
+    fields:
+      路段名称: {candidate_field: raw_route_name, type: string, unit: null, mapping_status: candidate_mapped}
+      二级单位: {candidate_field: secondary_unit, type: string, unit: null, mapping_status: candidate_mapped}
+      评定年份: {candidate_field: evaluation_year, type: integer, unit: year, mapping_status: candidate_mapped}
+      养护历史: {candidate_field: raw_maintenance_history, type: string, unit: null, mapping_status: candidate_mapped, target_secondary: maintenance_observations}
+      收费站间断面: {candidate_field: snapshot_toll_section, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      交通量: {candidate_field: snapshot_traffic_volume, type: float, unit: "veh/day", mapping_status: snapshot_context_non_authoritative, note: "平台导出快照回填值，含跨年泄漏及端部未匹配0值，不作为当年权威交通量"}
+      构造物: {candidate_field: snapshot_structure_Category, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      桥隧名称: {candidate_field: snapshot_bridge_tunnel_name, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      结构层类型: {candidate_field: snapshot_base_layer_type, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      路线编码: {candidate_field: route_code, type: string, unit: null, mapping_status: candidate_mapped}
+      路面类型: {candidate_field: pavement_type, type: string, unit: null, mapping_status: candidate_mapped}
+      路线方向: {candidate_field: direction, type: string, unit: null, mapping_status: candidate_mapped}
+      车道: {candidate_field: lane_code, type: string, unit: null, mapping_status: candidate_mapped}
+      起点桩号: {candidate_field: start_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      终点桩号: {candidate_field: end_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      长度（m）: {candidate_field: segment_length_m, type: float, unit: m, mapping_status: candidate_mapped}
+      PQI: {candidate_field: pqi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      评定等级: {candidate_field: pqi_grade, type: string, unit: grade, mapping_status: candidate_mapped}
+      PCI: {candidate_field: pci_standard, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      PCI（修补）: {candidate_field: pci_repaired, type: float, unit: index_0_100, mapping_status: candidate_mapped, note: "必须与规范PCI严格区分"}
+      RQI: {candidate_field: rqi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      RDI: {candidate_field: rdi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      PBI: {candidate_field: pbi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      PWI: {candidate_field: pwi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      SRI: {candidate_field: sri, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      PSSI: {candidate_field: pssi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+
+  MQI:
+    sheet_names: ["公路技术状况（MQI）"]
+    target_table_candidate: inspections
+    granularity: direction_segment_year_no_lane
+    fields:
+      路段名称: {candidate_field: raw_route_name, type: string, unit: null, mapping_status: candidate_mapped}
+      二级单位: {candidate_field: secondary_unit, type: string, unit: null, mapping_status: candidate_mapped}
+      评定年份: {candidate_field: evaluation_year, type: integer, unit: year, mapping_status: candidate_mapped}
+      养护历史: {candidate_field: raw_maintenance_history, type: string, unit: null, mapping_status: candidate_mapped, target_secondary: maintenance_observations}
+      收费站间断面: {candidate_field: snapshot_toll_section, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      交通量: {candidate_field: snapshot_traffic_volume, type: float, unit: "veh/day", mapping_status: snapshot_context_non_authoritative}
+      构造物: {candidate_field: snapshot_structure_category, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      结构层类型: {candidate_field: snapshot_base_layer_type, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      路线编码: {candidate_field: route_code, type: string, unit: null, mapping_status: candidate_mapped}
+      路面类型: {candidate_field: pavement_type, type: string, unit: null, mapping_status: candidate_mapped}
+      路线方向: {candidate_field: direction, type: string, unit: null, mapping_status: candidate_mapped}
+      起点桩号: {candidate_field: start_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      终点桩号: {candidate_field: end_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      长度（m）: {candidate_field: segment_length_m, type: float, unit: m, mapping_status: candidate_mapped}
+      MQI: {candidate_field: mqi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      MQI__merged_col_P_grade: {candidate_field: mqi_grade, type: string, unit: grade, mapping_status: candidate_mapped, note: "原表 O1:P2 合并显示 'MQI'，O列为数值，P列为未单独命名的评定等级（优/良/中/次/差）"}
+      SCI: {candidate_field: sci, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      PQI: {candidate_field: mqi_table_pqi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "PQI分项指标|PCI": {candidate_field: mqi_table_pci, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "PQI分项指标|RQI": {candidate_field: mqi_table_rqi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "PQI分项指标|RDI": {candidate_field: mqi_table_rdi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "PQI分项指标|PBI": {candidate_field: mqi_table_pbi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "PQI分项指标|PWI": {candidate_field: mqi_table_pwi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "PQI分项指标|SRI": {candidate_field: mqi_table_sri, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "PQI分项指标|PSSI": {candidate_field: mqi_table_pssi, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      BCI: {candidate_field: bci, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      TCI: {candidate_field: tci, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+
+  asphalt_PCI:
+    sheet_names: ["沥青-损坏状况PCI"]
+    target_table_candidate: "inspections + distress_records"
+    granularity: lane_segment_year
+    pavement_domain: asphalt
+    fields:
+      路段名称: {candidate_field: raw_route_name, type: string, unit: null, mapping_status: candidate_mapped}
+      二级单位: {candidate_field: secondary_unit, type: string, unit: null, mapping_status: candidate_mapped}
+      评定年份: {candidate_field: evaluation_year, type: integer, unit: year, mapping_status: candidate_mapped}
+      养护历史: {candidate_field: raw_maintenance_history, type: string, unit: null, mapping_status: candidate_mapped, target_secondary: maintenance_observations}
+      收费站间断面: {candidate_field: snapshot_toll_section, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      交通量: {candidate_field: snapshot_traffic_volume, type: float, unit: "veh/day", mapping_status: snapshot_context_non_authoritative}
+      构造物: {candidate_field: snapshot_structure_category, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      桥隧名称: {candidate_field: snapshot_bridge_tunnel_name, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      结构层类型: {candidate_field: snapshot_base_layer_type, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      路线编码: {candidate_field: route_code, type: string, unit: null, mapping_status: candidate_mapped}
+      路面类型: {candidate_field: pavement_type, type: string, unit: null, mapping_status: candidate_mapped}
+      路线方向: {candidate_field: direction, type: string, unit: null, mapping_status: candidate_mapped}
+      车道: {candidate_field: lane_code, type: string, unit: null, mapping_status: candidate_mapped}
+      起点桩号: {candidate_field: start_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      终点桩号: {candidate_field: end_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      长度（m）: {candidate_field: segment_length_m, type: float, unit: m, mapping_status: candidate_mapped}
+      面积(㎡): {candidate_field: inspected_area_m2, type: float, unit: m2, mapping_status: candidate_mapped}
+      "裂缝类|龟裂(㎡)|轻": {candidate_field: asphalt_alligator_cracking_light, distress_code: ASPHALT_ALLIGATOR_CRACK, severity: light, type: float, unit: m2, mapping_status: candidate_mapped}
+      "裂缝类|龟裂(㎡)|中": {candidate_field: asphalt_alligator_cracking_medium, distress_code: ASPHALT_ALLIGATOR_CRACK, severity: medium, type: float, unit: m2, mapping_status: candidate_mapped}
+      "裂缝类|龟裂(㎡)|重": {candidate_field: asphalt_alligator_cracking_heavy, distress_code: ASPHALT_ALLIGATOR_CRACK, severity: heavy, type: float, unit: m2, mapping_status: candidate_mapped}
+      "裂缝类|块状裂缝(㎡)|轻": {candidate_field: asphalt_block_cracking_light, distress_code: ASPHALT_BLOCK_CRACK, severity: light, type: float, unit: m2, mapping_status: candidate_mapped}
+      "裂缝类|块状裂缝(㎡)|重": {candidate_field: asphalt_block_cracking_heavy, distress_code: ASPHALT_BLOCK_CRACK, severity: heavy, type: float, unit: m2, mapping_status: candidate_mapped}
+      "裂缝类|纵裂(m)|轻": {candidate_field: asphalt_longitudinal_cracking_light, distress_code: ASPHALT_LONG_CRACK, severity: light, type: float, unit: m, mapping_status: candidate_mapped}
+      "裂缝类|纵裂(m)|重": {candidate_field: asphalt_longitudinal_cracking_heavy, distress_code: ASPHALT_LONG_CRACK, severity: heavy, type: float, unit: m, mapping_status: candidate_mapped}
+      "裂缝类|横裂(m)|轻": {candidate_field: asphalt_transverse_cracking_light, distress_code: ASPHALT_TRANS_CRACK, severity: light, type: float, unit: m, mapping_status: candidate_mapped}
+      "裂缝类|横裂(m)|重": {candidate_field: asphalt_transverse_cracking_heavy, distress_code: ASPHALT_TRANS_CRACK, severity: heavy, type: float, unit: m, mapping_status: candidate_mapped}
+      "松散类|坑槽(㎡)|轻": {candidate_field: asphalt_pothole_light, distress_code: ASPHALT_POTHOLE, severity: light, type: float, unit: m2, mapping_status: candidate_mapped}
+      "松散类|坑槽(㎡)|重": {candidate_field: asphalt_pothole_heavy, distress_code: ASPHALT_POTHOLE, severity: heavy, type: float, unit: m2, mapping_status: candidate_mapped}
+      "松散类|松散(㎡)|轻": {candidate_field: asphalt_raveling_light, distress_code: ASPHALT_RAVELING, severity: light, type: float, unit: m2, mapping_status: candidate_mapped}
+      "松散类|松散(㎡)|重": {candidate_field: asphalt_raveling_heavy, distress_code: ASPHALT_RAVELING, severity: heavy, type: float, unit: m2, mapping_status: candidate_mapped}
+      "变形类|沉陷(㎡)|轻": {candidate_field: asphalt_subsidence_light, distress_code: ASPHALT_SUBSIDENCE, severity: light, type: float, unit: m2, mapping_status: candidate_mapped}
+      "变形类|沉陷(㎡)|重": {candidate_field: asphalt_subsidence_heavy, distress_code: ASPHALT_SUBSIDENCE, severity: heavy, type: float, unit: m2, mapping_status: candidate_mapped}
+      "变形类|车辙(m)|轻": {candidate_field: asphalt_rutting_light, distress_code: ASPHALT_RUTTING, severity: light, type: float, unit: m, mapping_status: candidate_mapped}
+      "变形类|车辙(m)|重": {candidate_field: asphalt_rutting_heavy, distress_code: ASPHALT_RUTTING, severity: heavy, type: float, unit: m, mapping_status: candidate_mapped}
+      "变形类|波浪拥包(㎡)|轻": {candidate_field: asphalt_corrugation_shoving_light, distress_code: ASPHALT_SHOVING, severity: light, type: float, unit: m2, mapping_status: candidate_mapped}
+      "变形类|波浪拥包(㎡)|重": {candidate_field: asphalt_corrugation_shoving_heavy, distress_code: ASPHALT_SHOVING, severity: heavy, type: float, unit: m2, mapping_status: candidate_mapped}
+      "其它类|泛油|(㎡)": {candidate_field: asphalt_bleeding, distress_code: ASPHALT_BLEEDING, severity: none, type: float, unit: m2, mapping_status: candidate_mapped}
+      "其它类|条状修补(纵裂)|(m)": {candidate_field: asphalt_strip_patch_longitudinal, distress_code: ASPHALT_PATCH_STRIP_LONG, severity: none, type: float, unit: m, mapping_status: candidate_mapped, is_patch_trace: true, note: "修补痕迹检测量，不得直接视为带施工时间的养护事件"}
+      "其它类|条状修补(横裂)|(m)": {candidate_field: asphalt_strip_patch_transverse, distress_code: ASPHALT_PATCH_STRIP_TRANS, severity: none, type: float, unit: m, mapping_status: candidate_mapped, is_patch_trace: true}
+      "其它类|块状修补|(㎡)": {candidate_field: asphalt_block_patch, distress_code: ASPHALT_PATCH_BLOCK, severity: none, type: float, unit: m2, mapping_status: candidate_mapped, is_patch_trace: true}
+      "破损率|规范PCI计算|DR(%)": {candidate_field: dr_standard_pct, type: float, unit: "%", mapping_status: candidate_mapped}
+      "路面损坏状况指数|规范PCI计算|规范PCI": {candidate_field: pci_standard, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "路面损坏状况指数|规范PCI计算|评定等级": {candidate_field: pci_standard_grade, type: string, unit: grade, mapping_status: candidate_mapped}
+      "破损率|修补后PCI计算|DR(%)": {candidate_field: dr_repaired_pct, type: float, unit: "%", mapping_status: candidate_mapped}
+      "路面损坏状况指数|修补后PCI计算|修补后PCI": {candidate_field: pci_repaired, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "路面损坏状况指数|修补后PCI计算|评定等级": {candidate_field: pci_repaired_grade, type: string, unit: grade, mapping_status: candidate_mapped}
+
+  cement_PCI:
+    sheet_names: ["水泥-损坏状况PCI"]
+    target_table_candidate: "inspections + distress_records"
+    granularity: lane_segment_year
+    pavement_domain: cement
+    fields:
+      路段名称: {candidate_field: raw_route_name, type: string, unit: null, mapping_status: candidate_mapped}
+      二级单位: {candidate_field: secondary_unit, type: string, unit: null, mapping_status: candidate_mapped}
+      评定年份: {candidate_field: evaluation_year, type: integer, unit: year, mapping_status: candidate_mapped}
+      养护历史: {candidate_field: raw_maintenance_history, type: string, unit: null, mapping_status: candidate_mapped, target_secondary: maintenance_observations}
+      收费站间断面: {candidate_field: snapshot_toll_section, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      交通量: {candidate_field: snapshot_traffic_volume, type: float, unit: "veh/day", mapping_status: snapshot_context_non_authoritative}
+      构造物: {candidate_field: snapshot_structure_category, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      结构层类型: {candidate_field: snapshot_base_layer_type, type: string, unit: null, mapping_status: snapshot_context_non_authoritative}
+      路线编码: {candidate_field: route_code, type: string, unit: null, mapping_status: candidate_mapped}
+      路面类型: {candidate_field: pavement_type, type: string, unit: null, mapping_status: candidate_mapped}
+      路线方向: {candidate_field: direction, type: string, unit: null, mapping_status: candidate_mapped}
+      车道: {candidate_field: lane_code, type: string, unit: null, mapping_status: candidate_mapped}
+      起点桩号: {candidate_field: start_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      终点桩号: {candidate_field: end_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      长度（m）: {candidate_field: segment_length_m, type: float, unit: m, mapping_status: candidate_mapped}
+      面积(㎡): {candidate_field: inspected_area_m2, type: float, unit: m2, mapping_status: candidate_mapped}
+      "破碎板(㎡)|轻": {candidate_field: cement_shattered_slab_light, distress_code: CEMENT_SHATTERED_SLAB, severity: light, type: float, unit: m2, mapping_status: candidate_mapped}
+      "破碎板(㎡)|重": {candidate_field: cement_shattered_slab_heavy, distress_code: CEMENT_SHATTERED_SLAB, severity: heavy, type: float, unit: m2, mapping_status: candidate_mapped}
+      "裂缝(m)|轻": {candidate_field: cement_crack_light, distress_code: CEMENT_CRACK, severity: light, type: float, unit: m, mapping_status: candidate_mapped}
+      "裂缝(m)|中": {candidate_field: cement_crack_medium, distress_code: CEMENT_CRACK, severity: medium, type: float, unit: m, mapping_status: candidate_mapped}
+      "裂缝(m)|重": {candidate_field: cement_crack_heavy, distress_code: CEMENT_CRACK, severity: heavy, type: float, unit: m, mapping_status: candidate_mapped}
+      "板角断裂(㎡)|轻": {candidate_field: cement_corner_break_light, distress_code: CEMENT_CORNER_BREAK, severity: light, type: float, unit: m2, mapping_status: candidate_mapped}
+      "板角断裂(㎡)|中": {candidate_field: cement_corner_break_medium, distress_code: CEMENT_CORNER_BREAK, severity: medium, type: float, unit: m2, mapping_status: candidate_mapped, note: "原表 W3:W4 纵向合并，修补后PCI权重沿用规范权重 0.8"}
+      "板角断裂(㎡)|重": {candidate_field: cement_corner_break_heavy, distress_code: CEMENT_CORNER_BREAK, severity: heavy, type: float, unit: m2, mapping_status: candidate_mapped, note: "原表 X3:X4 纵向合并，修补后PCI权重沿用规范权重 1.0"}
+      "错台(m)|轻": {candidate_field: cement_faulting_light, distress_code: CEMENT_FAULTING, severity: light, type: float, unit: m, mapping_status: candidate_mapped}
+      "错台(m)|重": {candidate_field: cement_faulting_heavy, distress_code: CEMENT_FAULTING, severity: heavy, type: float, unit: m, mapping_status: candidate_mapped}
+      "唧泥(m)|-": {candidate_field: cement_pumping, distress_code: CEMENT_PUMPING, severity: none, type: float, unit: m, mapping_status: candidate_mapped}
+      "边角剥落(m)|轻": {candidate_field: cement_spalling_light, distress_code: CEMENT_SPALLING, severity: light, type: float, unit: m, mapping_status: candidate_mapped}
+      "边角剥落(m)|中": {candidate_field: cement_spalling_medium, distress_code: CEMENT_SPALLING, severity: medium, type: float, unit: m, mapping_status: candidate_mapped}
+      "边角剥落(m)|重": {candidate_field: cement_spalling_heavy, distress_code: CEMENT_SPALLING, severity: heavy, type: float, unit: m, mapping_status: candidate_mapped}
+      "接缝料损坏(m)|轻": {candidate_field: cement_joint_seal_damage_light, distress_code: CEMENT_JOINT_SEAL_DAMAGE, severity: light, type: float, unit: m, mapping_status: candidate_mapped}
+      "接缝料损坏(m)|重": {candidate_field: cement_joint_seal_damage_heavy, distress_code: CEMENT_JOINT_SEAL_DAMAGE, severity: heavy, type: float, unit: m, mapping_status: candidate_mapped}
+      "坑洞(㎡)|-": {candidate_field: cement_pothole, distress_code: CEMENT_POTHOLE, severity: none, type: float, unit: m2, mapping_status: candidate_mapped}
+      "拱起(㎡)|-": {candidate_field: cement_blowup, distress_code: CEMENT_BLOWUP, severity: none, type: float, unit: m2, mapping_status: candidate_mapped}
+      "露骨(㎡)|-": {candidate_field: cement_scaling_exposed_agg, distress_code: CEMENT_EXPOSED_AGGREGATE, severity: none, type: float, unit: m2, mapping_status: candidate_mapped}
+      "条状修补(m)|-": {candidate_field: cement_strip_patch, distress_code: CEMENT_PATCH_STRIP, severity: none, type: float, unit: m, mapping_status: candidate_mapped, is_patch_trace: true}
+      "块状修补(㎡)|-": {candidate_field: cement_block_patch, distress_code: CEMENT_PATCH_BLOCK, severity: none, type: float, unit: m2, mapping_status: candidate_mapped, is_patch_trace: true}
+      "破损率|规范PCI计算|DR(%)": {candidate_field: dr_standard_pct, type: float, unit: "%", mapping_status: candidate_mapped}
+      "路面损坏状况指数|规范PCI计算|规范PCI": {candidate_field: pci_standard, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "路面损坏状况指数|规范PCI计算|评定等级": {candidate_field: pci_standard_grade, type: string, unit: grade, mapping_status: candidate_mapped}
+      "破损率|修补后PCI计算|DR(%)": {candidate_field: dr_repaired_pct, type: float, unit: "%", mapping_status: candidate_mapped}
+      "路面损坏状况指数|修补后PCI计算|修补后PCI": {candidate_field: pci_repaired, type: float, unit: index_0_100, mapping_status: candidate_mapped}
+      "路面损坏状况指数|修补后PCI计算|评定等级": {candidate_field: pci_repaired_grade, type: string, unit: grade, mapping_status: candidate_mapped}
+
+  structure_info:
+    sheet_names: ["路面结构信息"]
+    target_table_candidate: "pavement_structures + structure_layers"
+    granularity: direction_structure_interval
+    fields:
+      二级单位: {candidate_field: secondary_unit, type: string, unit: null, mapping_status: candidate_mapped}
+      路线方向: {candidate_field: direction, type: string, unit: null, mapping_status: candidate_mapped}
+      项目名称: {candidate_field: project_name, type: string, unit: null, mapping_status: candidate_mapped}
+      路段名称: {candidate_field: raw_route_name, type: string, unit: null, mapping_status: candidate_mapped}
+      路线编码: {candidate_field: route_code, type: string, unit: null, mapping_status: candidate_mapped}
+      路面类型: {candidate_field: pavement_type, type: string, unit: null, mapping_status: candidate_mapped}
+      构造物: {candidate_field: structure_category, type: string, unit: null, mapping_status: candidate_mapped}
+      基层类型: {candidate_field: base_category, type: string, unit: null, mapping_status: candidate_mapped}
+      结构层类型: {candidate_field: structure_layer_type, type: string, unit: null, mapping_status: candidate_mapped}
+      起点桩号: {candidate_field: start_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      终点桩号: {candidate_field: end_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      长度（m）: {candidate_field: interval_length_m, type: float, unit: m, mapping_status: candidate_mapped}
+      桥隧名称: {candidate_field: bridge_tunnel_name, type: string, unit: null, mapping_status: candidate_mapped}
+      面层厚度（cm）: {candidate_field: surface_thickness_cm, type: float, unit: cm, mapping_status: candidate_mapped}
+      基层厚度（cm）: {candidate_field: base_thickness_cm, type: float, unit: cm, mapping_status: candidate_mapped}
+      垫层厚度（cm）: {candidate_field: cushion_thickness_cm, type: float, unit: cm, mapping_status: candidate_mapped}
+      总厚度（cm）: {candidate_field: total_thickness_cm, type: float, unit: cm, mapping_status: candidate_mapped}
+      上面层: {candidate_field: upper_surface_layer_raw, type: string, unit: null, mapping_status: candidate_mapped}
+      中面层: {candidate_field: middle_surface_layer_raw, type: string, unit: null, mapping_status: candidate_mapped}
+      下面层: {candidate_field: lower_surface_layer_raw, type: string, unit: null, mapping_status: candidate_mapped}
+      上基层: {candidate_field: upper_base_layer_raw, type: string, unit: null, mapping_status: candidate_mapped}
+      下基层: {candidate_field: lower_base_layer_raw, type: string, unit: null, mapping_status: candidate_mapped}
+      底基层: {candidate_field: subbase_layer_raw, type: string, unit: null, mapping_status: candidate_mapped}
+      垫层: {candidate_field: cushion_layer_raw, type: string, unit: null, mapping_status: candidate_mapped}
+      备注: {candidate_field: raw_remark, type: string, unit: null, mapping_status: unverified_preserved, note: "原表含 '4.0'/'6.0' 等疑似车道数字符串，语义未在表头定义，原样保留不擅自映射为车道数"}
+
+  traffic_volume:
+    sheet_names: ["路面交通流量"]
+    target_table_candidate: traffic_records
+    granularity: toll_section_direction_year
+    fields:
+      二级单位: {candidate_field: secondary_unit, type: string, unit: null, mapping_status: candidate_mapped}
+      项目名称: {candidate_field: project_name, type: string, unit: null, mapping_status: candidate_mapped}
+      路段名称: {candidate_field: raw_route_name, type: string, unit: null, mapping_status: candidate_mapped}
+      路线编码: {candidate_field: route_code, type: string, unit: null, mapping_status: candidate_mapped}
+      收费站间断面: {candidate_field: toll_section_name, type: string, unit: null, mapping_status: candidate_mapped}
+      路线方向: {candidate_field: direction, type: string, unit: null, mapping_status: candidate_mapped}
+      年份: {candidate_field: traffic_year, type: integer, unit: year, mapping_status: candidate_mapped}
+      起点桩号: {candidate_field: start_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      终点桩号: {candidate_field: end_stake_m, type: float, unit: m, mapping_status: candidate_mapped}
+      管养单位: {candidate_field: management_unit, type: string, unit: null, mapping_status: candidate_mapped}
+      交通量（自然数）（辆/日）: {candidate_field: natural_traffic_veh_per_day, type: float, unit: "veh/day", mapping_status: candidate_mapped}
+      重车数量（辆/日）: {candidate_field: heavy_vehicle_veh_per_day, type: float, unit: "veh/day", mapping_status: candidate_mapped}
+      重车比例（%）: {candidate_field: heavy_vehicle_ratio_pct, type: float, unit: "%", mapping_status: candidate_mapped}
+      1型车: {candidate_field: vehicle_type_1_count, type: float, unit: "veh/day", mapping_status: candidate_mapped}
+      2型车: {candidate_field: vehicle_type_2_count, type: float, unit: "veh/day", mapping_status: candidate_mapped}
+      3型车: {candidate_field: vehicle_type_3_count, type: float, unit: "veh/day", mapping_status: candidate_mapped}
+      4型车: {candidate_field: vehicle_type_4_count, type: float, unit: "veh/day", mapping_status: candidate_mapped}
+      5型车: {candidate_field: vehicle_type_5_count, type: float, unit: "veh/day", mapping_status: candidate_mapped}
+      6型车: {candidate_field: vehicle_type_6_count, type: float, unit: "veh/day", mapping_status: candidate_mapped}
+      其他: {candidate_field: vehicle_type_other_count, type: float, unit: "veh/day", mapping_status: candidate_mapped}
+
+docx_tables:
+  cost_and_treatment_reference:
+    file_name: 养护措施费用.docx
+    tables:
+      - table_index: 0
+        table_code: A.1-1
+        caption: "表A.1-1预防养护一：热拌密级配混合料及特点对比"
+        orientation: transposed_row_attributes
+        target_candidates: ["treatment_knowledge", "cost_references", "life_references"]
+        row_attributes:
+          措施: treatment_name_raw
+          厚度: reference_thickness_raw
+          特点: technical_characteristics_raw
+          适用路段: applicable_conditions_text_raw
+          一般使用年限: reference_service_life_raw
+          价格: reference_unit_price_raw
+      - table_index: 1
+        table_code: A.1-2
+        caption: "表A.1-2预防养护二：冷拌混合料方案及特点对比"
+        orientation: transposed_row_attributes
+        target_candidates: ["treatment_knowledge", "cost_references", "life_references"]
+        row_attributes:
+          养护措施: treatment_name_raw
+          材料厚度: reference_thickness_raw
+          优点: technical_characteristics_raw
+          适用路段: applicable_conditions_text_raw
+          一般使用年限: reference_service_life_raw
+          价格: reference_unit_price_raw
+      - table_index: 2
+        table_code: A.1-3
+        caption: "表A.1-3预防养护三：大孔隙排水混合料方案及特点对比"
+        orientation: transposed_row_attributes
+        target_candidates: ["treatment_knowledge", "cost_references", "life_references"]
+        row_attributes:
+          措施: treatment_name_raw
+          厚度: reference_thickness_raw
+          特点: technical_characteristics_raw
+          适用路段: applicable_conditions_text_raw
+          耐久性: reference_service_life_raw
+          价格: reference_unit_price_raw
+      - table_index: 3
+        table_code: A.1-4
+        caption: "表A.1-4 各预防性养护方案适用情况（重、特重交通）"
+        orientation: applicability_matrix
+        target_candidates: ["pending_review_rules"]
+        header_rows: ["交通等级", "原路面", "病害情况"]
+      - table_index: 4
+        table_code: A.1-5
+        caption: "表A.1-5 各预防性养护方案适用情况（中、轻交通）"
+        orientation: applicability_matrix
+        target_candidates: ["pending_review_rules"]
+        header_rows: ["交通等级", "原路面", "病害情况"]
+        review_blocker: "段落标题为'中、轻交通'，但表内首行全列写'重、特重'，存在冲突，P4审核前禁止启用"
+      - table_index: 5
+        table_code: A.2-1
+        caption: "表A.2-1 功能性修复工程常用结构组合形式"
+        orientation: standard_rows_with_vmerge
+        target_candidates: ["treatment_knowledge"]
+        columns:
+          功能性修复措施: treatment_category_name_raw
+          特点: technical_characteristics_raw
+          适用范围: applicable_conditions_text_raw
+      - table_index: 6
+        table_code: A.2-2
+        caption: "表A.2-2 结构性修复工程常用结构组合形式"
+        orientation: standard_rows_with_vmerge
+        target_candidates: ["treatment_knowledge"]
+        columns:
+          结构性修复措施: treatment_category_name_raw
+          特点: technical_characteristics_raw
+          适用范围: applicable_conditions_text_raw
+      - table_index: 7
+        table_code: A.2-3
+        caption: "表A.2-3罩面层GAC、SMA类混合料特点比较"
+        orientation: transposed_material_comparison
+        target_candidates: ["treatment_knowledge", "cost_references", "life_references"]
+        columns: ["类型要素", "GAC混合料", "SMA混合料"]

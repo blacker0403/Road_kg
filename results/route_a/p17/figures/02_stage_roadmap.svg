@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="535.68pt" height="258.48pt" viewBox="0 0 535.68 258.48" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-12-01T19:39:32.318252</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 258.48 
+L 535.68 258.48 
+L 535.68 -0 
+L 0 -0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 130.202857 62.91 
+Q 136.726117 62.91 142.299048 62.91 
+" clip-path="url(#p1a3b7f7c65)" style="fill: none; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+    <path d="M 139.099048 61.31 
+L 142.299048 62.91 
+L 139.099048 64.51 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #54707a; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 261.315697 62.91 
+Q 267.838957 62.91 273.411888 62.91 
+" clip-path="url(#p1a3b7f7c65)" style="fill: none; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+    <path d="M 270.211888 61.31 
+L 273.411888 62.91 
+L 270.211888 64.51 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #54707a; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 392.428538 62.91 
+Q 398.951798 62.91 404.524729 62.91 
+" clip-path="url(#p1a3b7f7c65)" style="fill: none; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+    <path d="M 401.324729 61.31 
+L 404.524729 62.91 
+L 401.324729 64.51 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #54707a; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 464.509261 94.203743 
+Q 464.509261 126.221769 464.509261 157.289466 
+" clip-path="url(#p1a3b7f7c65)" style="fill: none; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+    <path d="M 466.109261 154.089466 
+L 464.509261 157.289466 
+L 462.909261 154.089466 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #54707a; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 405.477143 189.54 
+Q 398.953883 189.54 393.380952 189.54 
+" clip-path="url(#p1a3b7f7c65)" style="fill: none; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+    <path d="M 396.580952 191.14 
+L 393.380952 189.54 
+L 396.580952 187.94 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #54707a; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 274.364303 189.54 
+Q 267.841043 189.54 262.268112 189.54 
+" clip-path="url(#p1a3b7f7c65)" style="fill: none; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+    <path d="M 265.468112 191.14 
+L 262.268112 189.54 
+L 265.468112 187.94 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #54707a; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 143.251462 189.54 
+Q 136.728202 189.54 131.155271 189.54 
+" clip-path="url(#p1a3b7f7c65)" style="fill: none; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+    <path d="M 134.355271 191.14 
+L 131.155271 189.54 
+L 134.355271 187.94 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #54707a; stroke: #54707a; stroke-width: 0.85; stroke-linecap: round"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 18.120467 91.854 
+L 124.221012 91.854 
+Q 127.851829 91.854 127.851829 86.427 
+L 127.851829 39.393 
+Q 127.851829 33.966 124.221012 33.966 
+L 18.120467 33.966 
+Q 14.48965 33.966 14.48965 39.393 
+L 14.48965 86.427 
+Q 14.48965 91.854 18.120467 91.854 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #f6f8fa; stroke: #7e96a1; stroke-width: 0.7; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 149.233307 91.854 
+L 255.333852 91.854 
+Q 258.964669 91.854 258.964669 86.427 
+L 258.964669 39.393 
+Q 258.964669 33.966 255.333852 33.966 
+L 149.233307 33.966 
+Q 145.60249 33.966 145.60249 39.393 
+L 145.60249 86.427 
+Q 145.60249 91.854 149.233307 91.854 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #f6f8fa; stroke: #7e96a1; stroke-width: 0.7; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_11">
+    <path d="M 280.346148 91.854 
+L 386.446693 91.854 
+Q 390.07751 91.854 390.07751 86.427 
+L 390.07751 39.393 
+Q 390.07751 33.966 386.446693 33.966 
+L 280.346148 33.966 
+Q 276.715331 33.966 276.715331 39.393 
+L 276.715331 86.427 
+Q 276.715331 91.854 280.346148 91.854 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #f6f8fa; stroke: #7e96a1; stroke-width: 0.7; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_12">
+    <path d="M 411.458988 91.854 
+L 517.559533 91.854 
+Q 521.19035 91.854 521.19035 86.427 
+L 521.19035 39.393 
+Q 521.19035 33.966 517.559533 33.966 
+L 411.458988 33.966 
+Q 407.828171 33.966 407.828171 39.393 
+L 407.828171 86.427 
+Q 407.828171 91.854 411.458988 91.854 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #e6f1f2; stroke: #2b596a; stroke-width: 0.7; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_13">
+    <path d="M 411.458988 218.484 
+L 517.559533 218.484 
+Q 521.19035 218.484 521.19035 213.057 
+L 521.19035 166.023 
+Q 521.19035 160.596 517.559533 160.596 
+L 411.458988 160.596 
+Q 407.828171 160.596 407.828171 166.023 
+L 407.828171 213.057 
+Q 407.828171 218.484 411.458988 218.484 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #e6f1f2; stroke: #2b596a; stroke-width: 0.7; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_14">
+    <path d="M 280.346148 218.484 
+L 386.446693 218.484 
+Q 390.07751 218.484 390.07751 213.057 
+L 390.07751 166.023 
+Q 390.07751 160.596 386.446693 160.596 
+L 280.346148 160.596 
+Q 276.715331 160.596 276.715331 166.023 
+L 276.715331 213.057 
+Q 276.715331 218.484 280.346148 218.484 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #e6f1f2; stroke: #2b596a; stroke-width: 0.7; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_15">
+    <path d="M 149.233307 218.484 
+L 255.333852 218.484 
+Q 258.964669 218.484 258.964669 213.057 
+L 258.964669 166.023 
+Q 258.964669 160.596 255.333852 160.596 
+L 149.233307 160.596 
+Q 145.60249 160.596 145.60249 166.023 
+L 145.60249 213.057 
+Q 145.60249 218.484 149.233307 218.484 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #e6f1f2; stroke: #2b596a; stroke-width: 0.7; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_16">
+    <path d="M 18.120467 218.484 
+L 124.221012 218.484 
+Q 127.851829 218.484 127.851829 213.057 
+L 127.851829 166.023 
+Q 127.851829 160.596 124.221012 160.596 
+L 18.120467 160.596 
+Q 14.48965 160.596 14.48965 166.023 
+L 14.48965 213.057 
+Q 14.48965 218.484 18.120467 218.484 
+z
+" clip-path="url(#p1a3b7f7c65)" style="fill: #e6f1f2; stroke: #2b596a; stroke-width: 0.7; stroke-linejoin: miter"/>
+   </g>
+   <g id="text_1">
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(58.690349 60.011824)">P0–P3</text>
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(37.170739 72.052356)">审计、治理与本体</text>
+   </g>
+   <g id="text_2">
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(189.803189 60.011824)">P4–P6</text>
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(168.28358 72.011184)">规范、图谱与案例</text>
+   </g>
+   <g id="text_3">
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(320.91603 60.011824)">P7–P9</text>
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(299.39642 72.0072)">服务、初评与回归</text>
+   </g>
+   <g id="text_4">
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(456.924339 60.028425)">P10</text>
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(434.759261 71.994583)">评价协议及冻结</text>
+   </g>
+   <g id="text_5">
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(447.044417 186.712214)">P11–P14</text>
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(434.759261 198.603997)">各模块专项对照</text>
+   </g>
+   <g id="text_6">
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(325.811498 186.656433)">P15</text>
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(312.14642 198.611965)">融合与消融</text>
+   </g>
+   <g id="text_7">
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(194.698658 186.658425)">P16</text>
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(168.28358 198.624583)">继承题与受控扰动</text>
+   </g>
+   <g id="text_8">
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(63.585817 186.712214)">P17</text>
+    <text style="font-size: 8.5px; font-family: 'Microsoft YaHei', 'Arial', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Helvetica', 'Avant Garde', sans-serif; fill: #1d3741" transform="translate(41.420739 198.641184)">论文组织与交接</text>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p1a3b7f7c65">
+   <rect x="8.64" y="8.64" width="518.4" height="241.2"/>
+  </clipPath>
+ </defs>
+</svg>

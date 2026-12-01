@@ -1,0 +1,4 @@
+﻿task_category,n,groups,mean,sd,ci_low,ci_high
+historical_state,28,28,1.0,0.0,1.0,1.0
+missing_conflict,21,21,1.0,0.0,1.0,1.0
+single_fact,21,21,1.0,0.0,1.0,1.0

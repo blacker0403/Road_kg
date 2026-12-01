@@ -1,0 +1,98 @@
+ontology_version: "0.3.1-p3"
+# 同名属性投影到 Schema，其他字段保留在 DuckDB。
+nodes:
+  Route: >-
+    select route_id as id, * from routes
+  Segment: >-
+    select segment_id as id, * from segment_master
+  Structure: >-
+    select structure_id as id, * from pavement_structures
+  StructureLayer: >-
+    select layer_id as id, * from structure_layers
+  Inspection: >-
+    select inspection_id as id, * from inspections
+  TrafficRecord: >-
+    select traffic_record_id as id, * from traffic_records
+  MaintenanceObservation: >-
+    select observation_id as id, * from maintenance_observations
+  MaintenanceEvent: >-
+    select event_id as id, * from maintenance_events
+  Source: >-
+    select source_record_id as id, 'excel_row' as source_type, sheet_name as sheet_or_table, * from source_records
+  Lane: >-
+    select distinct 'LANE_' || route_id || '_' || direction_code || '_' || lane_code as id, route_id, direction_code, lane_code from segment_master
+  Material: >-
+    select distinct material_code as id, material_code, standard_material_name as standard_name, material_family, review_status from structure_layers
+  TrafficSection: >-
+    select distinct 'TSEC_' || sha256(to_json([route_id, direction_code, spatial_granularity, toll_section_name, cast(start_stake_m as varchar), cast(end_stake_m as varchar)])) as id, route_id, direction_code, spatial_granularity, toll_section_name, start_stake_m, end_stake_m from traffic_records
+dictionary_nodes:
+  Standard: registered_standards_overview.items
+  PerformanceIndicator: performance_indicators
+  ConditionGrade: condition_grades
+  DistressType: distress_types
+  TreatmentCategory: categories
+  Treatment: treatments
+edges:
+  HAS_LANE: >-
+    select distinct route_id as head, 'LANE_' || route_id || '_' || direction_code || '_' || lane_code as tail from segment_master
+  ADJACENT_TO: >-
+    select a.segment_id as head, b.segment_id as tail, a.end_stake_m as shared_stake_m
+    from segment_master a join segment_master b using(route_id, direction_code, lane_code)
+    where a.is_canonical_non_overlapping_grid and b.is_canonical_non_overlapping_grid
+    and a.end_stake_m=b.start_stake_m
+  EVALUATED_AS: >-
+    select inspection_id as head, 'GRD_' || upper(grade) as tail, upper(indicator_code) as indicator_code
+    from (unpivot inspections on mqi_grade as mqi, pqi_grade as pqi,
+    pci_standard_grade as pci_standard, pci_repaired_grade as pci_repaired
+    into name indicator_code value grade)
+  HAS_SEGMENT: >-
+    select route_id as head, segment_id as tail from segment_master
+  BELONGS_TO_LANE: >-
+    select segment_id as head, 'LANE_' || route_id || '_' || direction_code || '_' || lane_code as tail from segment_master
+  HAS_STRUCTURE: >-
+    select segment_id as head, structure_id as tail, * from segment_structure_mapping
+  HAS_LAYER: >-
+    select structure_id as head, layer_id as tail, layer_order from structure_layers
+  CONTAINS_MATERIAL: >-
+    select layer_id as head, material_code as tail, horizon_role, parsed_thickness_cm as thickness_cm from structure_layers
+  COVERED_BY: >-
+    select m.segment_id as head, s.id as tail, m.* from segment_traffic_mapping m left join (select traffic_record_id, 'TSEC_' || sha256(to_json([route_id, direction_code, spatial_granularity, toll_section_name, cast(start_stake_m as varchar), cast(end_stake_m as varchar)])) as id from traffic_records) s using(traffic_record_id)
+  HAS_TRAFFIC_RECORD: >-
+    select 'TSEC_' || sha256(to_json([route_id, direction_code, spatial_granularity, toll_section_name, cast(start_stake_m as varchar), cast(end_stake_m as varchar)])) as head, traffic_record_id as tail, traffic_year from traffic_records
+  HAS_INSPECTION: >-
+    select segment_id as head, inspection_id as tail, * from segment_inspection_mapping
+  NEXT_INSPECTION: >-
+    select curr_inspection_id as head, next_inspection_id as tail, * from inspection_temporal_links
+  HAS_DISTRESS: >-
+    select inspection_id as head, 'DST_' || distress_code as tail, * from distress_records
+  AFFECTED_BY: >-
+    select segment_id as head, event_id as tail, * from segment_maintenance_mapping
+  CONSOLIDATED_FROM: >-
+    select event_id as head, observation_id as tail from maintenance_event_observations
+  USES_TREATMENT: >-
+    select event_id as head,treatment_id as tail,thickness_cm as reported_thickness_cm from maintenance_events union all select observation_id,treatment_id,thickness_cm from maintenance_observations
+  DERIVED_FROM: >-
+    select route_id as head, source_record_id as tail, source_locator from routes union all select structure_id as head, source_record_id as tail, source_locator from pavement_structures union all select layer_id as head, source_record_id as tail, source_locator from structure_layers union all select inspection_id as head, source_record_id as tail, source_locator from inspections union all select traffic_record_id as head, source_record_id as tail, source_locator from traffic_records union all select observation_id,source_record_id,source_locator from maintenance_observation_sources
+  AFTER_INSPECTION: >-
+    select * from (select event_id as head, unnest([nearest_before_pqi_id, nearest_before_pci_id]) as tail, before_year_gap as year_gap, segment_id, has_other_same_year_event, has_intervening_event_before_to_after, has_conflicting_event_on_segment, 'strict_year_order' as temporal_order_basis from event_inspection_temporal_links where before_status='clear_before_by_year' and source_granularity='lane_segment') t where tail is not null
+  BEFORE_INSPECTION: >-
+    select * from (select event_id as head, unnest([first_after_pqi_id, first_after_pci_id]) as tail, after_year_gap as year_gap, segment_id, has_other_same_year_event, has_intervening_event_before_to_after, has_conflicting_event_on_segment, 'strict_year_order' as temporal_order_basis from event_inspection_temporal_links where after_status='clear_after_by_year' and source_granularity='lane_segment') t where tail is not null
+evidence_tables:
+  data_conflicts: 按 standard_table、record_id 与定位符保留冲突明细，仅作证据侧表。
+  treatment_dictionary: 与术语表按 treatment_id 对账，字段及别名详情按 ID 回查。
+one_projection_per_row:
+  routes: Route
+  segment_master: Segment
+  pavement_structures: Structure
+  structure_layers: StructureLayer
+  inspections: Inspection
+  traffic_records: TrafficRecord
+  maintenance_events: MaintenanceEvent
+  maintenance_observations: MaintenanceObservation
+  distress_records: HAS_DISTRESS
+  maintenance_event_observations: CONSOLIDATED_FROM
+  segment_inspection_mapping: HAS_INSPECTION
+  segment_structure_mapping: HAS_STRUCTURE
+  segment_traffic_mapping: COVERED_BY
+  segment_maintenance_mapping: AFFECTED_BY
+  inspection_temporal_links: NEXT_INSPECTION

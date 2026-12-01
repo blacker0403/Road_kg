@@ -1,0 +1,69 @@
+# Incremental Normative Clause Relation Schema (Route A - Stage P14)
+# Only edges with review_status == 'approved' participate in E4-3/E4-4/E4-5 retrieval expansion.
+# Unverified candidate edges remain 'pending' and are excluded from deterministic reasoning and online expansion.
+schema_version: "1.0.0-p14"
+
+relation_types:
+  REFERENCES:
+    head_types: [Clause]
+    tail_types: [Clause]
+    description: "条文正文或表注中显式引用同标准或已核实标准的条号、表号或附录（如'应符合表8.4.1的规定'、'按第9.1.5条处治'）"
+    mandatory_evidence: "exact_clause_or_table_mention_with_source_locator"
+    allow_in_e4_3_explicit: true
+    allow_in_e4_4_semantic: true
+
+  DEFINES:
+    head_types: [Clause]
+    tail_types: [Treatment, DistressType, PerformanceIndicator, Clause]
+    description: "标准第2章术语或专章首条明确给出概念/工法的规范定义（如超薄罩面厚度<25mm、预防养护工程定义）"
+    mandatory_evidence: "term_section_locator"
+    allow_in_e4_3_explicit: false
+    allow_in_e4_4_semantic: true
+
+  REQUIRES:
+    head_types: [Clause]
+    tail_types: [Clause, ApplicabilityRule]
+    description: "条文实施某工法时明确要求满足的前置条件或配套条文（如功能性罩面前必须满足原路面病害预处治条款）"
+    mandatory_evidence: "audited_rule_or_verified_clause_excerpt"
+    allow_in_e4_3_explicit: false
+    allow_in_e4_4_semantic: true
+
+  EXCLUDES:
+    head_types: [Clause]
+    tail_types: [Clause, ApplicabilityRule]
+    description: "条文明确规定的不适用或禁止情景关联（如酸性石料排除、RD>30mm不推荐直接微表处填充）"
+    mandatory_evidence: "audited_exclusion_rule_or_clause_excerpt"
+    allow_in_e4_3_explicit: false
+    allow_in_e4_4_semantic: true
+
+  APPLIES_TO:
+    head_types: [Clause]
+    tail_types: [Treatment]
+    description: "条文或表格明确规制特定养护工法的技术条件、路况水平或施工检验要求"
+    mandatory_evidence: "verified_treatment_mention_in_approved_standard"
+    allow_in_e4_3_explicit: false
+    allow_in_e4_4_semantic: true
+
+  SUPPLEMENTS:
+    head_types: [Clause]
+    tail_types: [Clause]
+    description: "条文说明或表注对主条文的解释补充关联（严格保留 commentary 非强制性质，不混同正文硬约束）"
+    mandatory_evidence: "parent_child_or_commentary_locator"
+    allow_in_e4_3_explicit: false
+    allow_in_e4_4_semantic: true
+
+  SUPERSEDES:
+    head_types: [Standard, Clause]
+    tail_types: [Standard, Clause]
+    description: "经交通运输部发布公告确认的标准替代关系（如 JTG 5110-2023 替代 JTG H10-2009；绝不禁仅凭年份建立）"
+    mandatory_evidence: "official_announcement_in_preface"
+    allow_in_e4_3_explicit: false
+    allow_in_e4_4_semantic: false
+
+  CONFLICTS_WITH:
+    head_types: [Clause]
+    tail_types: [Clause]
+    description: "经 P4 核实在相近高速公路预防/一般养护语境下存在阈值差异的跨规范条款对（如 JTG 5142-2019 表8.4.1 vs JTG/T 5142-01-2021 表5.2.5）"
+    mandatory_evidence: "audited_conflict_registry_id"
+    allow_in_e4_3_explicit: false
+    allow_in_e4_4_semantic: true

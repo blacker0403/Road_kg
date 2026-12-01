@@ -1,0 +1,19 @@
+claim_id,research_question,claim,evidence_origin,run_id,metric,n_or_ci,scope,limitation,status,artifact
+A10,基线,P8 汇总可重算且 P9 同题回归可复现,历史冻结基线,P10,7414 行指标差异 0,P8 268 题和 1567 条观察,当前本机冻结文件与环境,需保持索引和事实数据版本,supported,../p10/reproduction_report.md
+A11a,RQ1,完整时空约束与同一候选池的参考判定高度一致,规范化候选规则一致性,P11 E1-0..E1-5,Micro F1 0.076 至 1.000；五态 Macro F1 0.947,测试 180 题,现有候选池和记录类型,参考判定与 E1-5 条件接近；5 个原表回读只确认定位,supported,../p11/report.md
+A11b,RQ1,跨道路及复杂边界的独立关联准确性,人工原表盲标,待测,N/A,0 个独立盲标题,拟评价范围,缺逐候选原表独立盲审,blocked,limitations.md
+A12a,RQ2,等信息量 SQL 与 Cypher 实现能返回同一组关系元组,同底座实现对照,P12 E2-3/E2-4,集合一致率 1.000；P50 3.12/6.28 ms,测试 34 道多跳题,CQ 模板和本机环境,参考元组由 E2-3 SQL 生成；只证实现等价,supported,../p12/derived_knowledge_report.md
+A12b,RQ2,图谱路径和派生状态具备可追踪前提,既有测试及假设工况,P12 DK01–DK07,五态 Macro F1 0.956；证据追溯率 1.000,测试 26 道派生题,固定问题和现有派生规则,需区分原表证据与未接触人工标签,exploratory,../p12/derived_knowledge_report.md
+A13a,RQ3,工程组硬去重改善池内代理工程组覆盖,原表代理相关性,P13 E3-4/E3-5,工程组 Recall@10 0.421/0.675；nDCG@10 0.715/0.737,百米子案例有效 n=4；E3-5 nDCG 95% CI [0.381–0.958],候选池内小样本,50 题中 42 池为空；代理标签未独立外验,exploratory,../p13/ranker_comparison.csv
+A13b,RQ3,排序具备独立工程相关性,计划外部专家复标,待测,N/A,0 个外部复标题,父案例及百米子案例,需要补齐候选池及双人盲评,blocked,../p13/labeling_pool.jsonl
+A14a,RQ4,既有条款扩展试验达到预注册组覆盖增益目标,历史专项探索,P14 E4-5/E4-2,覆盖增益 0.0303；目标 0.05,组合测试 n=11；95% CI [0.000–0.083],历史试跑,历史预算有 39/240 违规且候选关系与测试答案交叉,not_supported,../p14/paired_differences.csv
+A14b,RQ4,修正版本在继承题回归中执行字符与范围限制,已知题回归,P14 resumed,预算与范围违规均 0；启用边 0,40 题 × 6 方法,审核门禁及回归,尚不能评价经审核扩展的效果,supported,../p14/resumed/audit.json
+A14c,RQ4,已人工核验条款关系的检索增益,独立人工关系审核,待测,N/A,0 条启用关系,同预算组合规范题,关系审核和测试题隔离未完成,blocked,../p14/resumed/human_review_queue.jsonl
+A15,RQ5,开发池按需融合保持同题证据通过率并缩短热查询延迟,继承题和代理参考,P15 E5-5/E5-3,通过率 0.600/0.600；P95 1528.4/1829.6 ms,通过率配对 n=30、21 组，差值 95% CI [0.000–0.000]；计时 n=59,已接触开发集与预编码运行,正式同预算独立评价仍需未接触题和外部审核,exploratory,../p15/paired_differences.csv
+A16a,RQ6,严格历史查询拒绝缺少同期证据的工程主张,历史工程回归和现实示例,P9/P17,15/15 拒绝；P17 工程证据 0,15 条已知回归 + 1 实际回放,可用日期缺失与未来版本反例,有效历史工程正例为 0,supported,engineering_examples.md
+A16b,RQ6,正式独立综合检索与可信性达到预注册阈值,计划冻结独立人工参考,待测,N/A,0 道未接触且独立复核的综合题,路线 A 综合工程评价,200 道继承题用于工程回归；100 道新增题仅核查档案字面值,blocked,../p16/blockers.md
+A16c,RQ6,新增限定档案题能定位原表事实并匹配值或空白,工作簿直接读取参考,P16 raw cell supplement,70/70,单事实 21；回顾性跨年度值 28；PSSI 原表空白 21,既有工作簿的新位置和数据行,不涵盖复杂关系、专家语义或历史资料可用性,supported,../p16/raw_cell_metrics.csv
+A16d,RQ6,时间门控修复阻断首次发现的两类时间泄漏,受控扰动及版本原文边界,P16 T4,10/12→12/12,12 个已知扰动和边界场景,同年迟到归档和未来冲突证据,修复后为回归；真实严格历史正例准确率 N/A,supported,../p16/robustness_report.md
+A17,工程兼容,旧 API 和 Demo 资源通过本地 HTTP 回放,FastAPI TestClient,P17 API smoke,14/14 API 和 34/34 Demo 资源 HTTP 200,14 项 POST + 34 个 GET 资源,本次本机服务与冻结 P8 展示,HTTP 资源回放未执行浏览器交互,supported,api_compatibility.json
+A15b,RQ5,固定和自适应保留继承测试分区的配对证据通过率,已知题回归,P16 E5-5/E5-3,通过率 0.532/0.532；P95 1333.1/1676.8 ms,可配对 n=77；计时 n=111,继承参考题和相同实验预算,有同源标签与近重复待核限制,exploratory,../p16/paired_differences.csv
+A16e,RQ6,可核实条件分支按档案前件运行而未知条件保持条件性,两条原始 RDI 及受控假设,P16 复合条件,固定与自适应各 22/22,前件真 6；假 6；未知 10,两份原表对应的受控条件,旧引擎基线错答留档且在服务层降级；未验证自由自然语言泛化,supported,../p16/compound_comparison.csv

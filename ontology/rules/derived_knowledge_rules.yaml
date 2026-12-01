@@ -1,0 +1,88 @@
+# Deterministic Business Derived Knowledge Rules Registry (Route A - Stage P12)
+# Note: These are domain-level epistemic derivation rules over existing facts and audited rules,
+# NOT newly invented normative thresholds. Raw facts in DuckDB/Neo4j are never overwritten.
+registry_version: "1.0.0-p12"
+knowledge_kind: "derived_assertion"
+
+rules:
+  - rule_id: DK01
+    version: "1.0"
+    predicate: comparable_observation
+    title: 同单元跨期可比观测判定
+    unit: "ratio_0_1"
+    time_precision: "year_or_date"
+    premises:
+      - 同管养路段 (route_id 相同)
+      - 方向一致且车道明确匹配 (direction_code 相同, lane_code 非空且相同)
+      - 半开区间交集覆盖率 >= 0.80 (精确百米网格为 1.00)
+      - 相同路面类型与相同指标口径/单位 (如规范 PCI 不与修补后 PCI 混比，沥青不与水泥混比)
+      - 观测时间严格可排序 (before_year < after_year 或精确日期先后)
+    non_satisfaction_policy: "方向/车道/口径不兼容返回 rejected；部分移位覆盖或缺车道保留 candidate；严格历史缺可用时间返回 unknown"
+
+  - rule_id: DK02
+    version: "1.0"
+    predicate: observed_delta
+    title: 跨期实测指标观测变化量计算
+    unit: "inherited_from_indicator"
+    time_precision: "year_or_date"
+    premises:
+      - DK01 comparable_observation == derived
+      - 前期与后期对应指标实测值均非空且数值有效
+    conclusion_formula: "value_after - value_before (附带 year_gap, unit, is_causal_effect_claimed=false)"
+    non_satisfaction_policy: "任一期指标缺失返回 unknown；绝不将观测差解释为养护措施因果净效应"
+
+  - rule_id: DK03
+    version: "1.0"
+    predicate: repeated_observed_distress
+    title: 相邻可比检查重复观测病害识别
+    unit: "count_of_inspections"
+    time_precision: "year"
+    premises:
+      - 同一车道百米单元两次相邻可比 PCI 明细检测 (is_patch_trace=false)
+      - 两期均明确记录同一 distress_code 且 measured_value > 0
+    non_satisfaction_policy: "仅一期出现返回 not_applicable；缺测年度不插值、不声称全期间持续存在"
+
+  - rule_id: DK04
+    version: "1.0"
+    predicate: newly_recorded_distress
+    title: 后期新记录病害识别（区分前期无病害与前期缺测）
+    unit: "measured_unit"
+    time_precision: "year"
+    premises:
+      - 前期存在明确同口径 PCI 明细检测且该 distress_code 未检出 (inspected_no_distress 或正值病害项不含该编码)
+      - 后期同口径 PCI 明细检测记录该 distress_code (is_patch_trace=false, measured_value > 0)
+    non_satisfaction_policy: "前期未开展 PCI 明细检测返回 unknown (不伪称为新发病害)；结论仅表征新记录年度而非病害实际萌生日期"
+
+  - rule_id: DK05
+    version: "1.0"
+    predicate: event_between_observations
+    title: 两次检测期间养护事件候选关联
+    unit: "event_reference"
+    time_precision: "year_or_date"
+    premises:
+      - DK01 comparable_observation 成立
+      - 存在与目标单元时空相容的候选养护事件
+      - 若仅具年份精度：要求 before_year < reported_year < after_year 且 event_status != 'conflict'，输出 candidate (候选期间事件，非确认合同施工)
+      - 若具核实施工起止日与检测日：要求 before_date < start_date <= end_date < after_date，输出 derived
+    non_satisfaction_policy: "reported_year 与任一检测同年且无月日时强制返回 unknown (same_year_order_unknown)；事件冲突返回 conflict"
+
+  - rule_id: DK06
+    version: "1.0"
+    predicate: potential_conflict
+    title: 多源/跨表工程记录冲突显式识别
+    unit: "conflict_bundle"
+    time_precision: "year_or_static"
+    premises:
+      - 同一空间范围与时间截面内存在不相容记录（结构总厚 != 分层厚度和、同桩号双上行异值 MQI、同区间跨年冲突养护标注）
+    non_satisfaction_policy: "无矛盾返回 not_applicable；发现冲突时并列保留全部原始记录与 source_ids，严禁多数票覆盖"
+
+  - rule_id: DK07
+    version: "1.0"
+    predicate: missing_required_evidence
+    title: 指定工法已审核规范必要证据缺口识别
+    unit: "field_list"
+    time_precision: "date_or_retrospective"
+    premises:
+      - 目标工法存在 review_status='active' 且满足截止日/范围的真实规范规则
+      - 复用确定性规则引擎逐条件求值后存在缺失必要字段或未知范围字段
+    non_satisfaction_policy: "仅针对已批准启用规则输出确定缺口；未审核/禁用规则不产生确定缺项断言"

@@ -1,0 +1,24 @@
+{
+  "registered": 300,
+  "inherited": 200,
+  "raw_cell_supplement": 100,
+  "split_counts": {
+    "test": 203,
+    "dev": 97
+  },
+  "category_counts": {
+    "multi_source": 40,
+    "multi_hop": 40,
+    "derived_knowledge": 30,
+    "similar_case": 50,
+    "normative_clause": 40,
+    "historical_state": 40,
+    "missing_conflict": 30,
+    "single_fact": 30
+  },
+  "declared_cross_split_groups": [],
+  "full_independent_multisource_test": "BLOCKED",
+  "independently_read_literal_test": 70,
+  "inherited_artifact_hashes_checked": 168,
+  "inherited_artifact_changes": []
+}

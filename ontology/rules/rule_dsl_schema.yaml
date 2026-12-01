@@ -1,0 +1,184 @@
+dsl_version: 0.4.0-p4
+description: 高速公路养护工法条件化适用性规则确定性AST/DSL规范（严禁执行任意字符串代码）
+allowed_operators:
+- '!='
+- <
+- <=
+- '='
+- '>'
+- '>='
+- between
+- in
+- not_in
+allowed_logic_combinators:
+- all
+- any
+- not
+allowed_modalities:
+- exclusion_condition
+- recommended_condition
+- required_condition
+allowed_missing_policies:
+- insufficient_information
+- skip_optional
+review_lifecycle:
+- draft
+- pending_review
+- approved
+- active
+- conflict
+- rejected
+allowed_review_statuses:
+- active
+- approved
+- conflict
+- draft
+- pending_review
+- rejected
+fields:
+  highway_grade:
+    type: categorical
+    allowed:
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    - expressway
+    - rural_class_3
+    - rural_class_4
+  pavement_type:
+    type: categorical
+    allowed:
+    - asphalt
+    - cement
+    - composite
+  structure_category:
+    type: categorical
+    allowed:
+    - bridge
+    - subgrade
+    - tunnel
+  traffic_load_class:
+    type: categorical
+    allowed:
+    - extra_heavy
+    - extremely_heavy
+    - heavy
+    - light
+    - medium
+  maintenance_stage:
+    type: categorical
+    allowed:
+    - functional_rehab
+    - general_maintenance
+    - preventive
+    - structural_rehab
+  pci:
+    type: numeric
+    unit: index_0_100
+    min: 0.0
+    max: 100.0
+    indicator_id: IND_PCI_STD
+  rqi:
+    type: numeric
+    unit: index_0_100
+    min: 0.0
+    max: 100.0
+    indicator_id: IND_RQI
+  rdi:
+    type: numeric
+    unit: index_0_100
+    min: 0.0
+    max: 100.0
+    indicator_id: IND_RDI
+  sri:
+    type: numeric
+    unit: index_0_100
+    min: 0.0
+    max: 100.0
+    indicator_id: IND_SRI
+  pssi:
+    type: numeric
+    unit: index_0_100
+    min: 0.0
+    max: 100.0
+    indicator_id: IND_PSSI
+  pqi:
+    type: numeric
+    unit: index_0_100
+    min: 0.0
+    max: 100.0
+    indicator_id: IND_PQI
+  mqi:
+    type: numeric
+    unit: index_0_100
+    min: 0.0
+    max: 100.0
+    indicator_id: IND_MQI
+  rut_depth_mm:
+    type: numeric
+    unit: mm
+    min: 0.0
+    max: 200.0
+  rut_continuous_length_m:
+    type: numeric
+    unit: m
+    min: 0.0
+    max: 100000.0
+  rut_total_length_m:
+    type: numeric
+    unit: m
+    min: 0.0
+    max: 500000.0
+  treatment_thickness_cm:
+    type: numeric
+    unit: cm
+    min: 0.0
+    max: 100.0
+  existing_asphalt_thickness_mm:
+    type: numeric
+    unit: mm
+    min: 0.0
+    max: 1000.0
+  aged_asphalt_penetration_01mm:
+    type: numeric
+    unit: null
+    min: 0.0
+    max: 300.0
+  aged_asphalt_content_pct:
+    type: numeric
+    unit: pct
+    min: 0.0
+    max: 20.0
+  aggregate_type:
+    type: categorical
+    allowed:
+    - acidic_rock
+    - alkaline_crushed_stone
+    - basalt_diabase
+    - pebble_crushed
+    - steel_slag
+  drainage_zero_slope_poor:
+    type: boolean
+  structural_strength_adequate:
+    type: boolean
+  base_intact:
+    type: boolean
+  elevation_constrained:
+    type: boolean
+  untreated_severe_crack_or_pothole:
+    type: boolean
+  untreated_heavy_deformation:
+    type: boolean
+  dominant_distress:
+    type: categorical
+    allowed:
+    - base_structural_failure
+    - base_void_or_settlement
+    - bleeding
+    - cracking_frequent
+    - raveling_aging
+    - rutting_moderate
+    - rutting_severe
+    - skid_resistance_low
+    - surface_ distress_severe

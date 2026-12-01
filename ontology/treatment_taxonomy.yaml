@@ -1,0 +1,94 @@
+# ==============================================================================
+# 高速公路养护领域本体 - 工法层级分类体系 (ontology/treatment_taxonomy.yaml)
+# 设计原则：
+# 1. 第一层采用可客观识别的 7 类工程工艺技术类别（及 1 类待核实类别）。
+# 2. 正式“预防养护”与“修复养护（功能性修复/结构性修复）”定性须结合 JTG 5110/5142 条款与工程目的核定，不单凭名称硬编码。
+# 3. 同时收录P1 名称字典及实际事件标注（in_historical_data 以 maintenance_events 实际使用为准）与《养护措施费用.docx》中的扩展对策（in_historical_data: false）。
+# ==============================================================================
+
+ontology_version: "0.3.1-p3"
+
+categories:
+  - id: TCAT_SURFACE_TREATMENT
+    category_code: surface_treatment
+    name_cn: 表面处治与封层类
+    typical_maintenance_nature_note: "常用于预防养护或轻度表观功能封水抗滑处治"
+    description: "含微表处、超级微表处、精表处、雾封层、抗滑封层等冷拌薄层封层工艺"
+
+  - id: TCAT_THIN_WEARING
+    category_code: thin_wearing_course
+    name_cn: 薄层磨耗层类
+    typical_maintenance_nature_note: "常用于预防养护或表层抗滑磨耗恢复"
+    description: "厚度约1cm级的特种改性乳化沥青或薄层磨耗加铺工艺（如超粘磨耗层）"
+
+  - id: TCAT_ULTRA_THIN_OVERLAY
+    category_code: ultra_thin_overlay
+    name_cn: 超薄罩面类
+    typical_maintenance_nature_note: "常用于预防养护或轻度功能性修复（典型厚度1.0~3.0cm）"
+    description: "含高韧超薄、Novachip、HET-Y(A/B/C)、HET-P、UHPP、UTAC、OGFC-10、温拌沥可贴等密级配/间断级配/大孔隙排水超薄罩面"
+
+  - id: TCAT_RECYCLING
+    category_code: recycling
+    name_cn: 再生处治类
+    typical_maintenance_nature_note: "视再生深度与加铺设计可归属预防养护或功能/结构性修复养护"
+    description: "对旧沥青面层或基层进行就地热再生或厂拌/就地基层再生利用"
+
+  - id: TCAT_FUNCTIONAL_RESTORATION
+    category_code: functional_restoration
+    name_cn: 非加铺功能恢复类
+    typical_maintenance_nature_note: "针对抗滑构造深度衰减的专项表面纹理处治"
+    description: "不增加结构层厚度的机械/物理纹理恢复工艺（如激光纹理雕刻）"
+
+  - id: TCAT_SURFACE_REHABILITATION
+    category_code: surface_rehabilitation
+    name_cn: 面层铣刨与加铺修复类
+    typical_maintenance_nature_note: "主要对应功能性修复养护或局部面层病害处治"
+    description: "直接加铺罩面、表面层铣刨重铺、多面层铣刨重铺或铣刨调平（如4cm/5cm/10cm GAC、SMA）"
+
+  - id: TCAT_STRUCTURAL_STRENGTHENING
+    category_code: structural_strengthening
+    name_cn: 基层注浆与结构补强重铺类
+    typical_maintenance_nature_note: "主要对应隐蔽病害处治或结构性修复养护"
+    description: "含DCG注浆、基层/路基注浆补强后罩面、挖除基层重铺及基层局部补强重铺"
+
+  - id: TCAT_PENDING_VERIFICATION
+    category_code: pending_verification
+    name_cn: 施工工艺待核实类
+    typical_maintenance_nature_note: "原文仅记载材料与厚度，缺失铣刨/加铺工艺描述，待工程台账核实"
+    description: "用于隔离原表语义不完整的历史标注（如 '4cmGAC-16'）"
+
+treatments:
+  # --- 历史工程实测出现工法 (覆盖 P1 treatment_dictionary) ---
+  - {id: TRT_MICRO_SURFACING, category_id: TCAT_SURFACE_TREATMENT, standard_name: 普通微表处, process_type: cold_slurry_surfacing, in_historical_data: true, in_cost_docx: false, review_status: approved, aliases: ["1cm普通微表", "普通微表"]}
+  - {id: TRT_SUPER_MICRO_SURFACING, category_id: TCAT_SURFACE_TREATMENT, standard_name: 超级微表处, process_type: fiber_modified_micro_surfacing, in_historical_data: true, in_cost_docx: true, review_status: approved, aliases: ["1cm超级微表", "超级微表"]}
+  - {id: TRT_FINE_SURFACE_TREATMENT, category_id: TCAT_SURFACE_TREATMENT, standard_name: 精表处, process_type: fine_surface_dressing, in_historical_data: true, in_cost_docx: false, review_status: approved, aliases: ["1cm精表处", "精表处"]}
+  - {id: TRT_ULTRA_BOND_WEARING, category_id: TCAT_THIN_WEARING, standard_name: 超粘磨耗层, process_type: cold_ultra_bond_overlay, in_historical_data: true, in_cost_docx: true, review_status: approved, aliases: ["1cm超粘磨耗层", "超粘磨耗层"]}
+  - {id: TRT_HIGH_TOUGHNESS_ULTRA_THIN, category_id: TCAT_ULTRA_THIN_OVERLAY, standard_name: 高韧超薄磨耗层, process_type: hot_ultra_thin_overlay, in_historical_data: true, in_cost_docx: true, review_status: approved, aliases: ["1.2cm高韧超薄磨耗层", "高韧超薄", "高韧"]}
+  - {id: TRT_NOVACHIP, category_id: TCAT_ULTRA_THIN_OVERLAY, standard_name: Novachip超薄磨耗层, process_type: synchronous_bonded_ultra_thin_overlay, in_historical_data: true, in_cost_docx: true, review_status: approved, aliases: ["2cmNovachip", "Novachip"]}
+  - {id: TRT_HET_P, category_id: TCAT_ULTRA_THIN_OVERLAY, standard_name: HET-P高弹排水超薄罩面, process_type: hot_open_graded_ultra_thin_overlay, in_historical_data: true, in_cost_docx: true, review_status: approved, aliases: ["2cmHET-P", "HET-P"]}
+  - {id: TRT_HET_Y_A, category_id: TCAT_ULTRA_THIN_OVERLAY, standard_name: HET-Y(A)密级配超薄罩面, process_type: hot_dense_ultra_thin_overlay, in_historical_data: true, in_cost_docx: true, review_status: approved, aliases: ["2cmHET-Y（A）", "HET-Y（A）"]}
+  - {id: TRT_HET_Y_A_STEEL_SLAG, category_id: TCAT_ULTRA_THIN_OVERLAY, parent_treatment_id: TRT_HET_Y_A, standard_name: HET-Y(A)钢渣超薄罩面, process_type: hot_dense_ultra_thin_overlay, aggregate_special: steel_slag, in_historical_data: true, in_cost_docx: false, review_status: approved, aliases: ["2cmHET-Y（A）钢渣"]}
+  - {id: TRT_HET_Y_B, category_id: TCAT_ULTRA_THIN_OVERLAY, standard_name: HET-Y(B)超薄罩面, process_type: hot_ultra_thin_overlay, in_historical_data: false, in_cost_docx: true, review_status: approved, aliases: ["HET-Y（B）"]}
+  - {id: TRT_HET_Y_C, category_id: TCAT_ULTRA_THIN_OVERLAY, standard_name: HET-Y(C)静音排水超薄罩面, process_type: hot_drainage_ultra_thin_overlay, in_historical_data: false, in_cost_docx: true, review_status: approved, aliases: ["HET-Y（C）"]}
+  - {id: TRT_UHPP, category_id: TCAT_ULTRA_THIN_OVERLAY, standard_name: UHPP高性能排水路面罩面, process_type: hot_open_graded_drainage_overlay, in_historical_data: true, in_cost_docx: true, review_status: approved, aliases: ["2cmUHPP", "UHPP", "UHPP高性能排水路面"]}
+  - {id: TRT_OGFC_10, category_id: TCAT_ULTRA_THIN_OVERLAY, standard_name: OGFC-10开级配抗滑磨耗层, process_type: open_graded_friction_course, in_historical_data: true, in_cost_docx: false, review_status: approved, aliases: ["2cmOGFC-10", "OGFC-10"]}
+  - {id: TRT_HOT_IN_PLACE_RECYCLING, category_id: TCAT_RECYCLING, standard_name: 就地热再生, process_type: hot_in_place_recycling, in_historical_data: true, in_cost_docx: true, review_status: approved, aliases: ["就地热再生"]}
+  - {id: TRT_LASER_TEXTURING, category_id: TCAT_FUNCTIONAL_RESTORATION, standard_name: 激光纹理雕刻, process_type: surface_laser_texturing, in_historical_data: true, in_cost_docx: false, review_status: approved, aliases: ["激光纹理雕刻"]}
+  - {id: TRT_MILL_REPAVE_GAC, category_id: TCAT_SURFACE_REHABILITATION, standard_name: 铣刨重铺GAC沥青面层, process_type: mill_and_repave, in_historical_data: true, in_cost_docx: true, review_status: approved, aliases: ["铣刨重铺4cmGAC", "铣刨重铺4cmGAC-16", "铣刨重铺5cmGAC-13", "铣刨重铺5cmGAC-16"]}
+  - {id: TRT_MILL_LEVEL_GAC, category_id: TCAT_SURFACE_REHABILITATION, standard_name: 铣刨调平GAC沥青层, process_type: mill_and_leveling, in_historical_data: true, in_cost_docx: false, review_status: approved, aliases: ["铣刨调平10cmGAC"]}
+  - {id: TRT_DCG_GROUTING, category_id: TCAT_STRUCTURAL_STRENGTHENING, standard_name: DCG注浆补强, process_type: base_or_subgrade_grouting, in_historical_data: true, in_cost_docx: false, review_status: approved, aliases: ["DCG注浆"]}
+  - {id: TRT_UNVERIFIED_4CM_GAC16, category_id: TCAT_PENDING_VERIFICATION, standard_name: "4cmGAC-16面层措施(工艺待核实)", process_type: unknown_mill_or_overlay, in_historical_data: true, in_cost_docx: false, review_status: pending_review, aliases: ["4cmGAC-16"]}
+
+  # --- 《养护措施费用.docx》扩展参考工法概念 (P4知识库预留，当前无历史标注实例) ---
+  - {id: TRT_CAP_FOG_SEAL, category_id: TCAT_SURFACE_TREATMENT, standard_name: 含砂雾封层(CAP), process_type: sand_fog_seal, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["含砂雾封层（CAP）", "CAP"]}
+  - {id: TRT_EST_SEAL, category_id: TCAT_SURFACE_TREATMENT, standard_name: EST抗滑封层, process_type: synchronous_anti_skid_seal, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["EST抗滑封层", "EST"]}
+  - {id: TRT_UTAC, category_id: TCAT_ULTRA_THIN_OVERLAY, standard_name: UTAC超薄沥青混凝土罩面, process_type: hot_gap_graded_ultra_thin_overlay, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["UTAC", "UTAC-8型"]}
+  - {id: TRT_LIKETIE_WARM_MIX, category_id: TCAT_ULTRA_THIN_OVERLAY, standard_name: 沥可贴(温拌排水罩面), process_type: warm_mix_drainage_overlay, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["沥可贴（温拌）"]}
+  - {id: TRT_DIRECT_OVERLAY, category_id: TCAT_SURFACE_REHABILITATION, standard_name: 直接加铺罩面, process_type: direct_asphalt_overlay, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["直接加铺"]}
+  - {id: TRT_SURFACE_COURSE_MILL_REPAVE, category_id: TCAT_SURFACE_REHABILITATION, standard_name: 面层铣刨加铺, process_type: multi_layer_mill_and_repave, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["面层铣刨加铺"]}
+  - {id: TRT_WEARING_COURSE_MILL_REPAVE, category_id: TCAT_SURFACE_REHABILITATION, standard_name: 表面层铣刨加铺, process_type: upper_surface_mill_and_repave, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["表面层铣刨加铺"]}
+  - {id: TRT_GROUT_PLUS_OVERLAY, category_id: TCAT_STRUCTURAL_STRENGTHENING, standard_name: 基层或路基注浆补强后加铺罩面, process_type: grouting_plus_direct_overlay, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["基层或路基注浆补强后加铺罩面"]}
+  - {id: TRT_GROUT_PLUS_MILL_REPAVE, category_id: TCAT_STRUCTURAL_STRENGTHENING, standard_name: 基层或路基注浆补强后铣刨罩面, process_type: grouting_plus_mill_and_repave, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["基层或路基注浆补强后铣刨罩面"]}
+  - {id: TRT_FULL_DEPTH_RECONSTRUCTION, category_id: TCAT_STRUCTURAL_STRENGTHENING, standard_name: 铣刨面层挖除基层重铺, process_type: full_depth_remove_and_rebuild, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["铣刨面层，挖除基层，重铺面层及基层"]}
+  - {id: TRT_BASE_RECYCLING_RECONSTRUCTION, category_id: TCAT_STRUCTURAL_STRENGTHENING, standard_name: 铣刨面层原基层再生重铺, process_type: base_in_place_recycling_and_repave, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["铣刨面层，原基层再生，重铺面层及基层"]}
+  - {id: TRT_LOCAL_BASE_REPAIR_STRENGTHEN, category_id: TCAT_STRUCTURAL_STRENGTHENING, standard_name: 铣刨面层基层局部处理加铺补强, process_type: local_base_repair_plus_structural_overlay, in_historical_data: false, in_cost_docx: true, review_status: pending_review, aliases: ["铣刨面层，基层局部处理，加铺基层补强，重铺沥青面层"]}

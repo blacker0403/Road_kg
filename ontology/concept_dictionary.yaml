@@ -1,0 +1,147 @@
+# ==============================================================================
+# 高速公路养护领域本体 - 领域概念词典、术语消歧与未覆盖项登记 (ontology/concept_dictionary.yaml)
+# 版本: 0.3.1-p3
+# ==============================================================================
+
+ontology_version: "0.3.1-p3"
+
+registered_standards_overview:
+  note: "P3登记规范概念标识与版本边界；正式条款切分与条件抽取在P4核实后执行。"
+  items:
+    - id: STD_JTG_5210_2018
+      standard_code: "JTG 5210-2018"
+      title: "公路技术状况评定标准"
+      relative_path: "data/standard/JTG 5210-2018 公路技术状况评定标准.md"
+      domain_role: "MQI/PQI/PCI/RQI/RDI/PBI/PWI/SRI/PSSI 指标计算与等级划分依据"
+    - id: STD_JTG_5142_2019
+      standard_code: "JTG 5142-2019"
+      title: "公路沥青路面养护技术规范"
+      relative_path: "data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md"
+      domain_role: "沥青路面日常养护、预防养护、修复养护技术要求"
+    - id: STD_JTGT_5142_01_2021
+      standard_code: "JTG/T 5142-01-2021"
+      title: "公路沥青路面预防养护技术规范"
+      relative_path: "data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md"
+      domain_role: "预防养护时机、路况阈值与处治对策选择"
+    - id: STD_JTG_5421_2018
+      standard_code: "JTG 5421-2018"
+      title: "公路沥青路面养护设计规范"
+      relative_path: "data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md"
+      domain_role: "功能性与结构性修复养护调查评价与结构组合设计"
+    - id: STD_JTG_5110_2023
+      standard_code: "JTG 5110-2023"
+      title: "公路养护技术标准"
+      relative_path: "data/standard/JTG 5110-2023 公路养护技术标准.md"
+      domain_role: "公路养护工程分类（预防、修复、专项、应急）总体标准"
+    - id: STD_JTG_5220_2020
+      standard_code: "JTG 5220-2020"
+      title: "公路养护工程质量检验评定标准 第一册 土建工程"
+      relative_path: "data/standard/JTG 5220-2020 公路养护工程质量检验评定标准 第一册 土建工程.md"
+      domain_role: "养护工程施工质量检验标准"
+    - id: STD_JTGT_5310_2026
+      standard_code: "JTG/T 5310-2026"
+      title: "公路养护决策技术规范"
+      relative_path: "data/standard/JTG_T 5310-2026 公路养护决策技术规范.md"
+      domain_role: "养护需求分析与科学决策技术规范（2026版，历史回测须注意生效年份过滤）"
+    - id: STD_GD_EXPRESSWAY_ADMIN
+      standard_code: "GD-ADMIN-MEASURES"
+      title: "广东省高速公路养护管理办法"
+      relative_path: "data/standard/广东省高速公路养护管理办法.md"
+      domain_role: "广东省地方高速公路管养管理要求"
+
+performance_indicators:
+  - {id: IND_MQI, indicator_code: MQI, name_cn: 公路技术状况指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0, calculation_scope_note: "方向级分段综合指数，不得冒充百米车道实测值"}
+  - {id: IND_SCI, indicator_code: SCI, name_cn: 路基技术状况指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0}
+  - {id: IND_BCI, indicator_code: BCI, name_cn: 桥隧构造物技术状况指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0}
+  - {id: IND_TCI, indicator_code: TCI, name_cn: 沿线设施技术状况指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0}
+  - {id: IND_PQI, indicator_code: PQI, name_cn: 路面技术状况指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0, calculation_scope_note: "区分PQI百米车道表与MQI方向级表中的PQI子列"}
+  - {id: IND_PCI_STD, indicator_code: PCI_STANDARD, name_cn: 路面损坏状况指数(规范口径), unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0, calculation_scope_note: "严格区分沥青PCI与水泥PCI，严禁与修补折减PCI混算"}
+  - {id: IND_PCI_REP, indicator_code: PCI_REPAIRED, name_cn: 路面损坏状况指数(修补后口径), unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0, calculation_scope_note: "原表将裂缝/坑槽等折算权重调低至0.1后的修补后PCI"}
+  - {id: IND_DR_STD, indicator_code: DR_STANDARD, name_cn: 路面破损率(规范口径), unit: pct, is_length_weightable: false, min_valid: 0.0, max_valid: 100.0}
+  - {id: IND_DR_REP, indicator_code: DR_REPAIRED, name_cn: 路面破损率(修补后口径), unit: pct, is_length_weightable: false, min_valid: 0.0, max_valid: 100.0}
+  - {id: IND_RQI, indicator_code: RQI, name_cn: 路面行驶质量指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0}
+  - {id: IND_RDI, indicator_code: RDI, name_cn: 路面车辙深度指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0}
+  - {id: IND_PBI, indicator_code: PBI, name_cn: 路面跳车指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0}
+  - {id: IND_PWI, indicator_code: PWI, name_cn: 路面磨耗指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0}
+  - {id: IND_SRI, indicator_code: SRI, name_cn: 路面抗滑性能指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0}
+  - {id: IND_PSSI, indicator_code: PSSI, name_cn: 路面结构强度指数, unit: index_0_100, is_length_weightable: true, min_valid: 0.0, max_valid: 100.0}
+
+condition_grades:
+  - {id: GRD_EXCELLENT, grade_code: excellent, label_cn: 优, rank_order: 1, min_score_inclusive: 90.0, max_score_exclusive: 100.0001}
+  - {id: GRD_GOOD, grade_code: good, label_cn: 良, rank_order: 2, min_score_inclusive: 80.0, max_score_exclusive: 90.0}
+  - {id: GRD_MEDIUM, grade_code: medium, label_cn: 中, rank_order: 3, min_score_inclusive: 70.0, max_score_exclusive: 80.0}
+  - {id: GRD_INFERIOR, grade_code: inferior, label_cn: 次, rank_order: 4, min_score_inclusive: 60.0, max_score_exclusive: 70.0}
+  - {id: GRD_POOR, grade_code: poor, label_cn: 差, rank_order: 5, min_score_inclusive: 0.0, max_score_exclusive: 60.0}
+
+distress_types:
+  # 沥青路面病害与修补痕迹体系 (13项)
+  - {id: DST_ASPHALT_ALLIGATOR_CRACK, distress_code: ASPHALT_ALLIGATOR_CRACK, name_cn: 龟裂, aliases: ["网裂"], pavement_type: asphalt, distress_category: 裂缝类, is_patch_trace: false, measurement_unit: m2, severity_levels: [light, medium, heavy], norm_weights_by_severity: {light: 0.6, medium: 0.8, heavy: 1.0}, repaired_weights_by_severity: {light: 0.1, medium: 0.1, heavy: 0.1}}
+  - {id: DST_ASPHALT_BLOCK_CRACK, distress_code: ASPHALT_BLOCK_CRACK, name_cn: 块状裂缝, aliases: ["块裂"], pavement_type: asphalt, distress_category: 裂缝类, is_patch_trace: false, measurement_unit: m2, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.6, heavy: 0.8}, repaired_weights_by_severity: {light: 0.1, heavy: 0.1}}
+  - {id: DST_ASPHALT_LONG_CRACK, distress_code: ASPHALT_LONG_CRACK, name_cn: 纵向裂缝, aliases: ["纵裂"], pavement_type: asphalt, distress_category: 裂缝类, is_patch_trace: false, measurement_unit: m, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.6, heavy: 1.0}, repaired_weights_by_severity: {light: 0.1, heavy: 0.1}}
+  - {id: DST_ASPHALT_TRANS_CRACK, distress_code: ASPHALT_TRANS_CRACK, name_cn: 横向裂缝, aliases: ["横裂"], pavement_type: asphalt, distress_category: 裂缝类, is_patch_trace: false, measurement_unit: m, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.6, heavy: 1.0}, repaired_weights_by_severity: {light: 0.1, heavy: 0.1}}
+  - {id: DST_ASPHALT_POTHOLE, distress_code: ASPHALT_POTHOLE, name_cn: 坑槽, aliases: [], pavement_type: asphalt, distress_category: 松散类, is_patch_trace: false, measurement_unit: m2, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.8, heavy: 1.0}, repaired_weights_by_severity: {light: 0.1, heavy: 0.1}}
+  - {id: DST_ASPHALT_RAVELING, distress_code: ASPHALT_RAVELING, name_cn: 松散, aliases: ["麻面", "掉粒"], pavement_type: asphalt, distress_category: 松散类, is_patch_trace: false, measurement_unit: m2, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.6, heavy: 1.0}, repaired_weights_by_severity: {light: 0.6, heavy: 1.0}}
+  - {id: DST_ASPHALT_SUBSIDENCE, distress_code: ASPHALT_SUBSIDENCE, name_cn: 沉陷, aliases: [], pavement_type: asphalt, distress_category: 变形类, is_patch_trace: false, measurement_unit: m2, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.6, heavy: 1.0}, repaired_weights_by_severity: {light: 0.6, heavy: 1.0}}
+  - {id: DST_ASPHALT_RUTTING, distress_code: ASPHALT_RUTTING, name_cn: 车辙, aliases: [], pavement_type: asphalt, distress_category: 变形类, is_patch_trace: false, measurement_unit: m, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.6, heavy: 1.0}, repaired_weights_by_severity: {light: 0.6, heavy: 1.0}}
+  - {id: DST_ASPHALT_SHOVING, distress_code: ASPHALT_SHOVING, name_cn: 波浪拥包, aliases: ["拥包", "波浪"], pavement_type: asphalt, distress_category: 变形类, is_patch_trace: false, measurement_unit: m2, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.6, heavy: 1.0}, repaired_weights_by_severity: {light: 0.6, heavy: 1.0}}
+  - {id: DST_ASPHALT_BLEEDING, distress_code: ASPHALT_BLEEDING, name_cn: 泛油, aliases: [], pavement_type: asphalt, distress_category: 其它类, is_patch_trace: false, measurement_unit: m2, severity_levels: [none], norm_weights_by_severity: {none: 0.2}, repaired_weights_by_severity: {none: 0.2}}
+  - {id: DST_ASPHALT_PATCH_STRIP_LONG, distress_code: ASPHALT_PATCH_STRIP_LONG, name_cn: 条状修补(纵裂), aliases: ["纵裂灌缝修补"], pavement_type: asphalt, distress_category: 修补痕迹, is_patch_trace: true, measurement_unit: m, severity_levels: [none], norm_weights_by_severity: {none: 0.1}, repaired_weights_by_severity: {none: 0.1}}
+  - {id: DST_ASPHALT_PATCH_STRIP_TRANS, distress_code: ASPHALT_PATCH_STRIP_TRANS, name_cn: 条状修补(横裂), aliases: ["横裂灌缝修补"], pavement_type: asphalt, distress_category: 修补痕迹, is_patch_trace: true, measurement_unit: m, severity_levels: [none], norm_weights_by_severity: {none: 0.1}, repaired_weights_by_severity: {none: 0.1}}
+  - {id: DST_ASPHALT_PATCH_BLOCK, distress_code: ASPHALT_PATCH_BLOCK, name_cn: 块状修补(沥青), aliases: ["块状修补"], pavement_type: asphalt, distress_category: 修补痕迹, is_patch_trace: true, measurement_unit: m2, severity_levels: [none], norm_weights_by_severity: {none: 0.1}, repaired_weights_by_severity: {none: 0.1}}
+
+  # 水泥混凝土路面病害与修补痕迹独立体系 (12项)
+  - {id: DST_CEMENT_SHATTERED_SLAB, distress_code: CEMENT_SHATTERED_SLAB, name_cn: 破碎板, aliases: [], pavement_type: cement, distress_category: 水泥混凝土面板病害, is_patch_trace: false, measurement_unit: m2, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.8, heavy: 1.0}, repaired_weights_by_severity: {light: 0.8, heavy: 1.0}}
+  - {id: DST_CEMENT_CRACK, distress_code: CEMENT_CRACK, name_cn: 水泥板裂缝, aliases: ["裂缝"], pavement_type: cement, distress_category: 水泥混凝土面板病害, is_patch_trace: false, measurement_unit: m, severity_levels: [light, medium, heavy], norm_weights_by_severity: {light: 0.6, medium: 0.8, heavy: 1.0}, repaired_weights_by_severity: {light: 0.1, medium: 0.1, heavy: 0.1}}
+  - {id: DST_CEMENT_CORNER_BREAK, distress_code: CEMENT_CORNER_BREAK, name_cn: 板角断裂, aliases: [], pavement_type: cement, distress_category: 水泥混凝土面板病害, is_patch_trace: false, measurement_unit: m2, severity_levels: [light, medium, heavy], norm_weights_by_severity: {light: 0.6, medium: 0.8, heavy: 1.0}, repaired_weights_by_severity: {light: 0.6, medium: 0.8, heavy: 1.0}}
+  - {id: DST_CEMENT_FAULTING, distress_code: CEMENT_FAULTING, name_cn: 错台, aliases: [], pavement_type: cement, distress_category: 水泥混凝土面板病害, is_patch_trace: false, measurement_unit: m, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.6, heavy: 1.0}, repaired_weights_by_severity: {light: 0.6, heavy: 1.0}}
+  - {id: DST_CEMENT_PUMPING, distress_code: CEMENT_PUMPING, name_cn: 唧泥, aliases: [], pavement_type: cement, distress_category: 水泥混凝土面板病害, is_patch_trace: false, measurement_unit: m, severity_levels: [none], norm_weights_by_severity: {none: 1.0}, repaired_weights_by_severity: {none: 1.0}}
+  - {id: DST_CEMENT_SPALLING, distress_code: CEMENT_SPALLING, name_cn: 边角剥落, aliases: [], pavement_type: cement, distress_category: 水泥混凝土面板病害, is_patch_trace: false, measurement_unit: m, severity_levels: [light, medium, heavy], norm_weights_by_severity: {light: 0.6, medium: 0.8, heavy: 1.0}, repaired_weights_by_severity: {light: 0.6, medium: 0.8, heavy: 1.0}}
+  - {id: DST_CEMENT_JOINT_SEAL_DAMAGE, distress_code: CEMENT_JOINT_SEAL_DAMAGE, name_cn: 接缝料损坏, aliases: [], pavement_type: cement, distress_category: 水泥混凝土面板病害, is_patch_trace: false, measurement_unit: m, severity_levels: [light, heavy], norm_weights_by_severity: {light: 0.4, heavy: 0.6}, repaired_weights_by_severity: {light: 0.4, heavy: 0.6}}
+  - {id: DST_CEMENT_POTHOLE, distress_code: CEMENT_POTHOLE, name_cn: 坑洞, aliases: [], pavement_type: cement, distress_category: 水泥混凝土面板病害, is_patch_trace: false, measurement_unit: m2, severity_levels: [none], norm_weights_by_severity: {none: 1.0}, repaired_weights_by_severity: {none: 1.0}}
+  - {id: DST_CEMENT_BLOWUP, distress_code: CEMENT_BLOWUP, name_cn: 拱起, aliases: [], pavement_type: cement, distress_category: 水泥混凝土面板病害, is_patch_trace: false, measurement_unit: m2, severity_levels: [none], norm_weights_by_severity: {none: 1.0}, repaired_weights_by_severity: {none: 1.0}}
+  - {id: DST_CEMENT_EXPOSED_AGGREGATE, distress_code: CEMENT_EXPOSED_AGGREGATE, name_cn: 露骨, aliases: [], pavement_type: cement, distress_category: 水泥混凝土面板病害, is_patch_trace: false, measurement_unit: m2, severity_levels: [none], norm_weights_by_severity: {none: 0.3}, repaired_weights_by_severity: {none: 0.3}}
+  - {id: DST_CEMENT_PATCH_STRIP, distress_code: CEMENT_PATCH_STRIP, name_cn: 条状修补(水泥), aliases: ["条状修补"], pavement_type: cement, distress_category: 修补痕迹, is_patch_trace: true, measurement_unit: m, severity_levels: [none], norm_weights_by_severity: {none: 0.1}, repaired_weights_by_severity: {none: 0.1}}
+  - {id: DST_CEMENT_PATCH_BLOCK, distress_code: CEMENT_PATCH_BLOCK, name_cn: 块状修补(水泥), aliases: ["块状修补"], pavement_type: cement, distress_category: 修补痕迹, is_patch_trace: true, measurement_unit: m2, severity_levels: [none], norm_weights_by_severity: {none: 0.1}, repaired_weights_by_severity: {none: 0.1}}
+
+disambiguation_rules:
+  - term: "裂缝 / 条状修补 / 块状修补"
+    rule: "必须依据原表路面类型消歧至 asphalt 或 cement 独立概念（如 DST_ASPHALT_PATCH_BLOCK vs DST_CEMENT_PATCH_BLOCK），严禁跨路面类型合并。"
+  - term: "PCI"
+    rule: "必须显式消歧为 IND_PCI_STD（规范口径）与 IND_PCI_REP（修补折减口径），以及车道级百米PCI与MQI表方向级PCI分项。"
+  - term: "S14"
+    rule: "路线编码 S14 同时对应 S14_XINYANG_EAST（新阳东）与 S14_XINYANG_WEST（新阳西），实体链接必须结合路段名或桩号范围消歧。"
+  - term: "交通量"
+    rule: "区分断面日均自然交通量（veh/day，来自《路面交通流量.xlsx》）、路段设计年限累计标准轴载次数（来自《路段信息.xlsx》）以及评定表内嵌非权威快照列（已隔离）。"
+
+uncovered_or_pending_terms:
+  - raw_term: "4cmGAC-16"
+    location: "广云 MQI 2020-2023 (标注年 2013/2014/2016/2017)"
+    status: pending_review
+    reason: "仅注明厚度与混合料级配，未指明是铣刨重铺还是直接罩面，保留为 TRT_UNVERIFIED_4CM_GAC16，不归入已核实修复工艺。"
+  - raw_term: "备注列 '4.0' / '6.0' / '4' / '6'"
+    location: "6份《路面结构信息.xlsx》Y列"
+    status: unverified_preserved
+    reason: "数值与主线车道数吻合但原表无表头说明，仅作为 Structure.raw_remark 原文保留，不映射为车道实体。"
+  - raw_term: "2cm的55元/m1左右"
+    location: "《养护措施费用.docx》表A.1-1 UTAC 价格栏"
+    status: pending_review
+    reason: "单位写为 '元/m1'，保留 raw_unit='元/m1'，P4人工核实前不自动改写为 元/m²。"
+  - raw_term: "沥可贴（温拌）、UTAC、含砂雾封层（CAP）、EST抗滑封层"
+    location: "《养护措施费用.docx》表A.1-1~A.1-5"
+    status: reference_only_zero_historical_instances
+    reason: "在参考对策集中出现，但在7条高速2013-2025年历史养护标注中出现次数为0；在工法分类树中登记为参考工法概念，无历史案例实例。"
+
+# 实例分类取自 P1 表，结构、用途与材料分轴表达。
+facility_classes: {subgrade: 路基, bridge: 桥梁, tunnel: 隧道}
+layer_groups: {surface: 面层, base: 基层, cushion: 垫层}
+material_families:
+  asphalt_mixture: 沥青混合料
+  cement_concrete: 水泥混凝土
+  roller_compacted_concrete: 碾压混凝土
+  cement_stabilized_base: 水泥稳定基层
+  asphalt_treated_base: 沥青稳定基层
+  unbound_granular: 无结合料粒料
+source_types: {excel_row: 工程原表行, excel_cell: 工程单元格, standard_text: 规范文档, cost_table: 费用参考表}
+knowledge_review:
+  vocabulary: 工法审核状态仅描述名称和分类，规范依据另行审核。
+  quantitative_terms: 草案中的等级边界、权重、可加权标记及典型用途均待按指标口径核对原文，不启用为规则。

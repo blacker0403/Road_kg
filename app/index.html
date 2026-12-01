@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>路面养护知识服务</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app/styles.css">
+  <script type="module" src="/app/dashboard.js"></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="rail">
+      <a class="wordmark" href="/" aria-label="路面养护知识服务首页">
+        <span class="road-mark" aria-hidden="true"></span>
+        <span>路面养护<br>知识服务</span>
+      </a>
+      <nav class="navigation" aria-label="工作区">
+        <button type="button" data-view="road" aria-current="page">路段档案</button>
+        <button type="button" data-view="norms">规范与案例</button>
+        <button type="button" data-view="graph">图谱路径</button>
+        <button type="button" data-view="rules">适用性规则</button>
+        <button type="button" data-view="integrated">综合知识查询</button>
+        <button type="button" data-view="experiments">实验结果</button>
+      </nav>
+      <div class="rail-footer"><a href="/docs">API 文档 ↗</a></div>
+    </aside>
+
+    <main>
+      <header class="mast">
+        <div class="title-block">
+          <h1 id="page-title">路段档案</h1>
+          <p id="page-description">按路段追踪历年技术状况，核对工程记录和原始证据。</p>
+        </div>
+        <div class="cutoff" id="query-time-controls">
+          <label>知识时间口径
+            <select id="time-mode">
+              <option value="retrospective">回顾性查询</option>
+              <option value="strict_as_of">严格历史截面</option>
+            </select>
+          </label>
+          <label>截止日
+            <input id="cutoff-date" type="date">
+          </label>
+        </div>
+      </header>
+
+      <section class="workspace" id="road" aria-labelledby="page-title">
+        <form id="road-form" class="query">
+          <label class="grow">路段编号或自然语言
+            <input name="road" list="sample-segments" required placeholder="例如 云罗 S51 上行 A车道 K36+400">
+          </label>
+          <datalist id="sample-segments"></datalist>
+          <button class="primary" type="submit">查询档案</button>
+        </form>
+        <div class="status" role="status" id="road-status"></div>
+        <div id="road-summary" class="highlights" hidden></div>
+        <div id="road-results" class="surface" hidden>
+          <header class="surface-title">
+            <h2>路段记录</h2>
+            <span id="record-count"></span>
+          </header>
+          <div class="tabs" aria-label="档案类型">
+            <button type="button" data-road-tab="history" aria-pressed="true">历年检测</button>
+            <button type="button" data-road-tab="distress" aria-pressed="false">病害</button>
+            <button type="button" data-road-tab="structure" aria-pressed="false">结构</button>
+            <button type="button" data-road-tab="traffic" aria-pressed="false">交通</button>
+            <button type="button" data-road-tab="maintenance" aria-pressed="false">养护记录</button>
+          </div>
+          <div id="road-records"></div>
+        </div>
+      </section>
+
+      <section class="workspace" id="norms" aria-labelledby="page-title" hidden>
+        <div class="surface pad">
+          <h2>检索规范条款</h2>
+          <form id="standard-form" class="query flush">
+            <label class="grow">工况或工程问题
+              <input name="text" required placeholder="例如 含砂雾封层对沥青路面的要求">
+            </label>
+            <label>指定版本
+              <input name="standard" placeholder="可留空">
+            </label>
+            <button class="primary" type="submit">查规范</button>
+          </form>
+          <p class="small">RRF 融合关键词与语义检索排名。标注相关概率估计该条款会命中 P8 已有相关标注的可能性，仅用于校准范围内的回顾性查询。</p>
+          <div class="status" role="status" id="standard-status"></div>
+          <div id="standard-results"></div>
+        </div>
+        <div class="surface pad">
+          <h2>检索相似案例</h2>
+          <form id="case-form" class="query flush">
+            <label class="grow">参考案例编号
+              <input name="case_id" list="sample-cases" required placeholder="输入案例编号或选择示例">
+            </label>
+            <datalist id="sample-cases"></datalist>
+            <label>候选层级
+              <select name="level">
+                <option value="unit_subcase">百米子案例</option>
+                <option value="parent_corridor_case">区间父案例</option>
+              </select>
+            </label>
+            <label class="check"><input type="checkbox" name="cross_road"> 跨道路</label>
+            <button class="primary" type="submit">查案例</button>
+          </form>
+          <details class="extra">
+            <summary>案例指标说明</summary>
+            <div class="case-metrics small">
+              <p><strong>相似得分</strong>　0～1 分。根据养护前的路况、病害、结构、交通、服役与养护史和工程描述加权计算，资料缺失会降低排序分。</p>
+              <p><strong>信息覆盖</strong>　双方均有可比较资料的部分占总权重的比例。覆盖越高，用于比较的信息越充分。</p>
+              <p><strong>等级</strong>　案例资料的证据质量。A 级核实了施工与检测日期，前后测完整；B 级可按年份确认前后测顺序；C 级主要用于历史查阅；D 级存在冲突。当前相似检索只纳入 A、B 级。</p>
+              <p><strong>工程组</strong>　把同一路线、方向、养护标注年和工法一致且相邻或重叠的记录归为候选工程，用于减少重复返回。合同归属需要台账确认。</p>
+              <p><strong>前后测年份</strong>　取养护标注年前最近、标注年后最早的可比观测。当年检测保留在档案中，施工与检测顺序待核实时暂不计入前后测。</p>
+              <p><strong>观测 PCI 差</strong>　后测规范 PCI 减前测规范 PCI，显示为增加、减少或持平。缺乏明确前后测时显示「—」。</p>
+            </div>
+          </details>
+          <div class="status" role="status" id="case-status"></div>
+          <div id="case-results"></div>
+        </div>
+      </section>
+
+      <section class="workspace" id="graph" aria-labelledby="page-title" hidden>
+        <form id="graph-form" class="query">
+          <label class="grow">锚点路段或自然语言
+            <input name="road" list="sample-segments" required placeholder="可用自然语言指定年份和指标">
+          </label>
+          <label>最大跳数
+            <select name="hops"><option>1</option><option>2</option><option selected>3</option></select>
+          </label>
+          <button class="primary" type="submit">查询路径</button>
+        </form>
+        <div class="status" role="status" id="graph-status"></div>
+        <div id="graph-map"></div>
+        <div id="graph-results" class="path-list" aria-label="图谱路径列表"></div>
+      </section>
+
+      <section class="workspace" id="rules" aria-labelledby="page-title" hidden>
+        <div class="surface pad">
+          <h2>校核工法条件</h2>
+          <form id="rule-form">
+            <div class="query flush">
+              <label class="grow">工法
+                <select name="treatment_id" required>
+                  <option value="">请选择工法</option>
+                </select>
+              </label>
+              <label class="grow">补充路段工况
+                <input name="road" list="sample-segments" placeholder="可选，用档案记录补充检测值">
+              </label>
+            </div>
+            <div class="condition-grid">
+              <label>PCI（0–100）<input type="number" min="0" max="100" step="any" name="pci"></label>
+              <label>RQI（0–100）<input type="number" min="0" max="100" step="any" name="rqi"></label>
+              <label>RDI（0–100）<input type="number" min="0" max="100" step="any" name="rdi"></label>
+              <label>SRI（0–100）<input type="number" min="0" max="100" step="any" name="sri"></label>
+            </div>
+            <details class="extra">
+              <summary>补充材料、厚度或其他规则字段</summary>
+              <label>规则字段（JSON）
+                <textarea name="advanced" rows="4" spellcheck="false" placeholder='{"maintenance_stage":"preventive"}'></textarea>
+              </label>
+              <a href="/docs" target="_blank" rel="noreferrer">查看接口字段 ↗</a>
+            </details>
+            <button class="primary" type="submit">运行规则校核</button>
+          </form>
+        </div>
+        <div class="status" role="status" id="rule-status"></div>
+        <div id="rule-results"></div>
+      </section>
+
+      <section class="workspace" id="integrated" aria-labelledby="page-title" hidden>
+        <form id="integrated-form" class="surface pad">
+          <label>工程问题
+            <textarea name="question" rows="3" maxlength="500" required placeholder="例如 新博 G0422 下行 B 车道 K885+800 有车辙，能否用普通微表处？"></textarea>
+          </label>
+          <div class="query flush">
+            <label class="grow">路段编号（选填）
+              <input name="segment_id" list="sample-segments" maxlength="200" placeholder="问题里已写明路段时可留空">
+            </label>
+            <button class="primary" type="submit">综合查询</button>
+          </div>
+          <details class="extra">
+            <summary>补充校核字段（选填）</summary>
+            <label>规则字段（JSON）
+              <textarea name="advanced" rows="4" spellcheck="false" placeholder='{"maintenance_stage":"preventive","rut_depth_mm":{"value":12,"unit":"mm"}}'></textarea>
+            </label>
+          </details>
+        </form>
+        <div class="status" role="status" id="integrated-status"></div>
+        <div id="integrated-results"></div>
+      </section>
+
+      <section class="workspace" id="experiments" aria-labelledby="page-title" hidden>
+        <div class="status" role="status" id="experiment-status"></div>
+        <div id="experiment-results"></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="evidence" aria-labelledby="evidence-title">
+    <header class="drawer-header">
+      <div><h2 id="evidence-title">原始证据</h2><p class="identifier" id="evidence-id"></p></div>
+      <form method="dialog"><button class="close" aria-label="关闭证据">关闭</button></form>
+    </header>
+    <div class="status" role="status" id="evidence-status"></div>
+    <div id="evidence-results"></div>
+  </dialog>
+</body>
+</html>

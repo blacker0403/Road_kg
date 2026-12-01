@@ -1,0 +1,75 @@
+rule_set: synthetic_examples
+transform_version: 0.4.0-p4
+rule_count: 2
+rules:
+- id: RULE_SYNTHETIC_001
+  rule_id: RULE_SYNTHETIC_001
+  knowledge_kind: normative_rule
+  treatment_id: TRT_EXAMPLE_SYNTHETIC
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+    - field: structural_strength_adequate
+      operator: '='
+      value: true
+    - field: pci
+      operator: between
+      value:
+      - 88.0
+      - 100.0
+      unit: index_0_100
+  missing_field_policy: insufficient_information
+  standard_id: null
+  standard_version: null
+  effective_year: null
+  valid_from: null
+  source_clause_id: null
+  source_clause_number: null
+  source_id: null
+  source_locator: null
+  applicable_scope: unit_test_only
+  priority: 0
+  raw_source_excerpt: null
+  synthetic: true
+  review_status: draft
+  review_basis: research_plan.md §6.3 合成规则示例，仅用于规则引擎三值逻辑单元测试，严禁作为正式知识启用。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators:
+  - IND_PCI_STD
+- id: RULE_SYNTHETIC_002_EXCL
+  rule_id: RULE_SYNTHETIC_002_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_EXAMPLE_SYNTHETIC
+  rule_modality: exclusion_condition
+  logic_operator: not
+  conditions_ast:
+    logic: not
+    conditions:
+    - field: rut_depth_mm
+      operator: <=
+      value: 15.0
+      unit: mm
+  missing_field_policy: insufficient_information
+  standard_id: null
+  standard_version: null
+  effective_year: null
+  valid_from: null
+  source_clause_id: null
+  source_clause_number: null
+  source_id: null
+  source_locator: null
+  applicable_scope: unit_test_only
+  priority: 10
+  raw_source_excerpt: null
+  synthetic: true
+  review_status: draft
+  review_basis: 合成排除条件测试样例（测试 NOT 算子与排除条件优先拦截），严禁入库正式图谱。
+  conflict_note: null
+  transform_version: 0.4.0-p4
+  referenced_indicators: []
