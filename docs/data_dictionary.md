@@ -158,4 +158,4 @@
 | `case_quality_grade` | A/B 可进入回顾性工况比较，C 仅供历史应用查询，D 供冲突审计。等级与严格历史可用性单独判断。 |
 | `primary_source_locator` / `source_record_ids_json` | 保留主要 Excel 单元格位置和关联来源行。图中可从案例到候选事件再经养护标注回查所有证据。 |
 
-当前版案例键替代草稿中的顺序号。旧样例可按事件 ID 及单元 ID 定位对应记录。复跑入口为 `uv run --frozen python scripts/06_build_cases.py`，同步重建本地图谱导入包。
+当前版案例键替代草稿中的顺序号。旧样例可按事件 ID 及单元 ID 定位对应记录。复跑入口为 `uv run --frozen python scripts/build/build_cases.py`，同步重建本地图谱导入包。

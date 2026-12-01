@@ -34,6 +34,6 @@
 
 ## 复跑和扩展
 
-在项目根目录执行 `uv run --frozen python scripts/03_validate_ontology.py`，再执行 `uv run --frozen pytest -ra`。命令读取配置指定的数据库和 Parquet，仅将定义快照、统计、样例与全图写入 P3 目录。
+在项目根目录执行 `uv run --frozen python scripts/build/validate_ontology.py`，再执行 `uv run --frozen pytest -ra`。命令读取配置指定的数据库和 Parquet，仅将定义快照、统计、样例与全图写入 P3 目录。
 
 增加实体时声明 Label、ID 规则、子图、知识类别及属性。关系需声明端点类型集合、方向、基数及必需属性。已有六种基本类型、新增属性和关系均可在 YAML 扩展；遇到新的工程语义约束应增加对应验证和反例。对有实际来源的对象，在 mapping.yaml 增加投影 SQL，实体产生 id，关系产生 head、tail。与属性字典同名的值进入校验，其他列保留在事实表，可按主键回查。新增定义本身不会产生工程实例。P4、P5、P6 分别接续条款审核、图索引和案例构建。

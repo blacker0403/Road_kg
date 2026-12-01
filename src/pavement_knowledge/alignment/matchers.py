@@ -469,7 +469,7 @@ def derive_raw_source_reference_decisions(
     candidates: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     """Derive independent reference labels directly from raw-sheet attributes (`raw_source_verified`)
-    following the Section 2.1 annotation rubric in `docs/route_A_annotation_guidelines.md`."""
+    following the Section 2.1 annotation rubric in `docs/research_annotation_guidelines.md`."""
     t_route = query["route_id"]
     t_dir = query["direction_code"]
     t_lane = query["lane_code"]

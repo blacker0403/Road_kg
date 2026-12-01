@@ -58,6 +58,8 @@ Python + uv；openpyxl/pandas（必要时 Polars）；Parquet + DuckDB 保存规
 
 ## 7. 建议目录
 
+当前入口、命名和阶段对应关系见 [README.md](README.md#项目结构与入口)。新增脚本和目录按功能使用英文小写与下划线。科研阶段编号用于实验标识和追溯。
+
 ```text
 PavementMaintenanceKnowledge/
 ├── AGENTS.md

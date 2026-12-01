@@ -6,8 +6,8 @@
 
 ```powershell
 uv sync --frozen
-uv run --frozen python scripts/09_start_service.py doctor
-uv run --frozen python scripts/09_start_service.py serve
+uv run --frozen python scripts/knowledge_service.py doctor
+uv run --frozen python scripts/knowledge_service.py serve
 ```
 
 沿用本地 Neo4j 库。数据库配置包括 `PK_DUCKDB_PATH`、`PK_RETRIEVAL_INDEX_DIR` 和 `NEO4J_URI/USER/PASSWORD/DATABASE`。本地模型位置和解释器通过检索 YAML 或 `PK_EMBEDDING_PATH`、`PK_EMBEDDING_PYTHON` 配置。根目录 `.env` 提供本机默认值，进程变量优先。DuckDB 使用只读连接，嵌入式 Qdrant 由一个服务进程持有。[环境配置模板](../.env.example)
@@ -52,7 +52,7 @@ uv run --frozen python scripts/09_start_service.py serve
 
 `GET /api/v1/rrf_calibration` 返回当前索引对应的 RRF 校准参数。演示对无日期及版次限制的回顾性规范检索前 8 条结果，在开发集分数范围内显示「标注相关概率」。它估计条款命中 P8 已有相关标注的可能性。拟合使用开发题，验证使用冻结的测试题，标签未覆盖的条款按未命中已有标注计。校准报告保留样本数、Brier 分数和分箱频率。[校准评估](../results/delivery/rrf_calibration.json) · [逐条预测](../results/delivery/rrf_calibration_predictions.jsonl)
 
-重建规范索引或更新条款有效范围后，先停止占用本地向量索引的服务，再运行 `uv run --frozen python scripts/calibrate_rrf.py`，完成后重启知识服务。
+重建规范索引或更新条款有效范围后，先停止占用本地向量索引的服务，再运行 `uv run --frozen python scripts/experiments/calibrate_rrf.py`，完成后重启知识服务。
 
 ## 真实调用示例
 
@@ -88,13 +88,13 @@ Python 工具使用 `KnowledgeService.invoke(operation, request)` 共享同一�
 
 ```powershell
 # 查看全流程执行顺序
-uv run --frozen python scripts/09_start_service.py pipeline --to-stage 8 --plan
+uv run --frozen python scripts/knowledge_service.py pipeline --to-stage 8 --plan
 
 # 沿用 P0—P3，刷新规范、图、案例与索引
-uv run --frozen python scripts/09_start_service.py pipeline --from-stage 4 --to-stage 7
+uv run --frozen python scripts/knowledge_service.py pipeline --from-stage 4 --to-stage 7
 
 # 使用冻结问题复测 P8 已知缺陷
-uv run --frozen python scripts/09_retest.py
+uv run --frozen python scripts/experiments/retest_legacy_baseline.py
 ```
 
 P5 采用幂等 MERGE，P6 回填后同步 Neo4j，P7 按语料、案例、模型与配置快照复用或更新索引。删除上游记录后须单独规划图谱清理。更新或命令行检索前先退出持有嵌入式索引的服务进程。阶段 8 的新评估写入 `results/evaluation_replay`。冻结输入变更时会明确中止，历史基线留在 `results/evaluation`。

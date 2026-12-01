@@ -289,9 +289,9 @@ def execute_adaptive_or_upgraded_fusion(
     """Unified multi-source retrieval & reasoning supporting E5-3 (fixed+upgrades),
     E5-4 (+adaptive routing), E5-5 (+dedup/conflict/quota), SQL-for-KG, and E5-6 ablations."""
     t_start = perf_counter()
-    if not hasattr(engine, "_route_a_routing"):
-        engine._route_a_routing = yaml.safe_load((engine.root / "configs/route_a/routing_rules.yaml").read_text("utf-8"))
-    routing_config = engine._route_a_routing
+    if not hasattr(engine, "_research_routing"):
+        engine._research_routing = yaml.safe_load((engine.root / "configs/research/routing_rules.yaml").read_text("utf-8"))
+    routing_config = engine._research_routing
     quotas = routing_config["quotas"]
     if knowledge_time_mode not in ("strict_as_of", "retrospective") or not 1 <= limit <= 50:
         raise ValueError("invalid time mode or result limit")

@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from pavement_knowledge.api.service import KnowledgeService, OPERATIONS
 from pavement_knowledge.config import find_project_root
+from pavement_knowledge.evaluation.artifact_paths import artifact_name
 from pavement_knowledge.schemas.knowledge import KnowledgeRequest, KnowledgeResponse
 
 
@@ -99,7 +100,7 @@ def create_app(root: Path | None = None):
 
     @app.get("/research/artifacts/{name:path}", include_in_schema=False)
     def research_artifact(name: str):
-        path = service.research_catalog[1].get(name)
+        path = service.research_catalog[1].get(artifact_name(name))
         if path is None or not path.is_file():
             raise HTTPException(404)
         media_type = "text/plain; charset=utf-8" if path.suffix in {".md", ".jsonl"} else None

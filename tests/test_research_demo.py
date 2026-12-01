@@ -25,6 +25,7 @@ def test_research_demo_preserves_baseline_and_serves_curated_artifacts():
         assert all(float(row["mean"]) == 1 for row in validation["rows"])
         assert client.get(validation["source"]).is_success
         assert len(topics["evidence"]["examples"]) == 3
-        assert client.get("/research/artifacts/results/route_a/p17/claim_evidence_matrix.csv").is_success
-        assert client.get("/research/artifacts/results/route_a/p16/observations.jsonl").status_code == 404
+        for path in ("results/research/research_delivery", "results/route_a/p17"):
+            assert client.get(f"/research/artifacts/{path}/claim_evidence_matrix.csv").is_success
+        assert client.get("/research/artifacts/results/research/credibility_and_robustness/observations.jsonl").status_code == 404
         assert client.get("/research/artifacts/configs/project.yaml").status_code == 404

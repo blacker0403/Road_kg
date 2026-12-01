@@ -5,7 +5,7 @@ __pycache__/
 *$py.class
 *.egg-info/
 dist/
-build/
+/build/
 .pytest_cache/
 .pytest_tmp/
 .ruff_cache/
@@ -20,7 +20,7 @@ databases/*.duckdb*
 databases/neo4j/
 databases/qdrant/
 databases/p7_index/qdrant/
-databases/route_a_index/
+databases/research_index/
 
 # OS / Office temporary files
 ~$*

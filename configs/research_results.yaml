@@ -11,21 +11,21 @@ topics:
     - 137/137 份来源文件哈希一致
     - P8 冻结结果离线重算 7,414 行汇总指标，数值差异为 0。P10 的重算图沿用各主题下的 P8 图件。
   figures:
-  - - results/route_a/p17/figures/01_research_framework
+  - - results/research/research_delivery/figures/01_research_framework
     - 总体研究框架
     - P17 · 设计示意
     - 说明档案治理、知识组织、检索推理和评价的依赖关系。
-  - - results/route_a/p17/figures/02_stage_roadmap
+  - - results/research/research_delivery/figures/02_stage_roadmap
     - P0—P17 阶段衔接
     - P17 · 设计示意
     - 从数据审计到模块对照、可信性回归和论文交接。
-  - - results/route_a/p17/figures/03_data_evidence_flow
+  - - results/research/research_delivery/figures/03_data_evidence_flow
     - 数据与证据流
     - P17 · 设计示意
     - 展示原始行、标准实体、检索证据与可追溯结论。
   links:
-    docs/route_A_evaluation_protocol.md: 评价协议
-    docs/route_A_annotation_guidelines.md: 标注指南
+    docs/independent_evaluation_protocol.md: 评价协议
+    docs/research_annotation_guidelines.md: 标注指南
 - id: alignment
   title: 空间匹配与时间关联
   nav: 时空关联
@@ -38,25 +38,25 @@ topics:
     - 按记录有效期与可用日过滤
     - 缺少同期可用性证明时保留未知。T4 对迟到同年资料和未来冲突证据的复验列在可信性主题。
   figures:
-  - - results/route_a/p10/figures/p10_pilot_alignment_comparison
+  - - results/research/baseline_validation/figures/p10_pilot_alignment_comparison
     - 关联先导方法对照
     - P10 · 开发集 32 题
     - 用于核对流程和指标可计算性。
-  - - results/route_a/p11/figures/01_alignment_prf1_comparison
+  - - results/research/spatiotemporal_alignment/figures/01_alignment_prf1_comparison
     - 时空匹配查准、召回与 F1
     - P11 · 测试 n=180
     - 比较精确起桩、区间重叠和完整护栏。参考状态按候选规则核对。
-  - - results/route_a/p11/figures/02_error_rates_by_stratum
+  - - results/research/spatiotemporal_alignment/figures/02_error_rates_by_stratum
     - 分层错配率
     - P11 · 自然 n=109／困难 n=71
     - 观察错向错车道、时间不符及仅端点相接等错误。
-  - - results/route_a/p11/figures/03_coverage_recall_tradeoff
+  - - results/research/spatiotemporal_alignment/figures/03_coverage_recall_tradeoff
     - 覆盖与召回权衡
     - P11 · 测试集
     - 分开读候选覆盖、有效关联召回和过滤带来的影响。
   tables:
   - title: P11 测试集方法对照
-    path: results/route_a/p11/method_comparison.csv
+    path: results/research/spatiotemporal_alignment/method_comparison.csv
     where:
       split:
       - test
@@ -70,7 +70,7 @@ topics:
       micro_f1: Micro-F1
       state_macro_f1: 状态 Macro-F1
   links:
-    results/route_a/p11/paired_bootstrap.csv: 配对置信区间
+    results/research/spatiotemporal_alignment/paired_bootstrap.csv: 配对置信区间
 - id: graph
   title: 知识图谱、多跳与派生
   nav: 图谱与派生
@@ -90,21 +90,21 @@ topics:
     - 知识图谱 Schema
     - P3 · 本体设计
     - 展示道路、检测、规范和案例之间的主要类型关系。
-  - - results/route_a/p12/figures/01_sql_vs_cypher_equivalence
+  - - results/research/graph_reasoning/figures/01_sql_vs_cypher_equivalence
     - SQL/Cypher 等信息量对照
     - P12 · 多跳测试 n=34
     - 比较关系元组集合及检索指标。参考元组由同一 SQL 生成。
-  - - results/route_a/p12/figures/02_dk_confusion_matrix
+  - - results/research/graph_reasoning/figures/02_dk_confusion_matrix
     - 派生状态混淆矩阵
     - P12 · 派生测试 n=26
     - 观察各状态的判定与错误分布。与 P16 的 22 道子集回归分列。
-  - - results/route_a/p12/figures/03_latency_distribution
+  - - results/research/graph_reasoning/figures/03_latency_distribution
     - 查询耗时分布
     - P12 · 本地运行
     - 计时取决于模板与运行环境，配合返回集合一致性解读。
   tables:
   - title: P12 多跳测试对照
-    path: results/route_a/p12/multihop_comparison.csv
+    path: results/research/graph_reasoning/multihop_comparison.csv
     where:
       split:
       - test
@@ -116,7 +116,7 @@ topics:
       p50_ms: P50（ms）
       p95_ms: P95（ms）
   - title: P16 派生状态回归矩阵
-    path: results/route_a/p16/dk_state_confusion.csv
+    path: results/research/credibility_and_robustness/dk_state_confusion.csv
     columns:
       expected: 参考状态
       actual: 输出状态
@@ -146,19 +146,19 @@ topics:
     - 规范检索 Top-K 曲线
     - P8 · 回顾性测试集
     - 比较前 1、3、5、10 条结果的排序表现。
-  - - results/route_a/p14/resumed/figures/01_compositional_evidence_coverage
+  - - results/research/standard_retrieval/resumed/figures/01_compositional_evidence_coverage
     - 组合证据组覆盖
     - P14 · 预算修正回归，组合测试 n=11
     - 同用 6,000 字上限，已隔离全部待审关系。
-  - - results/route_a/p14/resumed/figures/02_single_clause_ranking
+  - - results/research/standard_retrieval/resumed/figures/02_single_clause_ranking
     - 单条款排序
     - P14 · 预算修正回归，单条款测试 n=7
     - 对照无扩展与证据角色重排，点线为估计值和组级置信区间。
-  - - results/route_a/p14/figures/01_compositional_vs_single_clause
+  - - results/research/standard_retrieval/figures/01_compositional_vs_single_clause
     - 原组合题与单条款对照
     - P14 · 历史探索
     - 原试跑中有 39/240 条超出字数预算，且存在关系与题目交叉，仅供审计追溯。
-  - - results/route_a/p14/figures/02_overall_coverage_and_precision
+  - - results/research/standard_retrieval/figures/02_overall_coverage_and_precision
     - 原总体覆盖与准确性
     - P14 · 历史探索
     - 与同预算修正回归区分呈现，正式关系扩展效果继续待测。
@@ -166,7 +166,7 @@ topics:
   - text
   tables:
   - title: P14 修正后组合题与单条款对照
-    path: results/route_a/p14/resumed/budget_corrected_comparison.csv
+    path: results/research/standard_retrieval/resumed/budget_corrected_comparison.csv
     where:
       split:
       - test
@@ -183,7 +183,7 @@ topics:
       complete_evidence_pass: 完整证据通过率
   links:
     results/delivery/rrf_calibration.json: P9 检索分数校准数据
-    results/route_a/p14/resumed/budget_corrected_paired_differences.csv: 配对差值与区间
+    results/research/standard_retrieval/resumed/budget_corrected_paired_differences.csv: 配对差值与区间
 - id: cases
   title: 历史案例与工程组覆盖
   nav: 案例检索
@@ -211,15 +211,15 @@ topics:
     - 单维权重敏感性
     - P8 · 开发集
     - 在开发集扰动一维权重，在测试集验证所选方案。
-  - - results/route_a/p13/figures/01_case_pareto_tradeoff
+  - - results/research/case_retrieval/figures/01_case_pareto_tradeoff
     - 条目排名与工程组覆盖权衡
     - P13 · 代理标签探索
     - 同时考察条目排名和不同工程组的覆盖。
-  - - results/route_a/p13/figures/02_ranker_ablation_by_level
+  - - results/research/case_retrieval/figures/02_ranker_ablation_by_level
     - 父子案例分别消融
     - P13 · 有效正例子 4／父 2
     - 总查询数和可计分分母须分别解读。
-  - - results/route_a/p13/figures/03_sensitivity_and_missingness
+  - - results/research/case_retrieval/figures/03_sensitivity_and_missingness
     - 排序敏感性与信息缺失
     - P13 · 小样本探索
     - 保持前状态与候选约束，考察配置敏感性。
@@ -228,7 +228,7 @@ topics:
   - sensitivity_test
   tables:
   - title: P13 代理参考下的测试结果
-    path: results/route_a/p13/ranker_comparison.csv
+    path: results/research/case_retrieval/ranker_comparison.csv
     where:
       split:
       - test
@@ -241,7 +241,7 @@ topics:
       group_recall_10: 工程组召回@10
       unjudged_fraction_10: 未判定比例
   links:
-    results/route_a/p13/paired_differences.csv: 案例配对区间
+    results/research/case_retrieval/paired_differences.csv: 案例配对区间
 - id: fusion
   title: 多源证据融合、消融与效率
   nav: 证据融合
@@ -261,11 +261,11 @@ topics:
     - 多源证据融合对比
     - P8 · 冻结测试基线
     - 观察逐步加入图谱、案例和规则时完整证据命中率的变化。
-  - - results/route_a/p15/figures/fusion_quality_efficiency
+  - - results/research/knowledge_fusion/figures/fusion_quality_efficiency
     - 融合质量与效率
     - P15 · 开发题，时延 n=59
     - 查询向量预编码后的热查询耗时，配对通过率 n=30。
-  - - results/route_a/p15/figures/fusion_routing_ablation
+  - - results/research/knowledge_fusion/figures/fusion_routing_ablation
     - 路由与模块消融
     - P15 · 开发集
     - 分题型比较需要的通道是否启动，逐一关闭图谱、案例、规则和派生模块。
@@ -273,7 +273,7 @@ topics:
   - fusion
   tables:
   - title: P15 开发集方法与查询耗时
-    path: results/route_a/p15/fusion_efficiency.csv
+    path: results/research/knowledge_fusion/fusion_efficiency.csv
     columns:
       method: 方法
       n: 计时题数
@@ -283,7 +283,7 @@ topics:
       p95_ms: P95（ms）
       backend_calls: 平均调用数
   - title: P16 继承测试回归与查询耗时
-    path: results/route_a/p16/fusion_efficiency.csv
+    path: results/research/credibility_and_robustness/fusion_efficiency.csv
     columns:
       method: 方法
       n: 计时题数
@@ -293,8 +293,8 @@ topics:
       p95_ms: P95（ms）
       backend_calls: 平均调用数
   links:
-    results/route_a/p15/paired_differences.csv: 开发集配对差值
-    results/route_a/p16/paired_differences.csv: 继承测试配对差值
+    results/research/knowledge_fusion/paired_differences.csv: 开发集配对差值
+    results/research/credibility_and_robustness/paired_differences.csv: 继承测试配对差值
 - id: rules
   title: 适用性规则与复合条件
   nav: 规则校核
@@ -319,7 +319,7 @@ topics:
   - rule
   tables:
   - title: P16 按前件状态分层的规则判断
-    path: results/route_a/p16/compound_comparison.csv
+    path: results/research/credibility_and_robustness/compound_comparison.csv
     columns:
       method: 策略
       antecedent_stratum: 参考前件状态
@@ -346,15 +346,15 @@ topics:
     - 497 条受控观察；时间干扰 10/12 → 12/12
     - 包含随机缺失、关键字段缺失、空间干扰、时间干扰、冲突及库外问题。严格历史工程正例准确率暂不可计分。
   figures:
-  - - results/route_a/p16/figures/benchmark_distribution
+  - - results/research/credibility_and_robustness/figures/benchmark_distribution
     - 题目登记与分区
     - P16 · 开发 97／测试 203
     - 继承题和新增原表题分开评价，图示为全量登记构成。
-  - - results/route_a/p16/figures/raw_cell_verification
+  - - results/research/credibility_and_robustness/figures/raw_cell_verification
     - 新增原表题测试结果
     - P16 · 新增原表测试 n=70
     - 先核对工作簿值与定位，再读取系统结果，数值与空白按各自口径计。
-  - - results/route_a/p16/robustness_t1_ndcg
+  - - results/research/credibility_and_robustness/robustness_t1_ndcg
     - 随机缺失退化曲线
     - P16 · 代理正例子 4／父 2
     - 基于 25 道继承题生成 450 个掩蔽变体，nDCG 有效题数随层级标注。
@@ -362,7 +362,7 @@ topics:
   - availability
   tables:
   - title: P16 原表分任务核查
-    path: results/route_a/p16/raw_cell_metrics.csv
+    path: results/research/credibility_and_robustness/raw_cell_metrics.csv
     columns:
       task_category: 题型
       n: 有效题数
@@ -371,7 +371,7 @@ topics:
       ci_low: 区间下界
       ci_high: 区间上界
   - title: P16 关键缺项、空间、时间、冲突和库外干扰
-    path: results/route_a/p16/robustness.csv
+    path: results/research/credibility_and_robustness/robustness.csv
     where:
       experiment:
       - T2
@@ -393,10 +393,10 @@ topics:
       false_confirmation: 错误确认
   links:
     results/evaluation/metrics.csv: P8 全指标源表
-    results/route_a/p16/benchmark_inventory.json: P16 题目登记清单
-    results/route_a/p16/raw_cell_freeze.json: 原表核验封存
-    results/route_a/p16/robustness_report.md: 六类受控实验报告
-    results/route_a/p16/blockers.md: 独立综合评价待补材料
+    results/research/credibility_and_robustness/benchmark_inventory.json: P16 题目登记清单
+    results/research/credibility_and_robustness/raw_cell_freeze.json: 原表核验封存
+    results/research/credibility_and_robustness/robustness_report.md: 六类受控实验报告
+    results/research/credibility_and_robustness/blockers.md: 独立综合评价待补材料
 - id: evidence
   title: 真实工程证据与科研交付
   nav: 实例与复现
@@ -415,7 +415,7 @@ topics:
   figures: []
   tables:
   - title: P17 主张与证据矩阵
-    path: results/route_a/p17/claim_evidence_matrix.csv
+    path: results/research/research_delivery/claim_evidence_matrix.csv
     columns:
       claim: 研究主张
       status: 证据状态
@@ -423,5 +423,5 @@ topics:
       n_or_ci: 分母及区间
       limitation: 适用边界
   links:
-    results/route_a/p17/research_summary.md: 论文研究摘要
-    results/route_a/p17/limitations.md: 证据边界与待补材料
+    results/research/research_delivery/research_summary.md: 论文研究摘要
+    results/research/research_delivery/limitations.md: 证据边界与待补材料
