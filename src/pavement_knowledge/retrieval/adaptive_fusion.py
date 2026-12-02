@@ -273,6 +273,7 @@ def execute_adaptive_or_upgraded_fusion(
     standard: str | None = None,
     hops: int = 3,
     limit: int = 5,
+    clause_terms: tuple[str, ...] = (),
     # Route A modular switches
     retrieval_strategy: str = "adaptive",  # "fixed" | "adaptive"
     reasoning_enabled: bool = True,
@@ -443,6 +444,7 @@ def execute_adaptive_or_upgraded_fusion(
     # 2. Normative Text & Clause Relation Expansion Channel
     need_clauses = (
         not adaptive
+        or bool(clause_terms)
         or bool(intents & {"normative_clause", "applicability_check"})
         or (not segments and not case_id and features is None and bool(treatments or parsed["distresses"]))
     )
@@ -451,13 +453,14 @@ def execute_adaptive_or_upgraded_fusion(
     if need_clauses and (text or treatment_id):
         channels_invoked.append("standard_text")
         calls["text"] += 1
+        clause_query = " ".join((text or str(treatment_id), *clause_terms))
         if clause_expansion_enabled:
             if not hasattr(engine, "_p14_clause_adj"):
                 _, engine._p14_clause_adj = build_and_audit_clause_edges(engine.root)
             clauses = search_with_clause_expansion(
                 engine.index,
                 engine._p14_clause_adj,
-                text or str(treatment_id),
+                clause_query,
                 method_id="E4-5",
                 cutoff=as_of_date,
                 standard=standard,
@@ -469,7 +472,7 @@ def execute_adaptive_or_upgraded_fusion(
             )
         else:
             clauses = engine.index.search(
-                text or str(treatment_id),
+                clause_query,
                 as_of_date,
                 standard,
                 resolved_inputs.get("pavement_type") if isinstance(resolved_inputs.get("pavement_type"), str) else None,
@@ -931,6 +934,8 @@ def execute_adaptive_or_upgraded_fusion(
         case_ranker,
         clause_expansion_enabled,
     ]
+    if clause_terms:
+        req_sig.append(clause_terms)
     return {
         "query_id": hashlib.sha256(json.dumps(req_sig, sort_keys=True, default=str).encode()).hexdigest()[:20],
         "query": text,

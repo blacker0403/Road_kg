@@ -532,6 +532,38 @@ function evidencePanel(title, count) {
   return panel;
 }
 
+function renderAssistant({model, query_enhancement: enhancement, answer}) {
+  const panel = create("section", {className: "surface pad"});
+  panel.append(create("h2", {text: "回答摘要"}));
+  const status = {
+    assisted: model ? "OpenAI 辅助汇总 · " + model : "OpenAI 辅助汇总",
+    local: "本地证据汇总",
+    no_evidence: "当前查询没有可引用的证据。",
+  };
+  panel.append(create("p", {className: "small", text: status[answer.status]}));
+  const enhancementMessage = {
+    not_configured: "OpenAI 配置未启用。",
+    unavailable: "OpenAI 暂不可用，已使用本地检索。",
+  }[enhancement.status];
+  if (enhancement.terms.length || enhancementMessage) {
+    panel.append(create("p", {className: "small", text: enhancementMessage
+      ?? "规范检索补充词 · " + enhancement.terms.join("、")}));
+  }
+  for (const item of answer.items) {
+    const article = create("article", {className: "record"});
+    article.append(create("p", {text: item.text}));
+    for (const source of item.sources) {
+      const id = source.locator && /^SREC_/.test(source.id ?? "") ? null : source.id;
+      article.append(linkedEvidence(id, source.locator, source.id ?? "查看来源"));
+    }
+    panel.append(article);
+  }
+  for (const notice of answer.limitations) {
+    panel.append(create("p", {className: "small", text: notice}));
+  }
+  return panel;
+}
+
 bind("integrated-form", "integrated-status", async (values, status, scope) => {
   const target = byId("integrated-results");
   target.replaceChildren();
@@ -540,12 +572,13 @@ bind("integrated-form", "integrated-status", async (values, status, scope) => {
   const segment = values.segment_id.trim();
   const inputs = ruleInputs(values.advanced);
   const envelope = await request("get_knowledge_context", {...scope, text: question,
-    segment_id: segment || undefined, inputs, limit: 5});
+    segment_id: segment || undefined, inputs, ...(values.llm_assist === "on" && {llm_assist: true}), limit: 5});
   const data = envelope.data;
   if (!data || !Object.keys(data).length) {
     envelopeStatus(status, withScope(envelope, scope), data);
     return;
   }
+  if (data.llm) target.append(renderAssistant(data.llm));
 
   const segments = data.road_context?.segments ?? [];
   const inspections = data.inspection_history ?? [];
@@ -558,6 +591,16 @@ bind("integrated-form", "integrated-status", async (values, status, scope) => {
   }
   const message = envelope.message === missing.join("；") ? undefined : envelope.message;
   envelopeStatus(status, withScope({...envelope, message}, scope), {missing_information: notices});
+  const lengths = data.route_lengths ?? [];
+  if (lengths.length) {
+    const panel = create("section", {className: "surface pad"});
+    panel.append(create("h2", {text: "路线长度"}), table(lengths, [
+      ["路段", "display_name"], ["长度（km）", (row) => fixed(row.route_length_km, 3)],
+      ["原始证据", (row) => linkedEvidence(row.source_locator ? null : row.source_record_id,
+        row.source_locator, "查看来源")],
+    ]));
+    target.append(panel);
+  }
   if (rules.length) {
     const panel = create("section", {className: "surface pad"});
     panel.append(create("h2", {text: "规则校核结果"}));

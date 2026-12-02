@@ -2,12 +2,11 @@
 
 import hashlib
 import json
-import os
 from datetime import date
 import yaml
 import duckdb
 
-from pavement_knowledge.config import load_config
+from pavement_knowledge.config import load_config, load_retrieval_settings
 from pavement_knowledge.reasoning.rule_engine import infer
 from .query_parser import parse
 from .structured import facts, resolve_segments, rows
@@ -20,15 +19,7 @@ class Retrieval:
     def __init__(self, root, build=False):
         self.root = root
         cfg = load_config(root=root)
-        self.settings = yaml.safe_load(
-            (root / "configs/retrieval_weights.yaml").read_text("utf8")
-        )
-        for key, variable in (
-            ("python", "PK_EMBEDDING_PYTHON"),
-            ("model", "PK_EMBEDDING_PATH"),
-        ):
-            if os.getenv(variable):
-                self.settings["embedding"][key] = os.environ[variable]
+        self.settings = load_retrieval_settings(root)
         processed = root / cfg.paths.processed_dir
         self.db = duckdb.connect(str(root / cfg.paths.duckdb_path), read_only=True)
         self.routes = rows(self.db, "select * from routes order by route_id")
@@ -92,6 +83,7 @@ class Retrieval:
         standard=None,
         hops=3,
         limit=5,
+        clause_terms=(),
     ):
         if (
             knowledge_time_mode not in ("strict_as_of", "retrospective")
@@ -243,13 +235,14 @@ class Retrieval:
         if (
             treatments
             or parsed["distresses"]
+            or clause_terms
             or any(
                 k in text.replace("规范PCI", "")
                 for k in ("条款", "规范", "工法", "标准")
             )
         ):
             clauses = self.index.search(
-                text or treatment_id,
+                " ".join((text or treatment_id, *clause_terms)),
                 as_of_date,
                 standard,
                 inputs.get("pavement_type"),
@@ -422,6 +415,8 @@ class Retrieval:
             hops,
             limit,
         ]
+        if clause_terms:
+            request.append(clause_terms)
         return dict(
             query_id=hashlib.sha256(
                 json.dumps(request, sort_keys=True).encode()

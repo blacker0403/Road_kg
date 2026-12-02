@@ -70,11 +70,27 @@ def find_project_root(start: Path | None = None) -> Path:
     return current
 
 
+def read_local_env(root: Path) -> dict[str, str]:
+    file = root / ".env"
+    values = {}
+    if file.is_file():
+        for line in file.read_text("utf-8-sig").splitlines():
+            if not line or line.lstrip().startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            values.setdefault(key.strip(), value)
+    return values
+
+
 def load_config(
     config_path: Path | str | None = None, root: Path | None = None
 ) -> AppConfig:
     project_root = root or find_project_root()
-    env_cfg = os.environ.get("PK_PROJECT_CONFIG")
+    defaults = read_local_env(project_root)
+    env_cfg = os.getenv("PK_PROJECT_CONFIG", defaults.get("PK_PROJECT_CONFIG"))
     target = Path(config_path or env_cfg or "configs/project.yaml")
     if not target.is_absolute():
         target = project_root / target
@@ -84,8 +100,29 @@ def load_config(
         else {}
     )
     config = AppConfig.model_validate(raw)
-    if db_path := os.getenv("PK_DUCKDB_PATH"):
+    if db_path := os.getenv("PK_DUCKDB_PATH", defaults.get("PK_DUCKDB_PATH")):
         config.paths.duckdb_path = db_path
-    if index_dir := os.getenv("PK_RETRIEVAL_INDEX_DIR"):
+    if index_dir := os.getenv(
+        "PK_RETRIEVAL_INDEX_DIR", defaults.get("PK_RETRIEVAL_INDEX_DIR")
+    ):
         config.paths.retrieval_index_dir = index_dir
     return config
+
+
+def load_retrieval_settings(root: Path) -> dict[str, Any]:
+    root = root.resolve()
+    settings = yaml.safe_load((root / "configs/retrieval_weights.yaml").read_text("utf8"))
+    embedding = settings["embedding"]
+    defaults = read_local_env(root)
+    for key, variable in (
+        ("python", "PK_EMBEDDING_PYTHON"),
+        ("model", "PK_EMBEDDING_PATH"),
+    ):
+        value = os.getenv(variable, defaults.get(variable)) or embedding[key]
+        path = Path(value).expanduser()
+        if key == "python" and path.name == value:
+            # Bare command names are resolved by PATH. Keep venv symlinks intact.
+            embedding[key] = value
+        else:
+            embedding[key] = str(root / path)
+    return settings

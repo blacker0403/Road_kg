@@ -80,6 +80,7 @@ class KnowledgeRequest(BaseModel):
     level: Literal["unit_subcase", "parent_corridor_case"] = "unit_subcase"
     cross_road: StrictBool = False
     retrieval_strategy: Literal["legacy", "fixed", "adaptive"] = "legacy"
+    llm_assist: StrictBool = False
     reasoning_enabled: StrictBool = True
     clause_expansion_enabled: StrictBool = False
     case_ranker: Literal["E3-5", "E3-6", "E3-7"] = "E3-5"

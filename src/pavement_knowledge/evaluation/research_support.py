@@ -24,7 +24,7 @@ from matplotlib import font_manager
 import numpy as np
 import yaml
 
-from pavement_knowledge.config import load_config
+from pavement_knowledge.config import load_config, load_retrieval_settings
 
 # Consistent palette with P8 plot_results.py
 INK = "#222C3D"
@@ -125,10 +125,7 @@ def ensure_isolated_index_dir(root: Path) -> Path:
 
 def collect_runtime_environment(root: Path) -> dict[str, Any]:
     cfg = load_config(root=root)
-    weights_cfg = yaml.safe_load(
-        (root / "configs/retrieval_weights.yaml").read_text("utf-8")
-    )
-    emb = weights_cfg["embedding"]
+    emb = load_retrieval_settings(root)["embedding"]
     emb_probe: dict[str, Any]
     try:
         out = subprocess.check_output(

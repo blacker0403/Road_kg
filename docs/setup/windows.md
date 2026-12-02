@@ -190,7 +190,7 @@ $Hf = Join-Path $EmbedEnv 'Scripts\hf.exe'
 & $Hf download BAAI/bge-m3 config.json pytorch_model.bin sentencepiece.bpe.model tokenizer.json tokenizer_config.json special_tokens_map.json --revision 5617a9f61b028005a4858fdac845db406aefb181 --local-dir $ModelPath
 ```
 
-无论通过哪种方式取得模型，均执行以下检查。`PK_EMBEDDING_*` 同时设置为当前终端变量，方便直接运行后面的实验脚本。每次换开终端直接跑实验时，重新设置这两个变量。`pipeline` 与 `serve` 会读取 `.env`。
+无论通过哪种方式取得模型，均执行以下检查。Demo、建库和实验脚本会读取第 3 节写入 `.env` 的 `PK_EMBEDDING_*`。如需在单次运行中临时切换路径，可设置同名终端变量。
 
 ```powershell
 $expected = 'b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38'
@@ -198,8 +198,6 @@ $weight = Join-Path $ModelPath 'pytorch_model.bin'
 if ((Get-FileHash -LiteralPath $weight -Algorithm SHA256 -ErrorAction Stop).Hash -ine $expected) {
     throw 'BGE-M3 权重指纹与研究基线不一致'
 }
-$env:PK_EMBEDDING_PYTHON = $EmbedPython
-$env:PK_EMBEDDING_PATH = $ModelPath
 & $EmbedPython -c "import torch, transformers; print(torch.__version__, transformers.__version__)"
 ```
 
@@ -207,13 +205,10 @@ $env:PK_EMBEDDING_PATH = $ModelPath
 
 ```powershell
 @'
-import os
-from pathlib import Path
-import yaml
+from pavement_knowledge.config import find_project_root, load_retrieval_settings
 from pavement_knowledge.retrieval.text import encode
 
-settings = yaml.safe_load(Path("configs/retrieval_weights.yaml").read_text(encoding="utf-8"))["embedding"]
-settings.update(python=os.environ["PK_EMBEDDING_PYTHON"], model=os.environ["PK_EMBEDDING_PATH"])
+settings = load_retrieval_settings(find_project_root())["embedding"]
 print(encode(["pavement maintenance"], settings).shape)
 '@ | uv run --frozen python -
 ```

@@ -11,7 +11,7 @@ import sys
 
 from pavement_knowledge.api.main import create_app
 from pavement_knowledge.api.service import KnowledgeService, OPERATIONS
-from pavement_knowledge.config import find_project_root
+from pavement_knowledge.config import find_project_root, read_local_env
 
 STAGES = dict(
     enumerate(
@@ -32,13 +32,8 @@ STAGES = dict(
 
 def load_env(root):
     """Use local defaults with explicit process variables taking precedence."""
-    file = root / ".env"
-    if file.is_file():
-        for line in file.read_text("utf-8-sig").splitlines():
-            if not line or line.lstrip().startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+    for key, value in read_local_env(root).items():
+        os.environ.setdefault(key, value)
 
 
 def main():

@@ -1,4 +1,29 @@
 {
+  "benchmark_sha256": "c07f254dd226f76dca8bae85b819cf33dd04aedeaeb9ab543cf46e87f76baa5a",
+  "observations_sha256": "6ffda934fe92f961dae14f112c1288e774d01e26027458b6fdc33db0e0596195",
+  "case_catalogue_sha256": "8402d488068d4d46849437c448c3f5f22cfae38cadf84f64e74cd08dd35153c7",
+  "duckdb_sha256": "8c1da9faa8f313dca2059fe98ec7b13d2741a0cac5b9996664bcc8b4be3f23a5",
+  "retrieval_configuration_sha256": "fdf6211469039320f61b425e8b190268584bef325a6c8defe3eec72d270441df",
+  "index": {
+    "version": "0.7.0-p7",
+    "corpus_sha256": "6e5173080f5b2276a19583542721f7b0043ca9ac87aa1fcf07559b40321b9e66",
+    "model_weights_sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38",
+    "cases_sha256": "e2797593f8d1bd70f2d5010ebc8a7d30793b3334ebed1d95cd4cda231faf9768",
+    "embedding": {
+      "python": "D:/anaconda3/envs/asphalt-rag/python.exe",
+      "model": "D:/models/bge-m3",
+      "batch_size": 8,
+      "max_tokens": 256
+    },
+    "split": {
+      "chunk_chars": 180,
+      "overlap_chars": 24,
+      "candidates": 40,
+      "rrf_k": 60
+    },
+    "clauses": 2675,
+    "chunks": 4001
+  },
   "evaluation": {
     "version": "0.8.0-p8",
     "seed": 20261201,
@@ -50,5 +75,897 @@
       ]
     }
   },
-  "scope": "Published aggregate preview. Original run manifest is held with local data."
+  "variants": {
+    "sensitivity": {
+      "default": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "condition_x0.50": {
+        "weights": {
+          "condition": 0.17647058823529413,
+          "distress": 0.35294117647058826,
+          "structure": 0.17647058823529413,
+          "traffic": 0.11764705882352942,
+          "history": 0.11764705882352942,
+          "semantic": 0.05882352941176471
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "condition_x1.50": {
+        "weights": {
+          "condition": 0.391304347826087,
+          "distress": 0.2608695652173913,
+          "structure": 0.13043478260869565,
+          "traffic": 0.08695652173913045,
+          "history": 0.08695652173913045,
+          "semantic": 0.04347826086956522
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "distress_x0.50": {
+        "weights": {
+          "condition": 0.35294117647058826,
+          "distress": 0.17647058823529413,
+          "structure": 0.17647058823529413,
+          "traffic": 0.11764705882352942,
+          "history": 0.11764705882352942,
+          "semantic": 0.05882352941176471
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "distress_x1.50": {
+        "weights": {
+          "condition": 0.2608695652173913,
+          "distress": 0.391304347826087,
+          "structure": 0.13043478260869565,
+          "traffic": 0.08695652173913045,
+          "history": 0.08695652173913045,
+          "semantic": 0.04347826086956522
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "structure_x0.50": {
+        "weights": {
+          "condition": 0.3243243243243243,
+          "distress": 0.3243243243243243,
+          "structure": 0.08108108108108107,
+          "traffic": 0.10810810810810811,
+          "history": 0.10810810810810811,
+          "semantic": 0.05405405405405406
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "structure_x1.50": {
+        "weights": {
+          "condition": 0.27906976744186046,
+          "distress": 0.27906976744186046,
+          "structure": 0.20930232558139533,
+          "traffic": 0.0930232558139535,
+          "history": 0.0930232558139535,
+          "semantic": 0.04651162790697675
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "traffic_x0.50": {
+        "weights": {
+          "condition": 0.3157894736842105,
+          "distress": 0.3157894736842105,
+          "structure": 0.15789473684210525,
+          "traffic": 0.052631578947368425,
+          "history": 0.10526315789473685,
+          "semantic": 0.052631578947368425
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "traffic_x1.50": {
+        "weights": {
+          "condition": 0.2857142857142857,
+          "distress": 0.2857142857142857,
+          "structure": 0.14285714285714285,
+          "traffic": 0.14285714285714288,
+          "history": 0.09523809523809523,
+          "semantic": 0.047619047619047616
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "history_x0.50": {
+        "weights": {
+          "condition": 0.3157894736842105,
+          "distress": 0.3157894736842105,
+          "structure": 0.15789473684210525,
+          "traffic": 0.10526315789473685,
+          "history": 0.052631578947368425,
+          "semantic": 0.052631578947368425
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "history_x1.50": {
+        "weights": {
+          "condition": 0.2857142857142857,
+          "distress": 0.2857142857142857,
+          "structure": 0.14285714285714285,
+          "traffic": 0.09523809523809523,
+          "history": 0.14285714285714288,
+          "semantic": 0.047619047619047616
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "semantic_x0.50": {
+        "weights": {
+          "condition": 0.3076923076923077,
+          "distress": 0.3076923076923077,
+          "structure": 0.15384615384615385,
+          "traffic": 0.10256410256410257,
+          "history": 0.10256410256410257,
+          "semantic": 0.025641025641025644
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "semantic_x1.50": {
+        "weights": {
+          "condition": 0.29268292682926833,
+          "distress": 0.29268292682926833,
+          "structure": 0.14634146341463417,
+          "traffic": 0.09756097560975611,
+          "history": 0.09756097560975611,
+          "semantic": 0.0731707317073171
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.20_gamma_0.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.2,
+        "coverage_exponent": 0.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.20_gamma_1.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.2,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.20_gamma_2.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.2,
+        "coverage_exponent": 2.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.35_gamma_0.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 0.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.35_gamma_2.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 2.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.50_gamma_0.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.5,
+        "coverage_exponent": 0.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.50_gamma_1.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.5,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.50_gamma_2.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.5,
+        "coverage_exponent": 2.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.65_gamma_0.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.65,
+        "coverage_exponent": 0.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.65_gamma_1.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.65,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      },
+      "coverage_0.65_gamma_2.0": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.65,
+        "coverage_exponent": 2.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ]
+      }
+    },
+    "ablation": {
+      "C0_semantic": {
+        "weights": {
+          "condition": 0.0,
+          "distress": 0.0,
+          "structure": 0.0,
+          "traffic": 0.0,
+          "history": 0.0,
+          "semantic": 1.0
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "C1_condition": {
+        "weights": {
+          "condition": 1.0,
+          "distress": 0.0,
+          "structure": 0.0,
+          "traffic": 0.0,
+          "history": 0.0,
+          "semantic": 0.0
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "C2_condition_distress": {
+        "weights": {
+          "condition": 0.5,
+          "distress": 0.5,
+          "structure": 0.0,
+          "traffic": 0.0,
+          "history": 0.0,
+          "semantic": 0.0
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "C3_plus_structure": {
+        "weights": {
+          "condition": 0.39999999999999997,
+          "distress": 0.39999999999999997,
+          "structure": 0.19999999999999998,
+          "traffic": 0.0,
+          "history": 0.0,
+          "semantic": 0.0
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "C4_plus_traffic_history": {
+        "weights": {
+          "condition": 0.3157894736842105,
+          "distress": 0.3157894736842105,
+          "structure": 0.15789473684210525,
+          "traffic": 0.10526315789473685,
+          "history": 0.10526315789473685,
+          "semantic": 0.0
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "C5_all": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "without_condition": {
+        "weights": {
+          "condition": 0.0,
+          "distress": 0.4285714285714286,
+          "structure": 0.2142857142857143,
+          "traffic": 0.14285714285714288,
+          "history": 0.14285714285714288,
+          "semantic": 0.07142857142857144
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "without_distress": {
+        "weights": {
+          "condition": 0.4285714285714286,
+          "distress": 0.0,
+          "structure": 0.2142857142857143,
+          "traffic": 0.14285714285714288,
+          "history": 0.14285714285714288,
+          "semantic": 0.07142857142857144
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "without_structure": {
+        "weights": {
+          "condition": 0.35294117647058826,
+          "distress": 0.35294117647058826,
+          "structure": 0.0,
+          "traffic": 0.11764705882352942,
+          "history": 0.11764705882352942,
+          "semantic": 0.05882352941176471
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "without_traffic": {
+        "weights": {
+          "condition": 0.3333333333333333,
+          "distress": 0.3333333333333333,
+          "structure": 0.16666666666666666,
+          "traffic": 0.0,
+          "history": 0.11111111111111112,
+          "semantic": 0.05555555555555556
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "without_history": {
+        "weights": {
+          "condition": 0.3333333333333333,
+          "distress": 0.3333333333333333,
+          "structure": 0.16666666666666666,
+          "traffic": 0.11111111111111112,
+          "history": 0.0,
+          "semantic": 0.05555555555555556
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "without_semantic": {
+        "weights": {
+          "condition": 0.3157894736842105,
+          "distress": 0.3157894736842105,
+          "structure": 0.15789473684210525,
+          "traffic": 0.10526315789473685,
+          "history": 0.10526315789473685,
+          "semantic": 0.0
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "equal_weights": {
+        "weights": {
+          "condition": 0.16666666666666666,
+          "distress": 0.16666666666666666,
+          "structure": 0.16666666666666666,
+          "traffic": 0.16666666666666666,
+          "history": 0.16666666666666666,
+          "semantic": 0.16666666666666666
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "no_coverage_penalty": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 0.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "no_minimum_coverage": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.0,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "no_compatibility_filter": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": true
+      },
+      "no_quality_filter": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "deduplication": true
+      },
+      "no_group_deduplication": {
+        "weights": {
+          "condition": 0.3,
+          "distress": 0.3,
+          "structure": 0.15,
+          "traffic": 0.1,
+          "history": 0.1,
+          "semantic": 0.05
+        },
+        "coverage_threshold": 0.35,
+        "coverage_exponent": 1.0,
+        "incompatible": [
+          "pre_pavement_type",
+          "pre_structure_category"
+        ],
+        "eligible_grades": [
+          "A",
+          "B"
+        ],
+        "deduplication": false
+      }
+    }
+  },
+  "environment": {
+    "platform": "Windows-11-10.0.26100-SP0",
+    "processor": "Intel64 Family 6 Model 151 Stepping 2, GenuineIntel",
+    "python": "3.12.7",
+    "project_version": "0.8.0",
+    "packages": {
+      "numpy": "2.5.5",
+      "duckdb": "2.0.1",
+      "neo4j": "6.4.1",
+      "qdrant-client": "1.20.0",
+      "rank-bm25": "0.2.2",
+      "matplotlib": "3.11.2"
+    },
+    "embedding_runtime": {
+      "torch": "2.6.0+cu124",
+      "transformers": "4.57.3",
+      "cuda": "12.4",
+      "device": "NVIDIA GeForce RTX 2060 SUPER"
+    },
+    "thread_env": {
+      "OMP_NUM_THREADS": null,
+      "OPENBLAS_NUM_THREADS": null,
+      "PYTHONHASHSEED": "20261201"
+    }
+  },
+  "timing": {
+    "encoded_queries": 120,
+    "cold_batch_ms": 9654.036800027825,
+    "total_seconds": 238.5330857000081
+  }
 }

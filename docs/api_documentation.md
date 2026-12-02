@@ -12,6 +12,8 @@ uv run --frozen python scripts/knowledge_service.py serve
 
 沿用本地 Neo4j 库。数据库配置包括 `PK_DUCKDB_PATH`、`PK_RETRIEVAL_INDEX_DIR` 和 `NEO4J_URI/USER/PASSWORD/DATABASE`。本地模型位置和解释器通过检索 YAML 或 `PK_EMBEDDING_PATH`、`PK_EMBEDDING_PYTHON` 配置。根目录 `.env` 提供本机默认值，进程变量优先。DuckDB 使用只读连接，嵌入式 Qdrant 由一个服务进程持有。[环境配置模板](../.env.example)
 
+Demo、P7 构建脚本和直接调试 `Retrieval` 都会读取这两项模型设置。路径支持绝对路径、`~` 和相对于项目根目录的路径。`PK_EMBEDDING_PATH` 指向含 `pytorch_model.bin`、模型配置和分词器文件的目录，`PK_EMBEDDING_PYTHON` 指向可导入 `torch` 和 `transformers` 的 Python。移动同一份模型或更换解释器路径后，已有 P7 索引可按模型权重指纹、语料和编码设置继续复用。当前检索使用 RRF，`PK_RERANKER_MODEL` 是预留项。
+
 ## 请求与响应
 
 14 项知识操作均为 `POST /api/v1/{操作名}`，接受 UTF-8 JSON。常用字段包括 `text`、`segment_id`、`route_id`、`year`、`as_of_date`（YYYY-MM-DD）、`knowledge_time_mode`、`limit`、`page`。规则的数值条件在 `inputs` 中使用 `{"value": 6, "unit": "cm"}`，布尔及分类条件使用布尔值或字符串。
@@ -45,6 +47,14 @@ uv run --frozen python scripts/knowledge_service.py serve
 `retrieve_similar_cases` 与 `get_knowledge_context` 的回顾性案例结果还提供养护标注年 `reported_year`、前后测年份 `before_eval_year` 和 `after_eval_year`，以及 PQI、规范 PCI、RQI、RDI、SRI、PSSI 的前测和后测值。技术状况指标的观测差采用案例库已记录的值。缺失值保留为 `null`，网页通过「可选显示列」展开。
 
 路线 A 的综合查询可以在请求中指定 `retrieval_strategy: "adaptive"` 使用自适应路由，指定 `"fixed"` 使用同底层的固定通道。省略时使用 `"legacy"`。新策略返回 `route_trace`、`subqueries`、`evidence_groups`、`unified_evidence` 和 `derived_assertions`。可用 `reasoning_enabled` 控制派生通道，并选择 `case_ranker` 的 `E3-5`、`E3-6` 或 `E3-7`。条款扩展默认关闭，`clause_expansion_enabled: true` 只沿具有人工审核凭据的边遍历。新排序不适用旧 Platt 校准。
+
+### OpenAI 辅助查询
+
+在「综合知识查询」勾选「OpenAI 辅助」，或在 `POST /api/v1/get_knowledge_context` 的请求中设置 `"llm_assist": true`。默认沿用本地查询。服务使用 `.env` 的 `OPENAI_API_KEY`、`OPENAI_MODEL` 和 `OPENAI_BASE_URL`。地址应为支持 Responses API 的 `/v1` 根地址，省略地址时使用 OpenAI 官方端点。查询和汇总函数 `enhance_query`、`summarize_answer` 可以作为后续 Agent 的独立节点入口。
+
+查询阶段只发送白名单中的领域词和是否指定位置、时间或案例的标记。补充词只进入规范检索。道路定位、条件判断和时间筛选使用原请求。汇总阶段使用相同的查询线索，并发送临时证据编号、类别和白名单内的主题词。最终的文本、数值、规则结论和引用均在本地从返回的证据生成。原始问题、原文、桩号、检测数值、真实来源编号和文件位置留在本地。
+
+返回的 `data.llm` 含 `model`、`query_enhancement` 和 `answer`。`query_enhancement.terms` 记录补充词。`answer.items` 含摘要与来源，`answer.limitations` 保留原查询的缺失和冲突说明。模型不可用时仍返回本地结果及可用的本地证据摘要。当前用于辅助测试，科研评价按原协议另行开展。
 
 可核实的条件前件示例为 `若2023年 RDI ≥ 90，校核微表处适用条件`，须同时绑定可定位的同车道原表记录。轨迹给出前件状态和检测来源 ID，未核实的前件只返回条件性校核。`legacy` 接口中显式假设的规则结果也标记为 `insufficient_information`，原假设分支判定保留在 `conditional_status`。规范原文总预算为 6,000 字，规则条款优先进入预算。超出预算的规则引文 ID 返回在 `route_trace.rule_evidence_omitted_by_budget`。
 

@@ -153,10 +153,26 @@ class KnowledgeService:
         self, operation: str, request: KnowledgeRequest | dict
     ) -> KnowledgeResponse:
         q = KnowledgeRequest.model_validate(request)
+        if operation == "get_knowledge_context" and q.llm_assist and q.page == 1:
+            from pavement_knowledge.api.query_assistant import assist_context
+
+            try:
+                taxonomy, concepts = self.taxonomy, self.concepts
+            except OSError:
+                return self._invoke(operation, q)
+            return assist_context(
+                self.root, q, taxonomy, concepts,
+                lambda terms: self._invoke(operation, q, clause_terms=terms),
+            )
+        return self._invoke(operation, q)
+
+    def _invoke(self, operation, q, *, clause_terms=()):
         with self._lock:
             try:
                 if operation in ROAD_OPERATIONS:
                     return self._road(q, ROAD_OPERATIONS[operation])
+                if operation == "get_knowledge_context":
+                    return self.get_knowledge_context(q, clause_terms=clause_terms)
                 if operation in (
                     *OPERATIONS,
                     "catalog",
@@ -209,8 +225,26 @@ class KnowledgeService:
                     rule for item in items for rule in item["rules"]
                 )
             return reply
+        lengths = []
+        if (
+            not q.strict
+            and not q.segment_id
+            and not result.get("parsed", {}).get("stakes")
+            and re.search(r"(?:路段|路线|公路)(?:的)?(?:长度|里程)|全长", q.text)
+        ):
+            lengths = [
+                {key: row[key] for key in (
+                    "route_id", "display_name", "route_length_km",
+                    "source_record_id", "source_locator",
+                )}
+                for row in result["road_context"].get("routes", [])
+                if row.get("route_length_km") is not None
+            ]
+            if lengths:
+                result["route_lengths"] = lengths
         content = any(
             [
+                lengths,
                 result["road_context"]["segments"],
                 result["inspection_history"],
                 result["retrieved_clauses"],
@@ -328,7 +362,7 @@ class KnowledgeService:
             reply.source_ids = source_ids(details["routes"])
         return reply
 
-    def _run_retrieval(self, q, *, text=None, limit=50):
+    def _run_retrieval(self, q, *, text=None, limit=50, clause_terms=()):
         engine = self.retrieval
         search = self._request_text(q) if text is None else text
         if q.route_id and not q.segment_id:
@@ -346,6 +380,8 @@ class KnowledgeService:
                            reasoning_enabled=q.reasoning_enabled,
                            clause_expansion_enabled=q.clause_expansion_enabled,
                            case_ranker=q.case_ranker)
+        if clause_terms:
+            options["clause_terms"] = clause_terms
         result = query(
             search,
             segment_id=q.segment_id,
@@ -373,7 +409,7 @@ class KnowledgeService:
             result["missing_information"].append("旧版融合未核实条件前件；校核仅为条件性结果，前件核查可使用 adaptive")
         return result
 
-    def get_knowledge_context(self, q):
+    def get_knowledge_context(self, q, *, clause_terms=()):
         if not (
             q.text
             or q.segment_id
@@ -385,7 +421,7 @@ class KnowledgeService:
             raise ValueError("请提供问题、道路单元、案例或工法")
         if q.page != 1:
             raise ValueError("统一上下文使用单次限量返回，独立结果请用对应通道接口分页")
-        result = self._run_retrieval(q, limit=q.limit)
+        result = self._run_retrieval(q, limit=q.limit, clause_terms=clause_terms)
         if result is None:
             return KnowledgeResponse(status="no_data", message="未找到指定案例")
         return self._envelope(result, q, "get_knowledge_context")

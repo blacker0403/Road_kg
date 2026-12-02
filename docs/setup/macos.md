@@ -80,7 +80,7 @@ RETURN 1 AS ok;
 CALL dbms.components() YIELD name, versions, edition RETURN name, versions[0] AS version, edition;
 ```
 
-在项目目录创建 `.env`。打印出来的两条 `PK_EMBEDDING_*` 已展开为这台 Mac 的绝对路径，可直接复制到文件里。已有 `.env` 时保留其他设置，编辑下面列出的键。`nano` 里用 `Ctrl+O` 保存、回车确认，`Ctrl+X` 退出。
+在项目目录创建 `.env`。打印出来的两条 `PK_EMBEDDING_*` 已展开为这台 Mac 的绝对路径，可直接复制到文件里。也可使用 `~/MyModels/bge-m3` 或相对于项目根目录的路径。已有 `.env` 时保留其他设置，编辑下面列出的键。`nano` 里用 `Ctrl+O` 保存、回车确认，`Ctrl+X` 退出。
 
 ```sh
 cd "$PROJECT"
@@ -191,21 +191,16 @@ micromamba create -y -p "$EMBED_ENV" --override-channels -c conda-forge \
   --revision 5617a9f61b028005a4858fdac845db406aefb181 --local-dir "$MODEL_DIR"
 ```
 
-校验模型应返回 `OK`。再用项目的实际编码进程做单句检查，应输出 `(1, 1024)`。下面两个 `export` 也用于在当前终端直接运行实验脚本。另开终端直接跑实验时重设这两项。`pipeline` 和 `serve` 会读取第 3 节保存的 `.env`。
+校验模型应返回 `OK`。再用项目的实际编码进程做单句检查，应输出 `(1, 1024)`。Demo、建库和实验脚本会读取第 3 节保存的 `.env`。如需在单次运行中临时切换路径，可设置同名终端变量。
 
 ```sh
 printf '%s  %s\n' b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38 \
   "$MODEL_DIR/pytorch_model.bin" | shasum -a 256 -c -
-export PK_EMBEDDING_PYTHON="$EMBED_ENV/bin/python"
-export PK_EMBEDDING_PATH="$MODEL_DIR"
 uv run --frozen python - <<'PY'
-import os
-from pathlib import Path
-import yaml
+from pavement_knowledge.config import find_project_root, load_retrieval_settings
 from pavement_knowledge.retrieval.text import encode
 
-settings = yaml.safe_load(Path("configs/retrieval_weights.yaml").read_text(encoding="utf-8"))["embedding"]
-settings.update(python=os.environ["PK_EMBEDDING_PYTHON"], model=os.environ["PK_EMBEDDING_PATH"])
+settings = load_retrieval_settings(find_project_root())["embedding"]
 vectors = encode(["pavement maintenance"], settings)
 assert vectors.shape == (1, 1024)
 print(vectors.shape)

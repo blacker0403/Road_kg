@@ -66,6 +66,15 @@ def semantic_text(row):
     return " ".join(str(v) for v in fields + sorted(set(terms)) if v and v != "unknown")
 
 
+def _index_signature(manifest):
+    embedding = {
+        key: value
+        for key, value in manifest["embedding"].items()
+        if key not in ("python", "model")
+    }
+    return {**manifest, "embedding": embedding}
+
+
 class TextIndex:
     def __init__(self, processed, directory, config, build=False):
         self.cfg = config
@@ -102,16 +111,23 @@ class TextIndex:
             clauses=len(self.clauses),
             chunks=len(self.ids),
         )
+        signature = _index_signature(signature)
+        previous = json.loads(manifest.read_text("utf8")) if manifest.is_file() else None
+        compatible = previous is not None and _index_signature(previous) == signature
+        if not compatible and not build:
+            raise ValueError("Rebuild P7 index for current corpus/model")
+
+        # Existing collections were named using the original manifest, including paths.
+        collection_signature = previous if compatible else signature
         self.db = QdrantClient(path=str(directory / "qdrant"))
         self.name = (
             "clauses_"
             + hashlib.sha256(
-                json.dumps(signature, sort_keys=True).encode()
+                json.dumps(collection_signature, sort_keys=True).encode()
             ).hexdigest()[:16]
         )
         if build and (
-            not manifest.exists()
-            or json.loads(manifest.read_text("utf8")) != signature
+            not compatible
             or not self.db.collection_exists(self.name)
             or self.db.count(self.name).count != len(self.ids)
             or not all(
@@ -149,13 +165,14 @@ class TextIndex:
             (directory / "case_semantics.json").write_text(
                 json.dumps(case_terms, ensure_ascii=False), encoding="utf8"
             )
-            manifest.write_text(json.dumps(signature, indent=2), encoding="utf8")
         if (
-            not manifest.exists()
-            or json.loads(manifest.read_text("utf8")) != signature
+            not self.db.collection_exists(self.name)
             or self.db.count(self.name).count != len(self.ids)
         ):
+            self.db.close()
             raise ValueError("Rebuild P7 index for current corpus/model")
+        if not compatible:
+            manifest.write_text(json.dumps(signature, indent=2), encoding="utf8")
         self.semantic = dict(
             zip(
                 json.loads((directory / "case_semantics.json").read_text("utf8")),
