@@ -1,0 +1,81 @@
+rule_set: four_module_v2_approved_supplement
+version: 2
+rules:
+  - id: WP1_DRAFT_CRACK_TAPE_WEATHER
+    method: 贴缝
+    standard_version: JTG 5142-2019
+    clause: 第6.2.5条第4款
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L618
+    raw_source_excerpt: '4 施工环境温度应高于 $5^{\circ}$ C,在路面表面干燥状态下施工。'
+    review_status: approved
+    reviewer_kind: human
+    reviewer_id: project_owner_hut
+    reviewed_at: '2026-12-07T04:09:08Z'
+    approval_mode: project_owner_bulk_signoff
+    modality: required_condition
+    conditions:
+      - {field: ambient_temperature_c, operator: '>', value: 5, unit: celsius}
+      - {field: surface_dry, operator: '=', value: true}
+    scope_note: 仅核对该款两项施工条件。温度恰为5℃时温度条件不满足。
+  - id: WP1_DRAFT_GROOVED_CRACK_SEAL_WEATHER
+    method: 开槽灌缝
+    standard_version: JTG 5142-2019
+    clause: 第6.2.4条第4款
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L608
+    raw_source_excerpt: '4 施工环境温度应高于 $5^{\circ}$ C,在路面表面干燥状态下施工。'
+    review_status: approved
+    reviewer_kind: human
+    reviewer_id: project_owner_hut
+    reviewed_at: '2026-12-07T04:09:08Z'
+    approval_mode: project_owner_bulk_signoff
+    modality: required_condition
+    conditions:
+      - {field: ambient_temperature_c, operator: '>', value: 5, unit: celsius}
+      - {field: surface_dry, operator: '=', value: true}
+    scope_note: 仅核对灌缝施工的温度和干燥条件，另核第6.2.4条其余工艺要求。
+  - id: WP1_DRAFT_BRIDGE_MILLING_THICKNESS
+    method: 桥梁沥青铺装铣刨重铺
+    standard_version: JTG 5142-2019
+    clause: 第12.1.4条
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L2089
+    raw_source_excerpt: '桥梁沥青铺装采取铣刨重铺养护工程措施时,其厚度不宜大于原沥青铺装层厚度;'
+    review_status: approved
+    reviewer_kind: human
+    reviewer_id: project_owner_hut
+    reviewed_at: '2026-12-07T04:09:08Z'
+    approval_mode: project_owner_bulk_signoff
+    modality: recommendation
+    conditions:
+      - {field: proposed_overlay_thickness_cm, operator: '<=', value_from: original_asphalt_paving_thickness_cm, unit: cm}
+    scope_note: 保留“不宜”的效力。原厚度口径相互冲突时保留各值并复核。
+  - id: WP1_DRAFT_BRIDGE_OVERLAY_LOAD_CHECK
+    method: 桥梁沥青铺装功能性罩面或封层
+    standard_version: JTG 5142-2019
+    clause: 第12.1.4条
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L2089
+    raw_source_excerpt: '采取封层、功能性罩面等养护工程措施时,应通过桥梁荷载验算。'
+    review_status: approved
+    reviewer_kind: human
+    reviewer_id: project_owner_hut
+    reviewed_at: '2026-12-07T04:09:08Z'
+    approval_mode: project_owner_bulk_signoff
+    modality: required_condition
+    conditions:
+      - {field: bridge_load_check_passed, operator: '=', value: true}
+    scope_note: 适用于该条桥梁铺装情形，需有专项荷载验算资料。
+  - id: WP1_DRAFT_HOT_PATCH_LIMITS
+    method: 坑槽就地热修补
+    standard_version: JTG 5142-2019
+    clause: 第6.3.3条第1款
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L644
+    raw_source_excerpt: '1 采用热修补养护车等专用设备,适用于坑槽深度不大于6cm。'
+    review_status: approved
+    reviewer_kind: human
+    reviewer_id: project_owner_hut
+    reviewed_at: '2026-12-07T04:09:08Z'
+    approval_mode: project_owner_bulk_signoff
+    modality: required_condition
+    conditions:
+      - {field: pothole_maximum_depth_cm, operator: '<=', value: 6, unit: cm}
+      - {field: dedicated_hot_patch_equipment, operator: '=', value: true}
+    scope_note: 核查的是深度和设备。只有面积记录时需要另测深度。

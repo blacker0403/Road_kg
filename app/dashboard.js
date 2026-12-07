@@ -1,5 +1,6 @@
-import {renderKnowledgeGraph} from "./knowledge_graph.js";
-import {renderExperimentResults} from "./experiment_results.js";
+import {renderKnowledgeGraph} from "./knowledge_graph.js?v=20261205-v2-rag";
+import {renderExperimentResults} from "./experiment_results.js?v=20261205-v2-rag";
+import {initializeStandardGraph} from "./standard_graph.js?v=20261205-v2-rag";
 
 const byId = (id) => document.getElementById(id);
 const items = (data) => Array.isArray(data) ? data : data?.items ?? [];
@@ -13,7 +14,9 @@ let currentRoad = "";
 let context = null;
 let roadTab = "history";
 let experimentLoaded = false;
-let evidenceSequence = 0;
+let graphMode = "standards";
+let engineeringResult = null;
+let engineeringAnchor = null;
 
 function create(tag, options = {}) {
   const node = document.createElement(tag);
@@ -23,12 +26,12 @@ function create(tag, options = {}) {
 }
 
 const views = {
-  road: ["路段档案", "按路段追踪历年技术状况，核对工程记录和原始证据。"],
-  norms: ["规范与案例", "查询规范原文与相似历史案例。"],
-  graph: ["图谱路径", "从锚点查看节点、关系与来源。"],
-  rules: ["适用性规则", "核对必要条件、缺失字段与对应规范。"],
-  integrated: ["综合知识查询", "输入一个工程问题，联合查询路段档案、规范、案例、图谱和适用性规则。"],
-  experiments: ["实验结果", "按研究主题查阅全阶段的科研图表、实测数据、证据边界和复现资料。"],
+  road: ["路段档案", "按路段追踪历年技术状况，核对工程记录和原始证据。", "核心工作区"],
+  norms: ["规范与案例", "查询规范原文与相似历史案例。", "专题检索与推理"],
+  graph: ["知识图谱", "检索规范条款，或从路段、病害和工法追踪工程关系。", "专题检索与推理"],
+  rules: ["适用性规则", "核对必要条件、缺失字段与对应规范。", "专题检索与推理"],
+  integrated: ["综合知识查询", "输入一个工程问题，联合查询路段档案、规范、案例、图谱和适用性规则。", "核心工作区"],
+  experiments: ["实验结果", "按研究主题查阅全阶段的科研图表、实测数据、证据边界和复现资料。", "科研与评测"],
 };
 
 function setStatus(target, text = "", kind = "info") {
@@ -108,38 +111,45 @@ function sourceId(row) {
   return row.source_record_id ?? row.source_id ?? row.evidence_source_id;
 }
 
-function linkedEvidence(id, locator, label) {
+function linkedEvidence(id, locator, label, scope) {
   if (!id && !locator) return create("span", {text: "—"});
   const button = create("button", {className: "link-button", text: label ?? id ?? "查看标注来源"});
   button.type = "button";
   if (locator) button.title = locator;
-  button.addEventListener("click", () => openEvidence(id, locator));
+  button.addEventListener("click", () => openEvidence(id, locator, scope));
   return button;
 }
 
-async function openEvidence(id, locator) {
-  const sequence = ++evidenceSequence;
+async function displayEvidence(id, load, locator) {
   const dialog = byId("evidence");
-  const results = byId("evidence-results");
-  const status = byId("evidence-status");
+  const body = byId("evidence-body");
+  const status = create("div", {className: "status"});
+  status.id = "evidence-status";
+  status.setAttribute("role", "status");
+  const results = create("div");
+  results.id = "evidence-results";
   byId("evidence-id").textContent = id ?? "";
-  results.replaceChildren();
+  body.replaceChildren(status, results);
   if (locator) results.append(create("p", {className: "small", text: locator}));
   if (!dialog.open) dialog.showModal();
-  setStatus(status, "正在获取来源记录…");
   try {
-    const scope = timeScope();
+    await load(results, status);
+  } catch (error) {
+    setStatus(status, error.message, "warning");
+  }
+}
+
+function openEvidence(id, locator, scope) {
+  return displayEvidence(id, async (results, status) => {
+    setStatus(status, "正在获取来源记录…");
     const envelope = await request("get_source_evidence", {
-      ...scope, ...((!id || /^SRC_/.test(id)) && locator ? {locator} : {source_id: id}),
+      ...(scope ?? timeScope()), ...((!id || /^SRC_/.test(id)) && locator ? {locator} : {source_id: id}),
     });
-    if (sequence !== evidenceSequence) return;
     envelopeStatus(status, envelope, envelope.data);
     if (envelope.data && Object.keys(envelope.data).length) {
       results.append(create("pre", {text: JSON.stringify(envelope.data, null, 2)}));
     }
-  } catch (error) {
-    if (sequence === evidenceSequence) setStatus(status, error.message, "warning");
-  }
+  }, locator);
 }
 
 function table(rows, columns, {evidence = false, message = "当前条件下没有记录。"} = {}) {
@@ -289,17 +299,75 @@ document.querySelectorAll("[data-road-tab]").forEach((button) => {
   });
 });
 
+function renderEnhancementBox(container, enhancement) {
+  if (!container) return;
+  if (!enhancement || (!enhancement.rewritten_queries?.length && !enhancement.expanded_terms?.length && enhancement.status === "disabled")) {
+    container.replaceChildren();
+    container.hidden = true;
+    return;
+  }
+  const statusLabel = {
+    enhanced: "DeepSeek Query 增强" + (enhancement.model ? " · " + enhancement.model : ""),
+    local_fallback: "DeepSeek 不可用 · 已降级本地本体扩展",
+    local: "本地本体词典扩展",
+    disabled: "未启用 Query 增强",
+  }[enhancement.status] ?? "Query 增强";
+
+  const head = create("div", {className: "enhance-head"});
+  head.append(create("span", {className: "rag-badge", text: statusLabel}));
+  if (enhancement.detected_standard) {
+    head.append(create("span", {className: "enhance-chip", text: "识别规范：" + enhancement.detected_standard}));
+  }
+  if (enhancement.detected_pavement_type) {
+    const pavLabel = {asphalt: "沥青路面", cement: "水泥路面", composite: "复合路面"}[enhancement.detected_pavement_type] ?? enhancement.detected_pavement_type;
+    head.append(create("span", {className: "enhance-chip", text: "路面类型：" + pavLabel}));
+  }
+
+  const body = [head];
+  if (enhancement.rationale) {
+    body.push(create("p", {className: "small", text: enhancement.rationale}));
+  }
+  if (enhancement.rewritten_queries?.length) {
+    const row = create("div", {className: "enhance-chips"});
+    row.append(create("span", {className: "small", text: "改写检索问法："}));
+    for (const rq of enhancement.rewritten_queries) {
+      row.append(create("span", {className: "enhance-chip", text: rq}));
+    }
+    body.push(row);
+  }
+  if (enhancement.expanded_terms?.length) {
+    const row = create("div", {className: "enhance-chips"});
+    row.append(create("span", {className: "small", text: "本体补充词："}));
+    for (const term of enhancement.expanded_terms) {
+      row.append(create("span", {className: "enhance-chip", text: term}));
+    }
+    body.push(row);
+  }
+  if (enhancement.sanitized_query && enhancement.sanitized_query !== enhancement.original_query) {
+    body.push(create("p", {className: "small", text: "脱敏后送审文本：" + enhancement.sanitized_query}));
+  }
+  container.replaceChildren(...body);
+  container.hidden = false;
+}
+
 function standardCards(records, model, showProbability = true) {
   const cards = create("div", {className: "cards"});
   for (const record of records) {
     const card = create("article", {className: "record"});
     const heading = create("header", {className: "standard-heading"});
     const probability = calibratedProbability(record.rrf, model);
-    const score = ["RRF 排序分 " + fixed(record.rrf, 5)];
+    const score = [];
+    if (Number.isFinite(record.rerank_score)) {
+      score.push("重排分 " + fixed(record.rerank_score, 4));
+    }
+    if (Number.isFinite(record.rrf)) {
+      score.push("RRF " + fixed(record.rrf, 5));
+    }
     if (showProbability) {
       score.push(probability === null ? "无校准概率" : "标注相关概率 " + coverage(probability));
     }
-    heading.append(create("h3", {text: record.standard ?? record.standard_version ?? record.id}),
+    const title = [record.standard ?? record.standard_version ?? record.id, record.clause_number].filter(Boolean).join(" · ");
+    heading.append(create("h3", {text: title}),
       create("span", {className: "retrieval-score", text: score.join(" · ")}));
     card.append(heading,
       create("blockquote", {text: record.raw_text ?? record.excerpt ?? record.text}),
@@ -313,18 +381,43 @@ function standardCards(records, model, showProbability = true) {
 
 bind("standard-form", "standard-status", async (values, status, scope) => {
   const target = byId("standard-results");
+  const enhanceBox = byId("standard-enhance-box");
   target.replaceChildren();
+  if (enhanceBox) {
+    enhanceBox.replaceChildren();
+    enhanceBox.hidden = true;
+  }
   const text = values.text.trim();
   const standard = values.standard.trim();
-  const inCalibrationScope = scope.knowledge_time_mode === "retrospective"
+  const useV2 = values.use_v2 === "on";
+  const queryEnhance = values.query_enhance === "on";
+  const inCalibrationScope = !useV2 && scope.knowledge_time_mode === "retrospective"
     && !scope.as_of_date && !standard && !/(?:19|20)\d{2}\s*年/u.test(text.normalize("NFKC"));
-  const envelope = await request("retrieve_standard", {...scope,
-    text, standard: standard || undefined, limit: 8});
-  const model = inCalibrationScope && items(envelope.data).length
+  if (useV2 && queryEnhance) setStatus(status, "正在执行 Query 增强与 v2 混合重排检索…");
+  const envelope = await request("retrieve_standard", {
+    ...scope,
+    text,
+    standard: standard || undefined,
+    use_v2_index: useV2,
+    use_reranker: useV2,
+    include_pending_standards: useV2,
+    llm_assist: useV2 && queryEnhance,
+    limit: 8,
+  });
+  const rows = items(envelope.data);
+  if (envelope.data?.query_enhancement) {
+    renderEnhancementBox(enhanceBox, envelope.data.query_enhancement);
+  }
+  const model = inCalibrationScope && rows.length
     ? await request("rrf_calibration").then((res) => res.data?.model).catch(() => null)
     : null;
+  const badge = byId("standard-tab-count");
+  if (badge) {
+    badge.textContent = String(rows.length);
+    badge.hidden = false;
+  }
   envelopeStatus(status, withScope(envelope, scope), envelope.data);
-  target.append(standardCards(items(envelope.data), model));
+  target.append(standardCards(rows, model, !useV2));
 });
 
 const caseDisplayChoices = {norms: new Set(), integrated: new Set()};
@@ -409,38 +502,82 @@ bind("case-form", "case-status", async (values, status, scope) => {
   target.replaceChildren();
   const envelope = await request("retrieve_similar_cases", {...scope, case_id: values.case_id.trim(),
     level: values.level, cross_road: Boolean(values.cross_road), limit: 10});
+  const rows = items(envelope.data);
+  const badge = byId("case-tab-count");
+  if (badge) {
+    badge.textContent = String(rows.length);
+    badge.hidden = false;
+  }
   envelopeStatus(status, withScope(envelope, scope), envelope.data);
-  target.append(caseResults(items(envelope.data), caseDisplayChoices.norms));
+  target.append(caseResults(rows, caseDisplayChoices.norms));
 });
 
-bind("graph-form", "graph-status", async (values, status, scope) => {
+function engineeringGraphVisible() {
+  return graphMode === "paths" && !byId("graph").hidden;
+}
+
+function renderEngineeringResult() {
+  if (!engineeringGraphVisible()) return;
   const target = byId("graph-results");
   const map = byId("graph-map");
   target.replaceChildren();
   map.replaceChildren();
-  const envelope = await request("retrieve_knowledge_graph", {...scope, ...roadArg(values.road),
+  target.hidden = !engineeringResult;
+  if (!engineeringResult) return;
+  const {envelope, scope} = engineeringResult;
+  renderGraphResults(items(envelope.data), map, target, {
+    evidenceButton: (id, locator) => linkedEvidence(id, locator, undefined, scope),
+    nodeAction: scope.knowledge_time_mode === "retrospective" && !scope.as_of_date
+      ? (id) => /^(?:CLS|RULE|TRT)_/.test(id) ? standardGraphAction(id) : null
+      : null,
+  });
+}
+
+function standardGraphAction(id) {
+  const button = create("button", {className: "link-button", text: "查看规范关系"});
+  button.type = "button";
+  button.addEventListener("click", () => selectGraphMode("standards", id));
+  return button;
+}
+
+bind("graph-form", "graph-status", async (values, status, scope) => {
+  engineeringResult = null;
+  renderEngineeringResult();
+  const text = values.road.trim();
+  if (!text) return setStatus(byId("graph-status"), "请输入路段、病害或工法。", "warning");
+  const treatmentId = engineeringAnchor?.label === text
+    ? engineeringAnchor.id : /^TRT_[A-Z0-9_]+$/.test(text) ? text : null;
+  const anchor = treatmentId ? {treatment_id: treatmentId} : roadArg(text);
+  const envelope = await request("retrieve_knowledge_graph", {...scope, ...anchor,
     hops: Number(values.hops), limit: 12});
+  engineeringResult = {envelope, scope};
   envelopeStatus(status, withScope(envelope, scope), envelope.data);
-  renderGraphResults(items(envelope.data), map, target);
+  renderEngineeringResult();
 });
 
-function renderGraphResults(paths, map, target) {
+function renderGraphResults(paths, map, target, {evidenceButton = linkedEvidence, nodeAction} = {}) {
   const cards = [];
-  for (const path of paths) {
+  for (const [index, path] of paths.entries()) {
     const card = create("article", {className: "record"});
     card.tabIndex = -1;
+    const head = create("div", {className: "path-card-head"});
+    const hops = path.relations?.length ?? Math.max(0, (path.nodes?.length ?? 1) - 1);
+    head.append(
+      create("span", {className: "path-index", text: "路径 " + (index + 1)}),
+      create("span", {className: "path-hops", text: hops + " 跳"})
+    );
     const links = create("div", {className: "path"});
-    (path.nodes ?? []).forEach((id, index) => {
-      if (index > 0) links.append(create("span", {className: "edge", text: path.relations?.[index - 1] ?? "—"}));
+    (path.nodes ?? []).forEach((id, nodeIndex) => {
+      if (nodeIndex > 0) links.append(create("span", {className: "edge", text: path.relations?.[nodeIndex - 1] ?? "—"}));
       const node = create("span", {className: "node"});
-      node.append(/^SREC_|^SRC_/.test(id) ? linkedEvidence(id) : create("span", {text: id}));
+      node.append(/^SREC_|^SRC_/.test(id) ? evidenceButton(id) : create("span", {text: id}));
       links.append(node);
     });
     const sources = create("div", {className: "path-sources"});
     for (const row of path.evidence ?? []) {
-      if (row.source_id || row.locator) sources.append(linkedEvidence(row.source_id, row.locator));
+      if (row.source_id || row.locator) sources.append(evidenceButton(row.source_id, row.locator));
     }
-    card.append(links);
+    card.append(head, links);
     if (sources.children.length) card.append(sources);
     target.append(card);
     cards.push(card);
@@ -450,7 +587,7 @@ function renderGraphResults(paths, map, target) {
     return;
   }
   renderKnowledgeGraph(map, paths, {
-    create, routes: routeNames, treatments: treatmentNames, evidenceButton: linkedEvidence,
+    create, routes: routeNames, treatments: treatmentNames, evidenceButton, nodeAction,
     showPath(number) {
       for (const card of cards) card.classList.remove("path-selected");
       cards[number].classList.add("path-selected");
@@ -491,13 +628,25 @@ function ruleCards(results, readable = false) {
     const name = readable ? treatmentNames.get(result.treatment_id) : null;
     const heading = create("h3", {text: name ?? result.treatment_id});
     if (name) heading.title = result.treatment_id;
-    card.append(heading, create("p", {
+    const verdict = create("span", {
       className: "verdict" + (result.status === "applicable" ? "" : " attention"),
       text: states[result.status] ?? result.status,
-    }));
+    });
+    verdict.dataset.status = result.status;
+    const header = create("div", {className: "verdict-header"});
+    header.append(heading, verdict);
+    card.append(header);
     const missing = result.missing_fields ?? [];
-    if (missing.length) card.append(create("p", {className: "small",
-      text: "待核实字段 · " + missing.map((key) => readable ? ruleFieldNames[key] ?? key : key).join("、")}));
+    if (missing.length) {
+      const callout = create("div", {className: "missing-callout"});
+      callout.append(create("span", {className: "missing-label", text: "待核实字段"}));
+      const chips = create("div", {className: "missing-chips"});
+      for (const key of missing) {
+        chips.append(create("span", {className: "field-chip", text: readable ? ruleFieldNames[key] ?? key : key}));
+      }
+      callout.append(chips);
+      card.append(callout);
+    }
     for (const rule of result.rules ?? []) {
       const details = create("details");
       details.append(create("summary", {text: rule.standard + " · " + rule.rule_id}),
@@ -514,6 +663,8 @@ function ruleCards(results, readable = false) {
 bind("rule-form", "rule-status", async (values, status, scope) => {
   const target = byId("rule-results");
   target.replaceChildren();
+  const placeholder = byId("rule-placeholder");
+  if (placeholder) placeholder.hidden = true;
   const inputs = ruleInputs(values.advanced);
   for (const metric of ["pci", "rqi", "rdi", "sri"]) {
     if (values[metric] !== "") inputs[metric] = {value: Number(values[metric]), unit: "index_0_100"};
@@ -535,19 +686,22 @@ function evidencePanel(title, count) {
 function renderAssistant({model, query_enhancement: enhancement, answer}) {
   const panel = create("section", {className: "surface pad"});
   panel.append(create("h2", {text: "回答摘要"}));
-  const status = {
-    assisted: model ? "OpenAI 辅助汇总 · " + model : "OpenAI 辅助汇总",
-    local: "本地证据汇总",
-    no_evidence: "当前查询没有可引用的证据。",
-  };
-  panel.append(create("p", {className: "small", text: status[answer.status]}));
-  const enhancementMessage = {
-    not_configured: "OpenAI 配置未启用。",
+  const modelMessage = {
+    completed: "OpenAI 已参与证据汇总" + (model ? " · " + model : ""),
+    no_selection: "OpenAI 未选出证据，已展示本地摘要。",
     unavailable: "OpenAI 暂不可用，已使用本地检索。",
-  }[enhancement.status];
-  if (enhancement.terms.length || enhancementMessage) {
-    panel.append(create("p", {className: "small", text: enhancementMessage
-      ?? "规范检索补充词 · " + enhancement.terms.join("、")}));
+    not_configured: "服务端缺少 OpenAI 配置，已使用本地检索。",
+    no_evidence: "当前查询没有可引用的证据，已跳过 OpenAI 摘要。",
+  }[answer.model_status];
+  const status = {
+    assisted: "OpenAI 辅助汇总", local: "本地证据汇总", no_evidence: "当前查询没有可引用的证据。",
+  }[answer.status];
+  panel.append(create("p", {className: "small", text: modelMessage ?? status}));
+  if (enhancement.terms.length) {
+    panel.append(create("p", {className: "small", text: "规范检索补充词 · " + enhancement.terms.join("、")}));
+  }
+  if (!answer.items.length && !answer.limitations.length) {
+    panel.append(create("p", {text: "请补充管养路段、桩号或要查的工法，或调整查询年份。"}));
   }
   for (const item of answer.items) {
     const article = create("article", {className: "record"});
@@ -564,6 +718,100 @@ function renderAssistant({model, query_enhancement: enhancement, answer}) {
   return panel;
 }
 
+function renderSafeAnswerBody(markdownText) {
+  const box = create("div", {className: "rag-answer"});
+  for (const rawLine of String(markdownText ?? "").split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith("#")) {
+      box.append(create("h3", {text: line.replace(/^#+\s*/, "")}));
+    } else if (/^[-*]\s+/.test(line)) {
+      box.append(create("p", {className: "rag-bullet", text: "• " + line.replace(/^[-*]\s+/, "").replace(/\*\*/g, "")}));
+    } else {
+      box.append(create("p", {text: line.replace(/\*\*/g, "")}));
+    }
+  }
+  return box;
+}
+
+function renderRagSynthesis(data) {
+  const panel = create("section", {className: "surface pad"});
+  const head = create("header", {className: "standard-heading"});
+  head.append(create("h2", {text: "DeepSeek + LangGraph 综合解答"}));
+  const rag = data.rag_synthesis ?? {};
+  const badges = create("div", {className: "enhance-chips"});
+  badges.append(
+    create("span", {
+      className: "rag-badge",
+      text: rag.grounding_verified ? "引用校验通过 ✓" : "存在待核实引用",
+    }),
+    create("span", {
+      className: "enhance-chip",
+      text: {normative_synthesis: "规范综合（私有数据本地隔离）", strict_local: "纯本地汇总"}[rag.privacy_mode] ?? rag.privacy_mode ?? "normative_synthesis",
+    }),
+  );
+  if (data.timings_ms) {
+    const totalMs = Object.values(data.timings_ms).reduce((a, b) => a + Number(b || 0), 0);
+    badges.append(create("span", {className: "enhance-chip", text: "总耗时 " + Math.round(totalMs) + " ms"}));
+  }
+  head.append(badges);
+  panel.append(head);
+
+  if (data.query_enhancement) {
+    const enhBox = create("div", {className: "enhance-preview"});
+    renderEnhancementBox(enhBox, data.query_enhancement);
+    panel.append(enhBox);
+  }
+
+  panel.append(renderSafeAnswerBody(rag.answer_markdown));
+
+  const cards = data.evidence_cards ?? [];
+  if (cards.length) {
+    const cardDetails = create("details", {className: "extra", open: false});
+    cardDetails.append(create("summary", {text: "查看引用证据卡（" + cards.length + " 张）"}));
+    const list = create("div", {className: "cards"});
+    for (const card of cards) {
+      const item = create("article", {className: "record"});
+      const cHead = create("header", {className: "standard-heading"});
+      cHead.append(
+        create("h3", {text: "[" + card.id + "] " + card.kind}),
+        create("span", {
+          className: "enhance-chip",
+          text: card.privacy_scope === "public_normative" ? "公开规范/规则" : "本地工程事实",
+        }),
+      );
+      item.append(cHead, create("p", {text: card.text}));
+      for (const src of card.sources ?? []) {
+        const id = src.locator && /^SREC_/.test(src.id ?? "") ? null : src.id;
+        item.append(linkedEvidence(id, src.locator, src.id ?? "查看来源"));
+      }
+      list.append(item);
+    }
+    cardDetails.append(list);
+    panel.append(cardDetails);
+  }
+  return panel;
+}
+
+byId("integrated-enhance-btn")?.addEventListener("click", async () => {
+  const form = byId("integrated-form");
+  const status = byId("integrated-status");
+  const preview = byId("integrated-enhance-preview");
+  const text = form.elements.question.value.trim();
+  if (!text) return setStatus(status, "请输入工程问题后再预览 Query 增强。", "warning");
+  setStatus(status, "正在运行 DeepSeek Query 增强…");
+  try {
+    const resp = await request("enhance_query", {
+      text,
+      segment_id: form.elements.segment_id.value.trim() || undefined,
+    });
+    renderEnhancementBox(preview, resp.data);
+    setStatus(status, "Query 增强预览完成。");
+  } catch (error) {
+    setStatus(status, error.message, "warning");
+  }
+});
+
 bind("integrated-form", "integrated-status", async (values, status, scope) => {
   const target = byId("integrated-results");
   target.replaceChildren();
@@ -571,26 +819,66 @@ bind("integrated-form", "integrated-status", async (values, status, scope) => {
   if (!question) throw new Error("请输入工程问题。");
   const segment = values.segment_id.trim();
   const inputs = ruleInputs(values.advanced);
-  const envelope = await request("get_knowledge_context", {...scope, text: question,
-    segment_id: segment || undefined, inputs, ...(values.llm_assist === "on" && {llm_assist: true}), limit: 5});
+  const useRag = values.use_rag === "on";
+  const queryEnhance = values.query_enhance === "on";
+  const privacyMode = values.privacy_mode || "normative_synthesis";
+  if (useRag) setStatus(status, "正在运行 LangGraph 多源检索与 DeepSeek 综合解答…");
+  const envelope = useRag
+    ? await request("rag_query", {
+      ...scope,
+      text: question,
+      segment_id: segment || undefined,
+      inputs,
+      llm_assist: true,
+      query_enhance: queryEnhance,
+      privacy_mode: privacyMode,
+      use_v2_index: true,
+      use_reranker: true,
+      include_pending_standards: true,
+      limit: 6,
+    })
+    : await request("get_knowledge_context", {
+      ...scope,
+      text: question,
+      segment_id: segment || undefined,
+      inputs,
+      limit: 5,
+    });
   const data = envelope.data;
   if (!data || !Object.keys(data).length) {
-    envelopeStatus(status, withScope(envelope, scope), data);
+    const message = [envelope.message, useRag && "无法取得本地证据，未生成摘要。"].filter(Boolean).join(" · ");
+    envelopeStatus(status, withScope({...envelope, message}, scope), data);
     return;
   }
-  if (data.llm) target.append(renderAssistant(data.llm));
+  if (data.rag_synthesis) target.append(renderRagSynthesis(data));
+  else if (data.llm) target.append(renderAssistant(data.llm));
 
   const segments = data.road_context?.segments ?? [];
   const inspections = data.inspection_history ?? [];
   const rules = data.rule_trace ?? [];
   const ruleMissing = new Set(rules.flatMap((rule) => rule.missing_fields ?? []));
   const missing = data.missing_information ?? [];
-  const notices = missing.filter((item) => !ruleMissing.has(item));
+  const summaryNotices = new Set(data.llm?.answer.limitations);
+  const notices = missing.filter((item) => !ruleMissing.has(item) && !summaryNotices.has(item));
+  if (useRag && !data.rag_synthesis) notices.unshift("本次未返回 RAG 综合回答，以下为本地检索结果。");
   if (!segments.length && !data.segment_id && /这段|该段|本段/u.test(question)) {
     notices.unshift("请补充路线、方向、车道和桩号，或填入路段编号。");
   }
   const message = envelope.message === missing.join("；") ? undefined : envelope.message;
   envelopeStatus(status, withScope({...envelope, message}, scope), {missing_information: notices});
+  const profiles = data.route_profiles ?? [];
+  if (profiles.length) {
+    const panel = create("section", {className: "surface pad"});
+    const columns = [["路段", "display_name"]];
+    if (profiles.some((row) => Object.hasOwn(row, "lane_count"))) {
+      columns.push(["车道数", (row) => row.lane_count ?? "未核实"]);
+    }
+    if (profiles.some((row) => Object.hasOwn(row, "highway_grade"))) {
+      columns.push(["公路技术等级", (row) => row.highway_grade ?? "未核实"]);
+    }
+    panel.append(create("h2", {text: "路线档案"}), table(profiles, columns, {evidence: true}));
+    target.append(panel);
+  }
   const lengths = data.route_lengths ?? [];
   if (lengths.length) {
     const panel = create("section", {className: "surface pad"});
@@ -640,6 +928,26 @@ bind("integrated-form", "integrated-status", async (values, status, scope) => {
   factsPanel.open = !rules.length && rows.length > 0;
   factsPanel.append(table(rows, columns, {evidence: true}));
   target.append(factsPanel);
+
+  const maintenance = data.route_maintenance;
+  if (maintenance) {
+    const panel = evidencePanel("路线养护标注", maintenance.groups.length);
+    panel.open = true;
+    const {start_year: start, end_year: end, years} = maintenance;
+    const period = years.length ? years.join("、") + " 年"
+      : start ? start + "–" + end + " 年" : end ? "截至 " + end + " 年" : "档案所覆盖年份";
+    panel.append(create("p", {className: "small", text: maintenance.display_name + " · " + period + " · 按养护标注年"}));
+    panel.append(table(maintenance.groups, [
+      ["标注年", "reported_year"], ["原始措施", "raw_measure_name"], ["区间记录数", "annotation_count"],
+      ["状态", (row) => ({conflict: "标注存在冲突", reported: "原表有标注"}[row.event_status] ?? row.event_status)],
+    ], {evidence: true, message: "所查范围内未检出养护标注。"}));
+    target.append(panel);
+  } else if (data.maintenance_history?.length) {
+    const [records, maintenanceColumns] = roadData(data, "maintenance");
+    const panel = evidencePanel("路段养护记录", records.length);
+    panel.append(table(records, maintenanceColumns, {evidence: true}));
+    target.append(panel);
+  }
 
   const clauses = data.retrieved_clauses ?? [];
   const clausePanel = evidencePanel("规范条款", clauses.length);
@@ -696,21 +1004,42 @@ document.querySelectorAll("[data-view]").forEach((button) => {
     button.setAttribute("aria-current", "page");
     byId("page-title").textContent = views[key][0];
     byId("page-description").textContent = views[key][1];
-    byId("query-time-controls").hidden = key === "experiments";
-    if (key === "graph" || key === "rules") {
-      const form = byId(key === "graph" ? "graph-form" : "rule-form");
+    const category = byId("page-category");
+    if (category) category.textContent = views[key][2];
+    byId("query-time-controls").hidden = key === "experiments" || (key === "graph" && graphMode === "standards");
+    if (key === "rules") {
+      const form = byId("rule-form");
       if (!form.elements.road.value) form.elements.road.value = currentRoad;
     }
     if (key === "experiments") loadExperiments();
-    else if (location.hash === "#experiments" || location.hash.startsWith("#research-")) {
+    else if (key === "graph") selectGraphMode(linkedGraphMode() ?? graphMode);
+    else if (location.hash === "#experiments" || linkedGraphMode() || location.hash.startsWith("#research-")) {
       history.replaceState(null, "", location.pathname + location.search);
     }
   });
 });
 
-if (location.hash === "#experiments" || location.hash.startsWith("#research-")) {
-  document.querySelector('[data-view="experiments"]').click();
-}
+document.querySelectorAll("[data-norms-tab]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const targetTab = button.dataset.normsTab;
+    document.querySelectorAll("[data-norms-tab]").forEach((tab) => {
+      tab.setAttribute("aria-pressed", String(tab === button));
+    });
+    const standardPanel = byId("norms-standard-panel");
+    const casePanel = byId("norms-case-panel");
+    if (standardPanel) standardPanel.hidden = targetTab !== "standard";
+    if (casePanel) casePanel.hidden = targetTab !== "cases";
+  });
+});
+
+byId("time-mode")?.addEventListener("change", (event) => {
+  const controls = byId("query-time-controls");
+  if (controls) controls.dataset.timeMode = event.target.value;
+});
+
+byId("evidence")?.addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) event.currentTarget.close();
+});
 
 function fillChoices(element, values, id, label) {
   for (const row of values ?? []) {
@@ -722,6 +1051,66 @@ function fillChoices(element, values, id, label) {
     element.append(option);
   }
 }
+
+const standardGraph = initializeStandardGraph({
+  byId, create, request, envelopeStatus, setStatus, fillChoices,
+  renderGraph: renderKnowledgeGraph, openEvidence: displayEvidence,
+  renderEnhancementBox,
+  isActive: () => graphMode === "standards" && !byId("graph").hidden,
+  openEngineering(node) {
+    const form = byId("graph-form");
+    engineeringAnchor = {label: node.name || node.id, id: node.id};
+    form.elements.road.value = engineeringAnchor.label;
+    selectGraphMode("paths");
+    form.requestSubmit(form.querySelector('[type="submit"]'));
+  },
+});
+
+const graphModes = document.querySelectorAll("[data-graph-mode]");
+
+function selectGraphMode(mode, nodeId) {
+  graphMode = mode;
+  for (const button of graphModes) {
+    const active = button.dataset.graphMode === mode;
+    button.setAttribute("aria-pressed", String(active));
+    byId(button.getAttribute("aria-controls")).hidden = !active;
+  }
+  byId("query-time-controls").hidden = mode === "standards";
+  byId("graph-workbench").dataset.mode = mode;
+  byId("standard-graph-controls").hidden = mode !== "standards";
+  byId("standard-graph-status").hidden = mode !== "standards";
+  byId("graph-map").replaceChildren();
+  history.replaceState(null, "", mode === "standards" ? "#knowledge-graph" : "#graph");
+  if (mode === "standards") {
+    byId("graph-results").hidden = true;
+    standardGraph.activate(nodeId);
+  } else {
+    const road = byId("graph-form").elements.road;
+    if (!road.value) road.value = currentRoad;
+    renderEngineeringResult();
+  }
+}
+
+for (const button of graphModes) {
+  button.addEventListener("click", () => {
+    if (graphMode !== button.dataset.graphMode) selectGraphMode(button.dataset.graphMode);
+  });
+}
+
+function linkedGraphMode() {
+  if (["#knowledge-graph", "#standard-graph"].includes(location.hash)) return "standards";
+  if (location.hash === "#graph") return "paths";
+}
+
+function openLinkedView() {
+  if (linkedGraphMode()) document.querySelector('[data-view="graph"]').click();
+  if (location.hash === "#experiments" || location.hash.startsWith("#research-")) {
+    document.querySelector('[data-view="experiments"]').click();
+  }
+}
+
+window.addEventListener("hashchange", openLinkedView);
+openLinkedView();
 
 async function initialize() {
   try {
@@ -748,6 +1137,7 @@ async function initialize() {
       (row) => row.treatment_id ?? row.id, (row) => row.standard_name ?? row.name);
     const form = byId("road-form");
     currentRoad = sampleSegments.keys().next().value ?? "";
+    if (!byId("graph-form").elements.road.value) byId("graph-form").elements.road.value = currentRoad;
     if (currentRoad && !form.elements.road.value) {
       form.elements.road.value = currentRoad;
       form.requestSubmit();

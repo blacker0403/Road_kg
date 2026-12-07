@@ -1,0 +1,18 @@
+version: 2
+# Candidate profiles for generic terms retain the scope of their approved rules.
+generic:
+  铣刨重铺: [TRT_MILL_REPAVE_GAC]
+  桥面铣刨重铺: [TRT_MILL_REPAVE_GAC]
+  功能性罩面: [TRT_DIRECT_OVERLAY]
+  加铺罩面: [TRT_DIRECT_OVERLAY]
+  超薄罩面: [TRT_HIGH_TOUGHNESS_ULTRA_THIN, TRT_NOVACHIP, TRT_OGFC_10]
+  雾封层: [TRT_CAP_FOG_SEAL]
+  基层补强: [TRT_LOCAL_BASE_REPAIR_STRENGTHEN]
+  结构性补强: [TRT_LOCAL_BASE_REPAIR_STRENGTHEN]
+specific:
+  铣刨重铺GAC: TRT_MILL_REPAVE_GAC
+  高韧超薄罩面: TRT_HIGH_TOUGHNESS_ULTRA_THIN
+  微表处: TRT_MICRO_SURFACING
+  含砂雾封层: TRT_CAP_FOG_SEAL
+  就地热再生: TRT_HOT_IN_PLACE_RECYCLING
+uncovered: [开槽灌缝, 坑槽修补, 贴缝]

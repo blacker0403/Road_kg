@@ -2,7 +2,7 @@
 const RADIUS = 36;
 const ANCHOR_RADIUS = 44;
 const HOP_DISTANCE = 148;
-const GRAPH_BACKGROUND = "#f4f6f3";
+const GRAPH_BACKGROUND = "#f7f9f7";
 
 const nodeTypes = {
   STR: ["结构区间", "structure"], LYR: ["结构层", "structure"], MAT: ["路面材料", "structure"],
@@ -118,8 +118,14 @@ function arrangeNodes(nodes) {
   return {width, height};
 }
 
-export function renderKnowledgeGraph(target, paths, {create, routes, treatments, evidenceButton, showPath}) {
+export function renderKnowledgeGraph(target, paths, {
+  create, routes, treatments, evidenceButton, showPath, nodeAction, appearance = {},
+}) {
   const {nodes, edges} = mergePaths(paths);
+  const relationLabel = (type) => appearance.relationNames?.[type] ?? relationNames[type] ?? type;
+  for (const edge of edges) {
+    edge.pending = [...edge.keys].some((key) => appearance.pendingEdges?.has(key));
+  }
   const {width, height} = arrangeNodes(nodes);
   const pairs = new Map();
   for (const edge of edges) {
@@ -136,11 +142,13 @@ export function renderKnowledgeGraph(target, paths, {create, routes, treatments,
   }
 
   const panel = create("section", {className: "surface kg-panel"});
-  panel.setAttribute("aria-label", "知识图谱连接图");
+  const titleText = appearance.title ?? "知识图谱连接图";
+  panel.setAttribute("aria-label", titleText);
   const header = create("header", {className: "kg-header"});
   const title = create("div");
-  title.append(create("h2", {text: "知识图谱连接图"}),
-    create("p", {className: "small", text: paths.length + " 条查询路径 · " + nodes.size + " 个节点 · " + edges.length + " 条连接"}));
+  title.append(create("h2", {text: titleText}),
+    create("p", {className: "small", text: appearance.summary
+      ?? paths.length + " 条查询路径 · " + nodes.size + " 个节点 · " + edges.length + " 条连接"}));
   const toolbar = create("div", {className: "kg-tools"});
   const zoomOut = create("button", {text: "−"});
   const zoomIn = create("button", {text: "+"});
@@ -174,17 +182,34 @@ export function renderKnowledgeGraph(target, paths, {create, routes, treatments,
   spacer.append(plane);
   viewport.append(spacer);
 
+  const legend = create("div", {className: "kg-legend"});
+  for (const [kind, label] of appearance.legend ?? [
+    ["anchor", "锚点路段"], ["road", "道路与结构"], ["inspection", "检测与病害"],
+    ["traffic", "交通"], ["knowledge", "养护与规则"], ["source", "规范与来源"],
+  ]) {
+    const item = create("span", {className: "kg-legend-item"});
+    const dot = create("span", {className: "kg-legend-dot"});
+    dot.dataset.kind = kind;
+    item.append(dot, create("span", {text: label}));
+    legend.append(item);
+  }
+  if (edges.some((edge) => edge.pending)) {
+    const item = create("span", {className: "kg-legend-item kg-pending-legend", text: "待复核关系"});
+    legend.append(item);
+  }
+
   const detail = create("div", {className: "kg-detail"});
   detail.setAttribute("aria-live", "polite");
-  detail.append(create("p", {className: "small", text: "拖动圆形节点调整布局，拖动空白处移动画布。点击节点查看关联路径和证据。"}));
-  panel.append(header, viewport, detail);
+  detail.append(create("p", {className: "small", text: appearance.hint
+    ?? "拖动圆形节点调整布局，拖动空白处移动画布。点击节点查看关联路径和证据。"}));
+  panel.append(header, legend, viewport, detail);
   target.append(panel);
 
   let active = null;
   function drawEdges() {
     context.clearRect(0, 0, width, height);
     const captions = [];
-    context.font = "10px Microsoft YaHei UI, sans-serif";
+    context.font = "10px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
     context.textAlign = "center";
     for (const edge of edges) {
       const from = nodes.get(edge.from);
@@ -203,12 +228,16 @@ export function renderKnowledgeGraph(target, paths, {create, routes, treatments,
       const endX = to.x - ux * endRadius - uy * offset;
       const endY = to.y - uy * endRadius + ux * offset;
       const chosen = edge.from === active || edge.to === active;
-      context.strokeStyle = context.fillStyle = chosen ? "#13644f" : active ? "#aab8b4" : "#768583";
+      context.strokeStyle = context.fillStyle = edge.pending
+        ? (active && !chosen ? "#ccb69a" : "#956118")
+        : (chosen ? "#0f6e57" : active ? "#b8c7c2" : "#7c918c");
       context.lineWidth = chosen ? 2 : 1.2;
+      context.setLineDash(edge.pending ? [5, 4] : []);
       context.beginPath();
       context.moveTo(x, y);
       context.lineTo(endX, endY);
       context.stroke();
+      context.setLineDash([]);
       const angle = Math.atan2(dy, dx);
       context.beginPath();
       context.moveTo(endX, endY);
@@ -217,7 +246,7 @@ export function renderKnowledgeGraph(target, paths, {create, routes, treatments,
       }
       context.closePath();
       context.fill();
-      const label = relationNames[edge.type] ?? edge.type;
+      const label = relationLabel(edge.type);
       const availableWidth = distance - startRadius - endRadius;
       if (availableWidth >= context.measureText(label).width * .78) {
         captions.push({x: (x + endX) / 2, y: (y + endY) / 2, angle: ux < 0 ? angle + Math.PI : angle,
@@ -232,7 +261,7 @@ export function renderKnowledgeGraph(target, paths, {create, routes, treatments,
       context.lineWidth = 3;
       context.strokeStyle = GRAPH_BACKGROUND;
       context.strokeText(label, 0, -5, availableWidth);
-      context.fillStyle = active && !chosen ? "#667975" : "#344d49";
+      context.fillStyle = active && !chosen ? "#7a8d89" : "#2d4540";
       context.fillText(label, 0, -5, availableWidth);
       context.restore();
     }
@@ -246,7 +275,7 @@ export function renderKnowledgeGraph(target, paths, {create, routes, treatments,
       if (edge.from !== active && edge.to !== active) continue;
       const out = edge.from === active;
       neighbors.add(out ? edge.to : edge.from);
-      const type = relationNames[edge.type] ?? edge.type;
+      const type = relationLabel(edge.type);
       const count = edge.keys.size;
       connections.add((out ? "→ " : "← ") + type + (count > 1 ? "（" + count + " 条关系）" : ""));
     }
@@ -255,6 +284,10 @@ export function renderKnowledgeGraph(target, paths, {create, routes, treatments,
       item.button.classList.toggle("kg-muted", !neighbors.has(item.id));
     }
     drawEdges();
+    if (appearance.showNode) {
+      appearance.showNode(node.id, detail);
+      return;
+    }
 
     const sources = new Map();
     const addSource = (id, locator) => {
@@ -273,6 +306,8 @@ export function renderKnowledgeGraph(target, paths, {create, routes, treatments,
     detail.replaceChildren(create("h3", {text: node.type + " · " + node.label}),
       create("p", {className: "small identifier", text: node.id}),
       create("p", {text: [...connections].join("　")}), links);
+    const action = nodeAction?.(node.id);
+    if (action) links.prepend(action);
     if (sources.size) {
       const evidence = create("div", {className: "kg-related"});
       for (const source of sources.values()) evidence.append(evidenceButton(source.id, source.locator));
@@ -283,7 +318,7 @@ export function renderKnowledgeGraph(target, paths, {create, routes, treatments,
   const nodeButtons = new Map();
   let draggedNode = null;
   for (const node of nodes.values()) {
-    Object.assign(node, labelFor(node.id, routes, treatments));
+    Object.assign(node, appearance.labelFor ? appearance.labelFor(node.id) : labelFor(node.id, routes, treatments));
     const button = create("button", {className: "kg-node"});
     button.type = "button";
     button.dataset.kind = node.kind;
@@ -328,6 +363,7 @@ export function renderKnowledgeGraph(target, paths, {create, routes, treatments,
   const fitGraph = () => setZoom(Math.min(1, (viewport.offsetWidth - 1) / width, (viewport.offsetHeight - 3) / height), true);
   fit.addEventListener("click", fitGraph);
   fitGraph();
+  if (appearance.selectedId && nodes.has(appearance.selectedId)) select(nodes.get(appearance.selectedId));
 
   let gesture = null;
   viewport.addEventListener("pointerdown", (event) => {

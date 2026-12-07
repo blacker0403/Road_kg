@@ -75,7 +75,7 @@ def create_app(root: Path | None = None):
                 503: {"model": KnowledgeResponse},
             },
         )
-    for operation in ("health", "catalog", "experiments", "rrf_calibration"):
+    for operation in ("health", "catalog", "experiments", "rrf_calibration", "standard_graph_catalog"):
         app.add_api_route(
             f"/api/v1/{operation}",
             read(operation),

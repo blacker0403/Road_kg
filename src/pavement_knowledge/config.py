@@ -109,6 +109,16 @@ def load_config(
     return config
 
 
+def _resolve_local_path(root: Path, raw: str) -> str:
+    cleaned = raw.strip()
+    if cleaned.startswith("\uff5e"):
+        cleaned = "~" + cleaned[1:]
+    path = Path(cleaned).expanduser()
+    if path.is_absolute():
+        return str(path)
+    return str(root / path)
+
+
 def load_retrieval_settings(root: Path) -> dict[str, Any]:
     root = root.resolve()
     settings = yaml.safe_load((root / "configs/retrieval_weights.yaml").read_text("utf8"))
@@ -119,10 +129,55 @@ def load_retrieval_settings(root: Path) -> dict[str, Any]:
         ("model", "PK_EMBEDDING_PATH"),
     ):
         value = os.getenv(variable, defaults.get(variable)) or embedding[key]
-        path = Path(value).expanduser()
-        if key == "python" and path.name == value:
+        cleaned = value.strip()
+        if cleaned.startswith("\uff5e"):
+            cleaned = "~" + cleaned[1:]
+        path = Path(cleaned).expanduser()
+        if key == "python" and path.name == cleaned:
             # Bare command names are resolved by PATH. Keep venv symlinks intact.
-            embedding[key] = value
+            embedding[key] = cleaned
         else:
-            embedding[key] = str(root / path)
+            embedding[key] = str(path if path.is_absolute() else (root / path))
+    reranker_cfg = dict(settings.get("v2", {}).get("reranker", {}))
+    reranker_raw = os.getenv("PK_RERANKER_MODEL", defaults.get("PK_RERANKER_MODEL", ""))
+    if reranker_raw and reranker_raw.strip():
+        reranker_path = _resolve_local_path(root, reranker_raw)
+        reranker_cfg["model"] = reranker_path
+        reranker_cfg.setdefault("python", embedding["python"])
+        reranker_cfg["enabled"] = bool(reranker_cfg.get("enabled", True)) and Path(reranker_path).exists()
+    else:
+        reranker_cfg["model"] = None
+        reranker_cfg["enabled"] = False
+    device_val = os.getenv("PK_EMBEDDING_DEVICE", defaults.get("PK_EMBEDDING_DEVICE", "auto"))
+    reranker_cfg["device"] = device_val or "auto"
+    settings["reranker"] = reranker_cfg
+    settings["embedding_device"] = device_val or "auto"
     return settings
+
+
+def load_llm_settings(root: Path) -> dict[str, str | None]:
+    root = root.resolve()
+    defaults = read_local_env(root)
+    base_url = (
+        os.getenv("PK_LLM_BASE_URL")
+        or defaults.get("PK_LLM_BASE_URL")
+        or os.getenv("LLM_BASE_URL")
+        or defaults.get("LLM_BASE_URL")
+    )
+    api_key = (
+        os.getenv("PK_LLM_API_KEY")
+        or defaults.get("PK_LLM_API_KEY")
+        or os.getenv("LLM_API_KEY")
+        or defaults.get("LLM_API_KEY")
+    )
+    model = (
+        os.getenv("PK_LLM_MODEL")
+        or defaults.get("PK_LLM_MODEL")
+        or os.getenv("LLM_MODEL_ID")
+        or defaults.get("LLM_MODEL_ID")
+    )
+    return {
+        "base_url": base_url.strip() if base_url else None,
+        "api_key": api_key.strip() if api_key else None,
+        "model": model.strip() if model else None,
+    }

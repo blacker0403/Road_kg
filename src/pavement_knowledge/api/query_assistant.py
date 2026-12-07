@@ -5,9 +5,17 @@ import http.client
 import json
 import logging
 import os
+from typing import Any
 from urllib.parse import urlsplit
 
+from pydantic import BaseModel, Field as PydField
+
 from pavement_knowledge.config import read_local_env
+from pavement_knowledge.llm.deepseek_client import (
+    LLMUnavailableError,
+    build_deepseek_chat_model,
+    invoke_structured,
+)
 from pavement_knowledge.retrieval.query_parser import norm, parse
 
 LOG = logging.getLogger(__name__)
@@ -18,6 +26,7 @@ QUERY_TERMS = (
     "预防养护", "修复养护", "养护时机", "车辙填充", "交通荷载", "路面凹槽", "路面变形",
     "沥青路面", "水泥路面",
 )
+ARCHIVE_TERMS = {"检测", "历年", "对比", "变化", "结构", "交通量", "养护历史", "图谱"}
 METRICS = {
     "PQI": "pqi", "PCI_STANDARD": "pci_standard", "PCI_REPAIRED": "pci_repaired",
     "DR_STANDARD": "dr_standard", "DR_REPAIRED": "dr_repaired", "RQI": "rqi",
@@ -100,6 +109,44 @@ class OpenAIResponses:
             raise AssistantUnavailable(type(exc).__name__) from None
 
 
+class _SelectedItems(BaseModel):
+    selected: list[str] = PydField(default_factory=list)
+
+
+@dataclass(frozen=True)
+class DeepSeekAssistant:
+    """LangChain/DeepSeek-backed selector implementing the same contract as OpenAIResponses."""
+
+    model: str
+    chat_model: Any = field(repr=False)
+
+    @classmethod
+    def from_env(cls, root):
+        chat_model = build_deepseek_chat_model(root, temperature=0.0, timeout=15.0, max_tokens=600)
+        if chat_model is None:
+            return None
+        return cls(model=str(chat_model.model_name), chat_model=chat_model)
+
+    def select(self, task, instructions, payload, allowed, limit):
+        try:
+            result = invoke_structured(
+                self.chat_model,
+                _SelectedItems,
+                instructions,
+                payload,
+            )
+            selected = result.selected
+            if not isinstance(selected, list) or any(
+                not isinstance(item, str) or item not in allowed for item in selected
+            ):
+                raise AssistantUnavailable("invalid_selection")
+            return list(dict.fromkeys(selected))[:limit]
+        except AssistantUnavailable:
+            raise
+        except (LLMUnavailableError, OSError, ValueError, TypeError) as exc:
+            raise AssistantUnavailable(str(exc)) from None
+
+
 def query_signals(request, taxonomy, concepts):
     parsed = parse(request.text, [], taxonomy, concepts)
     names = {item["id"]: item["standard_name"] for item in taxonomy}
@@ -150,6 +197,27 @@ def _cards(data, taxonomy, terms):
         add(
             "路线长度", f"{route['display_name']}的档案长度为 {route['route_length_km']} km。",
             [(route["source_record_id"], route["source_locator"])],
+        )
+
+    for route in data.get("route_profiles", []):
+        attributes = []
+        if route.get("lane_count"):
+            attributes.append(f"全线为 {route['lane_count']} 车道")
+        if route.get("highway_grade"):
+            attributes.append(f"公路技术等级为{route['highway_grade']}")
+        if attributes:
+            add("路线档案", f"{route['display_name']} 路线档案记载" + "，".join(attributes) + "。",
+                [(route["source_record_id"], route["source_locator"])])
+
+    route_history = data.get("route_maintenance", {})
+    for group in route_history.get("groups", [])[:6]:
+        year = f"{group['reported_year']} 年" if group["reported_year"] else "年份未明"
+        note = "，该标注存在冲突" if group["event_status"] == "conflict" else ""
+        add(
+            "路线养护标注",
+            f"{route_history['display_name']} 档案中，{year}标注有 {group['raw_measure_name']}"
+            f"（{group['annotation_count']} 条区间记录）{note}。",
+            [(None, group["sample_source_locator"])],
         )
 
     for verdict in data.get("rule_trace", []):
@@ -234,10 +302,12 @@ def _cards(data, taxonomy, terms):
     return cards
 
 
-def summarize_answer(client, signals, data, taxonomy):
+def summarize_answer(client, signals, data, taxonomy, *, model_status="not_configured"):
     """Rank citation cards by relevance and render the exact local text and sources."""
     cards = _cards(data, taxonomy, signals["terms"])
     status = "no_evidence"
+    if client:
+        model_status = "no_evidence"
     selected = []
     if cards:
         status = "local"
@@ -246,32 +316,43 @@ def summarize_answer(client, signals, data, taxonomy):
                 selected = client.select(
                     "roadkg_answer_evidence",
                     "根据问题线索和证据卡的类型、主题，选出最多六张最相关的卡片并按回答顺序列出其 id。"
-                    "优先回答明确的校核、检测或条款意图。不要补充任何事实，线索不足时可按原顺序选择。",
+                    "优先选择能直接回答已识别意图的证据。不要补充任何事实，线索不足时可按原顺序选择。",
                     {"question": signals, "evidence": [
                         {key: card[key] for key in ("id", "kind", "topics")} for card in cards
                     ]},
                     {card["id"] for card in cards}, 6,
                 )
                 status = "assisted" if selected else "local"
+                model_status = "completed" if selected else "no_selection"
             except AssistantUnavailable as exc:
                 LOG.warning("OpenAI answer evidence selection unavailable (%s)", exc)
-        required = [card["id"] for card in cards if card["kind"] in ("规则校核", "路线长度")]
+                model_status = "unavailable"
+        required = [
+            card["id"] for card in cards
+            if card["kind"] in ("规则校核", "路线长度", "路线档案", "路线养护标注")
+        ]
         order = dict.fromkeys(required + (selected or [card["id"] for card in cards[:6]]))
         by_id = {card["id"]: card for card in cards}
         selected = [by_id[key] for key in order]
     limitations = list(data.get("missing_information", []))
+    if data.get("route_maintenance", {}).get("groups"):
+        limitations.append("养护标注来自原表，施工日期和合同归属仍需台账核实。")
     if data.get("conflicts"):
         limitations.append(f"保留 {len(data['conflicts'])} 条冲突记录，以原有规则与来源为依据。")
-    return {"status": status, "items": selected, "limitations": limitations}
+    return {"status": status, "model_status": model_status, "items": selected, "limitations": limitations}
 
 
 def assist_context(root, request, taxonomy, concepts, retrieve):
-    client = OpenAIResponses.from_env(root)
+    openai_client = OpenAIResponses.from_env(root)
+    if openai_client is not None and type(openai_client) is not OpenAIResponses:
+        client = openai_client
+    else:
+        client = DeepSeekAssistant.from_env(root) or openai_client
     signals, vocabulary = query_signals(request, taxonomy, concepts)
     available = client
     enhancement = "skipped" if client else "not_configured"
     terms = []
-    if client and signals["terms"]:
+    if client and set(signals["terms"]) - ARCHIVE_TERMS:
         try:
             terms = enhance_query(client, signals, vocabulary)
             enhancement = "suggested" if terms else "skipped"
@@ -285,6 +366,8 @@ def assist_context(root, request, taxonomy, concepts, retrieve):
         reply.data["llm"] = {
             "model": client.model if client else None,
             "query_enhancement": {"status": enhancement, "terms": terms},
-            "answer": summarize_answer(available, answer_signals, reply.data, taxonomy),
+            "answer": summarize_answer(
+                available, answer_signals, reply.data, taxonomy, model_status=enhancement,
+            ),
         }
     return reply

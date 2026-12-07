@@ -29,6 +29,21 @@ def tokens(text):
 
 
 def encode(texts, cfg):
+    if not texts:
+        return np.empty((0, 0), dtype=np.float32)
+    if cfg.get("persistent", True) and Path(str(cfg["model"])).is_dir():
+        try:
+            from .model_client import get_model_client
+
+            client = get_model_client(cfg)
+            return client.encode(
+                texts,
+                batch_size=int(cfg.get("batch_size", 16)),
+                max_tokens=int(cfg.get("max_tokens", 512)),
+            )
+        except Exception:
+            if cfg.get("persistent_strict"):
+                raise
     with TemporaryDirectory() as folder:
         task = Path(folder) / "texts.json"
         output = Path(folder) / "result.npy"

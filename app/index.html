@@ -6,34 +6,99 @@
   <meta name="color-scheme" content="light">
   <title>路面养护知识服务</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/app/styles.css">
-  <script type="module" src="/app/dashboard.js"></script>
+  <link rel="stylesheet" href="/app/styles.css?v=20261205-v2-rag">
+  <script type="module" src="/app/dashboard.js?v=20261205-v2-rag"></script>
 </head>
 <body>
   <div class="layout">
     <aside class="rail">
       <a class="wordmark" href="/" aria-label="路面养护知识服务首页">
         <span class="road-mark" aria-hidden="true"></span>
-        <span>路面养护<br>知识服务</span>
+        <span class="wordmark-text">
+          <strong>路面养护知识服务</strong>
+          <small>Pavement Knowledge</small>
+        </span>
       </a>
+
       <nav class="navigation" aria-label="工作区">
-        <button type="button" data-view="road" aria-current="page">路段档案</button>
-        <button type="button" data-view="norms">规范与案例</button>
-        <button type="button" data-view="graph">图谱路径</button>
-        <button type="button" data-view="rules">适用性规则</button>
-        <button type="button" data-view="integrated">综合知识查询</button>
-        <button type="button" data-view="experiments">实验结果</button>
+        <div class="nav-group">
+          <span class="nav-group-label">核心工作区</span>
+          <button type="button" data-view="road" aria-current="page">
+            <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 13V3.5A1.5 1.5 0 0 1 4.5 2h7A1.5 1.5 0 0 1 13 3.5V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/>
+              <path d="M5.5 5.5h5M5.5 8.5h5M5.5 11.5h3"/>
+            </svg>
+            <span>路段档案</span>
+          </button>
+          <button type="button" data-view="integrated">
+            <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5"/>
+              <path d="m10.5 10.5 3.5 3.5M7 5v4M5 7h4"/>
+            </svg>
+            <span>综合知识查询</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <span class="nav-group-label">专题检索与推理</span>
+          <button type="button" data-view="norms">
+            <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 3.5A1.5 1.5 0 0 1 4 2h3.5v11.5H4A1.5 1.5 0 0 1 2.5 12V3.5Z"/>
+              <path d="M13.5 3.5A1.5 1.5 0 0 0 12 2H8.5v11.5H12a1.5 1.5 0 0 0 1.5-1.5V3.5Z"/>
+            </svg>
+            <span>规范与案例</span>
+          </button>
+          <button type="button" data-view="graph">
+            <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="3.5" cy="4" r="1.75"/>
+              <circle cx="12.5" cy="4" r="1.75"/>
+              <circle cx="8" cy="12" r="1.75"/>
+              <path d="M5.1 4.6 10.9 4.6M4.4 5.5l2.7 5M11.6 5.5l-2.7 5"/>
+            </svg>
+            <span>知识图谱</span>
+          </button>
+          <button type="button" data-view="rules">
+            <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 2 13 4.2v3.6c0 3.2-2.1 5.4-5 6.2-2.9-.8-5-3-5-6.2V4.2L8 2Z"/>
+              <path d="m5.8 8.1 1.5 1.5 3-3.2"/>
+            </svg>
+            <span>适用性规则</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <span class="nav-group-label">科研与评测</span>
+          <button type="button" data-view="experiments">
+            <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 13.5h11"/>
+              <path d="M4.5 11V8M8 11V4.5M11.5 11V6.5"/>
+            </svg>
+            <span>实验结果</span>
+          </button>
+        </div>
       </nav>
-      <div class="rail-footer"><a href="/docs">API 文档 ↗</a></div>
+
+      <div class="rail-footer">
+        <span class="service-pill"><span class="service-dot" aria-hidden="true"></span>本地知识服务</span>
+        <a href="/docs">API 文档 ↗</a>
+      </div>
     </aside>
 
     <main>
       <header class="mast">
         <div class="title-block">
+          <span id="page-category" class="page-eyebrow">核心工作区</span>
           <h1 id="page-title">路段档案</h1>
           <p id="page-description">按路段追踪历年技术状况，核对工程记录和原始证据。</p>
         </div>
-        <div class="cutoff" id="query-time-controls">
+        <div class="cutoff" id="query-time-controls" data-time-mode="retrospective">
+          <span class="cutoff-badge" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="8" cy="8" r="5.5"/>
+              <path d="M8 5v3.2l2.1 1.3"/>
+            </svg>
+            <span>时间口径</span>
+          </span>
           <label>知识时间口径
             <select id="time-mode">
               <option value="retrospective">回顾性查询</option>
@@ -47,19 +112,21 @@
       </header>
 
       <section class="workspace" id="road" aria-labelledby="page-title">
-        <form id="road-form" class="query">
-          <label class="grow">路段编号或自然语言
-            <input name="road" list="sample-segments" required placeholder="例如 云罗 S51 上行 A车道 K36+400">
-          </label>
-          <datalist id="sample-segments"></datalist>
-          <button class="primary" type="submit">查询档案</button>
-        </form>
+        <div class="surface query-card">
+          <form id="road-form" class="query">
+            <label class="grow">路段编号或自然语言
+              <input name="road" list="sample-segments" required placeholder="例如 云罗 S51 上行 A车道 K36+400">
+            </label>
+            <datalist id="sample-segments"></datalist>
+            <button class="primary" type="submit">查询档案</button>
+          </form>
+        </div>
         <div class="status" role="status" id="road-status"></div>
         <div id="road-summary" class="highlights" hidden></div>
         <div id="road-results" class="surface" hidden>
           <header class="surface-title">
             <h2>路段记录</h2>
-            <span id="record-count"></span>
+            <span class="count-pill" id="record-count"></span>
           </header>
           <div class="tabs" aria-label="档案类型">
             <button type="button" data-road-tab="history" aria-pressed="true">历年检测</button>
@@ -73,8 +140,23 @@
       </section>
 
       <section class="workspace" id="norms" aria-labelledby="page-title" hidden>
-        <div class="surface pad">
-          <h2>检索规范条款</h2>
+        <div class="sub-tabs" role="tablist" aria-label="规范与案例切换">
+          <button type="button" data-norms-tab="standard" aria-pressed="true">
+            <span>检索规范条款</span>
+            <span class="tab-badge" id="standard-tab-count" hidden></span>
+          </button>
+          <button type="button" data-norms-tab="cases" aria-pressed="false">
+            <span>检索相似案例</span>
+            <span class="tab-badge" id="case-tab-count" hidden></span>
+          </button>
+        </div>
+
+        <div id="norms-standard-panel" class="surface pad">
+          <div class="panel-head">
+            <h2>检索规范条款</h2>
+            <p class="small">默认启用 v2 结构感知分块 + 领域 BM25 + BGE-M3 + BGE-Reranker-v2-m3，并支持 DeepSeek Query 增强与新版 JTG 5210-2018 检索。</p>
+            <p><a class="small" href="#knowledge-graph">按当前快照检索并展开图谱</a></p>
+          </div>
           <form id="standard-form" class="query flush">
             <label class="grow">工况或工程问题
               <input name="text" required placeholder="例如 含砂雾封层对沥青路面的要求">
@@ -82,14 +164,20 @@
             <label>指定版本
               <input name="standard" placeholder="可留空">
             </label>
+            <label class="check"><input type="checkbox" name="use_v2" checked> <span>v2 混合重排</span></label>
+            <label class="check"><input type="checkbox" name="query_enhance" checked> <span>Query 增强</span></label>
             <button class="primary" type="submit">查规范</button>
           </form>
-          <p class="small">RRF 融合关键词与语义检索排名。标注相关概率估计该条款会命中 P8 已有相关标注的可能性，仅用于校准范围内的回顾性查询。</p>
+          <div id="standard-enhance-box" class="enhance-preview" hidden></div>
           <div class="status" role="status" id="standard-status"></div>
           <div id="standard-results"></div>
         </div>
-        <div class="surface pad">
-          <h2>检索相似案例</h2>
+
+        <div id="norms-case-panel" class="surface pad" hidden>
+          <div class="panel-head">
+            <h2>检索相似案例</h2>
+            <p class="small">基于养护前路况、病害、结构、交通、服役史及描述匹配历史工程参照。</p>
+          </div>
           <form id="case-form" class="query flush">
             <label class="grow">参考案例编号
               <input name="case_id" list="sample-cases" required placeholder="输入案例编号或选择示例">
@@ -101,7 +189,7 @@
                 <option value="parent_corridor_case">区间父案例</option>
               </select>
             </label>
-            <label class="check"><input type="checkbox" name="cross_road"> 跨道路</label>
+            <label class="check"><input type="checkbox" name="cross_road"> <span>跨道路</span></label>
             <button class="primary" type="submit">查案例</button>
           </form>
           <details class="extra">
@@ -121,66 +209,131 @@
       </section>
 
       <section class="workspace" id="graph" aria-labelledby="page-title" hidden>
-        <form id="graph-form" class="query">
-          <label class="grow">锚点路段或自然语言
-            <input name="road" list="sample-segments" required placeholder="可用自然语言指定年份和指标">
-          </label>
-          <label>最大跳数
-            <select name="hops"><option>1</option><option>2</option><option selected>3</option></select>
-          </label>
-          <button class="primary" type="submit">查询路径</button>
-        </form>
-        <div class="status" role="status" id="graph-status"></div>
-        <div id="graph-map"></div>
-        <div id="graph-results" class="path-list" aria-label="图谱路径列表"></div>
+        <div class="surface pad">
+          <div class="sub-tabs" role="group" aria-label="图谱查询方式">
+            <button type="button" data-graph-mode="standards" aria-controls="graph-standards-query" aria-pressed="true">规范检索</button>
+            <button type="button" data-graph-mode="paths" aria-controls="graph-paths-query" aria-pressed="false">工程路径</button>
+          </div>
+          <div id="graph-standards-query">
+            <form id="standard-graph-form" class="query">
+              <label class="grow">语义检索
+                <input name="text" required maxlength="500" placeholder="例如 水泥混凝土路面 RQI 等级划分">
+              </label>
+              <label class="standard-graph-version">规范版本
+                <select name="standard"><option value="">全部规范</option></select>
+              </label>
+              <label class="check"><input type="checkbox" name="query_enhance"> <span>Query 增强</span></label>
+              <button class="primary" type="submit">搜索条款</button>
+            </form>
+            <div id="standard-graph-catalog" class="standard-graph-meta"></div>
+            <div id="standard-graph-enhance-box" class="enhance-preview" hidden></div>
+            <div id="standard-graph-search-status" class="status" role="status"></div>
+          </div>
+          <div id="graph-paths-query" hidden>
+            <form id="graph-form" class="query">
+              <label class="grow">路段、病害或工法
+                <input name="road" list="sample-segments" required maxlength="500" placeholder="例如 云罗 S51 上行 A车道 K36+400 或普通微表处">
+              </label>
+              <label>最大跳数
+                <select name="hops"><option>1</option><option>2</option><option selected>3</option></select>
+              </label>
+              <button class="primary" type="submit">查询路径</button>
+            </form>
+            <div class="status" role="status" id="graph-status"></div>
+          </div>
+        </div>
+
+        <div id="graph-workbench" class="graph-workbench" data-mode="standards" data-results="false">
+          <section id="standard-graph-results" class="surface pad" aria-label="语义检索结果" hidden></section>
+          <div class="graph-workspace">
+            <div class="surface standard-graph-controls" id="standard-graph-controls">
+              <label class="check"><input id="standard-graph-candidates" type="checkbox">显示待复核候选</label>
+              <button class="link-button" id="standard-graph-back" type="button" hidden>返回上个节点</button>
+            </div>
+            <div id="standard-graph-status" class="status" role="status"></div>
+            <div id="graph-map"></div>
+            <div id="graph-results" class="path-list" aria-label="图谱路径列表" hidden></div>
+          </div>
+        </div>
       </section>
 
       <section class="workspace" id="rules" aria-labelledby="page-title" hidden>
-        <div class="surface pad">
-          <h2>校核工法条件</h2>
-          <form id="rule-form">
-            <div class="query flush">
-              <label class="grow">工法
-                <select name="treatment_id" required>
-                  <option value="">请选择工法</option>
-                </select>
-              </label>
-              <label class="grow">补充路段工况
-                <input name="road" list="sample-segments" placeholder="可选，用档案记录补充检测值">
-              </label>
+        <div class="rules-workbench">
+          <div class="rules-config surface pad">
+            <div class="panel-head">
+              <h2>校核工法条件</h2>
+              <p class="small">选择养护工法，可选关联档案或覆盖实测指标进行四态规则判定。</p>
             </div>
-            <div class="condition-grid">
-              <label>PCI（0–100）<input type="number" min="0" max="100" step="any" name="pci"></label>
-              <label>RQI（0–100）<input type="number" min="0" max="100" step="any" name="rqi"></label>
-              <label>RDI（0–100）<input type="number" min="0" max="100" step="any" name="rdi"></label>
-              <label>SRI（0–100）<input type="number" min="0" max="100" step="any" name="sri"></label>
+            <form id="rule-form" class="rule-form-stack">
+              <div class="form-section">
+                <span class="form-section-title">目标工法与路段</span>
+                <label>工法
+                  <select name="treatment_id" required>
+                    <option value="">请选择工法</option>
+                  </select>
+                </label>
+                <label>补充路段工况
+                  <input name="road" list="sample-segments" placeholder="可选，用档案记录补充检测值">
+                </label>
+              </div>
+              <div class="form-section">
+                <span class="form-section-title">路况指标覆盖（0–100）</span>
+                <div class="condition-grid">
+                  <label>PCI<input type="number" min="0" max="100" step="any" name="pci" placeholder="0–100"></label>
+                  <label>RQI<input type="number" min="0" max="100" step="any" name="rqi" placeholder="0–100"></label>
+                  <label>RDI<input type="number" min="0" max="100" step="any" name="rdi" placeholder="0–100"></label>
+                  <label>SRI<input type="number" min="0" max="100" step="any" name="sri" placeholder="0–100"></label>
+                </div>
+              </div>
+              <details class="extra">
+                <summary>补充材料、厚度或其他规则字段</summary>
+                <label>规则字段（JSON）
+                  <textarea name="advanced" rows="4" spellcheck="false" placeholder='{"maintenance_stage":"preventive"}'></textarea>
+                </label>
+                <a class="inline-doc-link" href="/docs" target="_blank" rel="noreferrer">查看接口字段 ↗</a>
+              </details>
+              <button class="primary full-width" type="submit">运行规则校核</button>
+            </form>
+          </div>
+
+          <div class="rules-output">
+            <div class="status" role="status" id="rule-status"></div>
+            <div id="rule-placeholder" class="empty-state surface">
+              <div class="empty-state-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3 19.5 6.3v5.4c0 4.8-3.15 8.1-7.5 9.3-4.35-1.2-7.5-4.5-7.5-9.3V6.3L12 3Z"/>
+                  <path d="m8.7 12.1 2.3 2.3 4.5-4.8"/>
+                </svg>
+              </div>
+              <h3>等待运行规则校核</h3>
+              <p class="small">在左侧选择养护工法（可补充路段或实测评分）后点击「运行规则校核」，此处将显示四态判定结论、待核实字段与规范条款依据。</p>
             </div>
-            <details class="extra">
-              <summary>补充材料、厚度或其他规则字段</summary>
-              <label>规则字段（JSON）
-                <textarea name="advanced" rows="4" spellcheck="false" placeholder='{"maintenance_stage":"preventive"}'></textarea>
-              </label>
-              <a href="/docs" target="_blank" rel="noreferrer">查看接口字段 ↗</a>
-            </details>
-            <button class="primary" type="submit">运行规则校核</button>
-          </form>
+            <div id="rule-results"></div>
+          </div>
         </div>
-        <div class="status" role="status" id="rule-status"></div>
-        <div id="rule-results"></div>
       </section>
 
       <section class="workspace" id="integrated" aria-labelledby="page-title" hidden>
-        <form id="integrated-form" class="surface pad">
-          <label>工程问题
-            <textarea name="question" rows="3" maxlength="500" required placeholder="例如 新博 G0422 下行 B 车道 K885+800 有车辙，能否用普通微表处？"></textarea>
+        <form id="integrated-form" class="surface composer-card">
+          <label class="composer-prompt">工程问题
+            <textarea name="question" rows="3" maxlength="500" required placeholder="例如 高速公路微表处适用条件及 JTG 5142-2019 与 JTG/T 5142-01-2021 阈值差异"></textarea>
           </label>
-          <div class="query flush">
+          <div class="composer-controls">
             <label class="grow">路段编号（选填）
               <input name="segment_id" list="sample-segments" maxlength="200" placeholder="问题里已写明路段时可留空">
             </label>
-            <label class="check"><input type="checkbox" name="llm_assist"> OpenAI 辅助</label>
+            <label class="compact-select">隐私口径
+              <select name="privacy_mode">
+                <option value="normative_synthesis" selected>规范综合（私有档案本地渲染）</option>
+                <option value="strict_local">纯本地汇总</option>
+              </select>
+            </label>
+            <label class="check toggle-check"><input type="checkbox" name="use_rag" checked> <span>DeepSeek + LangGraph 问答</span></label>
+            <label class="check toggle-check"><input type="checkbox" name="query_enhance" checked> <span>Query 增强</span></label>
+            <button type="button" id="integrated-enhance-btn" class="secondary">预览 Query 增强</button>
             <button class="primary" type="submit">综合查询</button>
           </div>
+          <div id="integrated-enhance-preview" class="enhance-preview" hidden></div>
           <details class="extra">
             <summary>补充校核字段（选填）</summary>
             <label>规则字段（JSON）
@@ -199,13 +352,19 @@
     </main>
   </div>
 
-  <dialog id="evidence" aria-labelledby="evidence-title">
+  <dialog id="evidence" class="evidence-drawer" aria-labelledby="evidence-title">
     <header class="drawer-header">
-      <div><h2 id="evidence-title">原始证据</h2><p class="identifier" id="evidence-id"></p></div>
-      <form method="dialog"><button class="close" aria-label="关闭证据">关闭</button></form>
+      <div class="drawer-title-group">
+        <span class="page-eyebrow">溯源查证</span>
+        <h2 id="evidence-title">原始证据</h2>
+        <p class="identifier" id="evidence-id"></p>
+      </div>
+      <form method="dialog"><button class="close" aria-label="关闭证据">关闭 ✕</button></form>
     </header>
-    <div class="status" role="status" id="evidence-status"></div>
-    <div id="evidence-results"></div>
+    <div class="drawer-body" id="evidence-body">
+      <div class="status" role="status" id="evidence-status"></div>
+      <div id="evidence-results"></div>
+    </div>
   </dialog>
 </body>
 </html>

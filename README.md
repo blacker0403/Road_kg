@@ -57,6 +57,8 @@ uv run --frozen python scripts/knowledge_service.py serve
 
 公开版提供汇总数据和科研图表。使用受控资料重建及复跑的步骤见安装教程。
 
+规范语料的独立 Neo4j 图谱与配套 Qdrant 快照见[规范知识图谱](docs/standard_graph.md)。
+
 ## 环境初始化与复现命令
 
 ```powershell

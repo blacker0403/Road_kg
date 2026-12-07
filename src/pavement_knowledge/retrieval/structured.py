@@ -36,6 +36,25 @@ def resolve_segments(db, p, segment, limit):
     )
 
 
+def route_maintenance_groups(db, route_id, start_year, end_year, years, limit):
+    return rows(
+        db,
+        """
+        SELECT reported_year, raw_measure_name, event_status, count(*) AS annotation_count,
+               min(sample_source_locator) AS sample_source_locator, count(*) OVER () AS total_groups
+        FROM maintenance_events
+        WHERE route_id = ?
+          AND (? IS NULL OR reported_year >= ?)
+          AND (? IS NULL OR reported_year <= ?)
+          AND (NOT ? OR reported_year IN (SELECT unnest(?::BIGINT[])))
+        GROUP BY reported_year, raw_measure_name, event_status
+        ORDER BY reported_year DESC NULLS LAST, raw_measure_name, event_status
+        LIMIT ?
+        """,
+        [route_id, start_year, start_year, end_year, end_year, bool(years), years, limit],
+    )
+
+
 def facts(db, segments, year, years, strict_cutoff=None):
     out = dict(
         inspection_history=[],

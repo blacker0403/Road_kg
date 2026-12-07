@@ -6,6 +6,7 @@ import csv
 import hashlib
 import re
 from dataclasses import dataclass
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -357,6 +358,9 @@ def _parse_markdown_standard_clauses(
     source_id: str,
     file_sha256: str,
     lines: list[str],
+    *,
+    scan_annotations: bool = False,
+    guard_formula_boundaries: bool = False,
 ) -> list[dict[str, Any]]:
     toc_pages = _parse_toc_page_map(lines)
     clauses: list[dict[str, Any]] = []
@@ -400,6 +404,7 @@ def _parse_markdown_standard_clauses(
         raw_lines: list[str],
         table_headers: list[str] | None = None,
         table_footnotes: list[str] | None = None,
+        parse_warnings: list[str] | None = None,
     ) -> str:
         nonlocal seq
         raw_text = "\n".join(raw_lines).strip()
@@ -422,37 +427,38 @@ def _parse_markdown_standard_clauses(
         if page_hint:
             loc = f"{loc} ({page_hint})"
 
-        clauses.append(
-            {
-                "id": cls_id,
-                "knowledge_kind": "normative_clause",
-                "standard_id": spec.id,
-                "standard_code": spec.actual_code,
-                "claimed_standard_code": spec.claimed_code,
-                "clause_number": clause_number,
-                "clause_type": clause_type,
-                "parent_clause_id": parent_id,
-                "prev_clause_id": None,
-                "next_clause_id": None,
-                "section_title": section_title or spec.actual_title,
-                "page_or_location": loc,
-                "start_line": line_start,
-                "end_line": line_end,
-                "raw_text": raw_text,
-                "clean_text": clean_text,
-                "table_headers": table_headers or [],
-                "table_footnotes": table_footnotes or [],
-                "referenced_indicators": _detect_indicators(clean_text),
-                "pavement_type": _infer_clause_pavement_type(spec, clean_text),
-                "applicable_scope": spec.applicable_scope,
-                "effective_year": spec.effective_year,
-                "valid_from": spec.effective_date,
-                "review_status": spec.review_status,
-                "source_id": source_id,
-                "file_sha256": file_sha256,
-                "transform_version": TRANSFORM_VERSION,
-            }
-        )
+        record = {
+            "id": cls_id,
+            "knowledge_kind": "normative_clause",
+            "standard_id": spec.id,
+            "standard_code": spec.actual_code,
+            "claimed_standard_code": spec.claimed_code,
+            "clause_number": clause_number,
+            "clause_type": clause_type,
+            "parent_clause_id": parent_id,
+            "prev_clause_id": None,
+            "next_clause_id": None,
+            "section_title": section_title or spec.actual_title,
+            "page_or_location": loc,
+            "start_line": line_start,
+            "end_line": line_end,
+            "raw_text": raw_text,
+            "clean_text": clean_text,
+            "table_headers": table_headers or [],
+            "table_footnotes": table_footnotes or [],
+            "referenced_indicators": _detect_indicators(clean_text),
+            "pavement_type": _infer_clause_pavement_type(spec, clean_text),
+            "applicable_scope": spec.applicable_scope,
+            "effective_year": spec.effective_year,
+            "valid_from": spec.effective_date,
+            "review_status": spec.review_status,
+            "source_id": source_id,
+            "file_sha256": file_sha256,
+            "transform_version": TRANSFORM_VERSION,
+        }
+        if parse_warnings:
+            record["parse_warnings"] = parse_warnings
+        clauses.append(record)
         return cls_id
 
     buf_lines: list[str] = []
@@ -493,6 +499,19 @@ def _parse_markdown_standard_clauses(
         if re.match(r"^公路工程现行标准[、规范规程指南]*一览表$", cleaned_plain):
             commit_buffer(line_no - 1)
             break
+
+        if scan_annotations and cleaned_plain == "附件":
+            marker = next(
+                (index for index in range(i + 1, min(i + 10, n)) if lines[index].strip() == "条文说明"),
+                None,
+            )
+            if marker is not None:
+                commit_buffer(line_no - 1)
+                i = marker + 1
+                in_back_commentary = True
+                inline_commentary_mode = False
+                current_chapter_id = current_section_id = current_article_id = None
+                continue
 
         # Detect JTG 5220-2020 trailing commentary attachment
         if "条文说明" in cleaned_plain and stripped.startswith("#") and ("附件" in cleaned_plain or "JTG" in cleaned_plain):
@@ -541,6 +560,7 @@ def _parse_markdown_standard_clauses(
             seen_grid = is_table_line
             footnotes: list[str] = []
             headers: list[str] = []
+            note_pattern = r"^(?:注|附注|[a-d]|\$\^\{?[a-d]\}?\$|<sup>[a-d]</sup>)\s*[:：.\s]?"
             while i < n:
                 nxt = lines[i]
                 nxt_s = nxt.strip()
@@ -550,6 +570,11 @@ def _parse_markdown_standard_clauses(
                     tbl_lines.append(nxt)
                     if not headers and nxt_s.startswith("|") and "---" not in nxt_s:
                         headers = [_clean_ocr_inline(c) for c in nxt_s.strip("|").split("|") if c.strip()]
+                    elif not headers and scan_annotations and "<table" in nxt_s.lower():
+                        first_row = re.search(r"<tr\b[^>]*>(.*?)</tr>", nxt_s, flags=re.I)
+                        if first_row:
+                            cells = re.findall(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", first_row[1], flags=re.I)
+                            headers = [_clean_ocr_inline(unescape(re.sub(r"<[^>]+>", "", cell))) for cell in cells]
                     elif not headers and "<td" in nxt_s.lower():
                         headers = [
                             _clean_ocr_inline(re.sub(r"<[^>]+>", "", m))
@@ -561,7 +586,24 @@ def _parse_markdown_standard_clauses(
                     tbl_lines.append(nxt)
                     i += 1
                     continue
-                if seen_grid and re.match(r"^(?:注|附注|[a-d]|\$\^\{?[a-d]\}?\$|<sup>[a-d]</sup>)\s*[:：.\s]?", nxt_s):
+                if seen_grid and scan_annotations and nxt_s.startswith("<details>"):
+                    while i < n:
+                        tbl_lines.append(lines[i])
+                        i += 1
+                        if "</details>" in tbl_lines[-1]:
+                            break
+                    continue
+                if scan_annotations and not seen_grid and re.match(
+                    r"^(?:所属政区|主管单位|路线编码|检测时间|调查时间|年月日)", nxt_s
+                ):
+                    tbl_lines.append(nxt)
+                    i += 1
+                    continue
+                numbered_note = r"^\d+\s*[.．、](?!\d)"
+                if seen_grid and (
+                    re.match(note_pattern, nxt_s)
+                    or (scan_annotations and footnotes and re.match(numbered_note, nxt_s))
+                ):
                     tbl_lines.append(nxt)
                     footnotes.append(nxt_clean)
                     i += 1
@@ -572,9 +614,12 @@ def _parse_markdown_standard_clauses(
                     continue
                 if seen_grid and not nxt_s:
                     # Peek ahead for footnotes or 续表
-                    if i + 1 < n and re.match(
-                        r"^(?:注|附注|<sup>续表|续表|\$\^\{?[a-d]\}?\$)",
-                        lines[i + 1].strip(),
+                    lookahead = lines[i + 1].strip() if i + 1 < n else ""
+                    if re.match(r"^(?:注|附注|<sup>续表|续表|\$\^\{?[a-d]\}?\$)", lookahead) or (
+                        scan_annotations and (
+                            lookahead.startswith("<details>")
+                            or (footnotes and re.match(numbered_note, lookahead))
+                        )
                     ):
                         tbl_lines.append(nxt)
                         i += 1
@@ -612,16 +657,55 @@ def _parse_markdown_standard_clauses(
             f_start = line_no
             f_lines = [line]
             i += 1
+            formula_warnings: list[str] = []
             if not (len(stripped) > 2 and stripped.endswith("$$")):
                 while i < n:
-                    f_lines.append(lines[i])
-                    if lines[i].strip().endswith("$$"):
+                    cand = lines[i]
+                    cand_s = cand.strip()
+                    if cand_s.endswith("$$"):
+                        f_lines.append(cand)
                         i += 1
                         break
+                    if guard_formula_boundaries:
+                        cand_plain = _clean_ocr_inline(cand_s.lstrip("#").strip())
+                        sec_cand = _SECTION_NUM_RE.match(cand_plain)
+                        if (
+                            cand_s.startswith(("$$", "#", "<table"))
+                            or cand_plain == "条文说明"
+                            or bool(_APPENDIX_HEADING_RE.match(cand_plain))
+                            or bool(_TABLE_CAPTION_RE.match(cand_plain))
+                            or bool(_CHINESE_CHAPTER_RE.match(cand_plain))
+                            or bool(_CHINESE_ARTICLE_RE.match(cand_plain))
+                            or (
+                                sec_cand is not None
+                                and sec_cand.group(1).count(".") >= 2
+                                and not re.match(r"^[~～\-]", sec_cand.group(2).strip())
+                            )
+                        ):
+                            formula_warnings.append("unclosed_formula_truncated")
+                            break
+                    f_lines.append(cand)
                     i += 1
             # Capture trailing "公式 ..." and "式中: ..." variable definitions
+            scan_explanation = False
             while i < n:
                 peek = lines[i].strip()
+                following = lines[i + 1].strip() if i + 1 < n else ""
+                if scan_annotations:
+                    if peek.startswith("$$") or (not peek and following.startswith("$$")):
+                        break
+                    scan_explanation = scan_explanation or peek.startswith("式中")
+                    if scan_explanation:
+                        heading = _SECTION_NUM_RE.match(_clean_ocr_inline(peek))
+                        if (
+                            peek.startswith(("#", "<table", "条文说明"))
+                            or _TABLE_CAPTION_RE.match(peek)
+                            or (heading and heading[1].count(".") >= 2)
+                        ):
+                            break
+                        f_lines.append(lines[i])
+                        i += 1
+                        continue
                 if not peek or peek.startswith("公式") or peek.startswith("式中") or peek.startswith("$"):
                     if not peek and i + 1 < n and not (
                         lines[i + 1].strip().startswith("公式")
@@ -637,6 +721,8 @@ def _parse_markdown_standard_clauses(
             tag_m = re.search(r"\\tag\{([^}]+)\}", joined_f)
             tag_code = _clean_ocr_inline(tag_m.group(1)).replace(" ", "") if tag_m else f"式{seq + 1}"
             f_num = f"式({tag_code})" if not tag_code.startswith("式") else tag_code
+            if scan_annotations and in_back_commentary:
+                f_num += "(条文说明)"
             flush_record(
                 clause_number=f_num,
                 clause_type="formula",
@@ -645,6 +731,7 @@ def _parse_markdown_standard_clauses(
                 line_start=f_start,
                 line_end=i,
                 raw_lines=f_lines,
+                parse_warnings=formula_warnings or None,
             )
             continue
 
@@ -794,6 +881,13 @@ def _parse_markdown_standard_clauses(
                     continue
 
         # Otherwise append to current buffer if active
+        if scan_annotations and not buf_num and cleaned_plain and current_chapter_id:
+            parent = current_article_id or current_section_id or current_chapter_id
+            buf_start = line_no
+            buf_num = "续文"
+            buf_type = "commentary" if in_back_commentary else "continuation"
+            buf_parent = parent
+            buf_sec_title = current_section_title or current_chapter_title
         if buf_num:
             buf_lines.append(line)
         i += 1
@@ -807,6 +901,26 @@ def _parse_markdown_standard_clauses(
         if idx + 1 < len(clauses):
             item["next_clause_id"] = clauses[idx + 1]["id"]
 
+    return clauses
+
+
+def link_continuation_tables(clauses: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Link 续表 clauses to their anchor table and inherit headers if missing."""
+    anchors: dict[tuple[str, str], dict[str, Any]] = {}
+    for clause in clauses:
+        if clause.get("clause_type") != "table":
+            continue
+        key = (clause["standard_id"], clause["clause_number"])
+        is_cont = clause.get("raw_text", "").lstrip().startswith("续表")
+        if not is_cont and key not in anchors:
+            anchors[key] = clause
+            continue
+        anchor = anchors.get(key)
+        if anchor is not None and anchor["id"] != clause["id"]:
+            clause["continuation_of_clause_id"] = anchor["id"]
+            if not clause.get("table_headers") and anchor.get("table_headers"):
+                clause["table_headers"] = list(anchor["table_headers"])
+            anchor.setdefault("continuation_clause_ids", []).append(clause["id"])
     return clauses
 
 
@@ -958,6 +1072,26 @@ def _parse_cost_docx_clauses(
             item["prev_clause_id"] = clauses[idx - 1]["id"]
         if idx + 1 < len(clauses):
             item["next_clause_id"] = clauses[idx + 1]["id"]
+    return clauses
+
+
+def link_continuation_tables(clauses: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Link 续表 clauses to their anchor table and inherit headers if missing."""
+    anchors: dict[tuple[str, str], dict[str, Any]] = {}
+    for clause in clauses:
+        if clause.get("clause_type") != "table":
+            continue
+        key = (clause["standard_id"], clause["clause_number"])
+        is_cont = clause.get("raw_text", "").lstrip().startswith("续表")
+        if not is_cont and key not in anchors:
+            anchors[key] = clause
+            continue
+        anchor = anchors.get(key)
+        if anchor is not None and anchor["id"] != clause["id"]:
+            clause["continuation_of_clause_id"] = anchor["id"]
+            if not clause.get("table_headers") and anchor.get("table_headers"):
+                clause["table_headers"] = list(anchor["table_headers"])
+            anchor.setdefault("continuation_clause_ids", []).append(clause["id"])
     return clauses
 
 

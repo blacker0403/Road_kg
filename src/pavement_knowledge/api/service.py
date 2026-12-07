@@ -1,6 +1,7 @@
 """Read-only knowledge service. The same operations are available to Python callers."""
 
 from csv import DictReader
+from datetime import date
 from functools import cached_property
 from hashlib import sha256
 import json
@@ -15,12 +16,15 @@ import duckdb
 import yaml
 
 from pavement_knowledge.api.research import load_research_catalog
+from pavement_knowledge.api.standard_graph import StandardGraphReader, StandardGraphUnavailable
 from pavement_knowledge.config import load_config
 from pavement_knowledge.graph.neo4j_connector import Neo4jConfig, Neo4jGraphClient
 from pavement_knowledge.ingestion.locator import fetch_excel_cell
 from pavement_knowledge.retrieval.fusion import Retrieval
-from pavement_knowledge.retrieval.query_parser import parse
-from pavement_knowledge.retrieval.structured import facts, resolve_segments, rows
+from pavement_knowledge.retrieval.query_parser import norm, parse
+from pavement_knowledge.retrieval.structured import (
+    facts, resolve_segments, route_maintenance_groups, rows,
+)
 from pavement_knowledge.retrieval.text import read_lines
 from pavement_knowledge.schemas.knowledge import (
     KnowledgeRequest,
@@ -44,8 +48,13 @@ OPERATIONS = (
     "retrieve_standard",
     "retrieve_similar_cases",
     "retrieve_knowledge_graph",
+    "retrieve_standard_graph",
+    "search_standard_graph",
+    "get_standard_graph_evidence",
     "check_applicability",
     "get_knowledge_context",
+    "rag_query",
+    "enhance_query",
     "get_source_evidence",
 )
 UNAVAILABLE_ERRORS = (duckdb.Error, OSError, RuntimeError, subprocess.SubprocessError)
@@ -143,11 +152,37 @@ class KnowledgeService:
     def research_catalog(self):
         return load_research_catalog(self.root)
 
+    @cached_property
+    def standard_graph(self):
+        return StandardGraphReader(self.root)
+
+    @cached_property
+    def normative_v2(self):
+        from pavement_knowledge.retrieval.normative_index_v2 import NormativeIndexV2
+
+        return NormativeIndexV2(self.root)
+
+    @cached_property
+    def langchain_orchestrator(self):
+        from pavement_knowledge.retrieval.langchain_orchestrator import (
+            LangChainKnowledgeOrchestrator,
+        )
+
+        return LangChainKnowledgeOrchestrator(
+            self.retrieval,
+            self.normative_v2,
+            standard_graph_reader=self.standard_graph,
+        )
+
     def close(self):
         with self._lock:
-            for key in ("retrieval", "db"):
+            for key in ("retrieval", "db", "normative_v2"):
                 if key in self.__dict__:
                     self.__dict__.pop(key).close()
+            self.__dict__.pop("langchain_orchestrator", None)
+        from pavement_knowledge.retrieval.model_client import close_all_model_clients
+
+        close_all_model_clients()
 
     def invoke(
         self, operation: str, request: KnowledgeRequest | dict
@@ -167,12 +202,25 @@ class KnowledgeService:
         return self._invoke(operation, q)
 
     def _invoke(self, operation, q, *, clause_terms=()):
+        if operation in {
+            "standard_graph_catalog", "retrieve_standard_graph", "search_standard_graph",
+            "get_standard_graph_evidence",
+        }:
+            try:
+                if q.strict or q.as_of_date:
+                    raise ValueError("独立规范图谱仅供当前快照查阅，请使用回顾性查询且清空截止日")
+                return getattr(self, operation)(q)
+            except StandardGraphUnavailable as exc:
+                LOG.warning("%s unavailable", operation)
+                return KnowledgeResponse(status="unavailable", message=str(exc))
         with self._lock:
             try:
                 if operation in ROAD_OPERATIONS:
                     return self._road(q, ROAD_OPERATIONS[operation])
                 if operation == "get_knowledge_context":
                     return self.get_knowledge_context(q, clause_terms=clause_terms)
+                if operation == "rag_query":
+                    return self.rag_query(q)
                 if operation in (
                     *OPERATIONS,
                     "catalog",
@@ -246,6 +294,8 @@ class KnowledgeService:
             [
                 lengths,
                 result["road_context"]["segments"],
+                result.get("route_profiles"),
+                (result.get("route_maintenance") or {}).get("groups"),
                 result["inspection_history"],
                 result["retrieved_clauses"],
                 result["retrieved_cases"],
@@ -371,6 +421,34 @@ class KnowledgeService:
             return None
         query = engine.query
         options = {}
+        if q.retrieval_strategy == "langchain":
+            return self.langchain_orchestrator.run(
+                {
+                    "text": search,
+                    "segment_id": q.segment_id,
+                    "as_of_date": q.cutoff,
+                    "knowledge_time_mode": q.knowledge_time_mode,
+                    "case_id": q.case_id,
+                    "level": q.level,
+                    "cross_road": q.cross_road,
+                    "features": q.features.model_dump(exclude_none=True) if q.features else None,
+                    "treatment_id": q.treatment_id,
+                    "inputs": q.model_dump(mode="json")["inputs"],
+                    "standard": q.standard,
+                    "hops": q.hops,
+                    "limit": limit,
+                    "clause_terms": clause_terms,
+                    "llm_assist": q.llm_assist,
+                    "query_enhance": q.query_enhance,
+                    "reasoning_enabled": q.reasoning_enabled,
+                    "clause_expansion_enabled": q.clause_expansion_enabled,
+                    "case_ranker": q.case_ranker,
+                    "use_v2_index": True if not q.use_v2_index else q.use_v2_index,
+                    "use_reranker": q.use_reranker,
+                    "include_pending_standards": q.include_pending_standards,
+                    "privacy_mode": q.privacy_mode,
+                }
+            )
         if q.retrieval_strategy != "legacy":
             from pavement_knowledge.retrieval.adaptive_fusion import execute_adaptive_or_upgraded_fusion
             from functools import partial
@@ -409,6 +487,92 @@ class KnowledgeService:
             result["missing_information"].append("旧版融合未核实条件前件；校核仅为条件性结果，前件核查可使用 adaptive")
         return result
 
+    def _attach_route_answers(self, q, result):
+        query = norm(q.text)
+        lane = re.search(r"(?:几|多少)(?:条|个)?车道|车道(?:总)?数", query)
+        grade = re.search(r"(?:公路|道路)(?:技术)?等级|技术等级", query)
+        history = re.search(r"养护(?:历史|记录|标注)|历年养护|做过哪些养护", query)
+        if not (lane or grade or history):
+            return
+        parsed = result.get("parsed", {})
+        if q.segment_id or parsed.get("stakes"):
+            return
+        missing = result["missing_information"]
+        if q.strict:
+            if "工程来源缺少核实的资料可用日期" not in missing:
+                missing.append("路线档案和养护标注需要已核实的资料可用日期，当前严格历史截面无法引用")
+            return
+        routes = result["road_context"].get("routes", [])
+        if len(routes) != 1 or parsed.get("route_ambiguous"):
+            missing.append("请补充唯一的管养路段名称或路线编号，以查询路线档案或养护历史")
+            return
+        route = routes[0]
+        if lane or grade:
+            profile = {key: route.get(key) for key in (
+                "route_id", "display_name", "source_record_id", "source_locator",
+            )}
+            if lane:
+                profile["lane_count"] = route.get("lane_count") or None
+                if profile["lane_count"] is None:
+                    missing.append("当前路线档案缺少可核实的车道数")
+            if grade:
+                profile["highway_grade"] = route.get("highway_grade") or None
+                if profile["highway_grade"] is None:
+                    missing.append("当前路线档案缺少可核实的公路技术等级")
+            result["route_profiles"] = [profile]
+        if not history:
+            return
+        if parsed.get("directions") or parsed.get("lane"):
+            missing.append("查询指定方向或车道的养护记录时，请补充桩号或道路单元编号")
+            return
+        relative = re.search(r"(?:最近|近|过去)([1-9]\d?|[一二两三四五六七八九十])年", query)
+        years = parsed.get("years", [])
+        cutoff = result.get("as_of_date")
+        end_year = start_year = None
+        if cutoff or relative:
+            day = date.fromisoformat(cutoff) if cutoff else date.today()
+            end_year = day.year - ((day.month, day.day) != (12, 31))
+        if relative:
+            value = relative[1].replace("两", "二")
+            count = int(value) if value.isdecimal() else "一二三四五六七八九十".index(value) + 1
+            start_year = end_year - count + 1
+        groups = route_maintenance_groups(
+            self.db, route["route_id"], start_year, end_year, years, q.limit,
+        )
+        total = groups[0]["total_groups"] if groups else 0
+        for group in groups:
+            group.pop("total_groups")
+            locator = group["sample_source_locator"]
+            if locator:
+                source = {"id": None, "locator": locator}
+                if source not in result["evidence_sources"]:
+                    result["evidence_sources"].append(source)
+        result["route_maintenance"] = {
+            "route_id": route["route_id"], "display_name": route["display_name"],
+            "start_year": start_year, "end_year": end_year, "years": years,
+            "total_groups": total, "groups": groups,
+        }
+        if not groups:
+            missing.append("所查范围内未检出可引用的养护标注，档案空白无法确认养护情况")
+        elif total > len(groups):
+            missing.append(f"共检出 {total} 组养护标注，当前展示 {len(groups)} 组，可缩小年份范围继续查询")
+
+    def enhance_query(self, q):
+        if not q.text:
+            raise ValueError("请输入需要增强的工程或规范问题")
+        from pavement_knowledge.llm.query_enhancer import enhance_user_query
+
+        enhanced = enhance_user_query(
+            self.root,
+            q.text,
+            self.taxonomy,
+            self.concepts,
+            standard=q.standard,
+            segment_id=q.segment_id,
+            case_id=q.case_id,
+        )
+        return KnowledgeResponse(status="ok", data=enhanced)
+
     def get_knowledge_context(self, q, *, clause_terms=()):
         if not (
             q.text
@@ -424,6 +588,52 @@ class KnowledgeService:
         result = self._run_retrieval(q, limit=q.limit, clause_terms=clause_terms)
         if result is None:
             return KnowledgeResponse(status="no_data", message="未找到指定案例")
+        self._attach_route_answers(q, result)
+        return self._envelope(result, q, "get_knowledge_context")
+
+    def rag_query(self, q):
+        """LangChain/LangGraph multi-source retrieval + citation-grounded synthesis endpoint."""
+        if not (
+            q.text
+            or q.segment_id
+            or q.case_id
+            or q.treatment_id
+            or q.route_id
+            or q.features
+        ):
+            raise ValueError("请提供问题、道路单元、案例或工法")
+        search = self._request_text(q)
+        if q.route_id and not q.segment_id:
+            search = f"{q.route_id} {search}"
+        if q.case_id and q.case_id not in self.retrieval.cases:
+            return KnowledgeResponse(status="no_data", message="未找到指定案例")
+        result = self.langchain_orchestrator.run(
+            {
+                "text": search,
+                "segment_id": q.segment_id,
+                "as_of_date": q.cutoff,
+                "knowledge_time_mode": q.knowledge_time_mode,
+                "case_id": q.case_id,
+                "level": q.level,
+                "cross_road": q.cross_road,
+                "features": q.features.model_dump(exclude_none=True) if q.features else None,
+                "treatment_id": q.treatment_id,
+                "inputs": q.model_dump(mode="json")["inputs"],
+                "standard": q.standard,
+                "hops": q.hops,
+                "limit": q.limit,
+                "llm_assist": True if q.llm_assist else False,
+                "query_enhance": q.query_enhance,
+                "reasoning_enabled": q.reasoning_enabled,
+                "clause_expansion_enabled": True,
+                "case_ranker": q.case_ranker,
+                "use_v2_index": True,
+                "use_reranker": q.use_reranker,
+                "include_pending_standards": q.include_pending_standards,
+                "privacy_mode": q.privacy_mode,
+            }
+        )
+        self._attach_route_answers(q, result)
         return self._envelope(result, q, "get_knowledge_context")
 
     def retrieve_similar_cases(self, q):
@@ -523,18 +733,174 @@ class KnowledgeService:
         )
         parsed = parse(self._request_text(q), self.routes, self.taxonomy, self.concepts)
         _, cutoff = self._time(q, parsed["years"])
-        items = self.retrieval.index.search(
-            terms,
-            cutoff,
-            q.standard,
-            q.inputs.get("pavement_type"),
-            q.inputs.get("highway_grade", "expressway"),
-            50,
-            q.strict,
-        )
+        pavement = q.inputs.get("pavement_type")
+        scope = q.inputs.get("highway_grade", "expressway")
+
+        if not q.use_v2_index:
+            items = self.retrieval.index.search(
+                terms,
+                cutoff,
+                q.standard,
+                pavement,
+                scope,
+                50,
+                q.strict,
+            )
+            if q.strict and not items:
+                return listed(q, [], message="截止日前无符合范围的已审核条款")
+            return listed(q, items)
+
+        enhancement = None
+        queries = [terms]
+        target_std = q.standard
+        if q.llm_assist:
+            from pavement_knowledge.llm.query_enhancer import enhance_user_query
+
+            enhancement = enhance_user_query(
+                self.root,
+                terms,
+                self.taxonomy,
+                self.concepts,
+                standard=q.standard,
+                segment_id=q.segment_id,
+                case_id=q.case_id,
+            )
+            for rq in enhancement.get("rewritten_queries", [])[:2]:
+                if rq not in queries:
+                    queries.append(rq)
+            if not target_std and enhancement.get("detected_standard"):
+                target_std = enhancement["detected_standard"]
+            if not pavement and enhancement.get("detected_pavement_type"):
+                pavement = enhancement["detected_pavement_type"]
+
+        adj = None
+        if q.clause_expansion_enabled:
+            from pavement_knowledge.retrieval.clause_graph import build_and_audit_clause_edges
+
+            _, adj = build_and_audit_clause_edges(self.root)
+
+        if len(queries) == 1:
+            items = self.normative_v2.search(
+                queries[0],
+                cutoff=cutoff,
+                standard=target_std,
+                pavement=pavement,
+                scope=scope,
+                limit=50,
+                strict=q.strict,
+                use_reranker=q.use_reranker,
+                include_pending_standards=q.include_pending_standards,
+                clause_adj=adj,
+                char_budget=None,
+            )
+        else:
+            by_id: dict[str, dict] = {}
+            rrf_pool: dict[str, float] = {}
+            for q_idx, q_str in enumerate(queries):
+                hits = self.normative_v2.search(
+                    q_str,
+                    cutoff=cutoff,
+                    standard=target_std,
+                    pavement=pavement,
+                    scope=scope,
+                    limit=24,
+                    strict=q.strict,
+                    use_reranker=False,
+                    include_pending_standards=q.include_pending_standards,
+                    clause_adj=adj,
+                    char_budget=None,
+                )
+                w = 1.0 if q_idx == 0 else 0.55
+                for rk, hit in enumerate(hits, 1):
+                    by_id.setdefault(hit["id"], hit)
+                    rrf_pool[hit["id"]] = rrf_pool.get(hit["id"], 0.0) + w / (60 + rk)
+            for cid, hit in by_id.items():
+                hit["rrf"] = round(rrf_pool[cid], 8)
+            items = sorted(by_id.values(), key=lambda c: (-c["rrf"], c["id"]))[:50]
+            rerank_cfg = self.normative_v2.rerank_cfg
+            if q.use_reranker and rerank_cfg.get("enabled") and rerank_cfg.get("model") and len(items) > 1:
+                from pavement_knowledge.retrieval.chunking import _plain_text
+                from pavement_knowledge.retrieval.model_client import get_model_client
+
+                top_n = int(rerank_cfg.get("top_n", 20))
+                top_pool = items[:top_n]
+                client = get_model_client(self.normative_v2.settings["embedding"], rerank_cfg)
+                scores = client.rerank(
+                    terms,
+                    [
+                        f"[标准: {c['standard']} | 条款: {c.get('clause_number', '')}]\n{_plain_text(c.get('raw_text', ''))[:1000]}"
+                        for c in top_pool
+                    ],
+                    batch_size=int(rerank_cfg.get("batch_size", 16)),
+                    max_tokens=int(rerank_cfg.get("max_tokens", 512)),
+                )
+                for item, sc in zip(top_pool, scores, strict=True):
+                    item["rerank_score"] = round(float(sc), 6)
+                    role_bias = -0.08 if item.get("clause_type") == "commentary" else (0.02 if item.get("clause_type") == "table" else 0.0)
+                    item["_sort"] = float(sc) + role_bias
+                top_pool.sort(key=lambda c: (-c.pop("_sort", 0.0), -c["rrf"], c["id"]))
+                items = top_pool + items[top_n:]
+
         if q.strict and not items:
-            return listed(q, [], message="截止日前无符合范围的已审核条款")
-        return listed(q, items)
+            return listed(q, [], message="截止日前无符合范围的已审核条款", query_enhancement=enhancement)
+        return listed(q, items, query_enhancement=enhancement)
+
+    def standard_graph_catalog(self, q):
+        data = self.standard_graph.catalog()
+        partial = data["vector_status"] == "unavailable"
+        return KnowledgeResponse(
+            status="partial" if partial else "ok", data=data, message=data.get("vector_message"),
+        )
+
+    def search_standard_graph(self, q):
+        if not q.text:
+            raise ValueError("请输入规范检索问题")
+        enhancement = None
+        rewrites: list[str] = []
+        target_std = q.standard
+        if q.llm_assist:
+            from pavement_knowledge.llm.query_enhancer import enhance_user_query
+
+            enhancement = enhance_user_query(
+                self.root,
+                q.text,
+                self.taxonomy,
+                self.concepts,
+                standard=q.standard,
+            )
+            rewrites = list(enhancement.get("rewritten_queries", []))[:2]
+            if not target_std and enhancement.get("detected_standard"):
+                target_std = enhancement["detected_standard"]
+        snapshot, hits = self.standard_graph.search(
+            q.text, target_std, q.limit, rewritten_queries=rewrites
+        )
+        data = {"snapshot_id": snapshot, "items": hits}
+        if enhancement is not None:
+            data["query_enhancement"] = enhancement
+        return KnowledgeResponse(
+            status="ok" if hits else "no_data",
+            data=data,
+            message=None if hits else "当前规范范围内没有匹配的条款。",
+        )
+
+    def retrieve_standard_graph(self, q):
+        if not q.node_id:
+            raise ValueError("请提供规范图谱节点 ID")
+        data = self.standard_graph.neighborhood(q.node_id, q.include_candidates)
+        return KnowledgeResponse(
+            status="ok" if data else "no_data", data=data,
+            message=None if data else "当前规范图谱快照中没有该节点。",
+        )
+
+    def get_standard_graph_evidence(self, q):
+        if not q.node_id:
+            raise ValueError("请提供规范图谱证据节点 ID")
+        data = self.standard_graph.evidence(q.node_id)
+        return KnowledgeResponse(
+            status="ok" if data else "no_data", data=data,
+            source_ids=[data["source_id"]] if data and data.get("source_id") else [],
+            message=None if data else "当前规范图谱中没有该节点的原文。",
+        )
 
     def check_applicability(self, q):
         if not (
@@ -810,6 +1176,8 @@ class KnowledgeService:
                 )
         if (self.root / "results/ontology/schema_paths.svg").is_file():
             figures["schema_paths"] = {"svg": "/research/schema_paths.svg"}
+        v2_eval_path = self.root / "results/research/retrieval_v2_eval/summary.json"
+        v2_eval = json.loads(v2_eval_path.read_text("utf8")) if v2_eval_path.is_file() else None
         return KnowledgeResponse(
             status="ok",
             data={
@@ -823,6 +1191,7 @@ class KnowledgeService:
                 "rule_confusion": json.loads(
                     (output / "rule_confusion.json").read_text("utf8")
                 ),
+                **({"retrieval_v2_eval": v2_eval} if v2_eval else {}),
             },
         )
 

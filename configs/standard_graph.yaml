@@ -1,0 +1,37 @@
+database: road-standards
+snapshots: results/standard_graph
+encoder:
+  name: BAAI/bge-m3
+  entity_similarity_min: 0.72
+  entity_margin_min: 0.03
+  relation_similarity_min: 0.58
+additional_standards:
+  - id: STD_JTG_5210_2018
+    code: JTG 5210-2018
+    title: 公路技术状况评定标准
+    path: data/standard/JTG 5210-2018 公路技术状况评定标准.md
+    sha256: 4a41426a578ed15d8744f81c08d4c9a6e835bb25457f10eb0c9b77a378116699
+    publish_date: '2018-12-25'
+    effective_date: '2019-05-01'
+    scope: 各等级公路技术状况检测与评定
+    highway_grades: [expressway, class_1, class_2, class_3, class_4]
+    supersedes: JTG H20-2007
+    official_notice: https://xxgk.mot.gov.cn/2020/jigou/glj/202006/t20200623_3313114.html
+    official_pdf: results/research/standard_retrieval/resumed/official_source/JTG_5210-2018_MOT.pdf
+    official_sha256: 0aaf7e221fdd2ddb94e0b105ae0f7e161361dde21042c45220bbb0e3da3f47e4
+    verified_pdf_pages:
+      '1.0.2': 7
+      '2.0.1': 8
+      '2.0.2': 8
+      '2.0.3': 8
+      '2.0.4': 8
+      '3.0.1': 9
+      '3.0.2': 9
+      '4.0.1': 11
+      '4.0.2': 11
+      表4.0.1: 11
+      表4.0.2: 11
+      '7.4.3': 23
+      '7.4.4': 23
+      '式(7.4.3)': 23
+      表7.4.3: 23

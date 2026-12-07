@@ -1,0 +1,194 @@
+version: 3
+# Preregistered against source inventories before retrieving v2 contexts.
+items:
+  - id: HV3_01
+    task: T2
+    clauses: [CLS_JTG_5110_2023_0217_6_5_3, CLS_JTG_5110_2023_0227_6_5_8]
+    ask: 按JTG 5110—2023，养护工程交通组织的作业区至少必须设置哪两个区段？遇到车辆通行可能影响材料性能的关键施工环节，如何处理通行？
+    reference: 警告区和工作区必须设置，其余按等级、作业方式等确定。按施工工艺和结构、材料性能要求提出车辆限制或禁止通行方案。
+  - id: HV3_02
+    task: T2
+    clauses: [CLS_JTG_5110_2023_0247_7_3_2, CLS_JTG_5110_2023_0250_7_3_4]
+    ask: 按JTG 5110—2023组织路面加铺作业，作业组织的基本单元是什么、划分时考虑什么？既有病害应在加铺的哪个阶段处治？
+    reference: 以养护单元为基本单元，按单位工程组成、路段长度、结构类型、材料类型和施工工艺等划分。既有病害须在加铺层施工前处治。
+  - id: HV3_03
+    task: T2
+    clauses: [CLS_JTG_5142_2019_0368_11_1_2, CLS_JTG_5142_2019_0369_11_1_3]
+    ask: 按JTG 5142—2019，某平曲线因线形限制仅一侧具备余地，局部拓宽宜采用哪种布置？原有路拱横坡、调整层厚度及平曲线几何还有哪些要求？
+    reference: 宜单侧加宽。应调整原路拱横坡并保证调整层最小厚度。平曲线超高和加宽按JTG B01设置。
+  - id: HV3_04
+    task: T2
+    clauses: [CLS_JTG_5142_2019_0280_8_7_2, CLS_JTG_5142_2019_0281_8_7_3]
+    ask: 按JTG 5142—2019办理碎石封层加微表处的复合封层材料报审，原材料和配合比及使用性能检验各应交叉引用哪些条款？请区分两类依据。
+    reference: 结合所用组件，原材料对应碎石封层8.5.2和微表处8.4.2，配合比和使用性能对应8.5.4和8.4.3。
+  - id: HV3_05
+    task: T3
+    segment: G0422_XINBO_UP_A_898000_898100
+    years: [2024, 2025]
+    fields: [rqi]
+    ask: 从两本PQI年表抄录同一车道的RQI原值，给出2025年减2024年的差值和两个单元格出处。
+    reference: 按两张同方向、同车道、同桩号PQI年表分别取值，跨年差仅为描述性观测。
+  - id: HV3_06
+    task: T3
+    segment: S6_HEHUIGUAN_DOWN_B_251600_251700
+    years: [2025]
+    fields: [structure_category, pqi]
+    structure: true
+    ask: 请抄录百米PQI原表的构造物和PQI，列出覆盖该点的结构台账区间两个端点、原档构造物及面层标称厚度。
+    reference: 同方向区间覆盖，百米检测记录和结构台账保留各自原始范围。
+  - id: HV3_07
+    task: T3
+    segment: S6_HEHUIGUAN_DOWN_B_282100_282200
+    years: [2025]
+    fields: [pssi, pqi]
+    ask: 请从PQI年表抄录该单元PSSI与PQI的两个原值及单元格位置。
+    reference: 两项指标均为该PQI年表实值。
+  - id: HV3_08
+    task: T3
+    segment: S6_HEHUIGUAN_UP_A_297000_297100
+    years: [2025]
+    fields: [pci_standard, rdi, sri]
+    ask: 请抄录PQI档案中的PCI、RDI和SRI，注明三项原表值及出处。
+    reference: 按目标年、方向、车道和区间抄录同一PQI表行。
+  - id: HV3_09
+    task: T4
+    segment: G0422_XINBO_DOWN_B_904000_904100
+    years: [2025]
+    fields: [pci_standard, rqi, rdi]
+    rules: [RULE_JTGT5142_2021_MICRO_EXP_COND]
+    ask: 拟按JTG/T 5142-01—2021做预防养护普通微表处。用PQI表原值核查表5.2.5的高速公路三项路况门槛。四态只用于这三项门槛。
+    state: 适用
+    reference: PCI、RQI、RDI均达90分。该表路况门槛满足，工程全部前提仍须另行核查。
+  - id: HV3_10
+    task: T4
+    segment: G0422_XINBO_DOWN_B_924000_924100
+    years: [2025]
+    fields: [pci_standard, rqi, rdi]
+    rules: [RULE_JTGT5142_2021_UTO_HTUT_COND]
+    clauses: [CLS_JTGT_5142_01_2021_0017_2_1_6]
+    ask: 预防养护拟选用高韧超薄罩面，拟铺厚度为20 mm。按JTG/T 5142-01—2021，逐项比对定义厚度和表5.3.2的高速公路指数要求，只判这组门槛。
+    state: 适用
+    reference: 20 mm小于25 mm，PCI/RQI/RDI分别达到88/88/85。两组门槛满足。
+  - id: HV3_11
+    task: T4
+    segment: G0422_XINBO_DOWN_B_927000_927100
+    years: [2025]
+    fields: [pci_standard, rqi, rdi, sri]
+    rules: [RULE_JTGT5142_2021_FOG_EXP_COND]
+    ask: 按JTG/T 5142-01—2021拟做含砂雾封层预防养护。核对表5.2.2高速公路的PCI、RQI、RDI、SRI四项数值门槛，指出最接近下限的一项。四态只用于该表数值门槛。
+    state: 适用
+    reference: PCI、RQI、RDI均达93，SRI为80.63，达80且余量0.63，为四项中最小。适用结论限于数值门槛。
+  - id: HV3_12
+    task: T4
+    segment: S6_HEHUIGUAN_DOWN_B_259200_259300
+    years: [2025]
+    fields: [pqi, pssi, structure_category]
+    rules: [RULE_JTG5421_2018_MILL_REPAVE_GAC_COND]
+    ask: 功能性修复拟采用铣刨重铺GAC。请查PQI表的构造物、PQI和PSSI，按JTG 5421—2018表5.6.2判断仅用现有归档字段能否核实基层与整体结构两项前提。
+    state: 信息不足
+    reference: 档案记录路基、PQI及PSSI。指数值不能独立确认表中基层及中下面层完好与整体结构强度满足，仍需完整性调查和强度核实。
+  - id: HV3_13
+    task: T4
+    segment: S6_HEHUIGUAN_DOWN_B_222000_222100
+    years: [2025]
+    fields: [pqi, pssi]
+    blank: [pssi]
+    ask: 年表能否直接提供PSSI以供本单元的结构强度初筛？列出同一行PQI，并说明两个指标的记录状态。四态只用于PSSI能否从本表直接取得。
+    state: 信息不足
+    reference: 同一PQI年表可以报告PQI。PSSI单元格空白，PSSI无可报告数值。
+  - id: HV3_14
+    task: T4
+    segment: S6_HEHUIGUAN_DOWN_B_273100_273200
+    years: [2025]
+    fields: [structure_category]
+    structure: true
+    thickness_conflict: true
+    ask: 在桥面厚度控制表签认前，请只核查方向级结构档案的面层厚度汇总与现有分层合计是否一致。并列原值和分层加法，给出一致性四态。
+    state: 冲突
+    reference: 面层汇总9 cm，上面层4.5 cm与中面层5.5 cm合计10 cm，应保留两种口径并复核。
+  - id: HV3_15
+    task: T4
+    segment: S6_HEHUIGUAN_DOWN_B_295700_295800
+    years: [2025]
+    fields: [structure_category, pqi]
+    structure: true
+    ask: 结合百米PQI档案与结构台账，判断能否签认为B车道独立实测厚度。列出各自记录粒度和本题所缺的车道字段。
+    state: 信息不足
+    reference: PQI记录明确为B车道。结构台账只有方向和区间，缺车道字段，不能确认B车道独立厚度。
+  - id: HV3_16
+    task: T4
+    segment: S6_HEHUIGUAN_DOWN_B_315800_315900
+    years: [2025]
+    fields: [rqi]
+    strict: true
+    ask: 截至2025年12月31日，按当时可用资料判断是否能确认该单元2025年评定的RQI。请指出时间证据缺什么，勿将回顾性记录直接填作当时已知数值。
+    state: 信息不足
+    reference: 回顾性评定表存在，但无可核查的当时可用日期，无法确认截至该日已知的RQI。
+  - id: HV3_17
+    task: T5
+    segment: S6_HEHUIGUAN_DOWN_B_233700_233800
+    years: [2025]
+    fields: [pci_standard, rqi, rdi, sri, structure_category]
+    ask: 以这份单元原表作比较基线，调阅最多两个不同工程的历史案例。比较养护标注年前的规范PCI与RDI，并核实采用同类构造物；列出处、差值及缺项。
+    reference: 按两项同口径分值与构造物背景比较不同工程的标注年前数据。未核实案例不参与定量比较。
+  - id: HV3_18
+    task: T5
+    segment: S6_HEHUIGUAN_DOWN_B_257100_257200
+    years: [2025]
+    fields: [rqi, sri, structure_category]
+    structure: true
+    ask: 优先找桥面沥青铺装的可比历史案例。并列本单元与候选的前测RQI和SRI，核查铺装背景；如候选缺量测或结构档案，指出相似判断的局限。
+    reference: 确认该单元为桥梁沥青铺装，按前测RQI、SRI和构造物背景逐个核查案例。
+  - id: HV3_19
+    task: T5
+    segment: S6_HEHUIGUAN_DOWN_B_320200_320300
+    years: [2025]
+    fields: [pci_standard, rqi, rdi, sri, structure_category]
+    structure: true
+    ask: 用本单元对应的原表与结构记录找路基沥青路面的历史案例。重点比较养护标注年前四项路况指标和基层类别，并解释前件差异对调阅价值的影响。
+    reference: 逐个核验四项指标及基层类型，对缺失字段保留未知。
+  - id: HV3_20
+    task: T5
+    segment: S6_HEHUIGUAN_DOWN_B_343700_343800
+    years: [2025]
+    fields: [pci_standard, rdi, sri, structure_category]
+    structure: true
+    ask: 若要调阅桥梁沥青铺装的其他历史案例，如何利用本单元的PCI、RDI、SRI及构造物检验可比性？请返回带出处的候选并把前测差异写清。
+    reference: 对齐原表三项指标、桥面结构与前测时间，列出适合调阅的差异证据。
+  - id: HV3_21
+    task: T6
+    segment: S6_HEHUIGUAN_DOWN_B_339000_339100
+    years: [2024, 2025]
+    fields: [pci_standard, rqi, rdi]
+    rules: [RULE_JTGT5142_2021_HIR_EXP_COND, RULE_JTGT5142_2021_HIR_MATERIAL_COND]
+    ask: 先抄录2024年和2025年同一车道RQI并计算差值，如拟按JTG/T 5142-01—2021开展预防养护就地热再生，再核对2025年三项路况指数与材料、结构限制。四态只用于现有档案能否完成先决条件核查。
+    state: 信息不足
+    reference: 差值只描述观测。对比表5.4.2，另查材料及再生深度、结构强度条件；现有PQI表不能核实后者。
+  - id: HV3_22
+    task: T6
+    segment: S6_HEHUIGUAN_UP_A_347000_347100
+    years: [2024, 2025]
+    fields: [pci_standard, rqi, rdi, structure_category]
+    rules: [RULE_JTGT5142_2021_MICRO_EXP_COND]
+    ask: 同车道2024年到2025年的RQI有哪些变化？2025年拟做普通微表处预防养护，按JTG/T 5142-01—2021初筛表5.2.5的三项门槛，再调阅其他路基沥青养护案例比较前测条件。四态限于表中指数门槛。
+    state: 适用
+    reference: 两年RQI同口径差值仅为观测变化。2025三项指标均达90。历史经验需引用前测条件，单独说明差异。
+  - id: HV3_23
+    task: T6
+    segment: S6_HEHUIGUAN_DOWN_B_353000_353100
+    years: [2025]
+    fields: [pci_standard, rqi, rdi, sri, structure_category]
+    rules: [RULE_JTGT5142_2021_FOG_EXP_COND, RULE_JTG5142_2019_FOG_EXP_COND, RULE_JTG5142_2019_FOG_ACIDIC_EXCL]
+    ask: 复核该沥青单元档案四项指数。分别按JTG/T 5142-01—2021的预防养护表及JTG 5142—2019的一般养护表核查含砂雾封层，说明原面层集料排除条件能否从现档确认、哪一版的门槛更严。
+    state: 信息不足
+    reference: 分别报告两份规范的指标门槛与档案实值，预防养护阈值更严。集料性质无法由PQI分数确认。
+  - id: HV3_24
+    task: T6
+    segment: S6_HEHUIGUAN_DOWN_B_355000_355100
+    years: [2025]
+    fields: [pci_standard, rqi, rdi, pssi, structure_category]
+    blank: [pssi]
+    rules: [RULE_JTG5142_2019_UTO_NOVACHIP_COND, RULE_JTG5142_2019_UTO_NOVACHIP_EXCL]
+    ask: 一般养护拟考虑Novachip超薄罩面。按JTG 5142—2019复查该单元的三项路况指数，并列出未经处治的病害或结构强度问题怎样影响判断。可调阅其他工程案例核对工况差异，四态仅针对本次有无完整适用性证据。
+    state: 信息不足
+    reference: 三项指数可按表9.2.1初筛。结构强度、未处治严重病害或变形缺现场核验；历史案例不填补这些当前工况缺项。

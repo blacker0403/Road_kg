@@ -1,0 +1,15 @@
+version: 2
+evidence_budget: 6000
+background_soft_cap: 5400
+channel_quotas:
+  1: 1850
+  2: 2350
+  3: 900
+  4: 850
+normative_candidate_limit: 10
+normative_card_limit: 8
+normative_excerpt_chars: 450
+case_card_limit: 5
+disk_cache_dir: results/research/four_module_evaluation_v2/cache
+aliases: configs/research/treatment_aliases_v2.yaml
+simplified_routing: configs/research/simplified_routing_v2.yaml

@@ -44,6 +44,19 @@ Demo、P7 构建脚本和直接调试 `Retrieval` 都会读取这两项模型设
 | `get_knowledge_context` | 综合问题、道路、案例或工法 | P7 四通道证据、缺失与冲突信息 |
 | `get_source_evidence` | 已登记的 `source_id` 或 `locator` | 规范原文、来源登记或原始表行及单元格 |
 
+### 独立规范图谱
+
+Demo 的[规范知识图谱](http://127.0.0.1:8000/#standard-graph)读取 Neo4j 已发布的规范快照，并用同一快照的 Qdrant 语料检索。接口用于查阅当前快照，传入历史截止日会返回 422。待复核候选仅供查阅。
+
+| 方法与路径 | 参数 | 返回内容 |
+|---|---|---|
+| `GET /api/v1/standard_graph_catalog` | 无 | 快照 ID、规范版本和可直接打开的示例 |
+| `POST /api/v1/search_standard_graph` | `text`，可选 `standard`、`limit` | 按余弦相似度排序的条款，每个条款保留最高分片段 |
+| `POST /api/v1/retrieve_standard_graph` | `node_id`，可选 `include_candidates` | 相邻节点、关系方向、证据和审核状态。候选默认隐藏 |
+| `POST /api/v1/get_standard_graph_evidence` | `node_id` | 规范原文、行号、已核查的 PDF 页码、表注和文件哈希 |
+
+检索返回的 `clause_id` 可作为图谱及证据查询的 `node_id`。图谱返回的已审核条件可沿表格、规则、工法及指标查阅。图谱在线而向量文件不可用时，目录会返回 `partial`，已发布的图谱节点仍可浏览。
+
 `retrieve_similar_cases` 与 `get_knowledge_context` 的回顾性案例结果还提供养护标注年 `reported_year`、前后测年份 `before_eval_year` 和 `after_eval_year`，以及 PQI、规范 PCI、RQI、RDI、SRI、PSSI 的前测和后测值。技术状况指标的观测差采用案例库已记录的值。缺失值保留为 `null`，网页通过「可选显示列」展开。
 
 路线 A 的综合查询可以在请求中指定 `retrieval_strategy: "adaptive"` 使用自适应路由，指定 `"fixed"` 使用同底层的固定通道。省略时使用 `"legacy"`。新策略返回 `route_trace`、`subqueries`、`evidence_groups`、`unified_evidence` 和 `derived_assertions`。可用 `reasoning_enabled` 控制派生通道，并选择 `case_ranker` 的 `E3-5`、`E3-6` 或 `E3-7`。条款扩展默认关闭，`clause_expansion_enabled: true` 只沿具有人工审核凭据的边遍历。新排序不适用旧 Platt 校准。
@@ -54,7 +67,9 @@ Demo、P7 构建脚本和直接调试 `Retrieval` 都会读取这两项模型设
 
 查询阶段只发送白名单中的领域词和是否指定位置、时间或案例的标记。补充词只进入规范检索。道路定位、条件判断和时间筛选使用原请求。汇总阶段使用相同的查询线索，并发送临时证据编号、类别和白名单内的主题词。最终的文本、数值、规则结论和引用均在本地从返回的证据生成。原始问题、原文、桩号、检测数值、真实来源编号和文件位置留在本地。
 
-返回的 `data.llm` 含 `model`、`query_enhancement` 和 `answer`。`query_enhancement.terms` 记录补充词。`answer.items` 含摘要与来源，`answer.limitations` 保留原查询的缺失和冲突说明。模型不可用时仍返回本地结果及可用的本地证据摘要。当前用于辅助测试，科研评价按原协议另行开展。
+返回的 `data.llm` 含 `model`、`query_enhancement` 和 `answer`。`query_enhancement.terms` 记录补充词。`answer.items` 含摘要与来源，`answer.limitations` 保留缺失和冲突说明。`answer.model_status` 说明 OpenAI 是否参与摘要，取值为 `completed`（已参与）、`no_selection`（模型未选择证据）、`no_evidence`（证据为空，跳过摘要调用）、`not_configured`（缺少配置）和 `unavailable`（调用不可用）。模型未参与时仍展示可用的本地证据。单纯的档案查询跳过规范检索扩词。
+
+综合查询识别到唯一管养路段后，可通过 `route_profiles` 返回所查的车道数和公路技术等级，通过 `route_maintenance` 按标注年、原始措施及状态汇总路线级养护标注。缺少可核实来源的属性明确提示未核实。使用「最近五年」等表述时，按截止日之前已结束的自然年计算窗口，12 月 31 日含当年。未指定截止日时用当天计算。养护标注保留冲突，并附可核查的来源。上述路线档案和标注目前仅用于回顾性查询。
 
 可核实的条件前件示例为 `若2023年 RDI ≥ 90，校核微表处适用条件`，须同时绑定可定位的同车道原表记录。轨迹给出前件状态和检测来源 ID，未核实的前件只返回条件性校核。`legacy` 接口中显式假设的规则结果也标记为 `insufficient_information`，原假设分支判定保留在 `conditional_status`。规范原文总预算为 6,000 字，规则条款优先进入预算。超出预算的规则引文 ID 返回在 `route_trace.rule_evidence_omitted_by_budget`。
 

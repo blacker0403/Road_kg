@@ -50,3 +50,17 @@ case_policy:
   allowed_grades: [A, B]
   # 指标工程量程与相似距离尺度；这些初始尺度不作为规范阈值。
   scales: {pre_pci_standard: 100, pre_rqi: 100, pre_rdi: 100, pre_sri: 100, pre_heavy_vehicle_ratio_pct: 100, pre_natural_traffic_veh_per_day: 50000, pre_service_age_years: 30, pre_prior_treatment_count: 10}
+v2:
+  index_dir: databases/p7_index_v2
+  chunking:
+    text_target_chars: 450
+    text_max_chars: 550
+    text_overlap_chars: 80
+    table_rows_per_chunk: 6
+    include_section_headers: false
+    max_tokens: 512
+  reranker:
+    enabled: true
+    top_n: 20
+    max_tokens: 512
+    batch_size: 16

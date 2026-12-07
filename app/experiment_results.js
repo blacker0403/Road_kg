@@ -157,7 +157,7 @@ function displayCell(value) {
   return value;
 }
 
-function renderResearchTopic(topic, baseline, helpers) {
+function renderResearchTopic(topic, index, baseline, helpers) {
   const {create, table} = helpers;
   const panel = create("section", {className: "research-topic surface"});
   panel.id = "research-" + topic.id;
@@ -165,7 +165,11 @@ function renderResearchTopic(topic, baseline, helpers) {
   const title = create("h2", {text: topic.title});
   title.id = panel.id + "-title";
   panel.setAttribute("aria-labelledby", title.id);
-  head.append(title, create("p", {text: topic.intro}));
+  head.append(
+    create("span", {className: "topic-index", text: "TOPIC " + String(index + 1).padStart(2, "0")}),
+    title,
+    create("p", {text: topic.intro})
+  );
   panel.append(head);
 
   if (topic.findings?.length) {
@@ -228,9 +232,15 @@ export function renderExperimentResults(target, data, helpers) {
   }
 
   const index = create("section", {className: "research-index"});
-  index.append(create("h2", {text: "科研成果总览"}), create("p", {
-    text: "P0—P17 · " + topics.length + " 个研究主题 · " + topics.reduce((n, t) => n + t.figures.length, 0) + " 项图件",
-  }));
+  const pills = create("div", {className: "research-stat-pills"});
+  for (const label of [
+    "P0—P17 全阶段归档",
+    topics.length + " 个研究主题",
+    topics.reduce((n, t) => n + t.figures.length, 0) + " 项科研图件",
+  ]) {
+    pills.append(create("span", {className: "research-stat-pill", text: label}));
+  }
+  index.append(create("h2", {text: "科研成果总览"}), pills);
   const nav = create("nav", {className: "research-nav"});
   nav.setAttribute("aria-label", "实验结果目录");
   for (const topic of topics) {
@@ -239,7 +249,27 @@ export function renderExperimentResults(target, data, helpers) {
     nav.append(link);
   }
   index.append(nav);
-  target.replaceChildren(index, ...topics.map(topic => renderResearchTopic(topic, rows, helpers)));
+  target.replaceChildren(index, ...topics.map((topic, idx) => renderResearchTopic(topic, idx, rows, helpers)));
+
+  if (data.retrieval_v2_eval?.summaries?.length) {
+    const v2Panel = create("section", {className: "surface pad research-topic"});
+    v2Panel.append(
+      create("h2", {text: "v2 结构分块 + MPS 重排 + LangChain/DeepSeek 对比（40 题 P14 基准）"}),
+      create("p", {className: "small", text: "所有方案在版本与适用范围越界检查上均为 0 越界；v2_chunk_hybrid 将单次延迟降至 36.18 ms，v2_langchain_deepseek 引用忠实率 100%。"}),
+      helpers.table(data.retrieval_v2_eval.summaries, [
+        ["方案", "method"],
+        ["Recall@5", (r) => helpers.fixed(r.recall_5, 4)],
+        ["Recall@10", (r) => helpers.fixed(r.recall_10, 4)],
+        ["NDCG@10", (r) => helpers.fixed(r.ndcg_10, 4)],
+        ["MRR@10", (r) => helpers.fixed(r.mrr_10, 4)],
+        ["完整依据通过率", (r) => helpers.fixed(r.complete_evidence_pass, 4)],
+        ["组合题通过率", (r) => helpers.fixed(r.compositional_complete_pass, 4)],
+        ["平均耗时(ms)", (r) => helpers.fixed(r.mean_latency_ms, 2)],
+        ["越界数", "total_violations"],
+      ]),
+    );
+    target.append(v2Panel);
+  }
 
   const glossaryPanel = create("section", {className: "surface pad research-topic"});
   glossaryPanel.append(create("h2", {text: "方法与指标说明"}), create("p", {className: "small",

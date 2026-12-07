@@ -70,6 +70,8 @@ class KnowledgeRequest(BaseModel):
     case_id: Identifier | None = None
     treatment_id: Identifier | None = None
     source_id: Identifier | None = None
+    node_id: Identifier | None = None
+    include_candidates: StrictBool = False
     locator: str | None = Field(default=None, min_length=1, max_length=500)
     as_of_date: date | None = None
     knowledge_time_mode: TimeMode = "retrospective"
@@ -79,11 +81,16 @@ class KnowledgeRequest(BaseModel):
     hops: StrictInt = Field(default=3, ge=1, le=3)
     level: Literal["unit_subcase", "parent_corridor_case"] = "unit_subcase"
     cross_road: StrictBool = False
-    retrieval_strategy: Literal["legacy", "fixed", "adaptive"] = "legacy"
+    retrieval_strategy: Literal["legacy", "fixed", "adaptive", "langchain"] = "legacy"
     llm_assist: StrictBool = False
+    query_enhance: StrictBool = True
     reasoning_enabled: StrictBool = True
     clause_expansion_enabled: StrictBool = False
     case_ranker: Literal["E3-5", "E3-6", "E3-7"] = "E3-5"
+    use_v2_index: StrictBool = False
+    use_reranker: StrictBool = True
+    include_pending_standards: StrictBool = True
+    privacy_mode: Literal["strict_local", "normative_synthesis", "full_synthesis"] = "normative_synthesis"
     standard: str | None = Field(default=None, min_length=1, max_length=100)
     features: CaseFeatures | None = None
     inputs: dict[Identifier, StrictBool | Number | str | Measurement | None] = Field(
