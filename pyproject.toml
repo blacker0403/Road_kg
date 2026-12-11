@@ -28,6 +28,9 @@ dependencies = [
     "uvicorn>=0.55.0",
 ]
 
+[project.optional-dependencies]
+prediction = ["scikit-learn>=1.5", "scipy>=1.13", "lightgbm>=4.5", "catboost>=1.2", "torch>=2.6"]
+
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",

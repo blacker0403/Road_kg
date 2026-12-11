@@ -1,0 +1,41 @@
+stage: Pred-S4
+output_dir: results/research/performance_prediction/pred_s4_delivery
+default_model: M3+M1-Hybrid
+supported_models: [M3+M1-Hybrid, M3-KG-STMTN, M1+K1, M0a-Persistence]
+supported_base_years: [2023, 2024, 2025]
+default_base_year: 2024
+rule_preview_treatments:
+  - TRT_CAP_FOG_SEAL
+  - TRT_MICRO_SURFACING
+  - TRT_HIGH_TOUGHNESS_ULTRA_THIN
+  - TRT_HOT_IN_PLACE_RECYCLING
+  - TRT_DIRECT_OVERLAY
+sample_segments:
+  - segment_id: G0422_XINBO_UP_A_855300_855400
+    label: Full-5 主车道 · 新博 G0422
+    mode: full_5
+  - segment_id: S51_YUNLUO_UP_A_36400_36500
+    label: Full-5 主车道 · 云罗 S51
+    mode: full_5
+  - segment_id: G80_GUANGYUN_UP_C_63000_63100
+    label: PCI-Fallback 外侧车道 · 广云 G80
+    mode: pci_fallback
+  - segment_id: G2518_YUNLUO_UP_C_307800_307900
+    label: PCI-Fallback 外侧车道 · 云罗 G2518
+    mode: pci_fallback
+
+protected_manifests:
+  results/research/four_module_evaluation/freeze.json:
+    {key: files, members: 135, sha256: 2e927a3add00dcdc051c86fa158bc33a3d2a46d17c1e993ea73aaff5b2728754}
+  results/research/four_module_evaluation_v2/stage2_manifest.json:
+    {key: files, members: 25, sha256: adc630f2849132899c5cf3193159ecf736c77af3de32dffaace926847b8ebd2e}
+  results/research/four_module_evaluation/assessment_code_manifest.json:
+    {key: null, members: 12, sha256: 022931bc2dc2d41d2f16146d173e320f231e9445f883283f541d6b2d77d042b7}
+  data/prediction/panel_manifest_v1.json:
+    {key: sha256, members: 3, sha256: e90ee5107f2a0113430f126c5bf5c06ddb07fabb7f66ddc7fa904660d82a7c8c}
+  results/research/performance_prediction/pred_s1_validation/manifest.json:
+    {key: outputs_sha256, members: 6, sha256: ce09d4f70091577ecbc555c1ae62c6772cd3cc6acb5643f47b051e1609120ba5}
+  results/research/performance_prediction/pred_s2_neural/manifest.json:
+    {key: outputs_sha256, members: 6, sha256: 2474a776c0e56384652668a311c0f40a73ab196e2a60af83717adad720ae943a}
+  results/research/performance_prediction/pred_s3_locked_test/manifest.json:
+    {key: [inputs_sha256, outputs_sha256], members: 69, sha256: 58fdc8b3427cfe8ced35829df24d82458c25572db74de89ed405a413456549e4}

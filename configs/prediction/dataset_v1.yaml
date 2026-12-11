@@ -1,0 +1,10 @@
+version: asphalt_panel_v1
+database: databases/pavement_knowledge.duckdb
+panel: data/prediction/asphalt_panel_v1.parquet
+manifest: data/prediction/panel_manifest_v1.json
+base_years:
+  train: [2020, 2021, 2022]
+  val: [2023]
+  test: [2024]
+case_prior_top_k: 25
+min_inspection_coverage_ratio: 0.80

@@ -263,3 +263,146 @@ PYTEST_ADDOPTS='-o addopts=--basetemp=.pytest_tmp' MPLCONFIGDIR=/private/tmp/roa
   PYTHONDONTWRITEBYTECODE=1 .venv/bin/python scripts/experiments/audit_four_module_evaluation.py
 )
 ```
+
+## 2026-12-07 性能预测层 Pred-S0 与 Pred-S1（双模态面板构建、树模型与 K1/K2 验证）
+
+知识层 v2 里程碑先归档于提交 `438d7a5`，随后修订 [AGENTS.md](../AGENTS.md) 正式授权路面性能预测层（`Pred-S0`—`Pred-S4`），在保持 `uv.lock` 及三份冻结清单字节不变的前提下，为 `.venv` 配置 `scikit-learn 1.9.1`、`scipy 1.18.1`、`catboost 1.2.10`（并核验 `.venv-embedding` 的 `PyTorch 2.6.0` `MPS: True`），完成 `Pred-S0` 零泄漏双模态面板构建、`Pred-S1` 统计基线与树模型验证及跨模型只读审查（`review-astra`）后的复跑修复。
+
+### 实际命令
+
+```sh
+.venv/bin/python scripts/prediction/build_prediction_panel.py
+.venv/bin/python scripts/prediction/run_pred_s1_validation.py
+.venv/bin/python -m pytest -W error::FutureWarning -q tests/prediction tests/test_baseline_preservation.py --basetemp=/private/tmp/roadkg-final-s1-pytest
+git -c core.whitespace=cr-at-eol diff --check
+```
+
+### 主要产物与统计
+
+- **零泄漏双模态跨年面板（[asphalt_panel_v1.parquet](../data/prediction/asphalt_panel_v1.parquet) · [panel_manifest_v1.json](../data/prediction/panel_manifest_v1.json)）**：
+  - 采用标准非重叠百米网格且检测覆盖率 `>= 0.80` 筛选，移除广云 16 条跨边界重复引用过渡后，共 **53,490 条** 沥青路面相邻年度过渡（重复来源配对为 `0`，23 项因果与溯源核查全部 `0` 错误）：
+    - `train`（基准年 2020—2022）：`30,078` 行（`Full-5` 可评 `21,719`、`PCI-Fallback` 输入 `7,363`、`Full-5` 输入但目标年缺分项 `996`）；
+    - `val`（基准年 2023，即 `2023→2024`）：`11,706` 行（`Full-5` `8,926`、`PCI-Fallback` `2,780`、`452` 个 1 km 空间块、自然演变子集 `10,769` 行）；
+    - `test`（基准年 2024，即 `2024→2025`）：`11,706` 行（`Full-5` 可评 `8,925`、`PCI-Fallback` `2,780`），写入独立 Parquet 行组封存，`Pred-S1` 只校验并读取 `train` 与 `val` 行组（`frozen_test_touched: false`）。
+  - 全部 7 条路段实测 `JTG 5210-2018` 高速公路沥青路面 `PQI = 0.35*PCI_standard + 0.30*RQI + 0.15*RDI + 0.10*PBI + 0.10*SRI` 合成校验 MAE 均为 `0.00249–0.00255`。
+  - 特征严格按 `as_of_year = t` 截断并分组为 `base`、`k1`（细粒度病害解耦、修补折减差 `patch_gap_t`、本体结构层厚度/改性胶结料、因果交通量及交通异常标记、区分确认车道养护/方向级未知车道候选/年份冲突）和 `k2`（结构边界门控纵向/跨车道邻域、排除同路线与同 1 km 块且 `after_eval_year <= t` 的历史案例衰变分位数先验）。
+- **Pred-S1 验证集（`2023→2024`）评测结果（[pred_s1_report.md](../results/research/performance_prediction/pred_s1_validation/pred_s1_report.md) · [val_model_comparison.csv](../results/research/performance_prediction/pred_s1_validation/val_model_comparison.csv) · [val_paired_bootstrap.csv](../results/research/performance_prediction/pred_s1_validation/val_paired_bootstrap.csv) · [val_predictions.parquet](../results/research/performance_prediction/pred_s1_validation/val_predictions.parquet)）**：
+  - 共归档 6 个模型 × `11,706` 行 = **`70,236` 条逐行验证预测**（含原始与折外 `2022→2023` 共形校准 80% 区间、`JTG 5210-2018` 等级及全历史/先验溯源指针）。
+  - **统一 `PCI_standard`（全量 `n = 11,706` / 自然演变 `n = 10,769`）**：
+    - `M0a-Persistence`：MAE `1.7619` / `1.5709`，RMSE `3.3241` / `3.0164`；
+    - `M0c-RidgeAR`：MAE `1.7725` / `1.6342`，RMSE `2.5791` / `2.3331`；
+    - `M1-Base`（CatBoost 仅历史指标）：MAE `1.6864` / `1.5378`，RMSE `2.5822` / `2.3501`，Skill_MSE `0.3966` / `0.3930`；
+    - **`M1+K1`（+ 多源本体对齐知识特征）**：MAE **`1.5530` / `1.4077`**，RMSE **`2.4955` / `2.2413`**，$R^2$ `0.3993` / **`0.4911`**，Skill_MSE **`0.4364` / `0.4479`**，尾部退化 MAE `3.2714` / `3.0469`，校准后 80% 区间覆盖率 `PICP` 为 `0.8520`（宽度 `5.1415`）；
+    - `M1+K1+K2`：MAE `1.5639` / `1.4086`，RMSE `2.5683` / `2.2954`。
+  - **双模态表现**：
+    - `Full-5` 模态（`n = 8,926`）：`M1+K1` 合成 `PQI` MAE 由 `M0a` 的 `0.8413` 降至 **`0.6585`**（`PCI` `1.4578 → 1.3781`，`RQI` `0.5771 → 0.5288`，`RDI` `0.7322 → 0.6917`，`SRI` `2.9339 → 2.4522`）；`M1+K1+K2` 在 `Full-5` 进一步将 `PCI` MAE 降至 `1.3627`、`RQI` 降至 `0.5246`、`SRI` 降至 `2.4497`。
+    - `PCI-Fallback` 降级模态（外侧缺项车道 `n = 2,780`）：`M1+K1` 将 `PCI` MAE 由 `M0a` 的 `2.7386`、`M1-Base` 的 `2.350` 显著降至 **`2.114`**，说明外侧车道缺失多传感器指标时，`K1` 病害/结构/荷载知识补偿效应尤为突出。
+  - **1 km 空间块配对 Bootstrap（`452` 块，`2,000` 次重采样，种子 `42`）**：统一 `PCI` 上 `M1+K1` 相对 `M1-Base` 的 MAE 下降量为 **`+0.1335`（95% CI `[+0.0986, +0.1689]`）**、MSE 下降 **`+0.4401`（95% CI `[+0.1900, +0.6685]`）**，统计显著；在浅层树模型上直接平铺叠加 `K2` 相对 `M1+K1` 的整体 MAE 变化为 `−0.0110`（95% CI `[−0.0290, +0.0064]`，跨零），主要改善 `Full-5` 主车道局部连续指标而在外侧降级车道略增方差，为下一阶段 `Pred-S2` 引入结构门控时空图神经网络提供了明确的对比动机。
+
+### 测试与隔离审计
+
+- `pytest -W error::FutureWarning tests/prediction tests/test_baseline_preservation.py`：**29 项全部通过**，无警告；`git diff --check` 无格式问题。
+- 只读核验 `freeze.json`（135 项）、`stage2_manifest.json`（25 项）与 `assessment_code_manifest.json`（12 项）全部 `drift=[]`，`uv.lock` 与既有知识层受保护结果目录零改动。
+- **阻塞事项与下一阶段依赖**：无阻塞；`2024→2025` 测试集保持封存。待用户授权后启动 **`Pred-S2`**（基于 Apple Silicon MPS 实现 `M2` 时序基线与 `M3` 知识引导结构门控时空多任务网络 `KG-STMTN`，接入 `K3` `JTG 5210-2018` 合成耦合/非对称软单调损失与 `K4` 掩码双模态共享训练）。
+
+## 2026-12-07 性能预测层 Pred-S2（Apple Silicon MPS 时空神经模型与 K3/K4 消融验证）
+
+在保持 `uv.lock` 及三份冻结清单字节不变的前提下，为 `.venv` 安装 `PyTorch 2.15.0`（`mps:0` 启用确定性算法，MPS 分类嵌入采用等价独热矩阵查表消除原子梯度顺序波动），实现纯时序基线 `M2-MaskedGRU`、知识引导结构门控时空多任务网络 `M3-KG-STMTN`、受控消融变体 `M3-NoK3-NoK4` / `M3-NoK3` 及树—神经融合模型 `M3+M1-Hybrid`，并依据 `review-astra` 跨模型只读审查完成三项因果隔离强化与字节级封存核验。
+
+### 实际命令
+
+```sh
+.venv/bin/python scripts/prediction/run_pred_s2_validation.py
+.venv/bin/python -m pytest -W error::FutureWarning -q tests/prediction tests/test_baseline_preservation.py --basetemp=/private/tmp/roadkg-final-s2-pytest
+git -c core.whitespace=cr-at-eol diff --check
+```
+
+### 主要产物与统计
+
+- **核心实现与因果隔离机制（[kg_stmtn.py](../src/pavement_knowledge/prediction/models/kg_stmtn.py) · [hybrid_ensemble.py](../src/pavement_knowledge/prediction/models/hybrid_ensemble.py) · [pred_s2_neural_v1.yaml](../configs/prediction/pred_s2_neural_v1.yaml)）**：
+  - 所有神经模型在训练折内部按 `1 km` 空间块留出 `15%` 选择最佳轮数，再在完整训练折重训；内层选轮时 `K2` 历史案例先验仅以内层拟合块重算（引用到拟合池外的案例数为 `0`）。
+  - `K3` 非对称软单调衰减正则与容忍度 $\tau_k$（自然训练过渡正部变化的 90% 分位数，下限 `0.25` 分）仅使用基准年 $\le t$ 可见的车道养护、方向级候选及养护冲突标志构造掩码，完全不读取 `eval_only_*` 回顾性字段。
+  - `M3+M1-Hybrid` 在 `2022→2023` 校准折内将空间块平分为互斥的两组：**`227` 个块（`5,730` 行）**用于拟合模式×指标凸组合权重，另外 **`227` 个块（`6,012` 行）**用于 Split Conformal 区间校准（块交集为 `0`）。
+  - 全流程仅解码 `train` 与 `val` 行组并校验内容摘要，封存 `test`（`2024→2025`）仅检查 Parquet 尾部页脚元数据，字节偏移监控测试确认封存压缩页读取字节数为 **`0`**（`frozen_test_touched: false`）。
+- **2023→2024 验证集对比与 K3/K4 消融结果（[pred_s2_report.md](../results/research/performance_prediction/pred_s2_neural/pred_s2_report.md) · [val_model_comparison.csv](../results/research/performance_prediction/pred_s2_neural/val_model_comparison.csv) · [val_k3_k4_ablation_bootstrap.csv](../results/research/performance_prediction/pred_s2_neural/val_k3_k4_ablation_bootstrap.csv) · [val_predictions.parquet](../results/research/performance_prediction/pred_s2_neural/val_predictions.parquet)）**：
+  - 共归档 7 个对比模型 × `11,706` 行 = **`81,942` 条逐行验证预测**。
+  - **K4（掩码感知双模态共享主干：`M3-NoK3` vs `M3-NoK3-NoK4`）**：1 km 空间块配对 Bootstrap（`2,000` 次重采样）证实，`K4` 共享表征将外侧缺项车道 `PCI-Fallback`（`n = 2,780`，`103` 块）的 MAE 从 `2.8042` 大幅降至 **`2.4106`（下降 `+0.3936`，95% CI `[+0.2836, +0.5116]`）**，将 `Full-5` 合成 `PQI` MAE 从 `0.8206` 降至 **`0.7872`（下降 `+0.0334`，95% CI `[+0.0190, +0.0472]`）**，统一 `PCI` MAE 从 `1.7446` 降至 **`1.6730`（下降 `+0.0716`，95% CI `[+0.0381, +0.1034]`）**，并将共形 80% 区间覆盖率从 `64.45%` 恢复至精确名义水平 **`80.06%`**（宽度 `4.8110`）。
+  - **K3（`JTG 5210-2018` 合成耦合与非对称软单调物理约束：`M3-KG-STMTN` vs `M3-NoK3`）**：将 `Full-5` 合成 `PQI` MAE 进一步从 `0.7872` 降至 **`0.7611`（下降 `+0.0261`，95% CI `[+0.0154, +0.0359]`）**，`SRI` MAE 从 `3.1645` 降至 `2.8550`；在自然演变子集（`n = 10,769`）上，将统一 `PCI` 的反物理大幅跳升率（`>2` 分）从 **`6.25%` 压降至 `2.73%`**（降幅逾 56%，显著低于 `M1+K1` 的 `8.17%` 与 `M2-MaskedGRU` 的 `8.44%`），`Full-5 PQI >2` 分跳升率从 `1.00%` 降至 `0.12%`；代价是抑制正向跳变使含未记录小修样本的统一 `PCI` 点预测 MAE 上升 `0.0475`（`1.6730 → 1.7204`）。
+  - **树模型、神经模型与融合模型综合对照**：结构化面板上树模型 `M1+K1`（CatBoost + 多源本体知识）整体点预测精度仍最优（统一 `PCI` MAE **`1.5530`**、`PCI-Fallback` **`2.1145`**、`Full-5 PQI` **`0.6585`**）；纯时序 `M2-MaskedGRU` 在高持续性平滑指标 `Full-5 RQI`（**`0.5119`**）和 `PBI`（`0.0419`）上表现突出；`M3+M1-Hybrid` 显著优于纯神经 `M3-KG-STMTN`（统一 `PCI` MAE `1.6240` vs `1.7204`，`ΔMAE = +0.0965`，95% CI `[+0.0743, +0.1208]`），并在 `Full-5 RQI`（`0.5141`）、`SRI`（`2.4514`）和 `PBI`（`0.0499`）上优于单树模型 `M1+K1`（`0.5288 / 2.4522 / 0.0545`），同时兼具更低的自然演变反物理跳升率（`5.23%` vs `8.17%`）与更窄的校准区间（`5.0571` vs `5.1415`，`PICP = 84.81%`）。
+
+### 测试与隔离审计
+
+- `pytest -W error::FutureWarning tests/prediction tests/test_baseline_preservation.py`：**48 项全部通过**，无警告；`git diff --check` 无格式问题。
+- 只读核验 `freeze.json`（135 项）、`stage2_manifest.json`（25 项）、`assessment_code_manifest.json`（12 项）与 `Pred-S1` 验证清单全部 `drift=[]`。
+- **阻塞事项与下一阶段依赖**：无阻塞；`2024→2025` 测试集仍完好封存。待用户授权后启动 **`Pred-S3`**（正式解封 `2024→2025` 测试集，使用锁定超参与验证折校准进行一次性对比、滚动起点稳定性检验、7 路段留一跨路泛化 LORO、尾部退化与特征归因分析及论文图表产出）。
+
+## 2026-12-07 性能预测层 Pred-S3（2024→2025 封存测试集一次性锁定评测、时空稳健性与论文图表产出）
+
+获用户授权后解封 `2024→2025` 冻结测试集（`11,706` 条跃迁、`452` 个 1 km 空间块，其中 `Full-5` 完整五项可评 `8,925` 条、`PCI-Fallback` 外侧降级车道 `2,780` 条、输入齐备但目标年缺分项 `1` 条、自然演变子集 `10,724` 条），严格沿用 `Pred-S1` / `Pred-S2` 锁定配置在不做任何测试反馈调参的前提下完成一次性盲测比较、3 个滚动起点稳定性检验、7 路段留一跨路零样本泛化（LORO）、共形区间校准曲线、子组/特征归因/轨迹诊断及 5 幅 600 DPI 论文级高清图表（PNG/PDF/SVG）产出，并通过 `review-astra` 跨模型只读审查五项强化后完整复跑核验。
+
+### 实际命令
+
+```sh
+.venv/bin/python scripts/prediction/run_pred_s3_evaluation.py
+.venv/bin/python scripts/prediction/generate_prediction_figures.py
+.venv/bin/python -m pytest -W error::FutureWarning -q tests/prediction tests/test_baseline_preservation.py --basetemp=/private/tmp/roadkg-final-s3-pytest
+git -c core.whitespace=cr-at-eol diff --check
+```
+
+### 主要产物与统计
+
+- **核心脚本与配置（[pred_s3_test_v1.yaml](../configs/prediction/pred_s3_test_v1.yaml) · [run_pred_s3_evaluation.py](../scripts/prediction/run_pred_s3_evaluation.py) · [pred_s3_analysis.py](../scripts/prediction/pred_s3_analysis.py) · [pred_s3_report.py](../scripts/prediction/pred_s3_report.py) · [generate_prediction_figures.py](../scripts/prediction/generate_prediction_figures.py)）**：
+  - 点模型使用 `2020–2023` 基准年 `41,784` 条跃迁（最晚标签 `2024` 年），分位数模型与 `Hybrid` 凸组合子模型使用 `2020–2022` 基准年 `30,078` 条跃迁（最晚标签 `2023` 年）；单模型共形区间在 `2023→2024`（`11,706` 条）上校准，`M3+M1-Hybrid` 按锁定种子 `42` 将 `2023→2024` 的 `452` 个空间块互斥对半切分为 `226` 块（`5,678` 条，权重拟合）与 `226` 块（`6,028` 条，共形校准）。所有主模型、滚动折与 7 个 LORO 折均在读取 `test` 行组前完成拟合与校准（`test_rows_loaded_after_all_fitting: true`）。
+  - 依 `review-astra` 审查强化：① 默认拟合守卫 `require_fit_rows` 强制要求可核验 `split` 与年份上限（拒绝剥离 `split` 或跨入 `2024→2025` 的数据）；② 拟合前强制校验 `M3+M1-Hybrid` 组件配方、网格与收缩参数与 `Pred-S2` 封存清单一致；③ 多水平校准曲线显式记录相邻名义覆盖率非嵌套计数与比率（`non_nested_prev_count` / `non_nested_prev_rate`），保持锁定 80% 区间逐行精确一致；④ LORO 汇总 `n_routes` 严格统计各模式/指标实际贡献路线数（如 `pci_fallback` 为 `3` 条外侧多车道高速）；⑤ 结构边界子组三分互斥穷尽划分为 `boundary`（`2,914` 条）、`confirmed_interior`（`8,754` 条）与无法判定纵向连续性的 `unassessable`（`38` 条非标准长度单元）。
+- **2024→2025 一次性锁定测试核心结果（[pred_s3_report.md](../results/research/performance_prediction/pred_s3_locked_test/pred_s3_report.md) · [test_model_comparison.csv](../results/research/performance_prediction/pred_s3_locked_test/test_model_comparison.csv) · [test_paired_bootstrap.csv](../results/research/performance_prediction/pred_s3_locked_test/test_paired_bootstrap.csv) · [test_predictions.parquet](../results/research/performance_prediction/pred_s3_locked_test/test_predictions.parquet)）**：
+  - 共归档 11 个模型 × `11,706` 行 = **`128,766` 条逐行盲测预测**（全部标记 `knowledge_kind = "model_prediction"`，`Full-5` 行逐行满足 `JTG 5210—2018` `PQI` 确定性合成）。
+  - **统一 `PCI_standard`（`n = 11,706`）**：**`M3-KG-STMTN` 取得全场最低 MAE = `1.6590`**（RMSE `2.6758`，$R^2 = 0.5394$，最低偏差 `Bias = +0.1461`），优于 `M3-NoK3`（`1.6840`）、`M0a-Persistence`（`1.6906`）、`M3-NoK3-NoK4`（`1.7058`）、`M3+M1-Hybrid`（`1.7140`，取得全场最低 **RMSE = `2.6636`**、最高 **$R^2 = 0.5436$** 与最高 **MSE Skill = `0.2869`**）、`M2-MaskedGRU`（`1.7270`）、`M1+K1`（`1.7328`）与 `M1-Base`（`1.8668`）。`M3-KG-STMTN` 相对 `M1+K1` 的 1 km 空间块配对 Bootstrap `ΔMAE = +0.0737 [+0.0509, +0.0957]`。
+  - **`Full-5` 完整五项与合成 `PQI`（`n = 8,925`）**：**`M3+M1-Hybrid` 取得全场最低合成 `PQI` MAE = `0.6527`（95% CI `[0.6196, 0.6869]`）**，显著优于 `M1+K1`（`0.6614`，`ΔMAE = +0.0086 [+0.0054, +0.0117]`）、`M3-KG-STMTN`（`0.6673`，`ΔMAE = +0.0146 [+0.0066, +0.0227]`）、`M1-Base`（`0.7116`）与 `M0a-Persistence`（`0.7247`）；分项上 `M3+M1-Hybrid` 同时取得最低 `RQI` MAE（**`0.4785`**）与最低 `SRI` MAE（**`2.6101`**），`M1+K1` 取得最低 `RDI` MAE（**`0.7225`**），近恒定高持续性分项 `PCI(Full-5)`（`1.2992`）与 `PBI`（`0.0812`）由 `M0a-Persistence` 占优。
+  - **`PCI-Fallback` 外侧缺项车道（`n = 2,780`）**：**`M3-KG-STMTN` 取得全场最低 MAE = `2.4801`**，大幅优于 `M3-NoK3`（`2.5936`）、`M3-NoK3-NoK4`（`2.6339`）、`M1+K1`（`2.7196`，`ΔMAE = +0.2396 [+0.1912, +0.2859]`）、`M2-MaskedGRU`（`2.9311`）、`M0a-Persistence`（`2.9480`）和 `M1-Base`（`3.1086`）。
+  - **四类知识机制盲测消融（`2,000` 次 1 km 空间块配对 Bootstrap）**：
+    - `K1`（`M1+K1` vs `M1-Base`）：统一 `PCI` `ΔMAE = +0.1340 [+0.1024, +0.1669]`、`Full-5 PQI` `+0.0502 [+0.0397, +0.0621]`、`PCI-Fallback` **`+0.3890 [+0.3158, +0.4610]`**；
+    - `K2`（树上平铺 `M1+K1+K2` vs `M1+K1`）：统一 `PCI` `−0.0051 [−0.0175, +0.0067]`（跨零），而接入结构门控深度主干（`M3-NoK3-NoK4` vs `M2-MaskedGRU`）在 `Full-5 PQI`（`+0.0442 [+0.0235, +0.0685]`）和 `PCI-Fallback`（`+0.2972 [+0.2368, +0.3526]`）显著获益；
+    - `K4`（`M3-NoK3` vs `M3-NoK3-NoK4`）：统一 `PCI` `+0.0218 [+0.0002, +0.0437]`、`PCI-Fallback` `+0.0403 [+0.0006, +0.0827]`；
+    - `K3`（`M3-KG-STMTN` vs `M3-NoK3`）：统一 `PCI` **`+0.0250 [+0.0098, +0.0405]`**、`PCI-Fallback` **`+0.1136 [+0.0779, +0.1495]`**，并将自然演变组（`n = 10,724`）反物理正向跳升 `>2` 分比例压降至全场最低 **`2.46%`**（对比 `M3-NoK3` `3.54%`、`M1+K1` `4.63%`、`M2-MaskedGRU` `6.31%`、`M0c-RidgeAR` `10.49%`）；自然演变高风险退化尾部（`n = 3,072`）上 `M1+K1`（MAE `3.5998`，Skill `22.82%`）与 `M3+M1-Hybrid`（MAE `3.6318`，Skill `22.14%`）显著优于 `M0a-Persistence`（`4.6643`）。
+- **时空稳健性、共形校准与论文图表（[rolling_origin_stability.csv](../results/research/performance_prediction/pred_s3_locked_test/rolling_origin_stability.csv) · [loro_route_generalization.csv](../results/research/performance_prediction/pred_s3_locked_test/loro_route_generalization.csv) · [loro_fold_audit.parquet](../results/research/performance_prediction/pred_s3_locked_test/loro_fold_audit.parquet) · [test_interval_calibration.csv](../results/research/performance_prediction/pred_s3_locked_test/test_interval_calibration.csv) · [test_subgroup_robustness.csv](../results/research/performance_prediction/pred_s3_locked_test/test_subgroup_robustness.csv) · [test_feature_attribution.csv](../results/research/performance_prediction/pred_s3_locked_test/test_feature_attribution.csv) · [figures/](../results/research/performance_prediction/pred_s3_locked_test/figures/)）**：
+  - **3 个滚动起点（`2022→2023`、`2023→2024`、`2024→2025`）**：随训练历史由 2 年扩至 4 年，`M3-KG-STMTN` 统一 `PCI` MAE 随数据积累单调下降（`1.8839 → 1.7204 → 1.6590`），`M1+K1` 在三个窗口稳定优于 `M1-Base`（`1.9099 / 1.5530 / 1.7328` vs `2.1336 / 1.6864 / 1.8668`）。
+  - **7 路段留一跨路泛化（LORO）**：在未见过目标路线的零样本条件下，`M1+K1` 相对 `M1-Base` 仍显著降低跨路误差（`ΔMAE = +0.0653 [+0.0359, +0.0948]`），且在老旧高退化路线（云罗 `G2518` `2.4030 → 2.3022`、云罗 `S51` `2.6414 → 2.3823`）上 `M3-KG-STMTN` 与 `M1+K1` 均优于持续性基线；但在新开通近似恒定满分的路线（新博 `G0422` `0.3297`、新阳东 `S14` `0.4386`）上跨路学习存在基线漂移，使全网微平均由 `M0a-Persistence` 领先（`1.6906` vs `M1+K1` `1.9377`、`M3+M1-Hybrid` `1.9895`），客观界定了跨路零样本迁移需结合路线服役阶段先验的适用边界。
+  - **80% 共形预测区间校准**：Split Conformal 将 `M1+K1` 统一 `PCI` 覆盖率由原始 `58.94%` 提升至 **`80.67%`**（宽度 `4.8050`，Winkler `8.5187`），`M3-NoK3` 达 **`80.93%`**，`M3+M1-Hybrid` 达 `77.99%` 并取得主模型最优 **Winkler = `8.2415`**（`Full-5 PQI` `PICP = 88.03%`，宽度仅 `2.6631` 分）。
+  - **论文级高清图表**：导出 `fig1`—`fig5` 共 **15 个图件文件**（`600 DPI` PNG + 矢量 PDF/SVG，中文字体 `PingFang HK` 零缺字警告、零文字裁切与零标注碰撞）。
+
+### 测试与隔离审计
+
+- `pytest -W error::FutureWarning tests/prediction tests/test_baseline_preservation.py`：**83 项全部通过**，无警告；`git diff --check` 无格式问题。
+- 只读核验 `freeze.json`（135 项）、`stage2_manifest.json`（25 项）、`assessment_code_manifest.json`（12 项）、`panel_manifest_v1.json`（3 项）、`pred_s1_validation/manifest.json`（6 项）、`pred_s2_neural/manifest.json`（6 项）及 `pred_s3_locked_test/manifest.json`（输入 42 项、输出 27 项）全部 `drift=[]`。
+- **阻塞事项与下一阶段依赖**：无阻塞。待用户审阅确认并授权后启动最终批次 **`Pred-S4`**（可追溯预测推理服务封装、前瞻性适用规则联动预览与硕士论文实验章节材料总装交付，实施时严格保持 `freeze.json` 中既有 API 文件零漂移）。
+
+## 2026-12-07 性能预测层 Pred-S4（可追溯预测服务、前瞻规则预筛、Demo 工作区与论文实验总装交付）
+
+获用户授权后完成路面性能预测层最终批次 **`Pred-S4`**。在不改动 `freeze.json`、`stage2_manifest.json`、`assessment_code_manifest.json` 及 `Pred-S0`—`Pred-S3` 全部 7 份封存清单内任何受保护文件的前提下，采用增量扩展模式完成跨期运行时模型包与 `2025` 运营预测快照构建、只读可追溯预测与前瞻规范适用性预筛服务、统一 FastAPI 入口、Demo 前端「性能预测」工作区及硕士论文实验章节材料包总装，并通过 `review-astra` 跨模型只读审查八项强化后完整重打包与全套集成测试验收。
+
+### 实际命令
+
+```sh
+.venv/bin/python scripts/prediction/package_pred_s4_delivery.py
+.venv/bin/python -m pytest -W error::FutureWarning -q tests/prediction tests/test_knowledge_api.py tests/test_baseline_preservation.py --basetemp=/private/tmp/roadkg-final-s4-reviewer
+git -c core.whitespace=cr-at-eol diff --check
+```
+
+### 主要产物与统计
+
+- **运行时推理模型与因果快照（[pred_s4_delivery_v1.yaml](../configs/prediction/pred_s4_delivery_v1.yaml) · [package_pred_s4_delivery.py](../scripts/prediction/package_pred_s4_delivery.py) · [manifest.json](../results/research/performance_prediction/pred_s4_delivery/manifest.json)）**：
+  - **两套跨期隔离 CPU 推理制品**：`runtime_models_2023.pkl`（由 `2020–2022` 拟合，`latest_observed_year_ = 2023`，专供 `as_of_year = 2023` 无泄漏回测）与 `runtime_models_2024.pkl`（由 `2020–2023` 拟合、`226/226` 互斥空间块校准，`latest_observed_year_ = 2024`，供 `2024→2025` 与 `2025→2026` 推理）。在 Apple Silicon `mps:0` 确定性训练后转存 CPU 权重；4 个支持模型（`M3+M1-Hybrid`、`M3-KG-STMTN`、`M1+K1`、`M0a-Persistence`）在验证窗与锁定测试窗各逐行核验 `11,706` 条，点值与共形区间端点的序列化最大绝对误差分别仅为 **`4.77e-6`** 与 **`6.68e-6`**（远低于 `1e-5` 容差）。
+  - **2025 运营前瞻快照与历史补齐快照**：从只读 `pavement_knowledge.duckdb` 构建 [operational_2025_features.parquet](../results/research/performance_prediction/pred_s4_delivery/operational_2025_features.parquet)（覆盖 7 条高速 **`14,744` 个** 2025 年合格百米单元，其中 `Full-5` `8,925` 个、`PCI-Fallback` `5,819` 个，`K2` 跨路/跨空间块因果先验违规数为 `0`）、[unscored_historical_base_features.parquet](../results/research/performance_prediction/pred_s4_delivery/unscored_historical_base_features.parquet)（补齐 2023 年有合格基准检测但次年未测的 `36` 个单元，使历史可预测资格完全独立于次年检测可用性）及 [segment_trajectories_2020_2025.parquet](../results/research/performance_prediction/pred_s4_delivery/segment_trajectories_2020_2025.parquet)（`68,270` 条年度实测记录，热查询 `P95 < 5 ms`）。
+- **可追溯预测 API、前瞻规则预筛与 Demo 前端（[service.py](../src/pavement_knowledge/prediction/service.py) · [api.py](../src/pavement_knowledge/prediction/api.py) · [knowledge_service.py](../scripts/knowledge_service.py) · [index.html](../app/index.html) · [dashboard.js](../app/dashboard.js) · [prediction_view.js](../app/prediction_view.js) · [api_documentation.md](api_documentation.md)）**：
+  - `create_unified_app(root)` 无侵入挂载 `GET /api/v1/prediction_catalog`、`POST /api/v1/predict_performance` 与经 SHA-256 字节校验的 `/prediction/figures/{name}`，完整保留原有全部 19 项知识操作路由与只读 DuckDB 约束。
+  - 支持 `Full-5`（五分项预测 + `JTG 5210—2018` 确定性合成 `PQI`）与 `PCI-Fallback`（缺测任一辅助分项时自动降级单指标预测，`pqi_forecast = null`），并支持 `force_mode: "pci_fallback"` 或 `overrides` 指标覆盖情景推演（实时重算历史滚动极值/标准差、年度差分、空间残差及 `K2` 相似案例先验）。
+  - 所有预测输出与前瞻规范规则预筛卡均严格标记 `knowledge_kind = "model_prediction"`、`not_measured_fact = true`；规则预筛复用已审核 P4 三值规则引擎并校验底层数据库与规则文件哈希，完整保留缺现场参数时的 `insufficient_information`、条款定位符与跨规范版本冲突提示（`CONF_001` / `CONF_002`）。
+  - 依 `review-astra` 审查完成八项加固：① 回顾性查询传入早于 `as_of_year` 的 `as_of_date` 返回 `HTTP 422`，传入有效 `as_of_date` 时自动隐藏晚于该日期的目标年实测对照；② 形如 `segment_id` 的文本未命中时直接返回 `no_data`，绝不误扩展为整条路线预测；③ 历史预测资格与次年评分面板解耦（补齐 2023 年 `36` 个缺次年观测路段）；④ 规则预筛前强制校验有效 DuckDB、规范、分类与规则 Schema 哈希；⑤ 基准摘要表与 `/prediction/figures/` 图件均经 SHA-256 字节校验后提供；⑥ 残缺或篡改交付清单统一返回 `HTTP 503 unavailable`；⑦ 稳健性总表保留原始 `source` 列（`refit` / `pred_s1_s2` / `locked_test`）并新增 `source_file`；⑧ 图 5 特征归因清单采用封存源表精确分母 `11,705`（`Full-5` `8,925` + `PCI-Fallback` `2,780`）。
+- **硕士论文性能预测章节实验总装包（[thesis_prediction_chapter_pack.md](../results/research/performance_prediction/pred_s4_delivery/thesis_prediction_chapter_pack.md) · [thesis_table_main_dual_mode.md](../results/research/performance_prediction/pred_s4_delivery/thesis_table_main_dual_mode.md) · [thesis_table_knowledge_ablation.md](../results/research/performance_prediction/pred_s4_delivery/thesis_table_knowledge_ablation.md) · [thesis_table_spatiotemporal_robustness.md](../results/research/performance_prediction/pred_s4_delivery/thesis_table_spatiotemporal_robustness.md) · [thesis_figure_manifest.csv](../results/research/performance_prediction/pred_s4_delivery/thesis_figure_manifest.csv) · [sample_prediction_traces.json](../results/research/performance_prediction/pred_s4_delivery/sample_prediction_traces.json)）**：
+  - 汇总 `Pred-S0`—`Pred-S4` 问题定义、零泄漏协议、双模式主对比表（CSV/MD）、`K1–K4` 双时间窗配对 Bootstrap 消融表（CSV/MD）、滚动起点与七路 LORO 稳健性表（CSV/MD）、15 份高清图件中文图注与分母索引表及 6 类真实接口调用溯源实录。
+
+### 测试与隔离审计
+
+- `pytest -W error::FutureWarning tests/prediction tests/test_knowledge_api.py tests/test_baseline_preservation.py`：**136 项全部通过**（`Pred-S0`—`Pred-S4` 专项测试 + 原有知识 API 与基线保护测试），`git diff --check` 与前端 ES Module 语法检查均无问题。
+- 只读核验全部 **7 份既有封存清单**（`freeze.json` 135 项、`stage2_manifest.json` 25 项、`assessment_code_manifest.json` 12 项、`panel_manifest_v1.json` 3 项、`pred_s1_validation/manifest.json` 6 项、`pred_s2_neural/manifest.json` 6 项、`pred_s3_locked_test/manifest.json` 69 项）及 `pred_s4_delivery/manifest.json`（输入 242 项、输出 14 项）全部 `drift=[]`；`databases/pavement_knowledge.duckdb` 与 `uv.lock` 哈希前后完全一致。
+- **阶段结论**：授权的路面性能预测层（**`Pred-S0`—`Pred-S4`**）已全部按计划完成并交付验收，无遗留阻塞事项。

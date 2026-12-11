@@ -39,3 +39,35 @@ Apple Silicon MPS 跑完 96 道回归题与 24 道留出题，专项测试 62 �
 ## 2026-12-07 项目负责人批量签核
 
 `project_owner_hut` 批量批准 42 条条款边及 5 条候选规则。条款边已纳入审核后邻接表，5 条规则登记于独立增补规则集。Stage 2 封存指标保留为本次签核前的历史结果。`human_double_review_sheet.csv` 的评分栏保持空白，待两位评审独立盲评。[条款边签核凭据](ontology/clause_edge_reviews.jsonl) · [已批准增补规则](ontology/rules/verified_standard_rules_v2_approved.yaml) · [验证记录](docs/progress.md#2026-12-07-项目负责人批量签核)
+
+## 2026-12-07 性能预测层 Pred-S0 与 Pred-S1 完成
+
+知识层 v2 归档于提交 `438d7a5` 后，修订 [AGENTS.md](AGENTS.md) 启动路面性能预测层第一批次（`Pred-S0` + `Pred-S1`），并通过 `review-astra` 跨模型只读审查与复跑核验：
+
+- **Pred-S0 零泄漏双模态面板（`data/prediction/asphalt_panel_v1.parquet`）**：基于标准百米网格与 `>=80%` 覆盖率构建 **53,490 条** 沥青跨年过渡（`train` `30,078`、`val` `11,706`、封存 `test` `11,706`），重复来源配对及 23 项泄漏/溯源错误均为 `0`；严格分离车道确认养护、方向级未知车道候选与年份冲突，保留交通异常标记与全历史来源指针。
+- **Pred-S1 验证集（`2023→2024`）评测**：`test`（`2024→2025`）行组保持物理隔离未读（`frozen_test_touched: false`），归档 6 模型共 `70,236` 条逐行预测（[pred_s1_report.md](results/research/performance_prediction/pred_s1_validation/pred_s1_report.md)）。统一 `PCI_standard` 上 `M1+K1`（CatBoost + 多源本体对齐知识）MAE 达 **`1.5530`**（自然演变组 **`1.4077`**，$R^2=0.4911$），相对 `M0a-Persistence`（`1.7619`）与 `M1-Base`（`1.6864`）显著下降（`M1+K1` vs `M1-Base` 的 1 km 空间块 Bootstrap `ΔMAE = +0.1335`，95% CI `[+0.0986, +0.1689]`）；`Full-5` 合成 `PQI` MAE 由 `0.8413` 降至 **`0.6585`**，外侧车道 `PCI-Fallback` MAE 由 `2.7386` 降至 **`2.114`**。平铺 `K2` 在 `Full-5` 主车道改善 `PCI/RQI/SRI`（`1.3627 / 0.5246 / 2.4497`），但在外侧降级车道略增方差（统一 `PCI` 相对 `M1+K1` 的 `ΔMAE` CI 跨零）。
+- **测试与基线保护**：29 项预测与基线测试通过（`-W error::FutureWarning`），`freeze.json`（135）、`stage2_manifest.json`（25）、`assessment_code_manifest.json`（12）均为 `drift=[]`。下一阶段 **`Pred-S2`（MPS 时空多任务深度网络 `KG-STMTN` + `K3/K4` 规范物理约束）** 待用户授权启动。
+
+## 2026-12-07 性能预测层 Pred-S2 完成
+
+基于 `.venv` 内 `PyTorch 2.15.0`（Apple Silicon `mps:0` 确定性训练）完成 `M2-MaskedGRU`、`M3` 系列（`M3-NoK3-NoK4`、`M3-NoK3`、`M3-KG-STMTN`）及 `M3+M1-Hybrid` 在 `2023→2024` 验证集上的对照与 `K3/K4` 消融，并通过 `review-astra` 跨模型只读审查修复（[pred_s2_report.md](results/research/performance_prediction/pred_s2_neural/pred_s2_report.md)）：
+
+- **严格因果与字节级封存**：内层空间块选轮重算 `K2` 先验（跨折引用 `0`），`K3` 软单调掩码仅读 $\le t$ 可见养护标志（零 `eval_only_*` 依赖），`Hybrid` 在 `2022→2023` 上用互斥的 `227 / 227` 个空间块分别拟合权重与校准共形区间；封存 `2024→2025` 测试集仅校验 Parquet 页脚、压缩数据页读取字节数为 `0`（`frozen_test_touched: false`）。
+- **核心验证与消融结论**：`K4` 掩码双模态共享表征显著降低外侧缺项车道 `PCI-Fallback` 误差（`2.8042 → 2.4106`，`ΔMAE = +0.3936`，95% CI `[+0.2836, +0.5116]`）与统一 `PCI` 误差（`1.7446 → 1.6730`），并将共形覆盖率恢复至 `80.06%`；`K3` 规范耦合与软单调约束显著改善 `Full-5` 合成 `PQI`（`0.7872 → 0.7611`，`ΔMAE = +0.0261`，95% CI `[+0.0154, +0.0359]`），并将自然演变组统一 `PCI >2` 分反物理跳升率从 `6.25%` 压降至 **`2.73%`**（但点预测统一 `PCI` MAE 略增 `0.0475`）。整体点预测精度仍以树模型 `M1+K1` 最优（统一 `PCI` `1.5530`、`Full-5 PQI` `0.6585`、`PCI-Fallback` `2.1145`），`M3+M1-Hybrid` 在 `Full-5 RQI/SRI/PBI` 与物理一致性上形成互补。
+- **测试与基线保护**：48 项预测与基线测试全部通过（`-W error::FutureWarning`），三份冻结清单及 `Pred-S1` 产物全部 `drift=[]`。下一阶段 **`Pred-S3`（授权解封 `2024→2025` 测试集开展锁定比较、滚动验证、7 路段跨路 LORO 与论文图表产出）** 待用户授权启动。
+
+## 2026-12-07 性能预测层 Pred-S3 完成
+
+获授权解封 `2024→2025` 冻结测试集（`11,706` 条跃迁、`452` 个 1 km 空间块），在不做任何测试反馈调参的前提下完成 11 模型一次性锁定盲测、3 个滚动起点、7 路段留一跨路泛化（LORO）、共形区间校准、子组/特征归因诊断及 5 幅 600 DPI 论文图表（PNG/PDF/SVG）导出，并通过 `review-astra` 跨模型只读审查五项强化后完整复跑核验（[pred_s3_report.md](results/research/performance_prediction/pred_s3_locked_test/pred_s3_report.md) · [figures/](results/research/performance_prediction/pred_s3_locked_test/figures/)）：
+
+- **2024→2025 一次性锁定盲测核心指标**：归档 `128,766` 条逐行预测（全部标记 `model_prediction`）。统一 `PCI_standard` 上 **`M3-KG-STMTN` 取得最低 MAE = `1.6590`**（最低偏差 `+0.1461`），优于 `M0a-Persistence`（`1.6906`）、`M2-MaskedGRU`（`1.7270`）、`M1+K1`（`1.7328`，配对空间块 Bootstrap `ΔMAE = +0.0737 [+0.0509, +0.0957]`）与 `M1-Base`（`1.8668`）；`M3+M1-Hybrid` 取得最低统一 `PCI` **RMSE = `2.6636`**（$R^2 = 0.5436$）以及 **`Full-5` 合成 `PQI` 最低 MAE = `0.6527`**（同时领先 `RQI` `0.4785`、`SRI` `2.6101`）；外侧缺项车道 `PCI-Fallback`（`n = 2,780`）上 **`M3-KG-STMTN` 取得最低 MAE = `2.4801`**（相对 `M1+K1` 降低 `+0.2396 [+0.1912, +0.2859]`）。
+- **知识消融、校准与跨路边界**：`K1`（统一 `PCI` `+0.1340`、`PCI-Fallback` `+0.3890`）、`K4`（统一 `PCI` `+0.0218`、`PCI-Fallback` `+0.0403`）与 `K3`（统一 `PCI` `+0.0250`、`PCI-Fallback` `+0.1136`，并将自然演变 `>2` 分反物理跳升率压至最低 **`2.46%`**）在盲测集均呈正向显著增益；80% 共形校准使 `M1+K1` 经验覆盖率达 `80.67%`、`M3+M1-Hybrid` 取得主模型最佳 Winkler 分数 `8.2415`；7 路 LORO 中 `M1+K1` 仍显著优于 `M1-Base`（`+0.0653 [+0.0359, +0.0948]`）并在老旧退化路线（云罗 `G2518`/`S51`）优于持续性，但受新开通满分平坦路线影响，全网微平均由 `M0a-Persistence` 领先（`1.6906` vs `1.9377`）。
+- **测试与基线保护**：83 项预测与基线测试全部通过（`-W error::FutureWarning`），全部 6 份受保护冻结清单及 `Pred-S3` 清单（42 输入 / 27 输出）均 `drift=[]`。最终批次 **`Pred-S4`（可追溯预测推理服务封装、前瞻性适用规则预览与论文实验整理交付）** 待用户授权启动。
+
+## 2026-12-07 性能预测层 Pred-S4 完成（预测层全阶段收官）
+
+获授权完成路面性能预测层最终阶段 **`Pred-S4`**，在不触碰任何既有受保护封存文件的前提下实现只读可追溯预测服务、前瞻规范适用性规则预筛、Demo 前端「性能预测」工作区及硕士论文实验章节总装包，并通过 `review-astra` 跨模型只读审查八项强化后完整重打包与验收（[thesis_prediction_chapter_pack.md](results/research/performance_prediction/pred_s4_delivery/thesis_prediction_chapter_pack.md) · [api_documentation.md](docs/api_documentation.md)）：
+
+- **跨期隔离推理制品与 2025 运营快照**：打包 `runtime_models_2023.pkl`（截至 2023 年结果拟合）与 `runtime_models_2024.pkl`（截至 2024 年结果拟合），4 个模型在验证窗与锁定测试窗各 11,706 条逐行回放的最大绝对误差分别仅为 `4.77e-6` 与 `6.68e-6`；构建 `2025` 运营前瞻快照（`14,744` 个单元：`Full-5` `8,925`、`PCI-Fallback` `5,819`，`K2` 违规为 `0`）、2023 缺次年检测补齐快照（`36` 个单元）及 `2020–2025` 实测轨迹表（`68,270` 条，热查询 `P95 < 5 ms`）。
+- **统一 API、前瞻规则联动与 Demo 交互**：通过 [api.py](src/pavement_knowledge/prediction/api.py) 的 `create_unified_app` 扩展 `GET /api/v1/prediction_catalog`、`POST /api/v1/predict_performance` 与经哈希校验的 `/prediction/figures/{name}`，并在 [index.html](app/index.html) / [prediction_view.js](app/prediction_view.js) 交付「性能预测」工作区（支持 `2023/2024/2025` 基准年切换、`Full-5` 与 `PCI-Fallback` 自动/强制降级、情景指标覆盖重算、80% 共形区间 SVG 轨迹图、已审核规范规则前瞻预筛与一键回溯原始 Excel 检测证据）；所有预测与规则预筛均严格标记 `knowledge_kind = "model_prediction"`。
+- **测试与全清单零漂移验收**：**136 项** 预测、知识 API 与基线保护测试全部通过（`-W error::FutureWarning`），全部 7 份既有封存清单与 `pred_s4_delivery/manifest.json`（242 输入 / 14 输出）均 `drift=[]`，`pavement_knowledge.duckdb` 与 `uv.lock` 字节未变。授权的 `Pred-S0`—`Pred-S4` 性能预测层全部收官。

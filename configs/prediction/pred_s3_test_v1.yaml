@@ -1,0 +1,79 @@
+stage: Pred-S3
+pred_s1_config: configs/prediction/experiments_v1.yaml
+pred_s2_config: configs/prediction/pred_s2_neural_v1.yaml
+output_dir: results/research/performance_prediction/pred_s3_locked_test
+
+origins:
+  2022: {subtrain_years: [2020], calibration_year: 2021, score_split: train, rows: 11742, source: refit}
+  2023: {subtrain_years: [2020, 2021], calibration_year: 2022, score_split: val, rows: 11706, source: pred_s1_s2}
+  2024: {subtrain_years: [2020, 2021, 2022], calibration_year: 2023, score_split: test, rows: 11706, source: locked_test}
+
+models:
+  M0a-Persistence: {kind: persistence}
+  M0b-StratifiedDrift: {kind: drift}
+  M0c-RidgeAR: {kind: ridge}
+  M1-Base: {kind: tree, groups: [base]}
+  M1+K1: {kind: tree, groups: [base, k1]}
+  M1+K1+K2: {kind: tree, groups: [base, k1, k2]}
+  M2-MaskedGRU: {kind: neural, groups: [base], k3: false, k4: false}
+  M3-NoK3-NoK4: {kind: neural, groups: [base, k1, k2], k3: false, k4: false}
+  M3-NoK3: {kind: neural, groups: [base, k1, k2], k3: false, k4: true}
+  M3-KG-STMTN: {kind: neural, groups: [base, k1, k2], k3: true, k4: true}
+  M3+M1-Hybrid: {kind: blend, neural: M3-KG-STMTN, tree: M1+K1}
+core_models: [M0a-Persistence, M1-Base, M1+K1, M2-MaskedGRU, M3-KG-STMTN, M3+M1-Hybrid]
+comparisons:
+  - [M1-Base, M0a-Persistence]
+  - [M1+K1, M1-Base]
+  - [M1+K1+K2, M1+K1]
+  - [M2-MaskedGRU, M0a-Persistence]
+  - [M3-NoK3-NoK4, M2-MaskedGRU]
+  - [M3-NoK3, M3-NoK3-NoK4]
+  - [M3-KG-STMTN, M3-NoK3]
+  - [M3-KG-STMTN, M1+K1]
+  - [M3+M1-Hybrid, M1+K1]
+  - [M3+M1-Hybrid, M3-KG-STMTN]
+  - [M1+K1, M0a-Persistence]
+
+loro:
+  routes: [G0422_XINBO, G2518_YUNLUO, G80_GUANGYUN, S14_XINYANG_EAST, S14_XINYANG_WEST, S51_YUNLUO, S6_HEHUIGUAN]
+  comparisons:
+    - [M1+K1, M1-Base]
+    - [M3+M1-Hybrid, M0a-Persistence]
+subgroups:
+  structures: [subgrade, bridge, tunnel]
+  main_lanes: [A, B]
+  outer_lanes: [C, D, E, F]
+calibration_nominal_coverages: [0.50, 0.60, 0.70, 0.80, 0.90]
+attribution:
+  model: M1+K1
+  repeats: 5
+  k1_families:
+    distress_anatomy: [distress_item_count_t, weighted_damage_norm_m2_t, damage_density_pct_t, distress_alligator_structural_count_t, distress_alligator_flag_t, distress_long_trans_count_t, distress_deformation_count_t, distress_surface_defect_count_t, patch_gap_t, patch_trace_item_count_t, dr_standard_pct_t]
+    pavement_structure: [pssi_t, mask_pssi_t, surface_thickness_cm, base_thickness_cm, cushion_thickness_cm, total_thickness_cm, structure_category, base_category, has_modified_binder, wearing_material_family, has_thickness_conflict, design_deflection_001mm]
+    traffic_service_age: [natural_traffic_veh_per_day, heavy_vehicle_veh_per_day, heavy_vehicle_ratio_pct, traffic_lag_years, traffic_source_granularity, traffic_has_quality_flag, traffic_is_suspected_outlier, traffic_confidence_status, service_age_years]
+    maintenance_history: [prior_maint_count_lt_t, years_since_prior_maint_lt_t, has_same_year_t_maint, prior_direction_candidate_maint_count_lt_t, has_same_year_t_direction_candidate_maint, has_maint_conflict_le_t]
+figures:
+  directory: figures
+  dpi: 600
+  formats: [png, pdf, svg]
+  case_model: M3+M1-Hybrid
+  stems:
+    - fig1_test_dual_mode_performance
+    - fig2_knowledge_ablation_and_physics
+    - fig3_conformal_calibration_and_tail
+    - fig4_rolling_origin_and_loro
+    - fig5_feature_attribution_and_case_trajectories
+
+protected_manifests:
+  results/research/four_module_evaluation/freeze.json:
+    {key: files, members: 135, sha256: 2e927a3add00dcdc051c86fa158bc33a3d2a46d17c1e993ea73aaff5b2728754}
+  results/research/four_module_evaluation_v2/stage2_manifest.json:
+    {key: files, members: 25, sha256: adc630f2849132899c5cf3193159ecf736c77af3de32dffaace926847b8ebd2e}
+  results/research/four_module_evaluation/assessment_code_manifest.json:
+    {key: null, members: 12, sha256: 022931bc2dc2d41d2f16146d173e320f231e9445f883283f541d6b2d77d042b7}
+  data/prediction/panel_manifest_v1.json:
+    {key: sha256, members: 3, sha256: e90ee5107f2a0113430f126c5bf5c06ddb07fabb7f66ddc7fa904660d82a7c8c}
+  results/research/performance_prediction/pred_s1_validation/manifest.json:
+    {key: outputs_sha256, members: 6, sha256: ce09d4f70091577ecbc555c1ae62c6772cd3cc6acb5643f47b051e1609120ba5}
+  results/research/performance_prediction/pred_s2_neural/manifest.json:
+    {key: outputs_sha256, members: 6, sha256: 2474a776c0e56384652668a311c0f40a73ab196e2a60af83717adad720ae943a}

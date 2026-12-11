@@ -1,0 +1,40 @@
+stage: Pred-S2
+dataset_config: configs/prediction/dataset_v1.yaml
+pred_s1_manifest: results/research/performance_prediction/pred_s1_validation/manifest.json
+output_dir: results/research/performance_prediction/pred_s2_neural
+device: mps
+random_seed: 42
+subtrain_years: [2020, 2021]
+calibration_year: 2022
+validation_year: 2023
+interval_alpha: 0.20
+bootstrap_resamples: 2000
+
+neural:
+  temporal_width: 24
+  hidden_width: 48
+  embedding_width: 4
+  dropout: 0.10
+  weight_decay: 0.0001
+  batch_size: 768
+  epochs: 40
+  learning_rate: 0.002
+  cosine_min_lr: 0.0002
+  gradient_clip: 5.0
+  huber_delta: 1.0
+  inner_holdout_fraction: 0.15
+  early_stopping_patience: 7
+  early_stopping_min_delta: 0.0001
+
+k3:
+  lambda_pqi: 0.25
+  lambda_grade_margin: 0.08
+  lambda_mono: 0.12
+  grade_margin: 0.4
+  grade_temperature: 0.35
+  grade_window: 3.0
+  tolerance_quantile: 0.90
+  tolerance_floor: 0.25
+
+k4:
+  adapter_width: 24

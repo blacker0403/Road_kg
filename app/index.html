@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="light">
   <title>路面养护知识服务</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/app/styles.css?v=20261205-v2-rag">
-  <script type="module" src="/app/dashboard.js?v=20261205-v2-rag"></script>
+  <link rel="stylesheet" href="/app/styles.css?v=20261207-pred-s4">
+  <script type="module" src="/app/dashboard.js?v=20261207-pred-s4"></script>
 </head>
 <body>
   <div class="layout">
@@ -63,6 +63,12 @@
               <path d="m5.8 8.1 1.5 1.5 3-3.2"/>
             </svg>
             <span>适用性规则</span>
+          </button>
+          <button type="button" data-view="prediction">
+            <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 2.5v11h11M4.5 9l2.75-3 2.5 1.5L13 4m-2.5 0H13v2.5"/>
+            </svg>
+            <span>性能预测</span>
           </button>
         </div>
 
@@ -343,6 +349,41 @@
         </form>
         <div class="status" role="status" id="integrated-status"></div>
         <div id="integrated-results"></div>
+      </section>
+
+      <section class="workspace" id="prediction" aria-labelledby="page-title" hidden>
+        <form id="prediction-form" class="surface query-card prediction-form">
+          <div class="prediction-fields">
+            <label>样例路段
+              <select name="preset"><option value="">自定义路段</option></select>
+            </label>
+            <label>路段编号或自然语言
+              <input name="road" list="sample-segments" maxlength="500" required placeholder="例如 云罗 S51 上行 A车道 K36+400">
+            </label>
+            <label>基准年 → 预测年
+              <select name="as_of_year" required></select>
+            </label>
+            <label>预测模型
+              <select name="model" required></select>
+            </label>
+          </div>
+          <details class="extra">
+            <summary>基准年指标覆盖 / 情景推演（选填）</summary>
+            <p class="small">留空沿用实测。设为缺测时自动切换到单指标预测。</p>
+            <div class="prediction-overrides" id="prediction-overrides"></div>
+          </details>
+          <div class="prediction-actions">
+            <label class="check toggle-check"><input type="checkbox" name="force_mode"> 强制单指标降级 (PCI-Fallback)</label>
+            <button class="primary" type="submit" disabled>运行预测</button>
+          </div>
+        </form>
+        <div class="status" id="prediction-status" role="status"></div>
+        <div id="prediction-results"></div>
+        <div id="prediction-pager" class="prediction-pager" hidden></div>
+        <details class="surface pad prediction-benchmark" id="prediction-benchmark" hidden>
+          <summary>2024→2025 锁定盲测基准与论文图件</summary>
+          <div id="prediction-benchmark-content"></div>
+        </details>
       </section>
 
       <section class="workspace" id="experiments" aria-labelledby="page-title" hidden>

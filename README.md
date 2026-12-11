@@ -1,8 +1,8 @@
 # 高速公路养护知识层研究 (Pavement Maintenance Knowledge Layer)
 
-本项目服务于道路养护智能辅助决策硕士学位论文，聚焦**知识层研究**：多源工程数据治理、养护领域本体、时序知识图谱、规范与工法知识库、历史工程案例库、多源融合检索、适用性规则推理及其独立量化评价。
+本项目服务于道路养护智能辅助决策硕士学位论文。知识层涵盖多源数据治理、领域本体、时序知识图谱、规范与案例检索、规则推理及量化评价。路面性能预测层基于冻结的知识层，评估下一年度双模式预测及 K1–K4 知识成分。
 
-> **研究边界声明**：本期仅开展知识层研究，为后续性能预测模型与决策智能体预留标准数据与工具接口，不开发路面性能预测、养护效果因果推断、强化学习或多目标优化模型。实施规范详见 [AGENTS.md](AGENTS.md)、[docs/task_checklist.md](docs/task_checklist.md) 与 [docs/research_plan.md](docs/research_plan.md)。
+养护效果因果推断、强化学习、多目标优化与完整自主决策 Agent 属后续研究。阶段授权与实施规范见 [AGENTS.md](AGENTS.md)。
 
 ## GitHub 配套版本
 
@@ -29,13 +29,20 @@ uv run --frozen python scripts/knowledge_service.py serve
 
 默认本机地址为 [轻量演示](http://127.0.0.1:8000/) 和 [API 文档](http://127.0.0.1:8000/docs)。数据路径、本地 Neo4j、接口参数及分页定义见[知识服务说明](docs/api_documentation.md)。
 
+## Pred-S0—Pred-S4 路面性能预测
+
+预测层已交付年度因果截断面板、双模基线、知识增强模型、锁定测试与可追溯服务。五项齐备时预测 PCI、RQI、RDI、PBI、SRI 并按 JTG 5210—2018 合成 PQI。基准年辅助指标缺测时，以实测 PCI 启动单指标预测。
+
+在具备受控资料和预测依赖的本地环境运行 `.venv/bin/python scripts/knowledge_service.py serve`，打开 [性能预测工作区](http://127.0.0.1:8000/#prediction) 查看区间、缺项情景、规范预筛和原始证据。已配置 MPS 的项目环境可运行 `.venv/bin/python scripts/prediction/package_pred_s4_delivery.py` 重建本地制品。[预测接口](docs/api_documentation.md#路面性能预测pred-s4) · [论文实验整理](results/research/performance_prediction/pred_s4_delivery/thesis_prediction_chapter_pack.md)
+
 ## 项目结构与入口
 
 | 目录或文件 | 用途 |
 |---|---|
-| [scripts/knowledge_service.py](scripts/knowledge_service.py) | 启动 Demo、诊断依赖并运行建库流水线 |
+| [scripts/knowledge_service.py](scripts/knowledge_service.py) | 启动统一知识与预测 Demo、诊断依赖并运行建库流水线 |
 | [scripts/build/](scripts/build/) | 审计原始资料、清洗与对齐、提取知识、构建图谱、案例和检索索引 |
 | [scripts/experiments/](scripts/experiments/) | 运行对照实验、鲁棒性检查和科研交付验证 |
+| [scripts/prediction/](scripts/prediction/) | 构建预测面板、复跑分阶段实验、打包模型与论文制品 |
 | [configs/research/](configs/research/) | 独立评价协议与证据路由配置 |
 | [results/evaluation/](results/evaluation/) | P8 封存基线与统计 |
 | [results/research/](results/research/) | 按研究主题组织的专项结果 |

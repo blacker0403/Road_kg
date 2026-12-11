@@ -9,7 +9,6 @@ import shlex
 import subprocess
 import sys
 
-from pavement_knowledge.api.main import create_app
 from pavement_knowledge.api.service import KnowledgeService, OPERATIONS
 from pavement_knowledge.config import find_project_root, read_local_env
 
@@ -58,7 +57,9 @@ def main():
     if args.command == "serve":
         import uvicorn
 
-        uvicorn.run(create_app(root), host=args.host, port=args.port, workers=1)
+        from pavement_knowledge.prediction.api import create_unified_app
+
+        uvicorn.run(create_unified_app(root), host=args.host, port=args.port, workers=1)
         return 0
     if args.command == "pipeline":
         if args.from_stage > args.to_stage:

@@ -1,4 +1,4 @@
-# P9 知识服务接口
+# 知识服务与性能预测接口
 
 默认监听本机 `127.0.0.1:8000`。首页为轻量演示，`/docs` 提供交互式接口说明，`/openapi.json` 提供机器可读契约。
 
@@ -78,6 +78,31 @@ Demo 的[规范知识图谱](http://127.0.0.1:8000/#standard-graph)读取 Neo4j 
 `GET /api/v1/rrf_calibration` 返回当前索引对应的 RRF 校准参数。演示对无日期及版次限制的回顾性规范检索前 8 条结果，在开发集分数范围内显示「标注相关概率」。它估计条款命中 P8 已有相关标注的可能性。拟合使用开发题，验证使用冻结的测试题，标签未覆盖的条款按未命中已有标注计。校准报告保留样本数、Brier 分数和分箱频率。[校准评估](../results/delivery/rrf_calibration.json) · [逐条预测](../results/delivery/rrf_calibration_predictions.jsonl)
 
 重建规范索引或更新条款有效范围后，先停止占用本地向量索引的服务，再运行 `uv run --frozen python scripts/experiments/calibrate_rrf.py`，完成后重启知识服务。
+
+## 路面性能预测（Pred-S4）
+
+在已安装 `prediction` 附加依赖的本地环境运行 `.venv/bin/python scripts/knowledge_service.py serve`。从 [性能预测工作区](http://127.0.0.1:8000/#prediction) 可查询下一年评分、运行缺项或指标覆盖情景，并核对原始检测记录和规范。服务使用本地 [Pred-S4 交付清单](../results/research/performance_prediction/pred_s4_delivery/manifest.json) 登记的 CPU 模型和 Parquet 快照。重建制品时，在具备 MPS 的项目环境执行 `.venv/bin/python scripts/prediction/package_pred_s4_delivery.py`。
+
+| 方法与路径 | 主要请求字段 | 返回 |
+|---|---|---|
+| `GET /api/v1/prediction_catalog` | 无 | 模型、基准年、七条路线、两种模式的样例路段、实验预警阈值、JTG 5210—2018 PQI 权重、锁定测试摘要及 `/prediction/figures/` 图件 |
+| `POST /api/v1/predict_performance` | `segment_id`、`text` 或 `route_id`，可按路线和桩号定位；`page` 从 1 开始，`limit` 为 1–50 | `data.items` 包含逐段预测、实测对照、规范适用性预筛及来源 |
+
+```json
+{
+  "segment_id": "G0422_XINBO_UP_A_855300_855400",
+  "as_of_year": 2024,
+  "model": "M3+M1-Hybrid",
+  "include_rule_preview": true,
+  "knowledge_time_mode": "retrospective"
+}
+```
+
+- `as_of_year` 支持 2023、2024、2025，默认 2024。模型还可选 `M3-KG-STMTN`、`M1+K1`、`M0a-Persistence`。2023 使用截至 2023 年结果拟合的模型，2024 和 2025 使用截至 2024 年结果拟合的模型。有合格基准年检测即可查询，缺次年检测的历史路段也可预测，其 `panel_row_id` 和 `target_year_observed` 为 `null`。
+- `full_5` 输出五项点值、80% 共形区间、等级与预警，并按规范权重确定性合成 PQI。基准 PCI 有值且其余任一项缺测时切换到 `pci_fallback`，仅返回 `pci_standard` 预测，`pqi_forecast` 为 `null`。可提供 `force_mode: "pci_fallback"`，或在 `overrides` 中指定 0–100 的指标值，四项辅助指标也可传 `null` 模拟缺测。情景项会标记 `is_overridden`，并省略目标年实测误差对照。
+- 响应项标记 `knowledge_kind: "model_prediction"` 和 `not_measured_fact: true`，实测轨迹及历史目标年对照标记 `engineering_fact`。可用 `source_record_ids` 查原表，`case_prior_ref_ids` 记录模型使用的 K2 参考。预测按年度截断，工程事实库以只读方式使用。
+- 回顾性请求的 `as_of_date`（YYYY-MM-DD）所在年早于基准年时返回 HTTP 422。指定日期后只展示至基准年的实测轨迹。未指定日期且未修改基准输入时，才返回已有的目标年实测对照。严格历史截面缺日期时返回 HTTP 422，提供日期时因原表入档日期未经核实而返回 `no_data`。制品缺失或校验不符时返回 HTTP 503。
+- `include_rule_preview` 默认开启，逐页最多预筛前五个路段，可用 `candidate_treatment_ids` 指定工法。服务以预测点值和基准年末前生效的已审核规则校核，返回适用、不适用、信息不足或冲突，以及缺失字段、条款出处和跨版本差异。预筛为辅助核验，现场条件和措施效果需独立证据。
 
 ## 真实调用示例
 

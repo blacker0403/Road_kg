@@ -1,0 +1,18 @@
+stage: Pred-S1
+dataset_config: configs/prediction/dataset_v1.yaml
+output_dir: results/research/performance_prediction/pred_s1_validation
+random_seed: 42
+backend: catboost  # catboost, hist_gbdt, lightgbm
+gbdt:
+  iterations: 240
+  max_depth: 5
+  learning_rate: 0.05
+  threads: 4
+ridge_alpha: 10.0
+service_age_cutoffs: [5, 10, 15, 20]
+subtrain_years: [2020, 2021]
+calibration_year: 2022
+validation_year: 2023
+interval_alpha: 0.20
+bootstrap_resamples: 2000
+mps_runtime: .venv-embedding/bin/python

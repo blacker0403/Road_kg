@@ -1,6 +1,7 @@
-import {renderKnowledgeGraph} from "./knowledge_graph.js?v=20261205-v2-rag";
-import {renderExperimentResults} from "./experiment_results.js?v=20261205-v2-rag";
-import {initializeStandardGraph} from "./standard_graph.js?v=20261205-v2-rag";
+import {renderKnowledgeGraph} from "./knowledge_graph.js?v=20261207-pred-s4";
+import {renderExperimentResults} from "./experiment_results.js?v=20261207-pred-s4";
+import {initializeStandardGraph} from "./standard_graph.js?v=20261207-pred-s4";
+import {initializePrediction} from "./prediction_view.js?v=20261207-pred-s4";
 
 const byId = (id) => document.getElementById(id);
 const items = (data) => Array.isArray(data) ? data : data?.items ?? [];
@@ -30,6 +31,7 @@ const views = {
   norms: ["规范与案例", "查询规范原文与相似历史案例。", "专题检索与推理"],
   graph: ["知识图谱", "检索规范条款，或从路段、病害和工法追踪工程关系。", "专题检索与推理"],
   rules: ["适用性规则", "核对必要条件、缺失字段与对应规范。", "专题检索与推理"],
+  prediction: ["性能预测", "查看下一年度评分、共形区间和可追溯的规范适用性预筛。", "专题检索与推理"],
   integrated: ["综合知识查询", "输入一个工程问题，联合查询路段档案、规范、案例、图谱和适用性规则。", "核心工作区"],
   experiments: ["实验结果", "按研究主题查阅全阶段的科研图表、实测数据、证据边界和复现资料。", "科研与评测"],
 };
@@ -996,6 +998,19 @@ async function loadExperiments() {
   }
 }
 
+const prediction = initializePrediction({
+  byId, create, request, timeScope, setStatus, fillChoices, table, fixed, stake,
+  direction, linkedEvidence, ruleFieldNames,
+});
+
+function openDefaultRoad() {
+  const form = byId("road-form");
+  if (!currentRoad || form.elements.road.value) return false;
+  form.elements.road.value = currentRoad;
+  form.requestSubmit();
+  return true;
+}
+
 document.querySelectorAll("[data-view]").forEach((button) => {
   button.addEventListener("click", () => {
     const key = button.dataset.view;
@@ -1007,13 +1022,18 @@ document.querySelectorAll("[data-view]").forEach((button) => {
     const category = byId("page-category");
     if (category) category.textContent = views[key][2];
     byId("query-time-controls").hidden = key === "experiments" || (key === "graph" && graphMode === "standards");
+    if (key === "road") openDefaultRoad();
     if (key === "rules") {
       const form = byId("rule-form");
       if (!form.elements.road.value) form.elements.road.value = currentRoad;
     }
     if (key === "experiments") loadExperiments();
     else if (key === "graph") selectGraphMode(linkedGraphMode() ?? graphMode);
-    else if (location.hash === "#experiments" || linkedGraphMode() || location.hash.startsWith("#research-")) {
+    else if (key === "prediction") {
+      if (location.hash !== "#prediction") history.replaceState(null, "", "#prediction");
+      prediction.activate();
+    } else if (location.hash === "#prediction" || location.hash === "#experiments" ||
+               linkedGraphMode() || location.hash.startsWith("#research-")) {
       history.replaceState(null, "", location.pathname + location.search);
     }
   });
@@ -1104,6 +1124,7 @@ function linkedGraphMode() {
 
 function openLinkedView() {
   if (linkedGraphMode()) document.querySelector('[data-view="graph"]').click();
+  if (location.hash === "#prediction") document.querySelector('[data-view="prediction"]').click();
   if (location.hash === "#experiments" || location.hash.startsWith("#research-")) {
     document.querySelector('[data-view="experiments"]').click();
   }
@@ -1125,7 +1146,9 @@ async function initialize() {
     for (const row of data.example_segments ?? []) {
       sampleSegments.set(typeof row === "string" ? row : row.segment_id, row);
     }
-    fillChoices(byId("sample-segments"), data.example_segments, (row) => row.segment_id,
+    const predictions = new Set(Array.from(byId("sample-segments").options, (option) => option.value));
+    const exampleSegments = (data.example_segments ?? []).filter((row) => !predictions.has(row.segment_id ?? row));
+    fillChoices(byId("sample-segments"), exampleSegments, (row) => row.segment_id,
       (row) => row.label ?? [routeNames.get(row.route_id) ?? row.route_id, direction(row.direction_code),
         stake(row.start_stake_m)].filter(Boolean).join(" "));
     fillChoices(byId("sample-cases"), data.example_cases, (row) => row.case_id,
@@ -1135,13 +1158,9 @@ async function initialize() {
         : caseName(row.case_id)));
     fillChoices(byId("rule-form").elements.treatment_id, data.treatments,
       (row) => row.treatment_id ?? row.id, (row) => row.standard_name ?? row.name);
-    const form = byId("road-form");
     currentRoad = sampleSegments.keys().next().value ?? "";
     if (!byId("graph-form").elements.road.value) byId("graph-form").elements.road.value = currentRoad;
-    if (currentRoad && !form.elements.road.value) {
-      form.elements.road.value = currentRoad;
-      form.requestSubmit();
-    } else {
+    if (!byId("prediction").hidden || !openDefaultRoad()) {
       envelopeStatus(byId("road-status"), envelope, data);
     }
   } catch {
