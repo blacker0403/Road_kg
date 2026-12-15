@@ -89,6 +89,8 @@ Road_kg/
 
 按本轮授权选择阶段，先检查工作区及对应证据。历史 P0 首次建库任务已完成，勿自动重启。完整恢复应在独立副本中按[归档清单](archive/ARCHIVE_MANIFEST.md)反向复制。研发新版本时保留登记数据与旧版空白盲评表，不把缺测、待核或历史运行结果包装为新实测。
 
+**GitHub 提交规范**：每次完成较大规模的代码、配置、实验流水线或文档调整，并在确认对应测试通过、`scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only` 无漂移且暂存区不包含 `.env`、原始资料、数据库、受控盲评包及大体积本地快照后，须及时提交并推送至 GitHub（`origin/main`）。
+
 ## 9. 科研建模与反防御性编程原则（Anti-Defensive Research Principles）
 
 在本仓库开展知识图谱推理、路面性能预测、养护决策排序及智能体交互升级时，须严格遵守以下原则：
