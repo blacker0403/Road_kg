@@ -14,8 +14,10 @@ const tiers = {empty:"通用知识", no_fwd:"缺部分弯沉", no_history:"历�
 const profiles = {pro:"Pro", standard:"Standard", offline:"Offline"};
 const growthScenarios = {baseline:"基准", low:"低增长", medium:"中增长", high:"高增长"};
 const sources = {model_raw:"模型原稿", model_augmented:"模型回答与本地资料", model_repaired:"修订稿", model_partial:"局部保留", local_direct:"本地直答", local_fallback:"本地回退"};
-const topics = {identity:"模型身份", profiles:"运行模式", overview:"养护能力", tools:"工具清单", usage:"使用方法"};
-const outcomes = {preserved:"保留原答", supplemented:"保留并补充", overridden:"由本地答复替换", rejected:"未通过核验"};
+const topics = {identity:"模型身份", profiles:"运行模式", overview:"养护能力", tools:"工具清单", usage:"使用方法",
+  parameters:"参数与默认值", clock:"当前时间"};
+const outcomes = {preserved:"保留原答", supplemented:"保留并补充", repaired:"模型修订后通过", partial:"保留已核对的部分",
+  overridden:"由本地答复替换", rejected:"未通过核验"};
 const directReasons = {runtime_facts:"补充当前配置或工具信息", clarification_required:"需澄清指代",
   plan_guard:"按已保存的方案核对", verification_failed:"存在未核实的说法", delivery_guard:"尚未确认导出",
   delivery_result:"按实际导出结果答复"};
@@ -26,7 +28,7 @@ const tools = {query_engineering_facts:"工程事实", search_domain_knowledge:"
 const modes = {live_inference:"实时推理", archived_query:"归档查询", live_optimization:"实时优化", counterfactual:"反事实情景"};
 const reasons = {unknown_receipt:"引用了不存在的回执", numeric_mismatch:"数值与依据不符", invalid_claim_binding:"声明无法定位",
   execution_mode_mismatch:"执行方式不符", mixed_plan_versions:"混用了方案版本", ood_warning_missing:"缺少外推提示",
-  unsupported_citation:"引用依据不足", unsupported_capability:"模型或工具标识与当前可用范围不符",
+  unsupported_citation:"引用依据不足", unsupported_capability:"模型或工具标识与当前可用范围不符", unbound_quantity:"原答中有数字缺少依据",
   invalid_receipt:"回执无效", inactive_plan:"引用了非活动方案"};
 let state = {}, projects = [], capabilities, llm, busy = false, revision = 0, timer;
 
@@ -311,6 +313,9 @@ function renderTurn(t) {
   const timeline = disclosure(`证据与声明 · ${t.receipts.length} 份回执，${t.claims.length} 项声明`, trace);
   timeline.className = "timeline";
   const article = el("article", "answer", origin, prose(t), checks);
+  if (t.execution_batches?.length && t.tool_calls.length > 1)
+    article.insertBefore(note("执行顺序 · " + t.execution_batches.map(batch =>
+      batch.map(k => label(tools,k)).join(" + ")).join(" → "), "fine"), checks);
   if (t.draft_rejections.length || t.repair_outcome !== "not_needed") {
     const codes = t.draft_rejections.map(code => `${label(reasons,code)} (${code})`);
     article.append(note([`修复结果 ${t.repair_outcome} · 模型修复 ${t.repair_attempts} 次`, ...codes].join(" · "), "diagnostic"));

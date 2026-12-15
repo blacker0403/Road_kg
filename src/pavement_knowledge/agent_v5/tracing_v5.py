@@ -73,6 +73,7 @@ def turn_metrics(turn):
     labels = {key: value if (value := getattr(turn, key)) in allowed else "other"
               for key, allowed in _CATEGORIES.items()}
     return dict(**labels, proposal_vs_actual_diff=[x for x in turn.proposal_vs_actual_diff if x in DIFFS],
+                planned_steps=turn.planned_steps,
                 capability_topics=[t for t in turn.capability_topics if t in TOPICS],
                 local_fact_topics=[t for t in turn.local_fact_topics if t in TOPICS],
                 draft_rejections=rejection_codes(turn.draft_rejections), repair_attempts=turn.repair_attempts,

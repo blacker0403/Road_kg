@@ -19,8 +19,8 @@ from ..agent_v4.verifier import resolve_path
 from .config_v5 import CONFIG, EMPTY, WORKSPACE, Profile, local_db_path_v5
 
 FinalSource = Literal["model_raw", "model_augmented", "model_repaired", "model_partial", "local_direct", "local_fallback"]
-CapabilityTopic = Literal["identity", "profiles", "overview", "tools", "usage"]
-DirectOutcome = Literal["not_requested", "preserved", "supplemented", "overridden", "rejected"]
+CapabilityTopic = Literal["identity", "profiles", "overview", "tools", "usage", "parameters", "clock"]
+DirectOutcome = Literal["not_requested", "preserved", "supplemented", "repaired", "partial", "overridden", "rejected"]
 DirectReason = Literal["none", "runtime_facts", "clarification_required", "plan_guard", "verification_failed",
                        "delivery_guard", "delivery_result"]
 DraftStatus = Literal["accepted_raw", "accepted_deterministic_repair", "accepted_llm_repair",
@@ -51,6 +51,7 @@ class Referents(Contract):
     leaders: dict[Literal["forecast", "decision"], RankedSegment] = {}
     last_tool: str | None = None
     last_catalog: list[str] = []
+    last_help_tool: str | None = None
     pending_clarification: str | None = None
     last_route_ids: list[str] = []
 
@@ -69,6 +70,16 @@ class ConversationMemoryV5(Contract):
         self.dialogue_window = [*self.dialogue_window, exchange][-CONFIG["dialogue_window_turns"]:]
 
 
+class WorkflowStep(Contract):
+    """A user-visible proposed step, with no executable parameters or authority."""
+    tool: str = Field(min_length=1, max_length=80)
+    purpose: str = Field(min_length=1, max_length=180)
+
+
+class DirectRevision(Contract):
+    answer: str = Field(min_length=1)
+
+
 class TurnDecisionV5(Contract):
     action_kind: Literal["direct_reply", "clarify", "execute_tools"]
     route_kind: str = Field(min_length=1, max_length=48)
@@ -76,14 +87,16 @@ class TurnDecisionV5(Contract):
     actions: list[ToolCallV4] = Field(default_factory=list, max_length=8)
     needs_followup: bool = Field(False, strict=True)
     direct_answer: str | None = None
-    capability_topics: list[CapabilityTopic] = Field(default_factory=list, max_length=5)
+    capability_topics: list[CapabilityTopic] = Field(default_factory=list, max_length=7)
+    help_tool: str | None = Field(None, min_length=1, max_length=80)
+    workflow: list[WorkflowStep] = Field(default_factory=list, max_length=8)
     clarify_question: str | None = None
     reason: str | None = None
 
     @model_validator(mode="after")
     def one_action(self):
-        if self.capability_topics and self.action_kind != "direct_reply":
-            raise ValueError("Capability topics describe a direct reply only")
+        if (self.capability_topics or self.help_tool or self.workflow) and self.action_kind != "direct_reply":
+            raise ValueError("Tool explanations and proposed workflows describe a direct reply only")
         if self.action_kind == "execute_tools":
             if not self.actions or self.direct_answer is not None or self.clarify_question is not None:
                 raise ValueError("A tool decision needs actions only")
@@ -150,6 +163,9 @@ class TurnV5(TurnV4):
     direct_answer_reason: DirectReason = "none"
     capability_topics: list[CapabilityTopic] = []
     local_fact_topics: list[CapabilityTopic] = []
+    help_tool: str | None = None
+    planned_steps: int = Field(0, ge=0, le=8)
+    execution_batches: list[list[str]] = []
     stop_reason: str = ""
     evidence_status: str = "not_applicable"
     draft_status: DraftStatus = "local_direct"

@@ -15,7 +15,7 @@ from ..agent_v4.synthesis import discussion, guidance
 from ..agent_v4.tools_knowledge import L1_KEYS
 from .capabilities_v5 import capability_facts, catalog_position, requested_topics
 from .config_v5 import CONFIG, ROAD
-from .llm_client_v5 import compact_tool_contracts
+from .llm_client_v5 import TOOL_GUIDANCE, compact_tool_contracts, scoped_tool_contracts
 from .state_v5 import TurnDecisionV5
 from .tracing_v5 import ROUTES
 from .workspace_v5 import PLAN_TOKEN, _bind, project_scope, scope_inputs
@@ -82,14 +82,23 @@ def ranked_segment(session, turn):
         return candidates.pop()
 
 
+def plan_only(text):
+    return any(term in text for term in ("不执行", "不要执行", "只给计划", "只给步骤", "只讨论", "仅规划"))
+
+
 def prior_leader(session, turn):
     """A reference to an existing result must not replace its source ranking."""
     if (turn.tool_rounds or not _leading_reference(turn.message) or catalog_position(turn.message, session.memory) is not None
-            or v4.YEARS.search(turn.message)
+            or v4.YEARS.search(turn.message) or plan_only(turn.message)
             or v4.MONEY.search(turn.message) or "未来" in turn.message):
+        return None
+    # A new ranking has its own leader. Do not intercept a compound task as a follow-up.
+    if "再" in turn.message.partition("先")[2] or "重新" in turn.message:
         return None
     sid = ranked_segment(session, turn)
     if not sid:
+        if not session.memory.referents.leaders and _ranking_kind(turn.message):
+            return None
         return clarify("你想追溯预测降幅首位，还是 SMAA 养护排序首位？")
     return TurnDecisionV5(action_kind="execute_tools", route_kind="trace", actions=[call(FACTS, segment_id=sid)])
 
@@ -97,10 +106,14 @@ def prior_leader(session, turn):
 def split_dependencies(decision, turn):
     """A ranking and an investigation of its leader cannot run in the same batch."""
     names = {a.tool for a in decision.actions}
-    if not (_leading_reference(turn.message) and FACTS in names and names & {ARCHIVE, PREDICT, SMAA}):
+    if FACTS not in names or not names & {ARCHIVE, PREDICT, SMAA}:
         return decision, None
     first = [a for a in decision.actions if a.tool != FACTS]
     later = [a for a in decision.actions if a.tool == FACTS]
+    declared = (decision.needs_followup and len(first) == len(later) == 1
+                and not {"segment_id", "segment_ids"}.intersection(later[0].params))
+    if not (declared or _leading_reference(turn.message)):
+        return decision, None
     turn.proposal_vs_actual_diff.append("dependency_deferred")
     return (decision.model_copy(update=dict(actions=first, needs_followup=True)),
             TurnDecisionV5(action_kind="execute_tools", route_kind="trace", actions=later))
@@ -133,12 +146,13 @@ def contextual_decision(session, turn, meta, registry, proposal=None):
     """Resolve local referents, never use a competing offline tool proposal to merge a model plan."""
     text = turn.message
     domain = _mode_domain(text, session.memory)
-    topics = requested_topics(text, session.memory, domain, proposal.capability_topics if proposal else ())
+    focus = proposal.help_tool if proposal else None
+    topics = requested_topics(text, session.memory, domain, proposal.capability_topics if proposal else (), focus)
     if proposal and proposal.actions and proposal.route_kind == "capabilities" and not topics:
         return clarify("你想了解工具的用途，还是要对具体项目执行分析？")
     if topics:
         turn.capability_topics = topics
-        facts = capability_facts(session, turn, registry, meta)
+        facts = capability_facts(session, turn, registry, meta, focus)
         if facts is None:
             return clarify("当前无法对应到可用工具。请核对名称或序号，也可以先查看当前项目的工具清单。")
         return direct("capabilities", facts)
@@ -185,11 +199,31 @@ def offline_decision(session, meta, turn, manager, registry):
     return direct("discussion", discussion(state.model_copy(update={"messages": messages}), turn))
 
 
+def preview_actions(decision, session, turn, meta, registry):
+    """Never let a misrouted plan request become an invocation, including in offline mode."""
+    _, tools = scoped_tool_contracts(registry, session, meta, turn)
+    turn.proposal_vs_actual_diff.append("plan_guard")
+    if any(a.tool not in tools for a in decision.actions):
+        return clarify("拟议步骤包含当前项目不可用的工具，请确认要分析的项目及可用资料。")
+    turn.planned_steps = len(decision.actions)
+    return direct("discussion", "**拟用工具（本轮未执行）**\n" + "\n".join(
+        f"{i}. {a.tool}　{TOOL_GUIDANCE[a.tool]}" for i, a in enumerate(decision.actions, 1)))
+
+
 def guard_decision(proposal, session, turn, meta, registry):
     """Return the effective decision and any separate, locally grounded supplement."""
     if turn.tool_rounds:
         return proposal, None
     turn.proposed_route = proposal.route_kind if proposal.route_kind in ROUTES else "other"
+    if proposal.workflow:
+        _, tools = scoped_tool_contracts(registry, session, meta, turn)
+        if any(step.tool not in tools for step in proposal.workflow):
+            turn.proposal_vs_actual_diff.append("unavailable_tool")
+            turn.direct_answer_outcome, turn.direct_answer_reason = "overridden", "clarification_required"
+            return clarify("拟议步骤包含当前项目不可用的工具。请确认要分析的项目及可用资料。"), None
+        turn.planned_steps = len(proposal.workflow)
+        proposal.route_kind = "discussion"
+        return proposal, None
     local = contextual_decision(session, turn, meta, registry, proposal)
     if local and local.action_kind != "execute_tools":
         if local.action_kind == proposal.action_kind == "clarify":
@@ -362,7 +396,7 @@ def solver_arguments(action, state, registry):
     return {k: v for k, v in expected.items() if k != "projects_root" and v is not None}
 
 
-def bind_actions(decision, session, meta, turn, registry, gate, manager):
+def bind_actions(decision, session, meta, turn, registry, gate, manager, *, deferred=False):
     """Validate the entire group before running any action, including one proposed in a later round."""
     solving = any(a.tool == SOLVE for a in decision.actions)
     if solving and turn.tool_rounds:
@@ -395,7 +429,7 @@ def bind_actions(decision, session, meta, turn, registry, gate, manager):
                 raise ValueError("求解必须在首次决策明确授权。")
         if a.tool in (SOLVE, SCREEN, SMAA, VOI, LCCA) and state.as_of_year != max(meta.years, default=None):
             raise ValueError("筛查与决策只支持项目当前年。")
-        if a.tool == FACTS and _leading_reference(turn.message):
+        if a.tool == FACTS and (deferred or _leading_reference(turn.message)):
             sid = ranked_segment(session, turn)
             if not sid:
                 raise ValueError("请指定需要追溯的排序。")

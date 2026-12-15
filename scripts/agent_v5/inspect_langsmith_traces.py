@@ -23,11 +23,11 @@ SELECTS = ["ID", "TRACE_ID", "IS_ROOT", "PARENT_RUN_IDS", "DOTTED_ORDER", "NAME"
            "START_TIME", "END_TIME", "LATENCY_SECONDS", "PROMPT_TOKENS", "COMPLETION_TOKENS", "TOTAL_TOKENS",
            "TAGS", "INPUTS", "OUTPUTS", "EXTRA", "METADATA", "ERROR"]
 METRICS = ("profile", "route_kind", "stop_reason", "stage_latencies_ms", "llm_calls", "tool_rounds",
-           "proposed_route", "direct_answer_outcome", "direct_answer_reason", "capability_topics", "local_fact_topics",
+           "proposed_route", "direct_answer_outcome", "direct_answer_reason", "capability_topics", "local_fact_topics", "planned_steps",
            "proposal_vs_actual_diff", "evidence_status", "draft_status", "draft_rejections", "repair_attempts",
            "repair_outcome", "final_source", "verified", "intent", "llm_mode", "outcome", "execution_mode",
            "cached", "tool_calls", "receipts", "response_issue", "reasoning_tokens", "needs_followup", "actions")
-COUNTS = {"turn", "actions", "diagnostics", "warnings", "receipts", "tool_calls", "llm_calls", "tool_rounds",
+COUNTS = {"turn", "actions", "diagnostics", "warnings", "receipts", "tool_calls", "llm_calls", "tool_rounds", "planned_steps",
           "input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens",
           "ls_run_depth", "repair_attempts", "reasoning_tokens"}
 FLAGS = {"verified", "cached", "forecast_repaired", "needs_followup"}
@@ -35,7 +35,7 @@ LABELS = {"intent": ROUTES, "llm_mode": {"offline", "live"}, "execution_mode": g
           "response_issue": {"response_envelope", "json_decode", "schema_validation", "reasoning_content"},
           "ls_provider": {"deepseek"}, "ls_model_name": {p["model"] for p in CONFIG["profiles"].values() if p.get("model")}}
 NAMES = STAGES | set(CAPABILITIES) | {"AgentV4.chat", "AgentV5.chat", "plan_turn", "verify_and_synthesize",
-                                      "synthesize", "repair_claims", "internal"}
+                                      "synthesize", "repair_claims", "repair_direct", "internal"}
 TOKEN_FIELDS = {"prompt_tokens": "input_tokens", "completion_tokens": "output_tokens", "total_tokens": "total_tokens"}
 CODE = re.compile(r"[a-zA-Z][a-zA-Z0-9_.-]{0,79}")
 SECRET = re.compile(r"(?i)(?:sk-|lsv2_|ls__|gh[pousr]_|AKIA|bearer\s|private.key|api[_-]?key|password|secret)")

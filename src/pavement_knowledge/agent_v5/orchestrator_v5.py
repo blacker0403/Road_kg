@@ -20,11 +20,11 @@ from ..agent_v4.synthesis import render_answer
 from . import tracing_v5 as tracing
 from .capabilities_v5 import capability_facts, supplement, supported_identifiers, verification_view
 from .config_v5 import CONFIG, DB_ROOT, EMPTY, WORKSPACE
-from .llm_client_v5 import (DeepSeekClientV5, LLMBudgetExceeded, LLMError, PrivacyError, interactive_ledger_path,
-                            local_message, memory_summary)
+from .llm_client_v5 import (TOOL_GUIDANCE, DeepSeekClientV5, LLMBudgetExceeded, LLMError, PrivacyError, interactive_ledger_path,
+                            local_message, memory_summary, scoped_tool_contracts)
 from .evidence_selector import clause_body, select_evidence
 from .planner_v5 import (bind_actions, clarify, delivery_requested, direct, guard_decision, offline_decision,
-                         prior_leader, solver_arguments, split_dependencies, standalone_config)
+                         plan_only, preview_actions, prior_leader, solver_arguments, split_dependencies, standalone_config)
 from .repair_v5 import repair_draft
 from .state_v5 import DialogueTurn, RankedSegment, SessionStateV5, SessionStoreV5, SolverCache, TurnDecisionV5, TurnV5
 from .verifier_v5 import verify_answer
@@ -84,7 +84,7 @@ def _tool_summary(receipt):
     return receipt.summary
 
 
-def _remember(session, turn):
+def _remember(session, turn, workflow):
     memory = session.memory
     refs = memory.referents
     topic = turn.route_kind
@@ -93,6 +93,8 @@ def _remember(session, turn):
     refs.last_topic = memory.active_topic
     memory.active_topic = "capabilities" if topic == "identity" else topic
     refs.pending_clarification = turn.answer if topic == "clarify" else None
+    if turn.help_tool or "tools" in turn.capability_topics:
+        refs.last_help_tool = turn.help_tool
     if domain:
         refs.last_mode_domain = domain
     confidence = "unverified"
@@ -103,6 +105,8 @@ def _remember(session, turn):
     elif domain in ("capabilities", "plan") and turn.final_source == "local_direct":
         confidence = "configured"
     summary = turn.answer
+    if workflow and turn.planned_steps and len(summary) > 300:
+        summary = "建议顺序（未执行） " + " → ".join(step.tool for step in workflow)
     if "tools" in turn.capability_topics and refs.last_catalog and len(summary) > 600:
         summary = "已按当前项目列出工具及用途，清单顺序见 referents.last_catalog。"
     if turn.receipts and turn.verification.ok:
@@ -366,10 +370,14 @@ class AgentV5:
         previous = session.model_copy(deep=True) if turn.tool_rounds else req.original
         invalidated = turn.invalidated.copy()
         try:
+            deferred = req.deferred is not None
             decision = self._decide(session, turn, req)
+            if decision.actions and plan_only(turn.message):
+                decision = preview_actions(decision, session, turn, req.meta, self.registry)
             if decision.actions:
                 decision, req.deferred = split_dependencies(decision, turn)
-                decision = bind_actions(decision, session, req.meta, turn, self.registry, self.gate, self.manager)
+                decision = bind_actions(decision, session, req.meta, turn, self.registry, self.gate, self.manager,
+                                        deferred=deferred)
                 if not decision.actions:
                     turn.stop_reason = "duplicate_call"
         except (ValueError, TypeError):
@@ -498,6 +506,7 @@ class AgentV5:
 
         actions = decision.actions
         turn.tool_rounds += 1
+        turn.execution_batches.append([a.tool for a in actions])
         if len(actions) == 1:
             results = [execute(actions[0])]
         else:
@@ -536,21 +545,64 @@ class AgentV5:
         pid = session.latest_plan_id
         if turn.route_kind == "plan_mode" and not req.model_direct and (version := PLAN_TOKEN.search(answer)):
             pid = version[0]
-        view = verification_view(answer, turn, session.memory) if req.model_direct else answer
-        check = verify_answer(view, active_plan_id=pid, plan_registry=session.plan_registry,
-                              model_direct=req.model_direct)
-        if req.model_direct and turn.route_kind == "capabilities" and not supported_identifiers(
-                answer, session, turn, self.registry, req.meta):
-            check = VerificationV4(ok=False, errors=[*check.errors, "unsupported_capability"])
+
+        def verify_direct(text):
+            view = verification_view(text, turn, session.memory, self.registry) if req.model_direct else text
+            check = verify_answer(view, active_plan_id=pid, plan_registry=session.plan_registry,
+                                  model_direct=req.model_direct)
+            if req.model_direct and (turn.route_kind == "capabilities" or turn.planned_steps) and not supported_identifiers(
+                    text, session, turn, self.registry, req.meta):
+                return VerificationV4(ok=False, errors=[*check.errors, "unsupported_capability"])
+            return check
+
+        if decision.workflow:
+            # Tool identities and order were checked separately. Validate each user-facing
+            # field before composing them, so one unsupported detail cannot erase the plan.
+            def checked(text, default=""):
+                result = verify_direct(text)
+                if result.ok:
+                    return text
+                turn.draft_rejections = tracing.rejection_codes([*turn.draft_rejections, *result.errors])
+                return default
+
+            lines = [checked(answer), "**建议步骤（本轮未执行）**"]
+            for i, step in enumerate(decision.workflow, 1):
+                purpose = checked(step.purpose, TOOL_GUIDANCE[step.tool])
+                lines.append(f"{i}. {purpose}（{step.tool}）")
+            answer = "\n".join(lines).strip()
+            if turn.draft_rejections:
+                turn.repair_outcome, turn.draft_status, turn.final_source = "partial", "partial_degraded", "model_partial"
+                turn.direct_answer_outcome, turn.direct_answer_reason = "partial", "verification_failed"
+        check = verify_direct(answer)
+        if (not check.ok and req.model_direct and CONFIG["max_repair_attempts"]
+                and {"usage", "parameters"}.intersection(turn.capability_topics)
+                and "unbound_quantity" in check.errors
+                and set(check.errors) <= {"unbound_quantity", "unsupported_capability"}):
+            turn.draft_rejections = tracing.rejection_codes(check.errors)
+            _, tools = scoped_tool_contracts(self.registry, session, req.meta, turn)
+            if turn.help_tool:
+                tools = {turn.help_tool: tools[turn.help_tool]}
+            try:
+                turn.repair_attempts = 1
+                revised = self.client.repair_direct(turn, tools)
+                check = verify_direct(revised)
+                if check.ok:
+                    answer = revised
+                    turn.repair_outcome, turn.draft_status, turn.final_source = "llm", "accepted_llm_repair", "model_repaired"
+                    turn.direct_answer_outcome, turn.direct_answer_reason = "repaired", "verification_failed"
+            except LLMError as exc:
+                if req.raise_on_budget and isinstance(exc, LLMBudgetExceeded):
+                    raise
+                # The original rejection still governs. A failed repair must not lose the validated contract.
         # Verify model prose independently. A trusted catalog cannot authorize an engineering number.
         if check.ok and req.capability_supplement:
             answer = supplement(answer, req.capability_supplement, turn, session.memory)
-            if answer != decision.direct_answer:
+            if answer != decision.direct_answer and not turn.repair_attempts:
                 turn.final_source = "model_augmented"
                 turn.direct_answer_outcome, turn.direct_answer_reason = "supplemented", "runtime_facts"
             check = verify_answer(answer, active_plan_id=pid, plan_registry=session.plan_registry)
         if not check.ok:
-            turn.draft_rejections = tracing.rejection_codes(check.errors)
+            turn.draft_rejections = tracing.rejection_codes([*turn.draft_rejections, *check.errors])
             _fallback(turn, None)
             if req.model_direct and decision.direct_answer:
                 turn.direct_answer_outcome, turn.direct_answer_reason = "rejected", "verification_failed"
@@ -635,7 +687,7 @@ class AgentV5:
         session, turn, req = state["session"], state["turn"], runtime.context
         if turn.plan_events:
             req.completion.enter_context(self.store.publish(self.manager, req.pending, turn.session_id))
-        _remember(session, turn)
+        _remember(session, turn, state["decision"].workflow)
         turn.latest_plan_id = session.latest_plan_id
         turn.latency_ms = (perf_counter()-req.started)*1000
         return dict(session=session, turn=turn, decision=None, finalized=True)

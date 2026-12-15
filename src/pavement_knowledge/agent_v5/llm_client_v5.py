@@ -20,7 +20,7 @@ from ..agent_v4.tools_knowledge import L1_KEYS
 from ..config import load_llm_settings
 from . import tracing_v5 as tracing
 from .config_v5 import CONFIG, EMPTY, ROAD, ROOT, RuntimeCapabilities, local_db_path_v5
-from .state_v5 import DraftV5, TurnDecisionV5, claim_scalar
+from .state_v5 import DirectRevision, DraftV5, TurnDecisionV5, claim_scalar
 from .workspace_v5 import WorkspaceManagerV5, project_scope, scope_inputs
 
 _USAGE = CONFIG["llm_usage"]
@@ -250,14 +250,20 @@ TOOL_GUIDANCE = {
     INSPECT: "指定已有方案版本和台账，核对施工区段与费用等明细。",
     COMPARE: "指定两个已保存的方案版本，比较单元增减与费用变化。",
 }
-_DECIDE = """你是公路养护助手。只返回一个 JSON 对象，含 route_kind 和下列互斥的 action_kind 及对应字段。
-direct_reply 填 direct_answer，适用于交流、方法讨论与写作。逐项回答，不编造项目结论或引用。
-询问自身能力、工具用途或操作示例时只解释，不执行。用 capabilities 路由，capability_topics 可多选：
-identity 模型身份，profiles 运行档位，overview 业务能力，tools 当前项目工具清单，usage 使用方法。
-按 runtime_capabilities、tools 和 tool_guidance 针对问题给出简短说明。程序会附配置或有序目录，
-不要重复枚举、猜测数量或声称已经计算。序号追问按 referents.last_catalog 对应工具解释。
+_DECIDE = """你是公路养护助手。以本轮 message 为准，仅在追问时承接历史。只返回一个符合 schema 的 JSON 对象。
+direct_reply 填 direct_answer。直接回答交流、方法讨论与写作，不编造工程结论或引用。
+用户询问思路、操作示例、工具或参数时不执行。需要规划时，在 direct_answer 解释取舍和依赖，
+在 workflow 按顺序给出各步可用 tool 和面向用户的简短 purpose，避免重复列步骤。仅描述建议，不声称已经执行。
+自我介绍和工具帮助用 capabilities 路由。capability_topics 只选本轮明确询问的主题：
+identity 模型身份，profiles 档位对比，overview 业务能力，tools 完整目录，usage 用法，parameters 参数，clock 当前北京时间。
+讨论单个工具填 help_tool，按 tools、referents.last_catalog 的展示顺序和 last_help_tool 解析追问。
+重点说明适用场景、参数如何影响结果和使用建议。系统自动附上注册表里的参数类型、约束、默认值，或所问的目录、配置、时间。
+不要在解释里重复这些表格或猜测具体数值。需要说明默认值时用字段名=默认值。配置以 runtime_capabilities 为准。
 clarify 只填 clarify_question，仅在歧义影响执行时问一个问题。
 execute_tools 只填非空 actions，每项为 {"tool":"工具名","params":{}}。程序自动核验并成稿，无需为回答、解释或核验再规划。
+若用户要求先排序再追溯首位（含确认执行上轮计划），在同一次决策中依次列出排序工具和 query_engineering_facts，
+设置 needs_followup=true，省略 segment_id。
+程序会分批执行，并从本轮排序结果绑定首位单元。仅在本轮要求实际执行时使用 actions。
 项目计算以可用 tools 为准，能完成部分工作就先取证，不能用口头猜测代替。独立动作同批执行，试排须明确授权。只传明确变更，其余继承 engineering_state 中的方案，query_scope 仅供查询。求解后无需后续规划。
 ! 为必填。仅传必填和用户明确指定的参数，省略空值、默认项和本地绑定的项目、范围与约束。"""
 _DRAFT = """返回中文 JSON。程序将另附已核验的数值、依据和条文。简洁解释结论、局限与下一步，不重复罗列结果。
@@ -285,11 +291,20 @@ def _response_contract(schema):
         else:
             props[field] = {"type": "string", "minLength": 1}
             if kind == "direct_reply":
-                props["capability_topics"] = spec["properties"]["capability_topics"]
+                for key in ("capability_topics", "help_tool", "workflow"):
+                    props[key] = spec["properties"][key]
         variants.append({"properties": props, "required": [field]})
     return {"title": spec["title"], "type": "object", "$defs": spec["$defs"], "required": spec["required"],
             "properties": {"route_kind": {"enum": sorted(tracing.ROUTES)}}, "oneOf": variants,
             "unevaluatedProperties": False}
+
+
+def _tool_guidance(tools):
+    guidance = {k: TOOL_GUIDANCE[k] for k in tools if k in TOOL_GUIDANCE}
+    if SEARCH in guidance:
+        guidance[SEARCH] += ("top_k 限制初始检索候选数，扩展和筛选后条数可变。"
+                             "char_budget 是证据字符总预算，超额的整条证据会跳过，不逐条截断。")
+    return guidance
 
 
 class DeepSeekClientV5:
@@ -315,7 +330,7 @@ class DeepSeekClientV5:
         selected, tools = scoped_tool_contracts(registry, session, meta, turn)
         card = _context(session, selected, turn)
         card.update(message=_model_message(turn.message), tools=tools)
-        card["tool_guidance"] = {k: TOOL_GUIDANCE[k] for k in tools if k in TOOL_GUIDANCE}
+        card["tool_guidance"] = _tool_guidance(tools)
         decision = self._request("decide_turn", _DECIDE, TurnDecisionV5, card, turn)
         ids = [*state.segment_ids, *session.segment_ids, *(m[0] for m in _GENERATED_ID.finditer(turn.message))]
         aliases = {_alias(s): s for s in ids if _GENERATED_ID.fullmatch(s)}
@@ -341,6 +356,14 @@ class DeepSeekClientV5:
         card = _compact(dict(fragment=fragment, errors=tracing.rejection_codes(codes),
                              receipts=[compact_receipt(r) for r in turn.receipts]))
         return self._request("repair_claims", _REPAIR, DraftV5, card, turn)
+
+    def repair_direct(self, turn, tools):
+        # Regenerate from public contracts only. A rejected draft may contain private text.
+        prompt = ("重新回答用户的工具或方法问题，只返回含 answer 的 JSON。解释如何选择、调整和衔接工具。"
+                  "程序会另附参数表或目录，请用一小段话说明关键取舍，勿重列工具清单、具体数值、编号、工程结论或引用，勿声称已执行。")
+        card = dict(message=_model_message(turn.message), errors=tracing.rejection_codes(turn.draft_rejections),
+                    tools=tools, tool_guidance=_tool_guidance(tools))
+        return self._request("repair_direct", prompt, DirectRevision, card, turn).answer
 
     def _request(self, purpose, prompt, schema, card, turn):
         if self.mode != "live" or not all(self.settings.get(k) for k in ("base_url", "api_key")):

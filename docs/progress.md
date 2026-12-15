@@ -1920,3 +1920,49 @@ export MPLCONFIGDIR=/private/tmp/roadkg-mpl
 ```
 
 **联合回归与启动**　V4、V5 和 Phase E 共 405 项通过，耗时 192.61 秒。旧进程停止后，使用根环境执行 `.venv/bin/python -B scripts/agent_v5/run_agent_v5_server.py --port 8782`，沿用本地模型和 LangSmith 配置。健康接口返回 `ok`，默认 `pro`、`deepseek-v4-pro`，配置可用。已核对服务返回的 HTML、JavaScript 和 CSS 与本轮登记文件逐字节一致。检查过程没有向日常会话发消息。
+
+<a id="agent-v5-2-20261216"></a>
+## 2026-12-16 Agent V5.2 工具参数追问与多步规划
+
+**现场复现**　从 LangSmith 回读工作台最近 14 条追踪，共 87 个运行记录。与本机 V5.1 的会话和调用用量核对后，最近 7 轮中有 5 轮为 `local_fallback`，均记录 `unbound_quantity`，修订次数均为 0。截图中 Pro 对 `search_domain_knowledge` 参数的回答耗时 13.11 秒。模型请求成功，原答被判定缺少数字依据，最终只显示工具用途。旧版没有为参数默认值绑定接口定义，也没有记住刚介绍过的单个工具。日志未存当时被拒的正文，无法指认具体触发数字。
+
+**处理方式**　[工具问答](../src/pavement_knowledge/agent_v5/capabilities_v5.py) 按当前项目可用范围、上一轮展示顺序和单个工具指代解析提问。参数名称、类型、必填性及默认值来自执行时使用的公开 Schema。模型解释参数如何选用，系统补充接口事实。默认值须对应具体字段，不能借相同数值通过工程事实核验。工具用法及参数解释中的无依据数字可触发一次 `repair_direct`，只传脱敏短问句、拒绝类别和公开工具说明，修订失败仍能查看接口。多主题答复中已有完整清单时保留原顺序，避免重复追加。
+
+[模型决策](../src/pavement_knowledge/agent_v5/llm_client_v5.py) 可提出有序步骤及每步理由。步骤不携带可执行参数。明确只给计划时，即使误提议计算也不调用工具。[编排器](../src/pavement_knowledge/agent_v5/orchestrator_v5.py) 分别核对说明和步骤，单处问题保留其余步骤及顺序并标记 `model_partial`。新排序任务不再直接走旧榜首追问。实际执行时，排序与依赖首位单元的事实查询分批运行，单元编号由本轮回执绑定。支持模型通过 `needs_followup` 说明两步依赖，独立动作仍可并行。工作台显示实际执行顺序，LangSmith 只增加规划步数、修订调用和枚举结果，不传计划正文、候选草稿或工具参数。
+
+**有限在线验证**　授权上限为 8 次，临时会话及合成项目使用独立探针账本。第一批 5 次，第二批只读核对已用量后上限设为 3 次。合计 Standard 3 次、Pro 5 次，均成功返回，共 33,706 token。未占用交互和正式评测账本。下表分阶段记录开发中的实际观察，不能当作最终版的总体回退率。
+
+| 问题与阶段 | 请求次数 | 用时 | 观察结果 |
+|---|---:|---:|---|
+| Standard 工具清单 | 2 | 3.47 秒 | 模型修订后给出完整分类，重复追加目录的问题随后修正 |
+| Standard 详细介绍第一个工具 | 1 | 1.83 秒 | 正确定位到检索工具。模型误称字符不足会逐条截断，随后按实现补充整条跳过和初选数量的说明 |
+| Pro 截图原问题 | 2 | 31.25 秒 | 经一次模型修订，保留使用建议并显示三个参数、类型、约束及默认值。未执行检索 |
+| Pro 只规划，首次 | 0 | 低于 0.01 秒 | 被本地旧榜首澄清提前截走，随后修正分流 |
+| Pro 只规划，重试 | 1 | 59.19 秒 | 生成两步、执行零次。整段核验报 `unbound_quantity` 和 `unsupported_capability`，当时仍全段回退。随后改为逐项核对 |
+| Pro 明确要求先排优先级再查首位依据 | 2 | 92.96 秒 | 模型一次提议两项工具，分两批执行。合成项目 `basin_short` 排首位的 BS07 与第二份回执的目标一致。两份回执通过核验，模型原答保留 |
+
+两批本地记录分别在 [首次](../results/research/agent_v5/v5_2_20261216_01/live/turns.jsonl) 和 [后续](../results/research/agent_v5/v5_2_20261216_01/live_after/turns.jsonl)。LangSmith 两批共 6 条追踪、43 个运行记录，逐轮核对请求、工具批次、修订和答复来源，隐私检查均通过。`verified` 只指存在且通过核验的工程回执。授权额度已用完，最后的逐项保留、检索语义提示及简短确认执行只做了模拟和离线验证。真实模型仍可能出错，在线等待时间较长，合成路网不能证明真实工程准确性。
+
+**本地验证**　[新增 17 项测试](../tests/agent_v5/test_tool_dialogue_v5_2.py) 和 V5.1 的 23 项全部通过。涵盖已登记的所有工具、跨轮及重启追问、数字与字段错配、调用范围、修订上限、只给计划、局部保留、新旧首位及确认执行。[离线](../results/research/agent_v5/v5_2_20261216_01/offline/report.md) 和[模拟 HTTP](../results/research/agent_v5/v5_2_20261216_01/mock/report.md) 各回放 30 个冻结场景 53 轮，每组 19 通过、0 失败、11 待人工复核。无关调用 0/14、漏调 0/38、参数正确 23/23、多轮状态保持 11/11。模拟请求中唯一整段回退是 H12 注入未授权派工动作，未执行。人工评审仍需独立完成。
+
+临时 8789 工作台使用模拟 HTTP、合成项目和真实本地工具，关闭追踪。独立 Chrome 跑通 6 轮，包括 [参数追问](../results/research/agent_v5/v5_2_20261216_01/ui_parameters.png)、[只给步骤](../results/research/agent_v5/v5_2_20261216_01/ui_plan.png)、[确认执行](../results/research/agent_v5/v5_2_20261216_01/ui_execution.png) 和[局部保留](../results/research/agent_v5/v5_2_20261216_01/ui_partial.png)。刷新后仍能看到六轮对话与执行顺序。无脚本或业务接口错误，浏览器自动请求的站点图标返回 404。批次输出和临时账本仅在本机保存。
+
+**版本核验**　原清单和信任锚见[变更前快照](../archive/pre_agent_v5_2_20261216/)。只登记 8 项 V5 文件变更与 1 个新测试文件。主线 204 项，`LOCK_SHA256 = 1d4821a018a15cff1499dfda73e68d7f9c7dd1fd822d5752edfd8ce77ca9cb77`。Phase E 376 项、独立诊断 170 项、F0 九份清单 830 项及未暴露题集 74 项，`drift=[]`。变更前后核验输出仅活跃文件数增加 1。
+
+**实际命令**　复跑本地评测时请另选新目录。以下两条 LangSmith 查询只读，未包含任何发起付费请求的命令。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+node --check app/agent_v5/app.js
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v5/test_tool_dialogue_v5_2.py tests/agent_v5/test_capability_answers_v5_1.py
+.venv/bin/python -B scripts/agent_v5/inspect_langsmith_traces.py --tags agent-v5 live-probe round-521216 --limit 8 --json --check-privacy
+.venv/bin/python -B scripts/agent_v5/inspect_langsmith_traces.py --tags agent-v5 live-probe round-521216b --limit 8 --json --check-privacy
+.venv/bin/python -B scripts/agent_v5/run_agent_v5_evaluation.py --mode offline --split all --agents v5 --out results/research/agent_v5/v5_2_20261216_01
+.venv/bin/python -B scripts/agent_v5/run_agent_v5_evaluation.py --mode mock --split all --agents v5 --out results/research/agent_v5/v5_2_20261216_01
+.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4 tests/agent_v5 tests/thesis_evaluation_v3 -v
+```
+
+**联合回归与上线**　V4、V5 和 Phase E 共 422 项通过，用时 188.19 秒。清单登记后，旧进程仍使用旧信任锚，健康检查短暂返回 500。确认无在途调用后，用 SIGINT 正常结束原工作台，执行 `.venv/bin/python -B scripts/agent_v5/run_agent_v5_server.py --port 8782`。健康接口恢复 `ok`，默认 Pro，配置可用。已逐字节核对首页、脚本和样式，读取旧会话并刷新原浏览器页面，历史回答与已保存的方案保持原样。交互账本切换前后均为 16 次，未在日常会话重发问题。
