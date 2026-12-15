@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-15）
 
-> **阅读提示**　按时间正序追加。最新验收和全量命令见 [Agent V4 对话更新](#agent-v4-pro-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新验收见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)，全量命令见 [Agent V4 对话更新](#agent-v4-pro-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -1764,5 +1764,27 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM
 export MPLCONFIGDIR=/private/tmp/roadkg-mpl
 .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4/test_wave2_orchestrator.py tests/agent_v4/test_wave4_evaluation.py -k "live_five_year_shortcut or live_forecast_repair or model_tool_contract or invalid_model_parameter or valid_forecast_plan or mock_deepseek_json_repair or mocked_live_cumulative or discussion_has_no_evidence or identity_uses_runtime or truncated_thinking" -v
 .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v4 -v
+.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+<a id="agent-v4-tracing-20261215"></a>
+## 2026-12-15 Agent V4 交互追踪
+
+**配置**　工作台和 CLI 启动时读取项目根目录的 `.env`，同名进程环境变量优先。按[配置示例](../.env.example)填写 `LANGSMITH_API_KEY`、`LANGSMITH_ENDPOINT`、`LANGSMITH_AGENT_ID` 和 `LANGSMITH_AGENT_ENVIRONMENT`，设置 `LANGSMITH_TRACING=true` 后启动。可选 `LANGSMITH_WORKSPACE_ID` 用于指定工作区。使用旧式项目名时移除两个 Agent 字段，改用 `LANGSMITH_PROJECT`。设置 `LANGSMITH_TRACING=false` 并重启即可关闭。离线、临时数据库和注入评测客户端默认不创建追踪客户端。
+
+**查看一次对话**　在 LangSmith 中选择对应 Agent 和环境，打开带 `agent-v4` 标签的 `AgentV4.chat`。排查真实使用情况时排除 `smoke-test`。按会话 ID 的 SHA-256 摘要聚合同一会话的多轮请求。展开各阶段可查看耗时、模型请求结果与 token 数、工具名称、执行模式和缓存复用。工具失败或模型请求失败会标记在子记录。根记录的 `verified` 表示最终答复是否通过本地核验。若 `draft_rejections` 有记录且 `llm_mode=offline`，模型草稿已被退回，最终使用本地答复。仅凭 `verified=true` 无法判断模型草稿是否通过。
+
+**数据边界**　[手动追踪](../src/pavement_knowledge/agent_v4/tracing.py)通过 [LangSmith RunTree](https://docs.langchain.com/langsmith/annotate-code) 发送选定字段。保留对 LangGraph 自动追踪的禁用，不发送对话原文、提示词、推理内容、工具参数、回执正文、原始会话 ID 或异常文本。追踪异常记录类型，保持对话原有返回或异常。关停时等待后台上报，超时或断网可能丢失记录。外部模型用量仍以隔离的本地账本为准。
+
+**验收**　追踪专项测试 5 项通过，Agent V4 与 Phase E 联合测试 181 项全部通过，耗时 133.62 秒。使用临时会话、项目和账本，通过 FastAPI 测试客户端运行两轮独立的模拟对话。每轮调用一次实际的本地知识检索和三次模拟模型传输，真实 DeepSeek 请求为 0。LangSmith 远端回读每轮 11 条记录，输入均为空，抽查标记文本、会话标识和密钥均未出现在记录中。正常样例与故意引用不存在证据的样例均通过最终核验，后者记录了 `draft_rejections=["unknown_receipt"]` 和 `llm_mode=offline`。两轮均标记为 `smoke-test`、`mock-llm`，其模型时延和 token 数仅供链路测试。
+
+[接入前清单与校验代码](../archive/pre_langsmith_20261215/)与提交 `7e88b5d` 对应文件逐字节一致。经审阅登记两份修改和两份新增代码或测试。Phase E 核验输出仅主线文件数从 169 变为 171，独立诊断 170 项、Phase E 376 项、历史九份 F0 清单 830 项及未暴露基准 74 项均通过，漂移为空。未更改历史实验、模型、生产账本、环境及依赖锁。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4/test_tracing.py -v
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4 tests/thesis_evaluation_v3 -v
 .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
 ```

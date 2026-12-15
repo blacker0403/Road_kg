@@ -13,7 +13,7 @@ from langgraph.runtime import Runtime
 from langsmith import tracing_context
 from pydantic import ValidationError
 
-from . import EMPTY, WORKSPACE
+from . import EMPTY, WORKSPACE, tracing
 from .capability_gate import CapabilityGate
 from .decision_inputs import settings, solver_cache
 from .delivery import export_report
@@ -43,6 +43,7 @@ class Request:
     started: float
     pending: PendingPlan
     forecast_repaired: bool = False
+    draft_rejections: list[str] | None = None
 
 
 class AgentV4:
@@ -53,10 +54,11 @@ class AgentV4:
         self.registry = ToolRegistryV4(root)
         self.gate = CapabilityGate(root)
         self.client = client or DeepSeekClient(mode=mode, ledger_path=interactive_ledger_path(db_dir, ledger_path))
+        self.tracer = tracing.open_tracer() if mode == "live" and db_dir is None and client is None else None
         self.reports = (Path(db_dir) if db_dir else WORKSPACE["results"]) / "reports"
         graph = StateGraph(GraphState, context_schema=Request)
         for name in ("load_context", "plan_turn", "execute_tools", "verify_and_synthesize", "persist_turn"):
-            graph.add_node(name, getattr(self, name))
+            graph.add_node(name, tracing.trace_node(getattr(self, name)))
         graph.add_edge(START, "load_context")
         graph.add_edge("load_context", "plan_turn")
         graph.add_conditional_edges("plan_turn", lambda s: "execute_tools" if s["step"].actions else "verify_and_synthesize",
@@ -68,6 +70,8 @@ class AgentV4:
 
     def close(self):
         self.store.close()
+        if self.tracer:
+            self.tracer["ls_client"].close(timeout=5)
 
     def create_session(self, project_id=EMPTY, session_id=None):
         self.manager.get_project(project_id)
@@ -99,8 +103,19 @@ class AgentV4:
         turn = TurnV4(session_id=sid, project_id=project, turn_idx=1, message=message)
         with session_lock(self.store.path, sid), tracing_context(enabled=False), closing(PendingPlan()) as pending:
             request = Request(meta, Path(export_dir or self.reports), perf_counter(), pending)
-            result = self.graph.invoke({"turn": turn}, thread_config(sid), context=request, durability="exit")
-        return result["turn"]
+            with tracing.trace_turn(self.tracer, sid) as metrics:
+                result = self.graph.invoke({"turn": turn}, thread_config(sid), context=request, durability="exit")
+                turn = result["turn"]
+                metrics.update(turn=turn.turn_idx, intent=turn.intent, llm_mode=turn.llm_mode,
+                               llm_calls=len(turn.llm_usage), tool_rounds=turn.tool_rounds,
+                               tool_calls=len(turn.tool_calls), receipts=len(turn.receipts),
+                               diagnostics=len(turn.diagnostics), warnings=len(turn.verification.warnings),
+                               verified=turn.verification.ok, forecast_repaired=request.forecast_repaired)
+                if request.draft_rejections:
+                    metrics["draft_rejections"] = request.draft_rejections
+                if not turn.verification.ok:
+                    metrics["outcome"] = "verification_failed"
+        return turn
 
     def load_context(self, state: GraphState, runtime: Runtime[Request]):
         turn, meta = state["turn"], runtime.context.meta
@@ -252,7 +267,18 @@ class AgentV4:
         session, turn, actions = state["session"], state["turn"], state["step"].actions
         pending = runtime.context.pending
 
+        parent = tracing.current.get()
+
         def run(action):
+            with tracing.span(action.tool, "tool", parent=parent) as metrics:
+                receipt, reused, error = execute(action)
+                if error:
+                    metrics["outcome"] = "tool_failed"
+                else:
+                    metrics.update(execution_mode=receipt.execution_mode, cached=receipt.cached_reuse)
+                return receipt, reused, error
+
+        def execute(action):
             if action.tool != SOLVE:
                 return self._run(action, session)
             token = pending_plan.set(pending)
@@ -306,6 +332,7 @@ class AgentV4:
 
         check = verify(reply)
         if not check.ok and reply is not local:
+            req.draft_rejections = tracing.rejection_codes(check.errors)
             turn.diagnostics.extend(check.errors)
             turn.llm_mode = "offline"
             reply, check = local, verify(local)

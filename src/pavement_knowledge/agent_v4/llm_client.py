@@ -12,7 +12,7 @@ import httpx
 
 from pavement_knowledge.config import load_llm_settings as project_llm_settings
 
-from . import CONFIG, ROOT
+from . import CONFIG, ROOT, tracing
 from .registry import parameter_model
 from .session_state import ConstraintsV4, DialogueReply, PlanStep, ReplyV4, local_db_path
 
@@ -288,34 +288,40 @@ class DeepSeekClient:
         if self.ledger is None:
             self.ledger = LLMUsageLedger(self.ledger_path)
         seq = self.ledger.reserve(purpose, model, state.session_id, turn.turn_idx)
-        started, outcome, usage = perf_counter(), "invalid_response", {}
-        try:
-            with httpx.Client(timeout=httpx.Timeout(180 if effort else 45, connect=10), trust_env=False,
-                              transport=self.transport, follow_redirects=False) as client:
-                response = client.post(base + "/chat/completions", json=payload,
-                                       headers={"Authorization": "Bearer " + self.settings["api_key"]})
-            response.raise_for_status()
-            data = response.json()
-            usage = {k: v for k, v in (data.get("usage") or {}).items() if type(v) is int and v >= 0}
-            choice = data["choices"][0]
-            if choice.get("finish_reason") == "length":
-                outcome = "length"
-                raise LLMError("DeepSeek 输出达到长度上限，已切换到本地处理。")
-            obj = _decode(choice["message"]["content"])
-            reply = schema.model_validate(obj)
-            outcome = "ok"
-            return reply
-        except httpx.HTTPStatusError as exc:
-            outcome = f"http_{exc.response.status_code}"
-            raise LLMError(f"DeepSeek 请求未成功（{outcome}）。") from None
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            outcome = type(exc).__name__
-            raise LLMError("DeepSeek 连接失败。") from None
-        except (ValueError, IndexError, KeyError, TypeError, AttributeError):
-            raise LLMError("DeepSeek 返回内容未通过结构校验。") from None
-        finally:
-            event = self.ledger.complete(seq, latency_ms=(perf_counter()-started)*1000, outcome=outcome, usage=usage)
-            turn.llm_usage.append(dict(purpose=purpose, model=model, **event))
+        with tracing.llm_call(purpose, model) as metrics:
+            started, outcome, usage = perf_counter(), "invalid_response", {}
+            try:
+                with httpx.Client(timeout=httpx.Timeout(180 if effort else 45, connect=10), trust_env=False,
+                                  transport=self.transport, follow_redirects=False) as client:
+                    response = client.post(base + "/chat/completions", json=payload,
+                                           headers={"Authorization": "Bearer " + self.settings["api_key"]})
+                response.raise_for_status()
+                data = response.json()
+                usage = {k: v for k, v in (data.get("usage") or {}).items() if type(v) is int and v >= 0}
+                choice = data["choices"][0]
+                if choice.get("finish_reason") == "length":
+                    outcome = "length"
+                    raise LLMError("DeepSeek 输出达到长度上限，已切换到本地处理。")
+                obj = _decode(choice["message"]["content"])
+                reply = schema.model_validate(obj)
+                outcome = "ok"
+                return reply
+            except httpx.HTTPStatusError as exc:
+                outcome = f"http_{exc.response.status_code}"
+                raise LLMError(f"DeepSeek 请求未成功（{outcome}）。") from None
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                outcome = type(exc).__name__
+                raise LLMError("DeepSeek 连接失败。") from None
+            except (ValueError, IndexError, KeyError, TypeError, AttributeError):
+                raise LLMError("DeepSeek 返回内容未通过结构校验。") from None
+            finally:
+                event = self.ledger.complete(seq, latency_ms=(perf_counter()-started)*1000, outcome=outcome, usage=usage)
+                turn.llm_usage.append(dict(purpose=purpose, model=model, **event))
+                metrics.update(outcome=outcome, latency_ms=event["latency_ms"])
+                if event["total_tokens"] is not None:
+                    metrics["usage_metadata"] = dict(input_tokens=event["prompt_tokens"],
+                                                     output_tokens=event["completion_tokens"],
+                                                     total_tokens=event["total_tokens"])
 
     def plan_turn(self, state, meta, turn, registry, fallback):
         if self.mode == "live" and not turn.diagnostics:

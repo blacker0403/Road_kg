@@ -2,6 +2,8 @@
 
 ## 当前状态速览（2026-12-15）
 
+**Agent V4 运行追踪**　工作台与 CLI 可按 [.env.example](.env.example) 启用 LangSmith。只记录阶段、模型用量、工具和核验指标，离线与评测保持隔离。在 `AgentV4.chat` 下查看 `llm_mode`、`draft_rejections` 和 `verified` 可区分模型草稿被退回与最终答复通过核验。两次模拟对话的追踪已从远端回读。[配置与验收](docs/progress.md#agent-v4-tracing-20261215)
+
 **Agent V4 对话更新**　工作台与 CLI 使用 [DeepSeek V4 Pro 配置](configs/agent_v4/agent_v4.yaml)，思考强度为 `high`。五年预测已区分交通增长情景和养护决策情景，工具执行前可校正错误的情景和聚合参数。七目录联合测试 429 项通过，详情见[验收记录](docs/progress.md#agent-v4-pro-20261215)。本次使用模拟传输，未运行付费评测。[UI 启动命令](README.md#ui-启动命令)
 
 **统一 Python 环境**　根目录执行 `uv sync --locked`。研究、Agent、预测和嵌入重排统一使用 `.venv/bin/python`，macOS 的 LightGBM 需要 `libomp`。七目录联合测试 418 项通过，主线 169 项和历史清单核验均无漂移。两份原锁及合并前的源码和清单见[环境合并前快照](archive/pre_unification_20261215/)。[环境核验记录](docs/progress.md#unified-env-20261215)
