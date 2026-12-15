@@ -1,0 +1,99 @@
+/* Keep the shared layout and chart typography in the frozen, same-origin base sheet. */
+@import url("./base.css");
+
+:root {
+  --ink: #162f30; --muted: #526c69; --brand: #076558; --teal: #007e69;
+  --side: #f4f8f6; --line: #dae6e2; --canvas: #f4f7f6; --soft: #eaf5f0; --pale: #e0f2ea;
+}
+.mast { min-height: 64px }
+.mark { background: linear-gradient(145deg,#0e8572,#05594c) }
+.brand h1 { font-size: 18px; letter-spacing: .01em }
+.brand h1 b { margin-left: 4px; border-radius: 6px; background: var(--soft); padding: 3px 6px; font-size: 13px }
+.authority { font-size: 12px; letter-spacing: .03em }
+#ai-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; background: currentColor }
+#project-stats { margin-top: auto; border-top: 1px solid var(--line); padding: 18px 1px 21px; font-size: 12px; color: var(--muted) }
+#project-stats .row { justify-content: space-between; margin-top: 6px }
+#project-stats b { font-weight: 550; color: var(--ink) }
+#dialogue { --gutter: max(20px, (100% - 840px) / 2) }
+.welcome { width: min(100%,560px) }
+.welcome .landscape { width: 80%; max-width: 420px }
+.welcome h2 { font-weight: 650; letter-spacing: -.025em }
+.welcome .intro { font-size: 14px }
+.starters { max-width: 427px; margin-top: 22px }
+.starters button { line-height: 1.55; padding: 12px 15px }
+.starters button:hover { transform: translateY(-1px); box-shadow: 0 3px 10px #1a583f0a }
+#composer { padding: 14px 15px 11px; border-radius: 17px; background: white; box-shadow: 0 4px 20px #174a3d0c }
+#message { font-size: 15px; min-height: 53px }
+.profile-control { display: flex; align-items: center; gap: 2px; color: var(--brand); margin-right: auto; border-radius: 8px; padding-left: 8px; background: var(--soft) }
+.profile-control svg { width: 15px }
+#composer #profile { background: transparent; color: var(--brand); font-size: 12px; min-height: 32px; padding: 5px; font-weight: 570; border: none; margin: 0 }
+#composer .key-hint { margin-right: 7px }
+#send { width: 36px; height: 36px; border-radius: 12px }
+#constraints { padding: 7px 0 9px; max-height: 84px; overflow: auto }
+#constraints span { font-size: 12px; background: #f2f6f4 }
+#feed .user { background: #e4f3ee; font-size: 15px }
+.answer { min-width: 0 }
+.byline { flex-wrap: wrap; gap: 8px }
+.prose { font-size: 15px; line-height: 1.9 }
+.prose p { margin: 11px 0 }
+.checks { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; margin: 14px 0 10px; color: var(--muted); font-size: 12px }
+.checks code { font-size: 11px; font-weight: 500; color: #354f4a }
+.tag.neutral { color: #506068; background: #eef2f4 }
+.tag.verified { color: #075c48; background: #dcf2e9 }
+.tag.source { background: #eaf2f8; color: #245c76 }
+.timeline { margin-top: 9px }
+.trace { overflow-wrap: anywhere; min-width: 0 }
+.trace .receipt { font-weight: 600; margin-bottom: 5px }
+.trace small { font-weight: 450 }
+.trace > .fine:last-child { margin-top: 9px }
+details summary { cursor: pointer }
+details pre { font: 12px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; padding: 12px; color: var(--ink); background: var(--canvas); border-radius: 9px }
+.panel > .tagline, .panel .v32-controls, .panel > .grid, .panel .filters { margin-block: 12px }
+.panel > .tagline:empty { display: none }
+.panel .chart { max-width: 900px; margin-inline: auto }
+.panel .notice { margin-block: 10px }
+.panel .excerpt { font-size: 14px; margin-bottom: 6px; line-height: 1.85 }
+#bench .panel { padding: 19px 21px }
+#bench .head h3 { font-size: 16px }
+#bench .head { margin-bottom: 12px }
+#bench .legend { justify-content: center }
+#bench #strip { padding-top: 6px }
+#bench #strip svg { max-width: 100% }
+#bench .v32-toggle { margin-top: 8px }
+#bench .grid { row-gap: 11px }
+#bench .panel > label:has(select), #bench label:has(#axis) { max-width: 360px; margin-bottom: 12px }
+#preview { margin-top: 14px }
+#preview label { margin-bottom: 8px }
+#drawer-body > .panel { margin-block: 12px; padding: 14px }
+#drawer-body > button { float: right }
+#drawer-body > b { overflow-wrap: anywhere }
+@media (max-width:800px) {
+  #dialogue { --gutter: 16px }
+  .mast { min-height: 57px }
+  .brand h1 { font-size: 16px }
+  .welcome .landscape { width: 72% }
+  .welcome .intro { font-size: 13px }
+  .byline small { font-size: 11px }
+  #bench .panel { padding: 14px 13px }
+  #bench .chart text { font-size: 13px }
+  #composer .key-hint { display: none }
+  #composer #profile { font-size: 12px; max-width: 200px }
+  .checks { gap: 6px 10px }
+  #feed .prose, #feed .user { font-size: 14px }
+}
+@media (max-width:600px) {
+  .model > #ai-badge { display: inline-flex }
+  #quota { font-size: 10px }
+  .mast .brand { min-width: calc(100% - 48px) }
+  .project-badges code { max-width: 31vw }
+  #composer { padding: 10px }
+  #composer .profile-control { max-width: calc(100% - 45px) }
+  #feed { gap: 16px }
+  .byline { gap: 5px }
+  .byline small { margin-left: 0 }
+  .welcome h2 { font-size: 20px }
+  .starters button { padding: 10px }
+  .unit-band button { padding-inline: 6px }
+  .compose { padding-bottom: max(8px, env(safe-area-inset-bottom)) }
+  .disclaimer { font-size: 10px; margin-top: 7px }
+}

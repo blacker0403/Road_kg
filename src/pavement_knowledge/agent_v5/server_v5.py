@@ -1,0 +1,364 @@
+"""Same-origin V5 workbench. Only the selected chat runtime may contact a model."""
+from contextlib import asynccontextmanager, closing
+from functools import partial
+from pathlib import Path
+import re
+import sqlite3
+from threading import RLock
+from typing import Literal
+from urllib.parse import quote
+
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+
+from ..agent_v4 import server_uploads
+from ..agent_v4.decision_inputs import settings
+from ..agent_v4.delivery import STYLE
+from ..agent_v4.planner import _mounted_aliases, treatment_names
+from ..agent_v4.schemas import ToolReceiptV4
+from ..agent_v4.server import Chat as ChatV4, NewSession, Solve, _turn
+from ..agent_v4.session_state import session_lock
+from ..agent_v4.workbench import Workbench
+from ..agent_v4.workbench_plans import PlanViews
+from . import llm_client_v5
+from .config_v5 import CONFIG, EMPTY, ROAD, ROOT, WORKSPACE, Profile, RuntimeCapabilities, mounted_database
+from .llm_client_v5 import LLMBudgetExceeded, interactive_ledger_path
+from .orchestrator_v5 import AgentV5
+from .planner_v5 import standalone_config
+from .workspace_v5 import CapabilityGateV5, _bind, _forecast, confirm_and_ingest, export_report
+
+API = "/api/v5"
+PROJECT = API + "/projects/{project_id}"
+SESSION = API + "/sessions/{session_id}"
+MAX_CALLS = CONFIG["llm_usage"]["max_calls"]
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+       "connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'self'")
+confirm = _bind(server_uploads.confirm, confirm_and_ingest=confirm_and_ingest)
+
+
+class Chat(ChatV4):
+    profile: Profile | None = None
+
+
+def _workbench(agent):
+    # V4's views instantiate their own gates and decorated tool functions. Supply V5
+    # dependencies in private namespaces so even the in-repository root is isolated.
+    tools = agent.registry.tools
+
+    class Research(Workbench):
+        __init__ = _bind(Workbench.__init__, CapabilityGate=CapabilityGateV5)
+
+        def forecast(self, meta, route_id=None, segment_id=None, mode="auto", target_year=None, scenario="medium"):
+            archived = partial(tools["query_archived_forecast"], scenario=scenario)
+            forecast = _bind(Workbench.forecast, forecast_frame=_forecast, query_archived_forecast=archived)
+            return forecast(self, meta, route_id, segment_id, mode, target_year)
+
+        unit = _bind(Workbench.unit, query_engineering_facts=tools["query_engineering_facts"],
+                     run_deontic_screening=tools["run_deontic_screening"])
+        _voi = _bind(Workbench._voi, optimize_combinatorial_voi=tools["optimize_combinatorial_voi"])
+
+    class Plans(PlanViews):
+        compare = _bind(PlanViews.compare, compare_portfolio_plans=tools["compare_portfolio_plans"])
+
+    return Research(agent.manager), Plans
+
+
+def _public_turn(turn):
+    return _turn(turn) | {"has_engineering_receipts": bool(turn.receipts)}
+
+
+def _usage(path):
+    if not path.is_file():
+        return 0
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA query_only=ON")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='calls'").fetchone():
+            return 0
+        return db.execute("SELECT count(*) FROM calls").fetchone()[0]
+
+
+def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mode="live",
+                        default_profile="pro", enable_tracing=None, trace_tags=()) -> FastAPI:
+    if mode not in ("offline", "live"):
+        raise ValueError("请选择 offline 或 live。")
+    RuntimeCapabilities(default_profile)
+    defaults = RuntimeCapabilities("offline" if mode == "offline" else default_profile)
+    ledger = interactive_ledger_path(db_dir, ledger_path)
+    runtimes = {}
+    lock = RLock()
+
+    def runtime(profile):
+        selected = RuntimeCapabilities(profile).mode
+        key = selected, profile
+        with lock:
+            if key not in runtimes:
+                trace = selected == "live" and db_dir is None if enable_tracing is None else enable_tracing
+                runtimes[key] = AgentV5(db_dir=db_dir, projects_root=projects_root, ledger_path=ledger,
+                                        mode=selected, profile=profile, enable_tracing=trace,
+                                        trace_tags=("workbench", *trace_tags))
+            return runtimes[key]
+
+    agent = runtime(defaults.profile)
+    manager = agent.manager
+    research, plans_view = _workbench(agent)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        try:
+            yield
+        finally:
+            for instance in runtimes.values():
+                instance.close()
+
+    app = FastAPI(title="公路养护决策助手 V5", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.agent = agent
+    app.state.runtimes = runtimes
+
+    @app.middleware("http")
+    async def same_origin(request, call_next):
+        origin = request.headers.get("origin")
+        site = request.headers.get("sec-fetch-site")
+        if request.method == "POST" and (
+                origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}"
+                or site not in (None, "same-origin", "none")):
+            response = JSONResponse({"detail": "请从当前工作台提交。"}, status_code=403)
+        else:
+            response = await call_next(request)
+        response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                                 "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP})
+        return response
+
+    @app.exception_handler(ValueError)
+    @app.exception_handler(KeyError)
+    @app.exception_handler(LLMBudgetExceeded)
+    async def error(_, exc):
+        if isinstance(exc, LLMBudgetExceeded):
+            return JSONResponse({"detail": "对话调用额度已用完，可切换到 Offline。"}, status_code=429)
+        missing = isinstance(exc, KeyError) or str(exc).startswith("Unknown project:")
+        detail = str(exc.args[0]) if isinstance(exc, KeyError) else str(exc)
+        return JSONResponse({"detail": detail}, status_code=404 if missing else 422)
+
+    def inventory():
+        with lock:
+            custom = sorted(p.parent.name for p in manager.projects_root.glob("*/metadata.json")
+                            if p.parent.name not in (ROAD, EMPTY, "_staging") and not p.parent.is_symlink()
+                            and p.is_file() and not p.is_symlink())
+        projects = [manager.get_project(EMPTY)]
+        if default := manager.available_default():
+            projects.append(default)
+        return projects + [manager.get_project(pid) for pid in custom]
+
+    def session_project(sid):
+        if not (project := agent.store.project_id(sid)):
+            raise KeyError("会话不存在。")
+        return project
+
+    @app.get("/")
+    def home():
+        return RedirectResponse("/agent_v5/")
+
+    @app.get(API + "/health")
+    def health():
+        config = llm_client_v5.load_llm_settings(ROOT)
+        return dict(status="ok", project_count=len(inventory()), capabilities=defaults.public(),
+                    forecast_bundle_available=WORKSPACE["forecast_bundle"].is_file(),
+                    llm=dict(used=_usage(ledger), max_calls=MAX_CALLS, default_mode=defaults.mode,
+                             default_profile=defaults.profile, ready=bool(config.get("api_key") and config.get("base_url"))))
+
+    @app.get(API + "/projects")
+    def projects():
+        return dict(projects=inventory())
+
+    @app.post(API + "/projects/upload")
+    async def upload(request: Request):
+        mime = request.headers.get("content-type", "")
+        kind = mime.partition(";")[0].strip().lower()
+        if kind == "application/json":
+            data = await request.json()
+            name = data.get("file_path") if isinstance(data, dict) else None
+            if not isinstance(name, str) or ".." in Path(name).parts or "\x00" in name or "\\" in name:
+                raise ValueError("请指定有效的本地 file_path。")
+            try:
+                source = Path(name).expanduser()
+                if source.is_symlink() or not source.is_file():
+                    raise ValueError("请选择有效的本地文件。")
+            except (OSError, RuntimeError) as exc:
+                raise ValueError("无法读取指定的本地路径。") from exc
+            return await run_in_threadpool(server_uploads.stage, manager, source)
+        if kind != "multipart/form-data":
+            raise ValueError("请以 multipart 或 JSON 上传。")
+        name, content = await run_in_threadpool(server_uploads.multipart_file, mime, await request.body())
+        if not name or name.startswith("~") or any(c in name for c in "/\\\x00\r\n") or not content:
+            raise ValueError("请上传非空文件，文件名不可包含路径。")
+        return await run_in_threadpool(server_uploads.stage, manager, name, content)
+
+    @app.post(PROJECT + "/confirm_mapping")
+    def confirm_mapping(project_id: str, body: server_uploads.Confirmation):
+        with lock:
+            return confirm(manager, project_id, body)
+
+    @app.get(API + "/sessions")
+    def sessions(project_id: str | None = None):
+        return dict(sessions=[s for s in agent.list_sessions() if project_id is None or s["project_id"] == project_id])
+
+    @app.post(API + "/sessions")
+    def create_session(body: NewSession):
+        return dict(session_id=agent.create_session(body.project_id), project_id=body.project_id)
+
+    @app.get(SESSION)
+    def session(session_id: str):
+        with session_lock(agent.store.path, session_id):
+            state = agent.session_snapshot(session_id)
+            return dict(session_id=session_id, project_id=state.project_id, constraints=state.constraints(),
+                        latest_plan_id=state.latest_plan_id, previous_plan_id=state.previous_plan_id,
+                        turns=[_public_turn(t) for t in agent.get_session_history(session_id)])
+
+    @app.post(SESSION + "/chat")
+    def chat(session_id: str, body: Chat):
+        # An explicit offline request always wins. A profile alone selects its configured mode.
+        profile = body.profile or (default_profile if body.mode == "live" else defaults.profile)
+        selected = runtime("offline" if body.mode == "offline" else profile)
+        with session_lock(agent.store.path, session_id):
+            session_project(session_id)
+            if selected.client.mode == "live" and not standalone_config(body.message) and _usage(ledger) >= MAX_CALLS:
+                raise LLMBudgetExceeded()
+            turn = selected.chat(body.message, session_id=session_id, raise_on_budget=True)
+            return _public_turn(turn) | {"constraints": selected.get_session(session_id).constraints()}
+
+    @app.post(PROJECT + "/solve_portfolio")
+    def solve(project_id: str, body: Solve, session_id: str | None = Query(None, min_length=1)) -> ToolReceiptV4:
+        edits = body.model_dump(exclude_unset=True)
+        for name in ("route_ids", "segment_ids", "excluded_treatments"):
+            if name in edits and edits[name] is None:
+                edits[name] = []
+        return agent.solve_portfolio(project_id, edits, session_id=session_id)
+
+    @app.post(SESSION + "/solve")
+    def solve_session(session_id: str, body: Solve) -> ToolReceiptV4:
+        return solve(session_project(session_id), body, session_id)
+
+    @app.get(PROJECT + "/strip_map")
+    def strip_map(project_id: str, route_id: str | None = None, direction: str | None = None,
+                  lane: str | None = None, plan_id: str | None = None):
+        return research.strip(manager.get_project(project_id), route_id, direction, lane, plan_id)
+
+    @app.get(PROJECT + "/unit/{segment_id:path}")
+    def unit(project_id: str, segment_id: str, plan_id: str | None = None):
+        return research.unit(manager.get_project(project_id), segment_id, plan_id)
+
+    @app.get(PROJECT + "/forecast")
+    def forecast(project_id: str, route_id: str | None = None, segment_id: str | None = None,
+                 mode: Literal["auto", "archived", "archived_query", "live", "live_inference"] = "auto",
+                 target_year: int | None = Query(None, gt=0),
+                 scenario: Literal["baseline", "low", "medium", "high"] = "medium"):
+        if project_id == ROAD and mode in ("live", "live_inference") and not WORKSPACE["forecast_bundle"].is_file():
+            raise ValueError("当前缺少冻结模型，可改用本项目的归档预测。")
+        return research.forecast(manager.get_project(project_id), route_id, segment_id, mode, target_year, scenario)
+
+    @app.get(PROJECT + "/forecast_v3_2")
+    def forecast_v3_2(
+        project_id: str,
+        segment_id: str | None = None,
+        scenario: Literal["baseline", "low", "medium", "high"] = "medium",
+        treatment_id: str | None = None,
+        treatment_year: int | None = Query(None, ge=2026, le=2030),
+        timing: Literal["pre_inspection", "post_inspection"] = "pre_inspection",
+    ):
+        return research.forecast_v3_2(
+            manager.get_project(project_id),
+            segment_id=segment_id,
+            scenario=scenario,
+            treatment_id=treatment_id,
+            treatment_year=treatment_year,
+            timing=timing,
+        )
+
+    @app.get(PROJECT + "/smaa")
+    def smaa(project_id: str, route_id: str | None = None, weight_regime: str = "W_ordinal",
+             top_k: int = Query(50, ge=1)):
+        return research.smaa(manager.get_project(project_id), route_id, weight_regime, top_k)
+
+    @app.get(PROJECT + "/pareto")
+    def pareto(project_id: str, plan_id: str | None = None, route_id: str | None = None):
+        return plans_view(manager, manager.get_project(project_id)).pareto(plan_id, route_id)
+
+    @app.get(PROJECT + "/voi")
+    def voi(project_id: str, budget_yuan: float = Query(500000., gt=0, allow_inf_nan=False),
+            route_ids: list[str] | None = Query(None), refresh: bool = False):
+        routes = [r.strip() for item in route_ids or [] for r in item.split(",")]
+        return research.voi(manager.get_project(project_id), budget_yuan, routes, refresh)
+
+    @app.get(API + "/workbench/overview")
+    @app.get(PROJECT + "/plans")
+    def plans(project_id: str):
+        meta = manager.get_project(project_id)
+        _, catalog = settings(meta)
+        priced = catalog["treatments"]
+        methods = treatment_names() | {tid: spec.get("name", tid) for tid, spec in priced.items()}
+        routes = {r: f"{name} · {code}" for r, code, name in _mounted_aliases(mounted_database())} if project_id == ROAD else {}
+        return dict(**plans_view(manager, meta).listing(), treatments=methods,
+                    priced_treatments=list(priced), route_names=routes)
+
+    @app.get(PROJECT + "/plans/compare")
+    def compare(project_id: str, plan_a: str, plan_b: str):
+        return plans_view(manager, manager.get_project(project_id)).compare(plan_a, plan_b)
+
+    @app.get(API + "/workbench/ledgers")
+    @app.get(PROJECT + "/ledgers")
+    def ledgers(project_id: str, plan_id: str | None = None):
+        return plans_view(manager, manager.get_project(project_id)).ledgers(plan_id)
+
+    @app.get(API + "/workbench/ledgers/{ledger_id}")
+    @app.get(PROJECT + "/ledgers/{ledger_id}")
+    def ledger_file(project_id: str, ledger_id: str, plan_id: str | None = None,
+                    download: Literal["0", "1"] = "0", sheet: str | None = None,
+                    limit: int = Query(25, ge=1, le=1000)):
+        view = plans_view(manager, manager.get_project(project_id))
+        result = view.ledger(plan_id, ledger_id, sheet, limit, download == "1")
+        if download == "1":
+            return FileResponse(result, filename=result.name)
+        return result
+
+    @app.get(API + "/report.css")
+    def report_style():
+        return Response(STYLE + "progress{width:100%;accent-color:#147264}", media_type="text/css")
+
+    @app.get(SESSION + "/export_report")
+    def report(session_id: str, format: Literal["md", "html"] = "md", plan_id: str | None = None,
+               download: Literal["0", "1"] = "0"):
+        with session_lock(agent.store.path, session_id):
+            # Choosing a comparison snapshot for export must not change the active chat plan.
+            state = agent.session_snapshot(session_id).engineering_state
+            if plan_id:
+                _, plan = plans_view(manager, manager.get_project(state.project_id)).snapshot(plan_id)
+                if not plan:
+                    raise ValueError("请先求解本项目方案，再生成年度建议。")
+                state.plan_registry[plan_id] = plan
+                state.latest_plan_id = plan_id
+            files = export_report(state, manager, agent.reports)
+            path = Path(files["markdown" if format == "md" else "html"])
+            mime = "text/markdown" if format == "md" else "text/html"
+            if download == "1":
+                return FileResponse(path, filename=path.name, media_type=mime)
+            body = path.read_text()
+            if format == "html":
+                body = body.replace(f"<style>{STYLE}</style>", f'<link rel="stylesheet" href="{API}/report.css">')
+                body = re.sub(r'<div class="bar"><b style="width:([\d.]+)%"></b></div>',
+                              r'<progress aria-label="预算使用率" max="100" value="\1"></progress>', body)
+                body = re.sub(r' style="[^"]*"', "", body)
+            base = f"{API}/projects/{quote(state.project_id)}/ledgers/"
+            for file in files["ledgers"]:
+                name = Path(file).name
+                link = f"{base}{name[:2]}?plan_id={files['plan_id']}&download=1"
+                body = body.replace("ledgers/" + name, link.replace("&", "&amp;") if format == "html" else link)
+            return Response(body, media_type=mime)
+
+    @app.get("/agent_v5/base.css")
+    def base_style():
+        return FileResponse(ROOT / "app/agent_v4/styles.css", media_type="text/css")
+
+    app.mount("/agent_v5", StaticFiles(directory=ROOT / "app/agent_v5", html=True), name="agent_v5")
+    return app

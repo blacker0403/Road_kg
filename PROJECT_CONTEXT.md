@@ -2,6 +2,8 @@
 
 ## 当前状态速览（2026-12-15）
 
+**Agent V5 验收与发布**　已在独立目录与 [8782 工作台](http://127.0.0.1:8782/agent_v5/) 完成交付并完成主线封存（201 个活跃文件，新增 30 个 V5 文件，`LOCK_SHA256 = 8535a5caf4ccfc7e8e966baee7ca9ed37a698d91ed4f731e653a76e2ed565f58`；[封存前快照](archive/pre_agent_v5_20261215/) 校验不变）。日常入口保留 [8781 V4](http://127.0.0.1:8781/agent_v4/)，V4 与 A–E 资产零改动。联合回归（`tests/agent_v4` + `tests/agent_v5` + `tests/thesis_evaluation_v3`）**382/382 通过**，Phase E `--verify-only` 为 `drift=[]`。最终对照评测（[最终验收报告](results/research/agent_v5/eval_final/agent_v5_acceptance_report.md)）Offline 与 Mock HTTP 均为 **19 通过 / 0 失败 / 11 待人工复核**（30 题 53 轮，0 外部调用；独立核验探针 6/6，Mock 实际成稿探针 3/3）。真实 DeepSeek Pro 在线探针（`D01,D06,D08,D13,D14,D15`，共 37/50 笔账本占用）与 LangSmith（30 roots / 233 runs，`privacy ok: True`）完成调优后，又完成 `codex_review` 19 项问题修复与真实 Chrome 端到端验收（0 报错，验证 `plan_v1`→`plan_v2` 多轮调预算及五研究页签）。待办：11 题（15 轮）开放性问答待人工评分，审阅修复后尚未重跑付费在线探针。[完整记录与启停命令](docs/progress.md#agent-v5-release-20261215)
+
 **Agent V4 运行追踪**　工作台与 CLI 可按 [.env.example](.env.example) 启用 LangSmith。只记录阶段、模型用量、工具和核验指标，离线与评测保持隔离。在 `AgentV4.chat` 下查看 `llm_mode`、`draft_rejections` 和 `verified` 可区分模型草稿被退回与最终答复通过核验。两次模拟对话的追踪已从远端回读。[配置与验收](docs/progress.md#agent-v4-tracing-20261215)
 
 **Agent V4 对话更新**　工作台与 CLI 使用 [DeepSeek V4 Pro 配置](configs/agent_v4/agent_v4.yaml)，思考强度为 `high`。五年预测已区分交通增长情景和养护决策情景，工具执行前可校正错误的情景和聚合参数。七目录联合测试 429 项通过，详情见[验收记录](docs/progress.md#agent-v4-pro-20261215)。本次使用模拟传输，未运行付费评测。[UI 启动命令](README.md#ui-启动命令)

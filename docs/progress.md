@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-15）
 
-> **阅读提示**　按时间正序追加。最新验收见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)，全量命令见 [Agent V4 对话更新](#agent-v4-pro-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [Agent V5 终验、审阅修复与主线封存](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，上次发布见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -1787,4 +1787,106 @@ export MPLCONFIGDIR=/private/tmp/roadkg-mpl
 .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4/test_tracing.py -v
 .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4 tests/thesis_evaluation_v3 -v
 .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+<a id="agent-f51-f52-20261215"></a>
+## 2026-12-15 Agent F5.1 与 F5.2 离线验收
+
+[实施计划](agent_v5_orchestration_plan.md)第 2.5 节对应的编排和证据核验已在独立 V5 包中实现。日常入口仍为 V4。测试使用临时项目、会话、账本、模拟 HTTP 与本地追踪替身，真实模型请求为 0。尚未执行 F5.3、在线效果评测或工作台切换。
+
+**对话与证据**　每轮保存有界脱敏摘要，指代和工程约束分开维护。独立身份查询不调用模型，普通对话和澄清走单次决策，证据已足的工具请求直接进入成稿。按注册表裁剪工具，用相同的紧凑 JSON 编码统计 UTF-8 字节。默认项目保留全部 11 个工具，契约从 11,724 字节降到 2,728 字节，减少 76.73%。空项目仅保留知识检索，契约为 82 字节。此处统计工具定义，不含消息、回执和答复格式。证据按相关性、范围、审核状态和原文锚点分级。程序按回执路径填值，单独记录初稿拒绝原因、修复次数和最终来源。
+
+**方案一致性**　LangGraph 只持久化已完成轮次。在目录发布前记录待发布方案及目录标识，按已提交的会话检查点判断是否保留新方案。故障注入覆盖发布失败、写检查点失败，以及子进程在 SQLite 提交前和提交后直接退出。重启后核对预算、活动版本、历史、快照和台账。提交前失败保留旧方案，提交后退出保留新方案。未做整机断电实验。
+
+**本步文件**　下列 15 个文件为本步新增，另更新本记录和 [PROJECT_CONTEXT.md](../PROJECT_CONTEXT.md)。
+
+- `src/pavement_knowledge/agent_v5/` 下的 `__init__.py`、`config_v5.py`、`state_v5.py`、`workspace_v5.py`、`llm_client_v5.py`、`planner_v5.py`、`orchestrator_v5.py`、`evidence_selector.py`、`verifier_v5.py`、`repair_v5.py`、`tracing_v5.py`。
+- `tests/agent_v5/` 下的 `conftest.py`、`test_context_and_planner_v5.py`、`test_evidence_verifier_repair_v5.py`、`test_isolation_and_security_v5.py`。保留 F5.0 的 `test_v4_baseline_repro.py`。
+
+**验证结果**　V5 共 94 项通过，0 失败，耗时 16.56 秒，含 9 项 F5.0 基线。V4 共 146 项通过，0 失败，按指定条件排除 1 项封存检查，耗时 110.67 秒。V4 数据库目录下 69 个文件的路径、大小、修改时间与 SHA-256 均与启动前一致。V4 的 28 个 Python 源文件与主线清单逐一匹配。原有 README 和环境文件摘要不变。
+
+**发布限制**　Phase E 的 `--verify-only` 仍在主线清单处报告差异。开始时有 6 个 F5.0 文件未登记，结束时另有本步 15 个新增文件，共 21 项。差异中没有已登记文件。未改动清单、信任锚或冻结资产，未提交或推送。清单登记留待主责方逐项复核。
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v5 -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4 -k "not test_diagnostic_and_current_agent_adapters_are_both_sealed" -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+<a id="agent-f53-20261215"></a>
+## 2026-12-15 Agent F5.3 工作台与双版本对照
+
+**入口与回退**　V5 独立运行于 [8782 工作台](http://127.0.0.1:8782/agent_v5/)，服务和 CLI 均默认 `live / pro`。日常仍用 [8781 V4](http://127.0.0.1:8781/agent_v4/)，本轮未切换或停止该服务。V5 按模式和配置分别建立运行实例，同一实例组共用 `databases/agent_v5/checkpoints_v5.sqlite3` 和 `interactive_llm_usage_v5.sqlite3`。显式选择 Offline 可本地处理当前轮次。表单试排通过核验后发布方案并写入会话检查点，不增加虚构对话。导出旧版报告不会切换活动方案。停止 V5 即可回到原入口。仅当 V4 已停止时，才需用下方回退命令重启 V4。
+
+**本步文件**　按本轮启动时的工作树计，新增 8 个、修改 8 个源码、测试或文档文件。
+
+- 新增 `src/pavement_knowledge/agent_v5/server_v5.py`、`app/agent_v5/{index.html,app.js,styles.css}`、`scripts/agent_v5/{run_agent_v5_server.py,cli_chat.py,run_agent_v5_evaluation.py}` 和 `tests/agent_v5/test_tracing_server_cli_v5.py`。
+- 修改 `src/pavement_knowledge/agent_v5/{orchestrator_v5.py,state_v5.py,llm_client_v5.py,repair_v5.py,tracing_v5.py}`、`scripts/agent_v5/inspect_langsmith_traces.py`、`PROJECT_CONTEXT.md` 和本记录。保留本轮之前的工作树改动。
+
+**交互验证**　使用空闲端口、临时状态和真实 Uvicorn HTTP 请求重放 D01。表单发布 500 万元方案后，连续询问身份和其他配置，均未调用工具或模型，方案与约束不变。随后改为 400 万元，只重算 MILP，其他约束保持不变。已核对 6 张台账的下载、预算工作表、报告版本与 HTML 预算进度，并验证跨源提交返回 403。见 [HTTP 记录](../results/research/agent_v5/f53_20261215_01/workbench_http.json)。使用 [jsdom 与本地 HTTP](../results/research/agent_v5/f53_20261215_01/workbench_jsdom.log) 验证三种配置、五个研究页签、回执标识、声明与修复、恶意文本按纯文本展示、项目导入、两次表单求解、方案比较、预览和对话续算。浏览器控制不可用，真实浏览器布局及交互仍待复核。
+
+**冻结场景对照**　[离线报告](../results/research/agent_v5/f53_20261215_01/offline/report.md)和[模拟 HTTP 报告](../results/research/agent_v5/f53_20261215_01/mock/report.md)分别附有 `runs.jsonl`、`comparison_summary.json`、`comparison_summary.csv`。每组为开发集 15 题和留出集 15 题，共 53 轮。逐项核对输入摘要、120 条整题记录与 212 个轮次。每组 15 轮开放回答均标为 `pending_human_review`。若客观检查已失败，整题计失败并保留该轮人工评审要求。
+
+| 运行方式 | 版本 | 通过 / 失败 / 待评 | 通过率 | 无关工具 | 漏调 | 参数正确 | 模拟请求 | P50 / P95 毫秒 |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| 离线 | V4 | 16 / 11 / 3 | 53.33% | 0/14 | 3/38 | 23/23 | 0 | 10.52 / 115.58 |
+| 离线 | V5 | 19 / 2 / 9 | 63.33% | 0/14 | 1/38 | 23/23 | 0 | 12.65 / 134.46 |
+| 模拟 HTTP | V4 | 16 / 10 / 4 | 53.33% | 1/14 | 1/38 | 23/23 | 126 | 19.36 / 173.77 |
+| 模拟 HTTP | V5 | 18 / 2 / 10 | 60.00% | 0/14 | 0/38 | 23/23 | 90 | 15.77 / 142.10 |
+
+V5 模拟传输中 36 轮发起成稿，21 轮直接采纳，15 轮修复后采纳，其中 12 轮确定性修复、3 轮模型修复。50 轮发起模拟请求，1 轮完整回退。模拟响应未提供 token 用量，记录为空。离线和模拟结果均不能推断真实在线质量或耗时。
+
+**未通过场景**　两组 V5 均在 H15 引用了无关条文。离线 H14 的“排头那一处”追问再次查询预测，未取得首位单元的工程事实。模拟 H03 的草稿遗漏分布外风险提示，程序补齐后通过最终核验，仍未满足冻结的原稿无拒绝要求。未按留出题改写路由或评分条件。D01 三轮客观检查均通过，配置追问的开放评分仍待人工复核。
+
+**追踪与额度**　并发测试使用 LangSmith 替身，核对根记录、阶段、并行工具、模型子记录及创建和结束载荷，`privacy_issues` 未发现违规。启动、提交或回写失败未影响业务结果。超时保留本地答复，HTTP 额度耗尽返回 429，含成稿和修复阶段中断。用本地替身验证双版本共用 3 次探针额度，预留序号连续，禁止重用旧批次。真实 DeepSeek 和远程 LangSmith 调用均为 0。在线探针须显式选择 `--mode live-probe --allow-live --out <独立批次目录>`，两版共用批次根目录的 `live_probe_ledger.sqlite3`。默认上限 25 次，最大 50 次。`--trace-langsmith --tags <脱敏标签>` 仅用于在线批次。未启动真实探针或远端复核。
+
+**回归与完整性**　指定 V5 套件通过 117/117，耗时 28.33 秒，其中本步新增 23 项。V4、V5 和 Phase E 联合回归共 298 项，296 项通过，2 项失败，耗时 147.10 秒。`test_diagnostic_and_current_agent_adapters_are_both_sealed` 和 `test_seal_chain_and_phase_e_manifest` 均在主线目录清单检查处失败。`--verify-only` 启动前报告 21 个未登记 V5 文件，结束时共 29 个，差集恰为本步新增的 8 个文件。独立计算已登记的 171 个主线文件摘要，全部相符，其中含 28 个 V4 Python 源文件。另与启动前比对 V4 数据库目录 69 个文件、V4 源目录 55 个文件（含既有缓存）和 V4 应用、配置、脚本、测试、README、环境文件，合计 154 个文件的路径和 SHA-256 均不变。未改清单和信任锚，未提交或推送。后续由主责方逐项复核并登记，再做发布核验。
+
+**复现命令**　仓库根目录执行。下列评测使用本轮批次路径，重跑时请换用新目录以保留原始记录。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+.venv/bin/python -B scripts/agent_v5/run_agent_v5_evaluation.py --mode offline --split all --agents v4,v5 --out results/research/agent_v5/f53_20261215_01
+.venv/bin/python -B scripts/agent_v5/run_agent_v5_evaluation.py --mode mock --split all --agents v4,v5 --out results/research/agent_v5/f53_20261215_01
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v5 -v
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4 tests/agent_v5 tests/thesis_evaluation_v3 -v
+.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+
+# 沿用以上环境变量，以独立临时状态体验 CLI 和工作台
+trial_dir=$(mktemp -d /private/tmp/roadkg-v5.XXXXXXXX)
+.venv/bin/python -B scripts/agent_v5/cli_chat.py --mode offline --db-dir "$trial_dir" --session trial --prompt "你是什么模型？"
+.venv/bin/python -B scripts/agent_v5/run_agent_v5_server.py --port 8782 --db-dir "$trial_dir" --mode offline --no-trace
+
+# 仅在需要恢复已停止的 V4 时使用。此入口默认启用在线模型
+.venv/bin/python -B scripts/agent_v4/run_agent_v4_server.py --port 8781
+```
+
+<a id="agent-v5-release-20261215"></a>
+## 2026-12-15 Agent V5 终验、审阅修复与主线封存
+
+完成 [实施计划](agent_v5_orchestration_plan.md) 全部阶段与真实在线/浏览器闭环验收，见 [Agent V5 最终验收报告](../results/research/agent_v5/eval_final/agent_v5_acceptance_report.md)。
+
+**在线探针与 LangSmith 调优**　严守仅用开发集（`D01,D06,D08,D13,D14,D15`，共 13 轮）调优规则：R1 消耗 `16/25` 次 `deepseek-v4-pro` 请求（P50 `41.23 s`、P95 `166.75 s`，0 通过 / 3 失败 / 3 待评），暴露二次规划参数错位、预测默认参数不一致与核验绑定问题；中断 R2（占用 `7/20` 笔，含 1 笔未结算预留）定位版本回滚缺陷；修复后 R2b 在 `17` 次上限内完成全 6 题（消耗 `14` 次，三批合计 `37/50`），D01 第 3 轮发布 `plan_v2`，D08、D15 通过，P50 降至 `17.18 s`（-58.3%），P95 降至 `75.97 s`（-54.4%），12 对可比轮次总 token 降 `40.1%`。远程 LangSmith `roadkg-local` 回读 `30 roots / 233 runs`，`privacy {'ok': True, 'issues': {}}`。[两轮真实探针对照](../results/research/agent_v5/live_probe_r2b/round1_vs_round2.md)。
+
+**独立代码审阅与真实 Chrome 验收修复**　针对 `codex_review`（`review-astra` / `ultra`，`cx_mxoh0kz2_44c3f3`）指出的全部 `10 P1 + 9 P2` 缺陷逐项重构并新增 66 个回归用例；随后在真实 Google Chrome（临时端口 `8789`，`offline` 模式）验收中，验证五研究页签与声明/证据抽屉并捕获 `_portfolio_command` 封闭词表误拒内置“500 万元连片试排”的缺陷。改用结构化子句肯定/否定/疑问判定后复测，Chrome 零控制台错误、零失败请求完成“身份问答 → 广云 500 万元 `plan_v1` → 降预算 400 万元 `plan_v2` → 新会话快捷试排 `plan_v3`”全流程。注：`live_probe_r2b` 运行在审阅修复与浏览器修复前，后续未再追加在线付费请求。
+
+**最终对照评测（`eval_final`）与主线封存**　30 场景 53 轮回放中，V5 在 Offline 与 Mock HTTP 均达成 **19 通过 / 0 失败 / 11 待人工复核**（对比 V4 Offline 16/11/3、Mock 16/10/4）：Dev `8/0/7`、Holdout `11/0/4`，`missed_tools` 与 `unnecessary_tools` 均为 `0.00%`，`multi_turn_state` 为 `11/11`（100%），Mock 模型请求从 `126` 次降至 `77` 次、同轮额外规划从 `36` 次降至 `1` 次、完整回退率从 `15.22%` 降至 `2.04%`、`verifier_probe_accuracy` `6/6`、`mock_draft_accuracy` `3/3`。已将 30 个受控 V5 文件登记入 [主线清单](../configs/thesis_evaluation_v3/mainline_sha256.json)（活跃文件 201 项），更新 [manifests.py](../src/pavement_knowledge/core/manifests.py) 的 `LOCK_SHA256 = 8535a5caf4ccfc7e8e966baee7ca9ed37a698d91ed4f731e653a76e2ed565f58`（变更前基线留存于 [archive/pre_agent_v5_20261215/](../archive/pre_agent_v5_20261215/)）。
+
+**联合回归与待办**　Phase E `--verify-only` 通过（`drift=[]`，`sha256=a67e4c96...`，170 诊断 + 201 主线 + 830 F0 项全匹配）；`tests/agent_v4`（147）+ `tests/agent_v5`（201）+ `tests/thesis_evaluation_v3`（34）联合回归 **382/382 通过**（耗时 `184.45 s`）。待办：11 题（15 轮）开放性回答待人工专家盲评，审阅补丁后如需在线复核可另建独立探针批次目录。
+
+```sh
+# 验证主线完整性与联合回归
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4 tests/agent_v5 tests/thesis_evaluation_v3 -v
+
+# 启动 Agent V5 工作台（默认端口 8782，独立于 8781 V4）
+.venv/bin/python -B scripts/agent_v5/run_agent_v5_server.py --port 8782 --mode offline
+
+# 回退 / 启动原 Agent V4 入口（默认端口 8781）
+.venv/bin/python -B scripts/agent_v4/run_agent_v4_server.py --port 8781
 ```

@@ -1,0 +1,394 @@
+"""Short, typed DeepSeek requests. Private state is projected before any reservation."""
+from contextlib import closing
+from functools import cache
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import sqlite3
+from time import perf_counter
+from unicodedata import normalize
+
+import httpx
+
+from ..agent_v4.data_onboarding import GEOMETRY
+from ..agent_v4.llm_client import (LLMBudgetExceeded, LLMError, LLMUsageLedger, PrivacyError, _decode,
+                                   compact_receipt as _v4_receipt, sanitize_message as _v4_sanitize)
+from ..agent_v4.planner import ARCHIVE, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI
+from ..agent_v4.registry import parameter_model
+from ..agent_v4.tools_knowledge import L1_KEYS
+from ..config import load_llm_settings
+from . import tracing_v5 as tracing
+from .config_v5 import CONFIG, EMPTY, ROAD, ROOT, RuntimeCapabilities, local_db_path_v5
+from .state_v5 import DraftV5, TurnDecisionV5, claim_scalar
+from .workspace_v5 import WorkspaceManagerV5, project_scope, scope_inputs
+
+_USAGE = CONFIG["llm_usage"]
+DEFAULT_LEDGER = ROOT/_USAGE["database"]
+EVAL_LEDGER = ROOT/_USAGE["evaluation_database"]
+
+
+def interactive_ledger_path(db_dir=None, ledger_path=None):
+    path = local_db_path_v5(ledger_path or (Path(db_dir)/DEFAULT_LEDGER.name if db_dir else DEFAULT_LEDGER))
+    if path == EVAL_LEDGER or path.name.casefold() in {EVAL_LEDGER.name, "checkpoints_v5.sqlite3",
+                                                      "live_probe_ledger.sqlite3"}:
+        raise ValueError("Evaluation, checkpoints and interactive usage must be isolated")
+    return path
+
+
+class LLMUsageLedgerV5(LLMUsageLedger):
+    """Share only the reservation/settlement protocol, never a V4 database."""
+
+    def __init__(self, db_path=DEFAULT_LEDGER, max_calls=None):
+        self.path = interactive_ledger_path(ledger_path=db_path)
+        self._initialize(max_calls, _USAGE["max_calls"])
+
+    def _initialize(self, max_calls, limit):
+        self.max_calls = limit if max_calls is None else max_calls
+        if type(self.max_calls) is not int or not 0 < self.max_calls <= limit:
+            raise ValueError("Invalid Agent V5 call limit")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path, timeout=30)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS calls (
+                seq INTEGER PRIMARY KEY, started_at TEXT, purpose TEXT, model TEXT,
+                prompt_tokens INTEGER, completion_tokens INTEGER, total_tokens INTEGER,
+                latency_ms REAL, outcome TEXT, session_id TEXT, turn_idx INTEGER)""")
+
+
+_PRIVATE = re.compile(
+    r"(?:file:|https?:|[A-Z]:[\\/]|[\\]|(?:~|\.\.?)?/[\w.-]+/|(?<![a-z0-9])/(?:[\w.-]+))"
+    r"|[\w.-]+@[\w.-]+\.\w+|(?<!\d)1[3-9]\d{9}(?!\d)|(?:sk-|lsv2_|bearer\s|api[_-]?key\s*[:=])"
+    r"|</?think\b|(?:规范|条文)原文\s*[:：]|(?:^|\n)\s*(?:user|assistant|system|用户|助手)\s*[:：]", re.I)
+_PRIVATE_KEYS = {"text", "raw", "rows", "messages", "path", "file_path", "raw_text", "raw_clause", "raw_values_json",
+                 "reasoning_content", "api_key", "source_file", "source_row", "source_sheet", "source_locator",
+                 "source_record_id", "screening_inputs", "original_text", "maintenance_history_raw"}
+
+
+def sanitize_message(message):
+    text = _v4_sanitize(message)
+    if len(text) > 600 or _PRIVATE.search(normalize("NFKC", text)):
+        raise PrivacyError("仅可传输脱敏短问句，请将原始资料留在本地。")
+    return text
+
+
+_GENERATED_ID = re.compile(r"(?<![\w./-])([\w-]+)/[\w-]+/[\w-]+/\d+(?:\.\d+)?/\d+(?:\.\d+)?(?![\w./-])",
+                           re.ASCII)
+
+
+def _alias(sid):
+    return "unit_" + sha256(sid.encode()).hexdigest()[:16]
+
+
+def local_message(message, meta, manager):
+    """Only an exact, registered unit may occupy the path-shaped slot in a local question."""
+    if "/" not in message or meta.data_source != "project_parquet":
+        return sanitize_message(message)
+    index = manager.segment_routes(meta.project_id)
+    masked = _GENERATED_ID.sub(lambda m: _alias(m[0]) if index.get(m[0]) == m[1] else m[0], message)
+    sanitize_message(masked)
+    return _v4_sanitize(message)
+
+
+def _model_message(message):
+    return sanitize_message(_GENERATED_ID.sub(lambda m: _alias(m[0]), message))
+
+
+def _compact(value):
+    if isinstance(value, str):
+        return sanitize_message(value)
+    if isinstance(value, list):
+        return [_compact(v) for v in value[:32]]
+    if isinstance(value, dict):
+        if any(not isinstance(k, str) or k.casefold() in _PRIVATE_KEYS for k in value):
+            raise PrivacyError("原始字段不进入模型上下文。")
+        result = {}
+        for k, v in value.items():
+            if k in {"segment_id", "last_leading_segment", "ranked_segment"} and isinstance(v, str) and _GENERATED_ID.fullmatch(v):
+                v = _alias(v)
+            if k == "segment_ids" and isinstance(v, list):
+                v = [_alias(s) if isinstance(s, str) and _GENERATED_ID.fullmatch(s) else s for s in v]
+            result[sanitize_message(k)] = _compact(v)
+        return result
+    if value is not None and type(value) not in (int, float, bool):
+        raise PrivacyError("只可传输结构化摘要。")
+    return value
+
+
+def memory_summary(text):
+    try:
+        return sanitize_message(text)[:300]
+    except PrivacyError:
+        return "（原始资料仅在本地处理）"
+
+
+def _claim_paths(data, prefix=""):
+    for key, value in (data.items() if isinstance(data, dict) else enumerate(data)):
+        path = f"{prefix}{key}"
+        if isinstance(value, (dict, list)):
+            yield from _claim_paths(value, path + ".")
+        elif claim_scalar(key, value):
+            yield path
+
+
+def compact_receipt(receipt):
+    card = _v4_receipt(receipt)
+    if receipt.tool_name == SEARCH:
+        card["result"]["evidence_status"] = receipt.result["evidence_status"]
+    boundaries = {
+        "level_2_pending": receipt.uncertainty.get("L2_verification_pending") or receipt.result.get("partial_l1"),
+        "availability_unknown": receipt.uncertainty.get("causal_availability"),
+        "missing_history_unknown": receipt.uncertainty.get("missing_history_is_unknown"),
+        "scenario_costs": receipt.uncertainty.get("costs_and_pass_probabilities") == "research_scenario",
+    }
+    card["boundaries"] = {k: True for k, v in boundaries.items() if v}
+    card["claim_paths"] = list(_claim_paths(card["result"]))
+    return _compact(card)
+
+
+def _spec(schema):
+    if "anyOf" in schema:
+        return "|".join(_spec(s) for s in schema["anyOf"] if s.get("type") != "null")
+    if "enum" in schema:
+        return "|".join(map(str, schema["enum"]))
+    if schema.get("type") == "array":
+        return _spec(schema["items"]) + "[]"
+    kind = {"integer": "int", "number": "num", "string": "str", "object": "map"}.get(schema.get("type"), "value")
+    for field, sign in (("exclusiveMinimum", ">"), ("minimum", ">="), ("maximum", "<=")):
+        if field in schema:
+            kind += sign + str(schema[field])
+    return kind
+
+
+@cache
+def _contract(fn):
+    schema = parameter_model(fn).model_json_schema()
+    fields = {}
+    for key, spec in schema["properties"].items():
+        kind = _spec(spec)
+        if key in schema.get("required", ()):
+            kind += "!"
+        elif spec.get("default") is not None:
+            kind += " default=" + json.dumps(spec["default"], ensure_ascii=False)
+        fields[key] = kind
+    return fields
+
+
+def compact_tool_contracts(registry, meta, voi_subset=None):
+    available = set(registry.tools)
+    if meta.project_id == EMPTY or meta.completeness_tier == "empty":
+        available &= {SEARCH}
+    elif meta.project_id != ROAD:
+        available.discard(ARCHIVE)
+        missing = set(meta.missing_fields)
+        if missing.intersection(L1_KEYS) and not voi_subset:
+            available.discard(VOI)
+        if missing.intersection(GEOMETRY[:-1]):
+            available.discard(SMAA)
+        if missing.intersection(GEOMETRY):
+            available -= {LCCA, SOLVE}
+    return {name: _contract(fn) for name, fn in registry.tools.items() if name in available}
+
+
+def identity_reply(profile):
+    caps = RuntimeCapabilities(profile)
+    name = "我是公路养护决策助手 V5。"
+    if caps.mode == "offline":
+        return name + "当前为本地模式（离线），不调用外部对话模型。"
+    spec = caps.profiles[profile]
+    effort = spec.get("reasoning_effort")
+    return name + f"当前对话模型为 {spec['model']}（{profile}）" + (f"，思考强度为 {effort}。" if effort else "。")
+
+
+def _context(session, meta, turn):
+    state = session.engineering_state
+    plans = {pid: state.plan_registry[pid].params.get("gap_mode")
+             for pid in (state.latest_plan_id, state.previous_plan_id) if pid in state.plan_registry}
+    context = {} if meta.completeness_tier == "empty" else {
+        k: v for k, v in state.constraints().items() if v not in ([], None)}
+    return _compact(dict(
+        runtime_capabilities=RuntimeCapabilities(turn.profile).public(),
+        **session.memory.model_dump(mode="json"),
+        engineering_state=dict(constraints=context, latest_plan_id=state.latest_plan_id,
+                               previous_plan_id=state.previous_plan_id, gap_modes=plans),
+        query_scope=(session.query_context.model_dump(include={"route_ids", "segment_ids", "as_of_year", "horizon_years"})
+                     if session.query_context else None),
+        project=dict(routes=meta.route_ids, completeness_tier=meta.completeness_tier, missing_fields=meta.missing_fields),
+        receipts=[compact_receipt(r) for r in turn.receipts],
+    ))
+
+
+_GUIDANCE = {
+    ARCHIVE: "已有年度预测及多年交通增长情景，含单元降幅排名。scenario 仅表示交通增长。",
+    PREDICT: "依据观测或假设重新推理次年路况，不提供多年交通情景。",
+    SCREEN: "工法适用性与网级初筛。资料不全仍可计算部分证据并列出待测项。",
+    VOI: "在可计量的项目上优化补测组合。检测预算独立于施工预算。",
+    SOLVE: "试排或修改已有方案。仅传明确变更，其余约束继承 engineering_state 中的方案，query_scope 仅供查询。求解后无需后续规划。",
+}
+_DECIDE = """你是公路养护助手。只返回一个 JSON 对象，含 route_kind 和下列互斥的 action_kind 及对应字段。
+direct_reply 只填 direct_answer，适用于交流与写作。配置以 runtime_capabilities 为准，不编造项目结论或引用。
+clarify 只填 clarify_question，仅在歧义影响执行时问一个问题。
+execute_tools 只填非空 actions，每项为 {"tool":"工具名","params":{}}。程序自动核验并成稿，无需为回答、解释或核验再规划。
+项目计算以可用 tools 为准，能完成部分工作就先取证，不能用口头猜测代替。独立动作同批执行，试排须明确授权。
+! 为必填。仅传必填和用户明确指定的参数，省略空值、默认项和本地绑定的项目、范围与约束。"""
+_DRAFT = """返回中文 JSON。程序将另附已核验的数值、依据和条文。简洁解释结论、局限与下一步，不重复罗列结果。
+区分观测、预测、情景与推断，遵守各回执的 boundaries。缺项保留可做的初筛和补测需求，不推定因果或批准。
+每个事实就近标注 [E编号]。无需数值时省略 claims。确需数值时在 answer 用 {{0}} 等零起始槽位，
+claims 依次选本轮 receipt_id、该回执 claim_paths 中的原样 result_path 和简短 label，程序填值、单位和来源。"""
+_REPAIR = """只返回修订 fragment 的 JSON，删除无依据的断言，不重写其他段落。标明本轮 [E编号]。
+确需数值时用 {{0}} 等槽位和 claims，result_path 只从对应回执的 claim_paths 选择。"""
+
+
+@cache
+def _response_contract(schema):
+    spec = schema.model_json_schema()
+    if schema is not TurnDecisionV5:
+        return spec
+    # Only expose fields applicable to each branch. Local authorization derives edits from the user.
+    variants = []
+    for kind, field in (("direct_reply", "direct_answer"), ("clarify", "clarify_question"),
+                        ("execute_tools", "actions")):
+        props = {"action_kind": {"const": kind}}
+        if field == "actions":
+            props["actions"] = spec["properties"]["actions"] | {"minItems": 1}
+            props["needs_followup"] = {"type": "boolean", "default": False,
+                                       "description": "仅当另一个工具的必需输入须从本批结果取得时为 true。"}
+        else:
+            props[field] = {"type": "string", "minLength": 1}
+        variants.append({"properties": props, "required": [field]})
+    return {"title": spec["title"], "type": "object", "$defs": spec["$defs"], "required": spec["required"],
+            "properties": {"route_kind": {"enum": sorted(tracing.ROUTES)}}, "oneOf": variants,
+            "unevaluatedProperties": False}
+
+
+class DeepSeekClientV5:
+    def __init__(self, root=ROOT, *, mode="offline", profile=None, ledger_path=None, ledger=None, transport=None,
+                 max_calls=None):
+        if mode not in ("offline", "live"):
+            raise ValueError("Expected offline or live mode")
+        configured = RuntimeCapabilities(profile or CONFIG["interactive_profile"])
+        self.profile = "offline" if mode == "offline" else configured.profile
+        self.mode = RuntimeCapabilities(self.profile).mode
+        self.settings = load_llm_settings(Path(root)) if self.mode == "live" else {}
+        self.settings.update(configured.profiles[self.profile])
+        if ledger is not None and not isinstance(ledger, LLMUsageLedgerV5):
+            raise ValueError("Expected an isolated Agent V5 ledger")
+        self.ledger_path = ledger.path if ledger is not None else interactive_ledger_path(ledger_path=ledger_path)
+        self.transport, self.ledger, self.max_calls = transport, ledger, max_calls
+
+    def identity_reply(self, profile=None):
+        return identity_reply(profile or self.profile)
+
+    def decide_turn(self, session, meta, turn, registry):
+        state = session.query_state()
+        scope, voi_subset = {}, None
+        if meta.data_source == "project_parquet":
+            manager = WorkspaceManagerV5(registry.projects_root)
+            scope = project_scope(turn.message, meta, manager)
+            selected, voi_subset = scope_inputs(meta, manager, scope.get("route_ids", state.route_ids),
+                                                scope.get("segment_ids", state.segment_ids))
+        else:
+            selected = meta
+        tools = compact_tool_contracts(registry, selected, voi_subset)
+        if meta.data_source == "project_parquet" and session.query_context and "route_ids" not in scope:
+            active, _ = scope_inputs(meta, manager, session.route_ids, session.segment_ids)
+            tools.pop(SOLVE, None)
+            if SOLVE in (plan_tools := compact_tool_contracts(registry, active)):
+                tools[SOLVE] = plan_tools[SOLVE]
+        card = _context(session, selected, turn)
+        card.update(message=_model_message(turn.message), tools=tools)
+        card["tool_guidance"] = {k: v for k, v in _GUIDANCE.items() if k in card["tools"]}
+        decision = self._request("decide_turn", _DECIDE, TurnDecisionV5, card, turn)
+        ids = [*state.segment_ids, *session.segment_ids, *(m[0] for m in _GENERATED_ID.finditer(turn.message))]
+        aliases = {_alias(s): s for s in ids if _GENERATED_ID.fullmatch(s)}
+        for action in decision.actions:
+            args = action.params
+            if isinstance(args.get("segment_id"), str):
+                args["segment_id"] = aliases.get(args["segment_id"], args["segment_id"])
+            if isinstance(args.get("segment_ids"), list):
+                args["segment_ids"] = [aliases.get(s, s) if isinstance(s, str) else s for s in args["segment_ids"]]
+        return decision
+
+    def synthesize(self, session, meta, turn):
+        # A draft may cite only this turn's evidence. Older conversation and default constraints
+        # belong to planning, where a reference can be resolved before any tool runs.
+        card = dict(message=_model_message(turn.message), completeness_tier=meta.completeness_tier,
+                    receipts=[compact_receipt(r) for r in turn.receipts])
+        if turn.route_kind == "trace":
+            card["ranked_segment"] = next((r.params["segment_id"] for r in turn.receipts
+                                            if r.params.get("segment_id")), None)
+        return self._request("synthesize", _DRAFT, DraftV5, _compact(card), turn)
+
+    def repair_claims(self, turn, fragment, codes):
+        card = _compact(dict(fragment=fragment, errors=tracing.rejection_codes(codes),
+                             receipts=[compact_receipt(r) for r in turn.receipts]))
+        return self._request("repair_claims", _REPAIR, DraftV5, card, turn)
+
+    def _request(self, purpose, prompt, schema, card, turn):
+        if self.mode != "live" or not all(self.settings.get(k) for k in ("base_url", "api_key")):
+            raise LLMError("对话模型不可用。")
+        try:
+            endpoint = httpx.URL(self.settings["base_url"])
+        except httpx.InvalidURL:
+            raise LLMError("无效的服务地址。") from None
+        if endpoint.scheme != "https" or not endpoint.host or endpoint.userinfo or endpoint.query or endpoint.fragment:
+            raise LLMError("无效的服务地址。")
+        url = str(endpoint).rstrip("/") + ("" if endpoint.path.strip("/") else "/v1") + "/chat/completions"
+        spec = CONFIG["profiles"][self.profile]
+        model, effort = spec["model"], spec["reasoning_effort"]
+        content = json.dumps(card | {"schema": _response_contract(schema)}, ensure_ascii=False,
+                             allow_nan=False, separators=(",", ":"))
+        payload = dict(model=model, stream=False, max_tokens=spec["max_tokens"], response_format={"type": "json_object"},
+                       messages=[dict(role="system", content=prompt), dict(role="user", content=content)])
+        if effort:
+            payload.update(thinking={"type": "enabled"}, reasoning_effort=effort)
+        else:
+            payload["temperature"] = 0
+        if self.ledger is None:
+            self.ledger = LLMUsageLedgerV5(self.ledger_path, self.max_calls)
+        seq = self.ledger.reserve(purpose, model, turn.session_id, turn.turn_idx)
+        with tracing.span(purpose, "llm", parent=tracing.current.get()) as metrics:
+            started, outcome, usage = perf_counter(), "invalid_response", {}
+            issue = "response_envelope"
+            try:
+                with httpx.Client(transport=self.transport, trust_env=False, follow_redirects=False,
+                                  timeout=httpx.Timeout(180 if effort else 45, connect=10)) as client:
+                    response = client.post(url, json=payload, headers={"Authorization": "Bearer " + self.settings["api_key"]})
+                response.raise_for_status()
+                data = response.json()
+                usage = {k: v for k, v in (data.get("usage") or {}).items() if type(v) is int and v >= 0}
+                details = (data.get("usage") or {}).get("completion_tokens_details")
+                if isinstance(details, dict) and type(n := details.get("reasoning_tokens")) is int and n >= 0:
+                    metrics["reasoning_tokens"] = n
+                choice = data["choices"][0]
+                if choice.get("finish_reason") == "length":
+                    outcome = "length"
+                    raise LLMError("输出达到长度上限。")
+                raw = choice["message"]["content"]
+                issue = "json_decode"
+                decoded = _decode(raw)
+                issue = "schema_validation"
+                reply = schema.model_validate(decoded)
+                if "<think" in reply.model_dump_json().lower():
+                    issue = "reasoning_content"
+                    raise ValueError("Unexpected reasoning content")
+                if isinstance(reply, TurnDecisionV5):
+                    metrics.update(needs_followup=reply.needs_followup, actions=len(reply.actions))
+                outcome = "ok"
+                return reply
+            except httpx.HTTPStatusError as exc:
+                outcome = f"http_{exc.response.status_code}"
+                raise LLMError("模型请求失败。") from None
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                outcome = "timeout" if isinstance(exc, httpx.TimeoutException) else "transport_error"
+                raise LLMError("模型连接失败。") from None
+            except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+                metrics["response_issue"] = issue
+                raise LLMError("模型输出结构无效。") from None
+            finally:
+                event = self.ledger.complete(seq, latency_ms=(perf_counter()-started)*1000, outcome=outcome, usage=usage)
+                turn.llm_usage.append(dict(purpose=purpose, model=model, **event))
+                metrics.update(outcome=outcome, latency_ms=event["latency_ms"])
+                counts = {"input_tokens": event["prompt_tokens"], "output_tokens": event["completion_tokens"],
+                          "total_tokens": event["total_tokens"]}
+                if any(v is not None for v in counts.values()):
+                    metrics["usage_metadata"] = {k: v for k, v in counts.items() if v is not None}

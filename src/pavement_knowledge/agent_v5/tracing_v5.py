@@ -1,0 +1,115 @@
+"""Opt-in, manual LangSmith spans. No automatic graph, prompt or exception capture."""
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
+from functools import wraps
+from hashlib import sha256
+import re
+from time import perf_counter
+
+from langsmith.run_trees import RunTree
+
+from ..agent_v4 import tracing
+from .config_v5 import CONFIG
+
+current = ContextVar("agent_v5_run", default=None)
+STAGES = {"load_context", "decide_turn", "execute_tools", "synthesize_and_verify", "direct_finalize", "persist_turn"}
+REJECTIONS = {
+    "invalid_receipt", "receipt_binding", "execution_mode", "execution_mode_mismatch", "unknown_receipt",
+    "pci_fallback_pqi", "ungrounded_sparse_intervention_effect", "advisory_not_negative", "ood_warning_missing",
+    "numeric_mismatch", "mixed_plan_versions", "inactive_plan", "plan_label_mismatch", "plan_version",
+    "invalid_claim_binding", "claim_value", "evidence_refs", "budget_or_section_arithmetic", "section_arithmetic",
+    "budget_arithmetic", "snapshot_mismatch", "ledger_binding", "unsupported_citation", "invalid_response",
+    "unbound_quantity", "invalid_draft", "privacy_blocked", "other",
+}
+DIFFS = {"scope_bound", "invalid_parameters", "duplicate_call", "followup_blocked", "capability_guard",
+         "clarification_required", "local_fallback", "referent_bound", "plan_guard", "unauthorized_update",
+         "tool_failed", "forecast_parameters", "incomplete_inputs", "unavailable_tool", "evidence_rejected",
+         "dependency_deferred"}
+ROUTES = {"identity", "capabilities", "plan_mode", "clarify", "discussion", "writing", "chat", "analysis",
+          "portfolio", "compare", "delivery", "onboard", "domain", "trace", "forecast", "screening", "facts"}
+_CATEGORIES = {
+    "profile": CONFIG["profiles"].keys(), "route_kind": ROUTES,
+    "stop_reason": {"privacy_blocked", "invalid_parameters", "duplicate_call", "missing_dependency", "export_failed",
+                    "direct_reply", "clarify", "sufficient_evidence", "insufficient_evidence", "verification_failed",
+                    "solve_failed", "tool_failed", "max_tool_rounds"},
+    "evidence_status": {"not_applicable", "no_evidence", "scope_mismatch", "weak_match", "unverified_source",
+                        "grounded", "relevant_verified", "invalid_receipt"},
+    "draft_status": {"accepted_raw", "accepted_deterministic_repair", "accepted_llm_repair", "partial_degraded",
+                     "local_direct", "fallback_after_reject", "failed"},
+    "repair_outcome": {"not_needed", "deterministic", "llm", "partial", "fallback"},
+    "final_source": {"model_raw", "model_repaired", "model_partial", "local_direct", "local_fallback"},
+}
+
+
+def rejection_codes(errors):
+    return sorted({next((part for part in error.split(":") if part in REJECTIONS), "other") for error in errors})
+
+
+def open_tracer(**kwargs):
+    return tracing.open_tracer(**kwargs)
+
+
+def safe_tag(value):
+    return isinstance(value, str) and (
+        value in {"agent-v4", "agent-v5", "cli", "workbench", "local", "live-probe", "mock-llm", "smoke-test"}
+        or re.fullmatch(r"round-[0-9]{1,8}[a-z]?", value) is not None)
+
+
+def trace_turn(tracer, sid, tags=()):
+    if not tracer:
+        return span("AgentV5.chat")
+    # User-provided labels are operational tags, never arbitrary metadata.
+    labels = dict.fromkeys(s for s in ("agent-v5", *tags) if safe_tag(s))
+    root = dict(tracer, tags=list(labels))
+    return span("AgentV5.chat", root=root, metadata={"thread_id": sha256(sid.encode()).hexdigest()})
+
+
+def turn_metrics(turn):
+    labels = {key: value if (value := getattr(turn, key)) in allowed else "other"
+              for key, allowed in _CATEGORIES.items()}
+    return dict(**labels, proposal_vs_actual_diff=[x for x in turn.proposal_vs_actual_diff if x in DIFFS],
+                draft_rejections=rejection_codes(turn.draft_rejections), repair_attempts=turn.repair_attempts,
+                stage_latencies_ms={k: v for k, v in turn.stage_latencies_ms.items() if k in STAGES},
+                verified=turn.verification.ok and bool(turn.receipts), llm_calls=len(turn.llm_usage),
+                tool_calls=len(turn.tool_calls), tool_rounds=turn.tool_rounds, receipts=len(turn.receipts))
+
+
+@contextmanager
+def span(name, kind="chain", *, parent=None, root=None, metadata=None):
+    run = None
+    try:
+        if root:
+            run = RunTree(name=name, inputs={}, extra={"metadata": metadata}, **root)
+        elif parent is not None:
+            run = parent.create_child(name, run_type=kind, inputs={})
+        if run is not None:
+            run.post()
+    except Exception:
+        run = None
+    token = current.set(run)
+    metrics = {}
+    try:
+        yield metrics
+    except BaseException:
+        metrics.setdefault("outcome", "exception")
+        raise
+    finally:
+        current.reset(token)
+        if run is not None:
+            with suppress(Exception):
+                outcome = metrics.get("outcome", "ok")
+                run.end(outputs=metrics, error=None if outcome == "ok" else outcome)
+                run.patch()
+
+
+def trace_node(fn):
+    @wraps(fn)
+    def invoke(state, runtime):
+        started = perf_counter()
+        with span(fn.__name__, parent=current.get()) as metrics:
+            result = fn(state, runtime)
+            times = result["turn"].stage_latencies_ms
+            metrics["latency_ms"] = (perf_counter()-started)*1000
+            times[fn.__name__] = times.get(fn.__name__, 0.) + metrics["latency_ms"]
+            return result
+    return invoke
