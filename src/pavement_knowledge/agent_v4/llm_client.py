@@ -1,7 +1,6 @@
 """DeepSeek JSON transport with a separate, reservation-based V4 call budget."""
 from contextlib import closing
 from datetime import UTC, datetime
-from inspect import signature
 import json
 from pathlib import Path
 import re
@@ -11,9 +10,10 @@ from unicodedata import normalize
 
 import httpx
 
-from pavement_knowledge.config import load_llm_settings
+from pavement_knowledge.config import load_llm_settings as project_llm_settings
 
 from . import CONFIG, ROOT
+from .registry import parameter_model
 from .session_state import ConstraintsV4, DialogueReply, PlanStep, ReplyV4, local_db_path
 
 DEFAULT_LEDGER = ROOT / CONFIG["llm_usage"]["database"]
@@ -22,6 +22,11 @@ EVAL_MAX_CALLS = CONFIG["llm_usage"]["evaluation_max_calls"]
 MAX_CALLS = CONFIG["llm_usage"]["max_calls"]
 # Reserve the full F8 allocation without reading or charging its rows to interactive clients.
 INTERACTIVE_MAX_CALLS = MAX_CALLS - EVAL_MAX_CALLS
+
+
+def load_llm_settings(root):
+    """The workbench and CLI share a model profile independent of the evaluation run."""
+    return project_llm_settings(root) | CONFIG["interactive_llm"]
 
 
 class LLMError(RuntimeError):
@@ -165,7 +170,7 @@ def compact_receipt(receipt):
             summary[name] = {k: v for k, v in result[name].items() if type(v) is int}
     for name in ("decisions", "annual", "forecasts", "rapid_decay", "rankings", "options", "cards"):
         if rows := result.get(name):
-            keys = ("segment_id", "treatment_id", "region", "Bel_hard", "Pl_hard", "input_mode", "target_year",
+            keys = ("segment_id", "treatment_id", "region", "Bel_hard", "Pl_hard", "input_mode", "target_year", "scenario",
                     "pci_standard_q50", "pqi", "drop_points", "ood_warning_level", "p_top_k", "expected_rank",
                     "lcca_euac_yuan", "standard", "clause_number", "anchor_verified")
             summary[name] = [{k: v for k, v in row.items() if k in keys and
@@ -202,7 +207,9 @@ def _decode(raw):
 
 _PLAN = """以道路养护助理身份返回符合 schema 的 JSON。自主判断是否需要工具，独立动作可并行，依赖动作等回执，
 已有充分证据则 actions 为空。只改用户明确指定的上下文，常识、写作、原理讨论用 chat，不改项目或预算。
-仅使用注册名称及参数，项目由本地绑定。仅在用户要求试排或修改方案时用 portfolio。缺弯沉、钻芯等保留 L1 与补测。
+按 tools 中各工具独立的参数类型和枚举填写 params，未指定的可选参数省略，项目由本地绑定。
+context.scenario 只用于养护决策。查询衰减最快的路段时使用 query_archived_forecast 的 rapid_decay，按需指定 top_k。
+仅在用户要求试排或修改方案时用 portfolio。缺弯沉、钻芯等保留 L1 与补测。
 不得审批、发包或调用外部动作。"""
 _DIALOGUE = """你是公路养护决策智能体 V4，当前对话模型由 dialogue_model 给出。按 schema 用中文直接回答用户的问题。
 本轮没有工具回执，不得编造引用、项目数值、规范条款或执行结果。普通对话无需套用工程分析模板。
@@ -215,12 +222,13 @@ BND_ADVISORY 是建议偏离。缺项目检测仍给 L1 备选与 VoI。"""
 
 
 class DeepSeekClient:
-    def __init__(self, root=ROOT, *, mode="offline", ledger_path=None, ledger=None, transport=None):
+    def __init__(self, root=ROOT, *, mode="offline", ledger_path=None, ledger=None, transport=None, evaluation=False):
         if mode not in ("offline", "live"):
             raise ValueError("Expected live or offline mode")
         self.mode, self.transport, self.ledger = mode, transport, ledger
         self.ledger_path = ledger_path or Path(root) / CONFIG["llm_usage"]["database"]
-        self.settings = load_llm_settings(Path(root)) if mode == "live" else {}
+        settings = project_llm_settings if evaluation else load_llm_settings
+        self.settings = settings(Path(root)) if mode == "live" else {}
 
     def identity(self):
         name = "我是公路养护决策智能体 V4。"
@@ -228,7 +236,9 @@ class DeepSeekClient:
             return name + "当前为本地模式，未调用大语言模型。"
         if not all(self.settings.get(k) for k in ("base_url", "model", "api_key")):
             return name + "对话模型配置不完整，当前只能在本地回答。"
-        return name + f"当前配置的对话模型是 {self.settings['model']}。"
+        effort = self.settings.get("reasoning_effort")
+        thinking = f"，已开启思考模式（{effort}）" if effort else ""
+        return name + f"当前配置的对话模型是 {self.settings['model']}{thinking}。"
 
     def _request(self, purpose, schema, state, meta, turn, registry=None):
         message = sanitize_message(turn.message)
@@ -261,28 +271,37 @@ class DeepSeekClient:
                     pass
         if registry:
             card["context_schema"] = ConstraintsV4.model_json_schema()
-            card["tools"] = {name: [p for p in signature(fn).parameters if p not in ("projects_root", "project_id")]
-                             for name, fn in registry.tools.items()}
-        content = json.dumps(card, ensure_ascii=False, allow_nan=False)
+            card["tools"] = {name: parameter_model(fn).model_json_schema() for name, fn in registry.tools.items()}
+        content = json.dumps(card, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         prompt = _PLAN if registry else _DIALOGUE if schema is DialogueReply else _REPLY
-        payload = dict(model=model, stream=False, temperature=0, max_tokens=2400, response_format={"type": "json_object"},
+        payload = dict(model=model, stream=False, max_tokens=self.settings.get("max_tokens", 2400),
+                       response_format={"type": "json_object"},
                        messages=[dict(role="system", content=prompt),
                                  dict(role="user", content=content)])
-        if model.lower().startswith("deepseek-v4"):
-            payload["thinking"] = {"type": "disabled"}
+        effort = self.settings.get("reasoning_effort")
+        if effort:
+            payload.update(thinking={"type": "enabled"}, reasoning_effort=effort)
+        else:
+            payload["temperature"] = 0
+            if model.lower().startswith("deepseek-v4"):
+                payload["thinking"] = {"type": "disabled"}
         if self.ledger is None:
             self.ledger = LLMUsageLedger(self.ledger_path)
         seq = self.ledger.reserve(purpose, model, state.session_id, turn.turn_idx)
         started, outcome, usage = perf_counter(), "invalid_response", {}
         try:
-            with httpx.Client(timeout=httpx.Timeout(45, connect=10), trust_env=False,
+            with httpx.Client(timeout=httpx.Timeout(180 if effort else 45, connect=10), trust_env=False,
                               transport=self.transport, follow_redirects=False) as client:
                 response = client.post(base + "/chat/completions", json=payload,
                                        headers={"Authorization": "Bearer " + self.settings["api_key"]})
             response.raise_for_status()
             data = response.json()
             usage = {k: v for k, v in (data.get("usage") or {}).items() if type(v) is int and v >= 0}
-            obj = _decode(data["choices"][0]["message"]["content"])
+            choice = data["choices"][0]
+            if choice.get("finish_reason") == "length":
+                outcome = "length"
+                raise LLMError("DeepSeek 输出达到长度上限，已切换到本地处理。")
+            obj = _decode(choice["message"]["content"])
             reply = schema.model_validate(obj)
             outcome = "ok"
             return reply

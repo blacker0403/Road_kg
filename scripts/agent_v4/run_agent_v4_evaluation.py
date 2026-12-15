@@ -196,7 +196,7 @@ def live_batch(out, ledger_path, limit, transport=None):
     summary = json.loads((folder/"summary_metrics.json").read_text())
     path = folder/"live_deepseek_results.jsonl"
     records = read_lines(path) if path.exists() else []
-    client = EvaluationClient(mode="live", ledger_path=ledger_path, transport=transport)
+    client = EvaluationClient(mode="live", ledger_path=ledger_path, transport=transport, evaluation=True)
     if not all(client.settings.get(k) for k in ("model", "base_url", "api_key")):
         raise ValueError("DeepSeek 配置不完整，未提交模型请求。")
     ledger = client.ledger = LLMUsageLedger(ledger_path, max_calls=limit, evaluation=True)

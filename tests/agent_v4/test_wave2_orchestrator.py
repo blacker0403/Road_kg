@@ -50,8 +50,8 @@ def agent(tmp_path):
 
 
 def live(tmp_path, monkeypatch, handler, cap=10):
-    monkeypatch.setattr(llm_client, "load_llm_settings", lambda root: dict(
-        base_url="https://provider.invalid/v1", api_key="test-private-key", model="deepseek-v4-stub"))
+    monkeypatch.setattr(llm_client, "project_llm_settings", lambda root: dict(
+        base_url="https://provider.invalid/v1", api_key="test-private-key", model="deepseek-v4-flash"))
     ledger = LLMUsageLedger(tmp_path/"mock.sqlite3", cap)
     client = DeepSeekClient(mode="live", ledger=ledger, transport=httpx.MockTransport(handler))
     return AgentV4(db_dir=tmp_path, client=client)
@@ -187,7 +187,7 @@ def test_identity_uses_runtime_without_requests_or_changes(tmp_path, monkeypatch
         sid = a.create_session(ROAD)
         for question in ("你是什么模型？", "请问你用的是哪个大语言模型？", "你是谁"):
             t = ask(a, sid, question)
-            assert t.intent == "identity" and "deepseek-v4-stub" in t.answer
+            assert t.intent == "identity" and "deepseek-v4-pro" in t.answer and "思考模式" in t.answer
             assert "V4" in t.answer and "短期预测" not in t.answer and "test-private-key" not in t.answer
             assert not t.llm_usage and not t.diagnostics and not t.claims
         assert not a.get_session(sid).route_ids and a.client.ledger.calls == 0
@@ -214,7 +214,7 @@ def test_discussion_has_no_evidence_schema_and_keeps_only_previous_live_chat(tmp
             return response({"intent": "chat"})
         cards.append(card)
         assert "receipt_id" not in str(card["schema"]) and "[E1]" not in body["messages"][0]["content"]
-        assert card["dialogue_model"] == "deepseek-v4-stub"
+        assert card["dialogue_model"] == "deepseek-v4-pro"
         return response({"answer": "需要区分两种模型。" if len(cards) == 1 else "无依据回答 [E1]"})
 
     with closing(live(tmp_path, monkeypatch, handler)) as a:
@@ -236,7 +236,9 @@ def test_mock_deepseek_json_repair_budget_and_no_state_mutation(tmp_path, monkey
     def handler(request):
         body = json.loads(request.content)
         assert request.url.path == "/v1/chat/completions"
-        assert body["thinking"] == {"type": "disabled"} and body["model"] == "deepseek-v4-stub"
+        assert body["thinking"] == {"type": "enabled"} and body["model"] == "deepseek-v4-pro"
+        assert body["reasoning_effort"] == "high" and "temperature" not in body
+        assert body["max_tokens"] > 2400
         assert "test-private-key" not in str(body)
         sent.append(json.loads(body["messages"][1]["content"]))
         if len(sent) == 1:
@@ -263,6 +265,114 @@ def test_mock_transport_error_and_unknown_tool_never_execute(tmp_path, monkeypat
             t = a.chat("说明抗滑衰减的机理")
             assert t.llm_mode == "offline" and t.llm_usage[0]["outcome"] == expected
             assert "test-private-key" not in t.model_dump_json() and not t.tool_calls
+
+
+@pytest.mark.parametrize("bad", [
+    {"scenario": "Scenario-Full", "aggregate_by": "segment"},
+    {"scenario": "Scenario-Full", "rapid_decay_threshold": 0.0},
+    {"aggregate_by": "segment"},
+])
+def test_live_five_year_shortcut_recovers_before_execution(tmp_path, monkeypatch, bad):
+    def handler(request):
+        card = json.loads(json.loads(request.content)["messages"][1]["content"])
+        if "tools" not in card:
+            assert card["receipts"][0]["result"]["rapid_decay"][0]["scenario"] == "medium"
+            return response({"answer": "建议优先复核这些单元的历史病害记录。"})
+        assert not card["receipts"]
+        params = dict(route_ids=card["project"]["routes"], target_year=2030, top_k=20, **bad)
+        return response({"actions": [{"tool": ARCHIVE, "params": params}]})
+
+    with closing(live(tmp_path, monkeypatch, handler)) as a:
+        sid = a.create_session(ROAD)
+        reference = tools_prediction.query_archived_forecast(
+            ROAD, scenario="medium", target_year=2030, projects_root=tmp_path/"projects").result
+        for repeat in (False, True):
+            t = ask(a, sid, "未来五年衰减最快的路段有哪些？", ARCHIVE)
+            assert [u["purpose"] for u in t.llm_usage] == ["plan_turn", "synthesize"]
+            assert t.llm_mode == "live" and not t.diagnostics and "校正" in t.verification.warnings[0]
+            receipt, = t.receipts
+            assert receipt.cached_reuse == repeat and receipt.params["scenario"] == "medium"
+            assert receipt.params["aggregate_by"] == "direction" and receipt.params["target_year"] == 2030
+            assert receipt.result["unit_count"] == reference["unit_count"] and "[E1]" in t.answer and "未完成" not in t.answer
+            rows = receipt.result["rapid_decay"]
+            assert rows == reference["rapid_decay"]
+            assert rows[0]["segment_id"] in t.answer and rows[0]["drop_points"] > 0
+            assert all(r["target_year"] == 2030 and r["scenario"] == "medium" for r in rows)
+            assert a.get_session(sid).scenario == "Scenario-Full"
+
+
+def test_live_forecast_repair_preserves_valid_filters(tmp_path, monkeypatch):
+    params = dict(aggregate_by="segment", direction_code="DOWN", top_k=2, rapid_decay_threshold=0.1)
+    replies = iter([{"actions": [{"tool": ARCHIVE, "params": params}]}, {"answer": "建议核查下行方向。"}])
+    with closing(live(tmp_path, monkeypatch, lambda req: response(next(replies)))) as a:
+        t = ask(a, a.create_session(ROAD), "广云按高增长情景预测未来三年衰减最快的路段", ARCHIVE)
+        receipt, = t.receipts
+        assert receipt.params["rapid_decay_threshold"] == 0.1
+        rows = receipt.result["rapid_decay"]
+        assert len(rows) == 2 and all(r["route_id"] == GUANGYUN and r["direction_code"] == "DOWN"
+                                      and r["target_year"] == 2028 and r["scenario"] == "high" for r in rows)
+
+
+def test_truncated_thinking_uses_local_forecast_without_retry(tmp_path, monkeypatch):
+    def truncated(request):
+        msg = {"reasoning_content": "PRIVATE-REASONING", "content": ""}
+        return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": msg}]})
+
+    with closing(live(tmp_path, monkeypatch, truncated)) as a:
+        t = ask(a, a.create_session(ROAD), "未来五年衰减最快的路段有哪些？", ARCHIVE)
+        assert t.llm_mode == "offline" and len(t.llm_usage) == 1 and t.llm_usage[0]["outcome"] == "length"
+        assert "长度上限" in t.answer and "[E1]" in t.answer and "PRIVATE-REASONING" not in t.model_dump_json()
+
+
+def test_valid_forecast_plan_uses_model_tool_contract_and_keeps_reasoning_private(tmp_path, monkeypatch):
+    params = dict(aggregate_by="route", scenario="high", top_k=3, target_year=2028)
+    replies = iter([{"actions": [{"tool": ARCHIVE, "params": params}]}, {"actions": []},
+                    {"answer": "建议结合最新检测记录复核降幅较大的单元。"}])
+
+    def handler(request):
+        body = json.loads(request.content)
+        assert body["model"] == "deepseek-v4-pro" and body["thinking"] == {"type": "enabled"}
+        assert body["reasoning_effort"] == "high" and "PRIVATE-REASONING" not in str(body)
+        card = json.loads(body["messages"][1]["content"])
+        if "tools" in card:
+            tools = card["tools"]
+            assert set(tools) == set(CAPABILITIES)
+            assert all(not spec["additionalProperties"] and not {"projects_root", "project_id"} & spec["properties"].keys()
+                       for spec in tools.values())
+            forecast = tools[ARCHIVE]["properties"]
+            assert set(forecast["scenario"]["enum"]) == {*tools_prediction.CFG["markov"]["growth"], "all"}
+            assert forecast["scenario"]["default"] == "medium"
+            assert forecast["aggregate_by"]["enum"] == ["route", "direction"]
+            assert "rapid_decay" in forecast["aggregate_by"]["description"]
+            assert "Scenario-Full" in tools[SMAA]["properties"]["scenario"]["enum"]
+            assert tools[SEARCH]["required"] == ["query"] and tools[SOLVE]["required"] == ["budget_yuan"]
+        msg = {"content": json.dumps(next(replies)), "reasoning_content": "PRIVATE-REASONING"}
+        return httpx.Response(200, json={"choices": [{"message": msg}]})
+
+    with closing(live(tmp_path, monkeypatch, handler)) as a:
+        sid = a.create_session(ROAD)
+        t = ask(a, sid, "广云未来三年高增长情景的衰减情况", ARCHIVE)
+        assert t.llm_mode == "live" and not t.diagnostics and len(t.llm_usage) == 3
+        assert t.receipts[0].params.items() >= params.items()
+        assert all(u["model"] == "deepseek-v4-pro" for u in t.llm_usage)
+        assert "PRIVATE-REASONING" not in t.model_dump_json() + a.get_session(sid).model_dump_json()
+        assert b"PRIVATE-REASONING" not in a.client.ledger.path.read_bytes()
+
+
+@pytest.mark.parametrize("tool, bad", [
+    (FACTS, {"limit": True}), (SCREEN, {"execution_mode": "auto"}), (LCCA, {"life_case": "mid"}),
+    (SMAA, {"scenario": "medium"}), (ARCHIVE, {"route_id": GUANGYUN, "route_ids": [GUANGYUN]}),
+])
+def test_invalid_model_parameter_rejected_before_tool_or_state_change(tmp_path, monkeypatch, tool, bad):
+    def handler(request):
+        return response({"updates": {"budget_yuan": 100}, "actions": [{"tool": tool, "params": bad}]})
+
+    with closing(live(tmp_path, monkeypatch, handler)) as a:
+        sid = a.create_session(ROAD)
+        t = ask(a, sid, "查询广云的工程事实", FACTS)
+        assert len(t.receipts) == 1 and "未完成" not in t.answer
+        assert t.receipts[0].params["route_id"] == GUANGYUN and t.receipts[0].params["limit"] == 10
+        assert a.get_session(sid).budget_yuan is None and len(t.llm_usage) == 1
 
 
 def test_parallel_tools_stable_receipts_and_reopened_session(agent, tmp_path, monkeypatch):

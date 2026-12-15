@@ -25,17 +25,35 @@ uv sync --locked
 uv pip check --python .venv/bin/python
 ```
 
-下列命令使用同一解释器，不需要激活环境。也可以用 `uv run --locked python` 运行脚本。
+### UI 启动命令
+
+在仓库根目录执行，按需启动任一工作台，无需激活虚拟环境。如需同时使用，分别在两个终端运行。启动后点击对应链接，按 `Ctrl+C` 停止当前终端的服务。
+
+**只读研究台** · [http://127.0.0.1:8780/research_v2/](http://127.0.0.1:8780/research_v2/)
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/research_v3_workbench.py
+```
+
+在本机查看知识筛查、路面预测和养护方案。可在命令末尾加 `--data-root <独立路网发布目录>` 切换路网。[健康检查](http://127.0.0.1:8780/api/v3_research/health) · [路网摘要](http://127.0.0.1:8780/api/v3_research/network_meta)
+
+**Agent V4 对话工作台** · [http://127.0.0.1:8781/agent_v4/](http://127.0.0.1:8781/agent_v4/)
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/agent_v4/run_agent_v4_server.py
+```
+
+工作台和命令行对话使用 `deepseek-v4-pro`，已开启[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)（`high`）。模型和输出上限由 [interactive_llm](configs/agent_v4/agent_v4.yaml) 指定，接口地址和密钥沿用本地环境配置。修改后重启服务。发送“你是什么模型？”可在本地核对配置，不消耗调用额度。其他对话可能产生外部调用和费用。[健康检查](http://127.0.0.1:8781/api/v4/health)
+
+### 主线核验与命令行帮助
 
 ```sh
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src
 .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
 .venv/bin/python -B scripts/agent_v4/cli_chat.py --help
-.venv/bin/python -B scripts/research_v3_workbench.py
 ```
 
-- [研究台](http://127.0.0.1:8780/research_v2/) 的健康检查为 `GET /api/v3_research/health`，路网摘要为 `GET /api/v3_research/network_meta`。用 `--data-root` 指向独立路网发布目录。
-- [Agent V4](http://127.0.0.1:8781/agent_v4/) 的健康检查为 `GET /api/v4/health`。另开终端在仓库根目录运行 `.venv/bin/python -B scripts/agent_v4/run_agent_v4_server.py`。该脚本和对话 CLI 默认启用 DeepSeek，实际对话可能产生外部调用。离线核验使用 `create_agent_v4_app(mode="offline", db_dir=…, projects_root=…, ledger_path=…)` 和临时目录，见[验证记录](archive/VERIFICATION.md)。
+- Agent 离线核验使用 `create_agent_v4_app(mode="offline", db_dir=…, projects_root=…, ledger_path=…)` 和临时目录，见[验证记录](archive/VERIFICATION.md)。
 - 旧版 8000 和 8771 服务以及 H1–H4 流程已归档。历史报告中的相对路径按[迁移表](archive/relocations.json)查找。日常运行无需把旧源码加入 Python 搜索路径。
 
 ## 数据与复现

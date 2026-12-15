@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-15）
 
-> **阅读提示**　按时间正序追加。最新验收和全量命令见[主线 P0 与 P1 整改](#remediation-20261215)。当前使用 `environments/agent/.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新验收和全量命令见 [Agent V4 对话更新](#agent-v4-pro-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -1747,3 +1747,22 @@ uv pip check --python .venv/bin/python --offline
 - 七目录联合测试通过 418 项，耗时 184.92 秒。主线 169 项、独立诊断 170 项、Phase E 376 项、历史 F0 九份清单 830 项及未暴露基准 74 项均通过。Phase E 清单摘要保持 `a67e4c96e85dbdf4a5754db91d3e1f30ccffea7d7d4ff16f8eea588d4fa5f95c`。
 - 用两个本地 BGE 模型对同一组短文本做离线推理，迁移前后 CPU 编码与重排的最大绝对差分别为 1.20×10⁻⁷、5.96×10⁻⁸。新环境用 MPS 成功生成两条 1,024 维归一化向量并完成重排。该检查只覆盖运行兼容性。
 - 研究台健康接口和路网元数据、Agent V4 健康接口均由进程内测试客户端验证为 HTTP 200。Agent 使用临时项目、会话、账本及离线模式，外部模型调用为 0。未启动常驻服务。
+
+<a id="agent-v4-pro-20261215"></a>
+## 2026-12-15 Agent V4 五年预测参数修复与 Pro 思考模式
+
+- 原问题“未来五年衰减最快的路段有哪些？”触发了两类无效参数。养护决策情景 `Scenario-Full` 被当作交通增长情景，单元排名又被误写为 `aggregate_by=segment`。修改前 4 个定向回归用例均未取得回执。
+- [工具注册表](../src/pavement_knowledge/agent_v4/registry.py)为 11 个工具生成参数 Schema。[编排器](../src/pavement_knowledge/agent_v4/orchestrator.py)在执行前检查类型、枚举和查询范围。存在对应本地预测计划时，单独校正错误的情景和聚合方式，保留方向、阈值和返回数量。包络均值可按路线或方向聚合，单元排名仍取 `rapid_decay`，按起点 PCI 减目标年稳定化 IPCW PCI 降序排列。原有预测算法与发布数据未变。
+- 工作台与 CLI 从 [interactive_llm](../configs/agent_v4/agent_v4.yaml) 读取 `deepseek-v4-pro`，按[官方思考模式说明](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)设置 `thinking.type=enabled` 和 `reasoning_effort=high`。单次输出上限为 16,384 tokens，读取超时为 180 秒。只解析最终 JSON，原始思维链不写入会话、账本或后续请求。评测仍使用独立模型配置与额度，未修改 `.env` 或任何已有账本。
+- 在临时会话、项目和账本中用模拟传输回放两次错误参数。HTTP 接口两次均返回 200，重开服务后会话可读。浏览器分别点击首页和侧栏的五年预测入口，两次均显示 Pro、1 次工具调用和有效回执。全网中增长情景覆盖 14,090 个运营单元，2030 年前 20 个单元与直接查询结果逐项一致。外部模型请求为 0，未验证真实服务的时延、计费或回答质量。
+- [修复前清单与校验代码](../archive/pre_agent_v4_pro_20261215/)与提交 `ec76cdd` 逐字节一致。审阅 7 份变更后更新主线登记，旧版发布和全部历史摘要保持不变。修改前后 Phase E 核验输出逐字节相同，主线 169 项、独立 PCI 诊断 170 项、Phase E 376 项、历史 F0 九份清单 830 项和未暴露基准 74 项均无漂移。
+- 定向测试 16 项全部通过。七目录联合测试共 429 项全部通过，耗时 181.69 秒。工作台使用新配置需重新启动 8781 服务。真实 Pro 的调用费用和等待时间仍需在日常运行中观察。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4/test_wave2_orchestrator.py tests/agent_v4/test_wave4_evaluation.py -k "live_five_year_shortcut or live_forecast_repair or model_tool_contract or invalid_model_parameter or valid_forecast_plan or mock_deepseek_json_repair or mocked_live_cumulative or discussion_has_no_evidence or identity_uses_runtime or truncated_thinking" -v
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v4 -v
+.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```

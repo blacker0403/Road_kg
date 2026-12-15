@@ -2,6 +2,8 @@
 
 ## 当前状态速览（2026-12-15）
 
+**Agent V4 对话更新**　工作台与 CLI 使用 [DeepSeek V4 Pro 配置](configs/agent_v4/agent_v4.yaml)，思考强度为 `high`。五年预测已区分交通增长情景和养护决策情景，工具执行前可校正错误的情景和聚合参数。七目录联合测试 429 项通过，详情见[验收记录](docs/progress.md#agent-v4-pro-20261215)。本次使用模拟传输，未运行付费评测。[UI 启动命令](README.md#ui-启动命令)
+
 **统一 Python 环境**　根目录执行 `uv sync --locked`。研究、Agent、预测和嵌入重排统一使用 `.venv/bin/python`，macOS 的 LightGBM 需要 `libomp`。七目录联合测试 418 项通过，主线 169 项和历史清单核验均无漂移。两份原锁及合并前的源码和清单见[环境合并前快照](archive/pre_unification_20261215/)。[环境核验记录](docs/progress.md#unified-env-20261215)
 
 论文主线完成 P0、P1 整改。日常入口为 [8780 只读研究台](http://127.0.0.1:8780/research_v2/) 和 [8781 Agent V4](http://127.0.0.1:8781/agent_v4/)。旧版 8000、8771、H1–H4、v1–v3 研究基线已归档。启动前请看 [README](README.md)、[交接文档](交接文档.md) 和[归档清单](archive/ARCHIVE_MANIFEST.md)。

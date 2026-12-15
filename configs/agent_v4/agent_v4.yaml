@@ -3,6 +3,10 @@ workspace:
   forecast_bundle: databases/agent_v4/models/forecast_bundle_2024.pkl
   checkpoints: databases/agent_v4/checkpoints.sqlite3
   results: results/research/agent_v4
+interactive_llm:
+  model: deepseek-v4-pro
+  reasoning_effort: high
+  max_tokens: 16384
 llm_usage:
   database: databases/agent_v4/interactive_llm_usage_v4.sqlite3
   evaluation_database: databases/agent_v4/llm_usage_v4.sqlite3

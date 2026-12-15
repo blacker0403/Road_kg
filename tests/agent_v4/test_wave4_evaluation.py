@@ -329,11 +329,13 @@ def test_mocked_live_cumulative_limit_and_rebuild(tmp_path, monkeypatch, limit):
     (out/"evaluation/live_paired_bootstrap.json").unlink(missing_ok=True)
     for name in ("ablation", "optimization_audit"):
         copytree(RESULTS/name, out/name)
-    monkeypatch.setattr(llm_client, "load_llm_settings", lambda _: dict(
+    monkeypatch.setattr(llm_client, "project_llm_settings", lambda _: dict(
         base_url="https://provider.invalid/v1", api_key="unused-test-key", model="deepseek-v4-test"))
     sent = []
     def handler(req):
         body = json.loads(req.content)
+        assert body["model"] == "deepseek-v4-test" and body["thinking"] == {"type": "disabled"}
+        assert "reasoning_effort" not in body
         card = json.loads(body["messages"][1]["content"])
         assert card["project"]["completeness_tier"] == "empty" and "expected_tools" not in str(card)
         sent.append(card["message"])

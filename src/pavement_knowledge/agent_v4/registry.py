@@ -1,13 +1,52 @@
 """Direct Python calls and registry calls use the same gate and receipt format."""
 import csv
-from functools import wraps
+from functools import cache, wraps
 from inspect import signature
 from time import perf_counter
+from typing import Annotated, Literal
 from uuid import uuid4
+
+from pydantic import ConfigDict, Field, NonNegativeFloat, PositiveFloat, PositiveInt, create_model
+
+from pavement_knowledge.prediction_v3_1 import CFG
 
 from . import EMPTY, WORKSPACE
 from .capability_gate import CAPABILITIES, CapabilityGate, CapabilityViolationError
 from .schemas import ToolReceiptV4
+from .session_state import ConstraintsV4
+
+
+_ORIGIN = CFG["operational_origin"]
+_PROBABILITY = Annotated[float, Field(ge=0, le=1)]
+_PARAMETERS = {
+    **{k: field.rebuild_annotation() for k, field in ConstraintsV4.model_fields.items()},
+    "query": Annotated[str, Field(min_length=1)], "route_id": str, "segment_id": str, "treatment_id": str,
+    "top_k": PositiveInt, "limit": PositiveInt, "char_budget": PositiveInt, "budget_yuan": PositiveFloat,
+    "execution_mode": Literal[*CAPABILITIES["run_deontic_screening"][1:]], "overrides": dict,
+    "allowed_packages": list[str], "cost_scale": PositiveFloat, "pass_prob_overrides": dict[str, _PROBABILITY],
+    "discount_rate": NonNegativeFloat, "gamma_green": _PROBABILITY, "life_case": Literal["lo", "hi"],
+    "plan_id": str, "plan_a": str, "plan_b": str, "sheet_name": str,
+    "ledger_id": Annotated[str, Field(pattern="^0?[1-6]$")] | Annotated[int, Field(ge=1, le=6)],
+    "direction_code": str, "rapid_decay_threshold": NonNegativeFloat,
+    "target_year": Annotated[int, Field(gt=_ORIGIN, le=_ORIGIN + CFG["markov"]["horizons"])],
+    "aggregate_by": Annotated[Literal["route", "direction"], Field(
+        description="仅用于包络均值。单元 PCI 降幅排名由 rapid_decay 返回，取前 top_k 个。")],
+}
+_TRAFFIC = Annotated[Literal[*CFG["markov"]["growth"], "all"], Field(
+    description="交通增长情景，独立于会话的养护决策情景。")]
+
+
+@cache
+def parameter_model(fn):
+    """One contract for the planner's JSON schema and pre-execution validation."""
+    fields = {}
+    for name, p in signature(fn).parameters.items():
+        if name in ("project_id", "projects_root"):
+            continue
+        kind = _TRAFFIC if fn.__name__ == "query_archived_forecast" and name == "scenario" else _PARAMETERS[name]
+        fields[name] = (kind | None if p.default is None else kind, ... if p.default is p.empty else p.default)
+    return create_model(fn.__name__, __config__=ConfigDict(extra="forbid", strict=True, allow_inf_nan=False),
+                        **fields)
 
 
 def output(result, summary, *, mode, source, units, refs=(), dependencies=(), missing=(), uncertainty=None,
