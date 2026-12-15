@@ -1,0 +1,22 @@
+seed: 42
+smaa_samples: 10000
+top_k_list: [20, 50, 100]
+design_life_years: 15
+pqi_boundary: 70.0
+weight_regimes:
+  W_ordinal:
+    minimum: 0.05
+  W_interval:
+    w_cond: [0.25, 0.50]
+    w_pred_risk: [0.15, 0.35]
+    w_traffic: [0.10, 0.30]
+    w_age: [0.05, 0.20]
+    w_evid: [0.05, 0.20]
+  W_uniform: Dirichlet
+budget_grid_yuan: [500000, 1000000, 1500000, 2000000, 3000000, 4000000, 5000000, 6000000, 7000000, 8000000, 9000000, 10000000]
+epistemic_bel_grid: [0.0, 0.50, 0.55, 0.60, 0.65]
+metadata:
+  is_reference_cost_only: true
+  not_causal_lift: true
+  not_administrative_approval: true
+  knowledge_kind: decision_analysis

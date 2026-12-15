@@ -1,0 +1,67 @@
+version: thesis_evaluation_v3
+phase_d_manifest_sha256: 8fee16495f30b8b7d248d86d87b161ef612780a0121e648dda3b42e882c2bd69
+frozen_expert_manifest_sha256: 675fdc1b204cae96cd27f2178d5187eedc33cfb4935530b4702fefc174258d9a
+statistics:
+  seed: 42
+  permutations: 10000
+  bootstrap: 2000
+  ece_bins: 10
+  signal_tolerance: 1.0e-6
+  hir: TRT_HOT_IN_PLACE_RECYCLING
+  historical_strategy: S3_robust_mckp_milp
+  boundary: strict_upper_open
+  rank_window: 30
+  corridor_window_m: 3000
+  fonts: [PingFang SC, Hiragino Sans GB, Heiti SC, Songti SC, Heiti TC, Arial Unicode MS, Noto Sans CJK SC]
+synthetic:
+  seed: 440371
+  origin: 2034
+  history_years: 5
+  reference_routes: 6
+  donor_units: 96
+  routes:
+    - {id: ECHO-61, grade: expressway}
+    - {id: FJORD-73, grade: class_1}
+    - {id: IBIS-89, grade: class_2}
+    - {id: KESTREL-47, grade: expressway}
+  lanes: {UP: [outer, inner], DOWN: [outer]}
+  pavement: asphalt
+  lengths_m: [150, 200, 100, 300, 200, 100, 150, 200, 300, 150, 100, 200]
+  structures: {4: bridge, 6: tunnel}
+  fallback_positions: [11]
+  gap_positions: [2]
+  safety_positions: [0, 4, 5, 8]
+  test_budgets_yuan: [4800, 13500, 28000]
+  packages:
+    SWIFT-F: {label: 合成承载复核, fields: [pssi, structural_strength_adequate], mobilisation_cost_yuan: 330, unit_cost_yuan: 52, method_ref: 合成承载检测}
+    SWIFT-L: {label: 合成路表复测, fields: [rut_depth_mm, untreated_severe_crack_or_pothole, untreated_heavy_deformation], mobilisation_cost_yuan: 270, unit_cost_yuan: 38, method_ref: 合成路表检测}
+  treatments:
+    SWIFT-W:
+      rule_treatment: TRT_NOVACHIP
+      name: 风岬磨耗层
+      price_lo: 23
+      price_mid: 25
+      price_hi: 27
+      setup_yuan: 3100
+      pocket_exempt_allowed: true
+      min_length_m: 360
+      life_years: [4, 6]
+      recovery: {pci: 0.64, rqi: 0.65, rdi: 0.5, sri: 0.78}
+      quality_table: 5.2.2
+    SWIFT-M:
+      rule_treatment: TRT_MICRO_SURFACING
+      name: 风岬表处
+      price_lo: 17
+      price_mid: 19
+      price_hi: 21
+      setup_yuan: 2100
+      pocket_exempt_allowed: true
+      min_length_m: 320
+      life_years: [3, 5]
+      recovery: {pci: 0.45, rqi: 0.56, rdi: 0.6, sri: 0.93}
+      quality_table: 5.3.2
+  # The upper synthetic tier exercises a bridge while the budget is still binding.
+  budgets_yuan: [183000, 367000, 1200000]
+  ledger_budget_yuan: 367000
+  smaa_samples: 10000
+  top_k: 15

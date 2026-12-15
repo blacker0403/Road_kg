@@ -1,0 +1,16 @@
+seed: 32014
+cutoff: 2024
+origin: 2025
+draws: 256
+bootstrap_resamples: 1000
+horizons: 5
+min_projects: 5
+policy_method: TRT_SUPER_MICRO_SURFACING
+loss_grid: [0.5, 1, 2, 3, 5, 8, 12, 18, 30, 50, 75, 100]
+bands: [85, 90, 95, 100]
+em_iterations: 12
+pool_size: 30
+propensity_floor: 0.02
+perfect_prior: 0.35
+sigma_multipliers: {low: 0.5, central: 1.0, high: 1.5}
+sparse_record_rate: 0.01

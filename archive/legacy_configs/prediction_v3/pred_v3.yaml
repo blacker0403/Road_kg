@@ -1,0 +1,12 @@
+seed: 42
+origins: [2022, 2023, 2024]
+alpha: 0.20
+alpha_splits: {balanced: [0.10, 0.10], downside_priority: [0.08, 0.12]}
+gammas: [0.5, 0.7, 0.9]
+zero_inflation_threshold: 0.15
+scale_floors: {pci_standard: 0.5, rqi: 0.2, rdi: 0.3, pbi: 0.02, sri: 0.5, pqi: 0.2}
+min_group_neff: 25
+quantile_grid: [0.05, 0.08, 0.10, 0.20, 0.25, 0.50, 0.75, 0.88, 0.90, 0.95]
+min_magnitude_samples: 15
+catboost: {iterations: 120, depth: 5, learning_rate: 0.08, l2_leaf_reg: 5.0, thread_count: 5, border_count: 64, bootstrap_type: "No"}
+bootstrap_resamples: 2000

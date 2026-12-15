@@ -1,0 +1,22 @@
+seed: 42
+database: databases/pavement_knowledge.duckdb
+cases: data/processed/maintenance_cases.jsonl
+reference_panel: data/prediction/asphalt_panel_v1.parquet
+base_years: [2020, 2021, 2022, 2023, 2024]
+origins: [2022, 2023, 2024]
+min_coverage: 0.80
+lane_order: {UP: [A, C, E], DOWN: [B, D, F]}
+lanes_per_direction:
+  G0422_XINBO: 1
+  G2518_YUNLUO: 3
+  G80_GUANGYUN: 2
+  S14_XINYANG_EAST: 1
+  S14_XINYANG_WEST: 1
+  S51_YUNLUO: 2
+  S6_HEHUIGUAN: 2
+traffic_caps: {natural_traffic_veh_per_day: 50000, heavy_vehicle_veh_per_day: 10000, heavy_vehicle_ratio_pct: 100}
+priors: {per_block: 3, per_route: 8, shrinkage: 8, grades: [A, B]}
+catboost: {iterations: 55, depth: 5, learning_rate: 0.10, thread_count: 5, border_count: 64}
+neural: {device: mps, epochs: 10, batch_size: 2048, width: 48, learning_rate: 0.004}
+alpha: 0.20
+bootstrap_resamples: 2000

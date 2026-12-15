@@ -4,9 +4,9 @@
 
 本项目服务于道路养护智能辅助决策硕士学位论文。已完成的知识层包含多源工程数据治理、养护领域本体、时序知识图谱、规范与工法知识库、历史工程案例库、多源融合检索、适用性规则推理及其量化评价，作为路面性能预测层的冻结基础。
 
-授权路面性能预测层（Pred-S0—Pred-S4）开展高速公路沥青路面下一年度双模式预测及知识赋能消融 K1—K4。基准年五项齐备时预测 PCI_standard、RQI、RDI、PBI、SRI，并按 JTG 5210—2018 确定性合成 PQI；在基准年 PCI_standard 已测而 RQI、RDI、PBI、SRI 任一未测时，自动切换至 PCI_standard 单指标预测。强化学习、多目标优化、养护措施因果效果推断和完整自主决策 Agent 仍超出范围。
+2026-12-15 项目负责人授权论文主线解耦与仓库精简，解除九份 F0 清单对原目录位置的要求。历史 v1–v3、P0–P17 过程产物、H0–H4、旧工作室、8000/8771 服务和早期科研升级已移至 [archive](archive/ARCHIVE_MANIFEST.md)。当前研究仅使用 A–F 六阶段、独立 PCI 诊断及共享核心。强化学习、养护措施因果效果推断，以及未经人工授权与复核的行政审批、工程签发、派工和外部报送仍超出范围。
 
-先阅读 `docs/task_checklist.md`（实施与验收的主要依据）及 `docs/research_plan.md`（研究方法与实验设计）。二者与本指令配套，若发现矛盾或数据不足，应在进度报告中明确说明，不擅自捏造事实。
+先读 [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) 顶部速览和[交接文档](交接文档.md)，再查 [进度](docs/progress.md)、[研究计划](docs/research_plan.md) 或[历史验收清单](archive/legacy_docs/task_checklist.md)。文档与实测有冲突时记录差异，不补造事实。
 
 ## 2. 数据背景
 
@@ -14,33 +14,28 @@
 
 七条路段：广云 G80、云罗 S51、云罗 G2518、新博 G0422、新阳东 S14、新阳西 S14、河惠莞 S6。不同路线或管理区段不得因名称相似而合并。
 
-## 3. 推荐技术路线
+## 3. 运行环境
 
-Python + uv；openpyxl/pandas（必要时 Polars）；Parquet + DuckDB 保存规范化工程事实；Neo4j 表达实体关联及图谱查询；Qdrant + BM25 保存和检索规范、工法与案例文本；可配置的中文/多语言 embedding（如 BGE-M3）和可选 reranker；Python + YAML/JSON 规则引擎；Pydantic、FastAPI；可选 Streamlit/Plotly 演示，Matplotlib 论文绘图，pytest 自动测试。数据库、模型名称、权重及路径均通过配置管理；尊重已有仓库和环境，不强制重建。只有进入相应阶段才安装或启动需要的服务。外部服务不可用时明确标记未执行项，不伪造运行结果。
+- 主线使用 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src environments/agent/.venv/bin/python -B`。pytest 加 `-p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning`。完整命令见 [README](README.md)。
+- 根 `.venv`、`.venv-embedding` 与 `environments/` 各自保留。不要混用环境或修改两份锁文件。主线不依赖常驻 Neo4j、Qdrant 或嵌入服务。
+- 研究台为 8780，对话工作台为 8781。离线验证只用临时状态和模拟传输，禁用外部模型调用。Agent 服务与 CLI 的默认对话模式会连接外部模型，不能用默认对话代替离线验证。
+- 归档仅用于证据追溯、对照、离线复现及恢复。不要全局注入归档源码。仅显式请求评测 B0/B1 时才允许在隔离子进程载入原版。移动索引、数据库前检查占用，禁止强杀宿主机服务。
 
 ## 4. 阶段与执行顺序
 
-| 阶段 | 任务 |
-|---|---|
-| P0 | 原始数据审计与来源索引 |
-| P1 | 多源数据清洗与标准化 |
-| P2 | 空间区间匹配与时间关联 |
-| P3 | 领域本体、Schema 与校验 |
-| P4 | 规范、病害、工法、费用和规则知识库 |
-| P5 | 时序养护知识图谱与查询 |
-| P6 | 工程区间级与百米单元级案例库 |
-| P7 | 多源知识融合检索与规则推理 |
-| P8 | 独立评价、对比、消融和敏感性实验 |
-| P9 | 知识服务接口、轻量演示与交付 |
-| Pred-S0 | 预测协议、双模式面板、时间切分与泄漏审计 |
-| Pred-S1 | 持续性、分层漂移、自回归与 GBDT 基线，K1/K2 消融及验证集校准 |
-| Pred-S2 | 神经预测模型与 K3/K4 知识增强消融 |
-| Pred-S3 | 解封 2024→2025 测试集，进行锁定比较、区间校准评价及稳健性检验 |
-| Pred-S4 | 可追溯预测交付及论文实验整理 |
+| 阶段 | 包 | 任务 |
+|---|---|---|
+| A | `knowledge_v4_1` | 锚点、规范效力、分层证据、补测组合与图打包 |
+| B | `prediction_v3_1` | 年度联合或降级预测、校准、五年包络 |
+| B 诊断 | `prediction_v3_2` | 潜在 PCI 诊断与情景预览，独立于主预测 |
+| C | `decision_v3` | LCCA、SMAA-2、安全复核与连续施工方案 |
+| D | `research_v3_ui` | 只读研究台和界面审计 |
+| E | `thesis_evaluation_v3` | 统计、消融与双轨盲评材料 |
+| F | `agent_v4` | 工具、会话、引用核验及离线评测 |
 
 每次只执行用户授权的阶段，完成该阶段验收后更新 `docs/progress.md`，列明实际命令、产物、统计、测试结果、阻塞事项和下一阶段依赖。发现非关键缺陷，保留待核实记录并继续其他可执行任务；关键数据或规则缺失时停止受影响的功能而非虚构填充。未经用户要求不启动下一阶段。
 
-长周期项目的接续状态见 `PROJECT_CONTEXT.md`。开始综合变更前读取，完成时更新。
+长周期项目的接续状态见 `PROJECT_CONTEXT.md`（启动工作前先读顶部速览）。开始综合变更前读取，完成时更新。
 
 ## 5. 不可违反的数据与知识约束
 
@@ -59,6 +54,9 @@ Python + uv；openpyxl/pandas（必要时 Polars）；Parquet + DuckDB 保存规
 - 预测层以 `read_only=True` 消费工程事实 DuckDB。所有预测标记 `knowledge_kind = "model_prediction"`，禁止回写为实测事实。
 - 预测特征以 `as_of_year = t` 作年度因果截断：`traffic_year <= t`，历史滞后和滚动统计只使用 `<= t` 的观测，空间邻居只取 `t` 年。历史案例先验要求 `after_eval_year <= t`，并排除查询所在路线及 1 km 空间块。年度截断与资料实际可用时间分别记录。
 - 2024→2025 为冻结测试集。Pred-S0 只构建并封存该切分，Pred-S1 和 Pred-S2 禁止读取其中的样本或标签用于拟合、校准、选择或评分，直至 Pred-S3 获授权解封。
+- **版本完整性**。主线使用 [core/manifests.py](src/pavement_knowledge/core/manifests.py) 和[主线清单](configs/thesis_evaluation_v3/mainline_sha256.json)。九份 F0 清单的 830 项、未暴露基准及历史交付仍按原摘要校验，逻辑路径通过 [relocations.json](archive/relocations.json) 定位。迁移前被清单引用的代码保留在 `archive/pre_slim/`。不得跳过漂移、覆盖旧清单或把新代码伪装成原发布。日常核验使用 Phase E 的 `--verify-only`。
+- **受控资产**。不得移动或修改 `data/raw/`、`data/standard/`、`databases/pavement_knowledge.duckdb`、`databases/agent_v4/`、`results/research/thesis_evaluation_v3/blind_pack/`、`.env`、虚拟环境及锁文件。测试用临时项目、会话和账本。保留归档原件，不删除项目资料。
+- **外部模型账本与盲评隔离**：各实验批次外部 LLM SQLite 账本与调用额度严格隔离，禁止跨用途复用或重置额度，禁止外发原始表格与规范全文；所有待独立道路工程师盲评的空白工作表与密封密钥不得自行填写、修改或解盲。
 
 ## 6. 工程规范与评价
 
@@ -66,47 +64,36 @@ Python + uv；openpyxl/pandas（必要时 Polars）；Parquet + DuckDB 保存规
 
 关键逻辑单元测试覆盖解析、区间重叠、去重、日期不确定性、规则边界、缺失值及冲突；集成测试覆盖从原始行到知识检索证据的完整链路。随机过程记录种子。凭据存放于环境变量，使用 `.env.example`，不提交密钥。实验保留逐条结果、配置、脚本及真实图表；正式测试集固定，避免同一工程相邻单元泄漏。人工或独立规则复核相关性标签，不以待测算法生成的得分作为标准答案。
 
-## 7. 建议目录
-
-当前入口、命名和阶段对应关系见 [README.md](README.md#项目结构与入口)。新增脚本和目录按功能使用英文小写与下划线。科研阶段编号用于实验标识和追溯。
+## 7. 当前目录
 
 ```text
-PavementMaintenanceKnowledge/
-├── AGENTS.md
-├── README.md
-├── pyproject.toml
-├── uv.lock
-├── .env.example
-├── configs/                 # 字段、术语、权重、连接配置
-├── data/
-│   ├── raw/                 # 用户提供的原始资料与汇总说明，只读
-│   ├── standards/           # 用户提供或核实的规范原文
-│   ├── literature/
-│   ├── intermediate/
-│   ├── processed/
-│   └── benchmark/
-├── ontology/                # 实体、关系、属性、分类和规则
-├── src/pavement_knowledge/  # ingestion, preprocessing, alignment, ontology,
-│                            # knowledge_extraction, graph, cases, retrieval,
-│                            # reasoning, evaluation, schemas, api
-├── scripts/                 # 00_audit_data 至 09_start_service
-├── tests/
-├── app/
-├── databases/
-├── results/                 # 各阶段报告、实验结果及 figures
-└── docs/
-    ├── task_checklist.md
-    ├── research_plan.md
-    ├── progress.md
-    ├── data_dictionary.md
-    ├── ontology_design.md
-    ├── methodology.md
-    ├── experiment_design.md
-    └── api_documentation.md
+Road_kg/
+├── src/pavement_knowledge/
+│   ├── __init__.py, config.py, core/
+│   ├── knowledge_v4_1/, prediction_v3_1/, prediction_v3_2/
+│   └── decision_v3/, research_v3_ui/, thesis_evaluation_v3/, agent_v4/
+├── configs/, tests/                 # 各七个同名目录
+├── scripts/                         # 六个同名目录及 D 的两个独立脚本
+├── app/                             # research_v2/, agent_v4/
+├── data/                            # raw/, standard/, processed/, operational_inputs/
+│                                    # prediction_v2/, prediction_v3_1/, prediction_v3_2/
+├── databases/                       # pavement_knowledge.duckdb, agent_v4/
+├── ontology/                        # 规则 v4 与 v4.1、审核边、工法分类
+├── results/research/                # 七项目录，D 对应 ui_audit_v3/
+├── docs/                            # 进度、研究计划、字典、本体与接口说明
+├── environments/agent/              # 主线环境
+└── archive/                         # legacy_*/、pre_slim/、映射与核验记录
 ```
 
-路径为建议，实际仓库已有布局时兼容处理并记录决定。不要创建无意义的占位文件冒充成果。
+## 8. 接续与复现
 
-## 8. 首次执行指令
+按本轮授权选择阶段，先检查工作区及对应证据。历史 P0 首次建库任务已完成，勿自动重启。完整恢复应在独立副本中按[归档清单](archive/ARCHIVE_MANIFEST.md)反向复制。研发新版本时保留登记数据与旧版空白盲评表，不把缺测、待核或历史运行结果包装为新实测。
 
-读取现有仓库、上述两个配套文档和实际原始数据，先完成 P0：扫描文件、识别表头字段、建立来源索引、审计缺失与冲突、搭建最小项目框架并运行测试。若原始资料不存在，仅做可证实的目录审计，明确缺少什么，不宣称已完成清洗。输出 P0 阶段报告并停止，等待用户授权 P1。
+## 9. 科研建模与反防御性编程原则（Anti-Defensive Research Principles）
+
+在本仓库开展知识图谱推理、路面性能预测、养护决策排序及智能体交互升级时，须严格遵守以下原则：
+
+1. **禁止“一缺全否”的工程摊手（No All-or-Nothing Veto on Partial Data）**：遇到非致命字段缺失（如缺少项目级弯沉、钻芯厚度或官方权重尚未唯一确定）时，禁止返回全空、`rank=None`、`mri=None` 或全盘 `insufficient_data`。必须输出**分层状态（L1 网级初筛 / L2 项目级核验 / L3 施工设计）**或**定量不确定性表达**（如 D-S 信念/似然区间 $[Bel, Pl]$、非对称联合共形区间、经验贝叶斯收缩估计、SMAA 排名可接受指数 $b_i^r$ 与最小补测集 VoI）。
+2. **数据诚实 ≠ 功能瘫痪（Epistemic Honesty Without Functional Paralysis）**：保留“参考单价 ≠ 结算价”“研究排序 ≠ 行政批复”的**单处元数据标注**即可；禁止因外部签认或正式结算价格尚待核实而关闭数学建模、多方案排序或资金-效益帕累托优化计算。
+3. **硬边界在接口层，软忠实度靠结构化交付（Never Regex Whack-a-Mole on Prose）**：权限隔离、只读边界与强类型校验证据必须固化在工具接口与 Schema 层；禁止使用不断膨胀的中文词法/否定回溯正则拦截自然语言综合分析。
+4. **先定义数学目标，再编写精简代码与单测（Math-First, Lean Implementation）**：规范条款引用必须建立在逐字原文锚点校验上；新增升级实验一律置于独立版本化目录，绝不触碰历史已封存清单与数据。

@@ -1,0 +1,39 @@
+version: h4-draft-1
+scope: local_research_only
+years: 5
+# 路段级研究对照。不能用于单元工法判定或代填年度考核。
+targets: {mqi: 91, pqi: 93, mqi_excellent_pct: 90, pqi_excellent_pct: 91, below_good: 0}
+standards:
+  - id: JTG/T 5310—2026
+    location: "3.1.6、3.3.6、6.4、7、表 E-1。PDF 10、12、25～29、42 页"
+    pdf_sha256: dfa3253bc81fb2755cafe6fa25c0339eed64969a2847746ed9343664fd13cfdd
+    local: data/standard/JTG_T 5310-2026 公路养护决策技术规范.md
+    sha256: 69f36d86bed828dd86543b9e0c6d0c6c501038b282699c5519642503c425fd67
+  - id: 广东省高速公路养护管理办法
+    location: "第十一至十四、十七至二十一、三十一至三十三、四十五条。2026 年 3 月 28 日印发，有效期五年"
+    url: https://www.zhanjiang.gov.cn/zjsfw/bmdh/glswzx/zwgk/zcfg/content/mpost_2157637.html
+    local: data/standard/广东省高速公路养护管理办法.md
+    sha256: c60d4ef4e886c06744b36ffe864863a162f7b8dd4ac7e62ea4d309f5c0e0f9dc
+  - id: JTG 5421—2018
+    location: "7.5 交通组织设计"
+    pdf_sha256: 7197649145811c7fde4c21ca76dade45aa0a187947a44a59fed01d2f9fdf68bc
+  - id: JTG 5220—2020
+    location: "第 3 章、5.3、5.5、附录 A。PDF 13～15、34～37、109 页"
+    pdf_sha256: b10004bfe2773bd04f95ec6269b696b8461ecc72a7a022045f415faa3b349175
+  - id: 交办公路函〔2025〕695号
+    location: "仅高速公路 SMA 路面表面层抗滑交验，核设计要求及验收阶段"
+    url: https://xxgk.mot.gov.cn/jigou/glj/202504/t20250414_4166925.html
+resources:
+  资金: 核年度目标所需金额、检查与日常费用、预留和未重列承诺、可用额度、资金池与属权。
+  施工: 核材料供应、规模、班组技术能力、机具和可用时段，确认必要前置工序与工期。
+  交通: 核关联路段、封闭时长、能力损失、并行数量、共用分流通道及交通组织设计。
+  环保: 核噪声、废旧料、碳排放、再生利用、许可及适用限值和单位。
+survey:
+  distress: 详细损坏调查、处治与复查回执
+  structure: 结构层位、承载与强度检测
+  function: 功能检测及有效范围
+  cause: 病因、反证、严重程度和发展趋势
+  scope: 处治范围、对策和前置工序
+  quantity: 工程量、计量单位与已含项
+  price: 同基期单价、附加费用和总估算
+  engineer: 工程师对补查结论和修订范围的签认

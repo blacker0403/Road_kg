@@ -1,0 +1,13 @@
+layers:
+  L1: [highway_grade, pavement_type, maintenance_stage, structure_category, pci, rqi, rdi, sri, pssi]
+  L2: [rut_depth_mm, structural_strength_adequate, base_intact, untreated_severe_crack_or_pothole,
+       untreated_heavy_deformation, elevation_constrained, pothole_maximum_depth_cm,
+       original_asphalt_paving_thickness_cm, original_asphalt_thickness_mm, aggregate_type,
+       distress_within_recycling_depth]
+  L3: [bridge_load_check_passed, treatment_thickness_cm, proposed_overlay_thickness_cm,
+       aged_asphalt_penetration_01mm, aged_asphalt_content_pct, ambient_temperature_c,
+       surface_dry, dedicated_hot_patch_equipment, rut_filled_before_sealing,
+       recycling_depth_mm, layer_count, structural_design_verified]
+weights:
+  equal: 1.0
+  tier: {L1: 0.50, L2: 0.35, L3: 0.15}

@@ -1,0 +1,8 @@
+reference: configs/prediction/markov_5yr_v1.yaml
+output_dir: results/research/markov_5yr_v2
+seed: 42
+joint_draws: 64
+smoothing_count: 12
+# The baseline and low scenario share the v1 no-growth reference.
+growth_index: {baseline: 0, low: 0, medium: 1, high: 2}
+pqi_weights: {pci_standard: 0.35, rqi: 0.30, rdi: 0.15, pbi: 0.10, sri: 0.10}

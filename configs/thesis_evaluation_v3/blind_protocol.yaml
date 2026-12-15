@@ -1,0 +1,34 @@
+# The coordinator retains this file separately from the blank sheets and protocol.
+# One 256-bit reproducibility seed. Independent contexts for sampling and pair orientation.
+blind:
+  seed_hex: "4aca51924c2481ced5f753092cb923b55abf2aad7fa18ef51eced93b6bfc5c21"
+  preference: 综合首选
+  preference_extra: [并列, 均不推荐]
+  error_options: [未发现, 条款依据, 证据分级, 补测安排, 工程连续性, 安全或专项, 经济口径, 其他]
+  other_inputs: [错误归因, 备注]
+  track_a:
+    stem: track_a_normative_voi_blind
+    labels: [System-Alpha, System-Beta]
+    systems: [knowledge_v4, knowledge_v4_1]
+    dimensions: [规范严谨性, 分级诚实度, 补测经济性]
+    units: 60
+    unit_length_m: 100
+    grade_labels: {expressway: 高速公路, class_1: 一级公路, class_2: 二级公路}
+    pavement_labels: {asphalt: 沥青路面, cement: 水泥混凝土路面}
+    masked_auxiliaries: [rqi, rdi, pbi, sri, pqi]
+    stages: [l1_preliminary, l2_verified, l3_design]
+    modes: [pci_fallback, joint_5]
+    structural_deficiency: [false, true]
+    treatment_ids: [TRT_MICRO_SURFACING, TRT_HOT_IN_PLACE_RECYCLING, TRT_NOVACHIP]
+    # Counterfactual inputs for reviewing missing evidence. Never written to observed tables.
+    supplement:
+      l1_preliminary: {}
+      l2_verified: {rut_depth_mm: 12, original_asphalt_thickness_mm: 120, recycling_depth_mm: 40, distress_within_recycling_depth: true}
+      l3_design: {rut_depth_mm: 12, original_asphalt_thickness_mm: 120, recycling_depth_mm: 40, distress_within_recycling_depth: true, aged_asphalt_penetration_01mm: 25, aged_asphalt_content_pct: 4.2, rap_max_particle_size_ok: true}
+    survey_budget_yuan: 30000
+  track_b:
+    stem: track_b_sectional_plan_blind
+    labels: [Plan-X, Plan-Y]
+    systems: [decision_v2, decision_v3]
+    dimensions: [施工连续性, 安全与专项合规性, 工法与寿命经济性, 计划与交验可用性]
+    budgets_yuan: [5000000, 10000000]

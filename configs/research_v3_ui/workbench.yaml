@@ -1,0 +1,61 @@
+host: 127.0.0.1
+port: 8780
+display_budget_yuan: 5000000
+# Paths are relative to data_root (default: repository root). A portable release
+# may share a verified standards installation without sharing any road records.
+data_root: null
+standards_root: null
+paths:
+  phase_a: results/research/knowledge_v4_1
+  phase_b: results/research/prediction_v3_1
+  phase_b_data: data/prediction_v3_1
+  phase_c: results/research/decision_v3
+  knowledge_config: configs/knowledge_v4_1/knowledge_v4_1.yaml
+  decision_config: configs/decision_v3/decision_v3.yaml
+  taxonomy: ontology/treatment_taxonomy.yaml
+  routes: data/processed/routes.parquet
+  structures: data/processed/pavement_structures.parquet
+  # Optional source of traffic, age and structure for block-clean re-ranking.
+  observations: data/prediction_v2/operational_2025_v2.parquet
+palette:
+  standard: WCAG 2.2 AA
+  text_min_ratio: 4.5
+  ui_min_ratio: 3.0
+  # Okabe–Ito, darker shades for small marks on white. Labels always accompany hue.
+  treatments: ['#0072b2', '#007859', '#bd4c00', '#984775', '#976000', '#365c75', '#262e2b']
+# Illustrative missing-field outcomes only, never thresholds or observations.
+# A release can provide pass_values / fail_values on each package to override these.
+counterfactual:
+  pass_values:
+    pssi: 90
+    structural_strength_adequate: true
+    rut_depth_mm: 10
+    untreated_severe_crack_or_pothole: false
+    untreated_heavy_deformation: false
+    original_asphalt_thickness_mm: 120
+    recycling_depth_mm: 40
+    distress_within_recycling_depth: true
+    aggregate_type: basalt_diabase
+    aged_asphalt_penetration_01mm: 25
+    aged_asphalt_content_pct: 4.2
+    rap_max_particle_size_ok: true
+  fail_values:
+    pssi: 60
+    structural_strength_adequate: false
+    rut_depth_mm: 35
+    untreated_severe_crack_or_pothole: true
+    untreated_heavy_deformation: true
+    original_asphalt_thickness_mm: 45
+    recycling_depth_mm: 40
+    distress_within_recycling_depth: false
+    aggregate_type: acidic_rock
+    aged_asphalt_penetration_01mm: 15
+    aged_asphalt_content_pct: 3.2
+    rap_max_particle_size_ok: false
+ledgers:
+  '01': 施工设计段
+  '02': 安全优先复核
+  '03': 桥隧专项核验
+  '04': 现场补测工单
+  '05': 质量验收清单
+  '06': 预算与路线汇总

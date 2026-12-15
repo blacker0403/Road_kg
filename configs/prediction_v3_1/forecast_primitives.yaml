@@ -1,0 +1,15 @@
+# Frozen feature, risk-head and smoothing parameters used by the Phase B and F replays.
+seed: 42
+base_years: [2020, 2021, 2022, 2023, 2024]
+min_coverage: 0.80
+traffic_caps: {natural_traffic_veh_per_day: 50000, heavy_vehicle_veh_per_day: 10000, heavy_vehicle_ratio_pct: 100}
+priors: {per_block: 3, per_route: 8, shrinkage: 8}
+catboost: {iterations: 55, depth: 5, learning_rate: 0.10, thread_count: 5, border_count: 64}
+smoothing_count: 12
+# Original state-space definition, tracked as an ablation input only.
+reference: archive/legacy_configs/prediction/markov_5yr_v1.yaml
+baseline:
+  database_path: databases/pavement_knowledge.duckdb
+  trajectories_path: archive/legacy_results/research/performance_prediction/pred_s4_delivery/segment_trajectories_2020_2025.parquet
+  state_spaces:
+    pci_standard: {S0: 100, S1: 96, S2: 92, S3: 90, S4: 85, S5: 80, S6: null}

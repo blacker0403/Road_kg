@@ -1,0 +1,67 @@
+seed: 42
+locked_origin: 2024
+operational_origin: 2025
+quantile_grid: [0.05, 0.08, 0.10, 0.20, 0.25, 0.50, 0.75, 0.88, 0.90, 0.95]
+bootstrap_resamples: 2000
+acceptance:
+  pci_coverage_tolerance: 0.025
+  low_fallback_min: 0.75
+  joint_min: 0.80
+  joint_width_reduction_min: 0.25
+  loro_win_fraction_min: 0.7142857142857143
+catboost: {iterations: 120, depth: 5, learning_rate: 0.08, l2_leaf_reg: 5.0, thread_count: 4, border_count: 64, bootstrap_type: "No"}
+zero_inflation_threshold: 0.15
+min_magnitude_samples: 15
+tail:
+  xi_max: 0.25
+  beta_min: {pci_standard: 1.0, rqi: 0.2, rdi: 0.3, pbi: 0.02, sri: 0.5}
+  min_exceedances: 12
+  kappa_0: 50
+  shrinkage_threshold_nz: 150
+  logit_penalty: 100.0
+  fallback_logit_penalty: 10.0
+cqr:
+  alpha: 0.20
+  alpha_joint: 0.16
+  eta_aci: 0.3
+  eta_joint: 0.08
+  gamma: 0.7
+  bandwidth_condition: 2.5
+  bandwidth_risk: 0.8
+  rho_mode: 0.7
+  scale_min: {pci_standard: 0.8, rqi: 0.35, rdi: 0.4, pbi: 0.05, sri: 1.0, pqi: 0.4}
+  scale_max: {pci_standard: 2.5, rqi: 2.0, rdi: 2.0, pbi: 0.8, sri: 5.0, pqi: 2.5}
+copula: {samples: 2000, student_t_df: 5, primary: gaussian}
+ood:
+  min_route_mode_support: 30
+  wasserstein_q95_multiplier: 1.5
+  energy_q95_multiplier: 1.5
+  widen_factor: 1.25
+  features: [pci_standard_t, pci_standard_delta_prev_1y, service_age_years, heavy_vehicle_veh_per_day]
+  max_energy_sample: 512
+loro:
+  donor_origins: 2
+  prior_strength: 40
+  shift_penalty: 0.5
+markov:
+  horizons: 5
+  propensity_floor: 0.02
+  spatial_folds: 5
+  growth: {baseline: 0.0, low: 0.0, medium: 0.03, high: 0.05}
+critical_thresholds: {expressway: 90.0, class_1: 85.0, class_2: 80.0, class_3: 80.0, class_4: 80.0, default: 90.0}
+# SRI option in JTG 5210-2018 §7.4.3, Table 7.4.3. PBI is a separate component.
+pqi_profiles:
+  expressway: &high
+    asphalt: {pci_standard: 0.35, rqi: 0.30, rdi: 0.15, pbi: 0.10, sri: 0.10}
+    cement: {pci_standard: 0.50, rqi: 0.30, pbi: 0.10, sri: 0.10}
+  class_1: *high
+  class_2: &low
+    asphalt: {pci_standard: 0.60, rqi: 0.40}
+    cement: {pci_standard: 0.60, rqi: 0.40}
+  class_3: *low
+  class_4: *low
+# Optional study scenario supplied in the brief, not the normative five-index table.
+scenario_profiles:
+  expressway: &alternative
+    asphalt: {pci_standard: 0.35, rqi: 0.40, rdi: 0.15, sri_or_pbi: 0.10}
+  class_1: *alternative

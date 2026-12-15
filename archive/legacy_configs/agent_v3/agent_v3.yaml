@@ -1,0 +1,26 @@
+seed: 42
+pct_abs_tol: 0.02
+derived_rel_tol: 1.0e-4
+blind_review: {track_a: 15, track_b: 15, track_c: 15, total: 45, seed: 42}
+metadata: {is_reference_cost_only: true, not_causal_lift: true, not_administrative_approval: true, knowledge_kind: decision_analysis}
+knowledge_v4:
+  matrix: results/research/knowledge_v4/evidential_unit_matrix.csv
+  screening: results/research/knowledge_v4/evidential_screening_summary.json
+  audit: results/research/knowledge_v4/normative_audit_v4.json
+  graph: results/research/knowledge_v4/graph_ablation_v4.csv
+  voi: results/research/knowledge_v4/voi_field_ranking.csv
+  rules: ontology/rules/verified_standard_rules_v4.yaml
+  supplements: ontology/rules/verified_standard_rules_v2_approved.yaml
+  edges: ontology/clause_edge_reviews_v4.jsonl
+prediction_v3:
+  predictions: data/prediction_v3/operational_2025_v3.parquet
+decision_v2:
+  rankings: results/research/decision_v2/smaa2_unit_rankings.csv
+  stability: results/research/decision_v2/smaa2_stability_summary.json
+  frontier: results/research/decision_v2/pareto_budget_frontier.csv
+  epistemic: results/research/decision_v2/epistemic_pareto_frontier.csv
+  queue: results/research/decision_v2/dedicated_verification_queue_78.csv
+replay_inputs:
+  v22: results/research/agent_client_evaluation/20261213_v2_2/events.jsonl
+  c6: results/research/agent_client_evaluation/20261213/events.jsonl
+  decisions: results/research/agent_client_evaluation/20261213/decisions.jsonl

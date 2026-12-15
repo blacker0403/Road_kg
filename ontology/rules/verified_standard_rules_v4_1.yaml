@@ -1,0 +1,2922 @@
+rule_set: verified_standard_rules_v4_1
+transform_version: knowledge_v4_1
+rule_count: 37
+references:
+- id: matrix_asphalt
+  source_locator: data/standard/JTG_T 5310-2026 公路养护决策技术规范.md#L422-L432
+  raw_source_excerpt: |-
+    表 5. 3. 2-1 沥青路面预防养护阈值
+
+    表格说明: 路况指数
+    | 公路等级 | PCI | RQI | RDI | SRI(或 PWI) |
+    | --- | --- | --- | --- | --- |
+    | 高速公路、一级公路 | $\geqslant 90$ | $\geqslant 90$ | $\geqslant 80$ | <75 |
+    | 高速公路、一级公路 | $\geqslant 90$ | 85~90 | 80~90 | — |
+    | 高速公路、一级公路 | $\geqslant 90$ | 85~90 | $\geqslant 90$ | <75 |
+    | 高速公路、一级公路 | 85~90 | $\geqslant 85$ | $\geqslant 80$ | — |
+    | 二级公路 | $\geqslant 85$ | $\geqslant 85$ | — | — |
+    | 三级公路、四级公路 | $\geqslant 80$ | $\geqslant 80$ | — | — |
+- id: matrix_cement
+  source_locator: data/standard/JTG_T 5310-2026 公路养护决策技术规范.md#L441-L449
+  raw_source_excerpt: |-
+    表5.3.2-2 水泥混凝土路面预防养护阈值
+
+    表格说明: 路况指数
+    | 公路等级 | PCI | RQI | SRI(或 PWI) |
+    | --- | --- | --- | --- |
+    | 高速公路、一级公路 | $\geqslant 90$ | $\geqslant 90$ | <75 |
+    | 高速公路、一级公路 | $\geqslant 90$ | 80~90 | — |
+    | 高速公路、一级公路 | 85~90 | $\geqslant 80$ | — |
+    | 二级公路、三级公路、四级公路 | $\geqslant 80$ | $\geqslant 80$ | — |
+- id: matrix_scope
+  source_locator: data/standard/JTG_T 5310-2026 公路养护决策技术规范.md#L420-L420
+  raw_source_excerpt: 5. 3. 2 预防养护阈值应根据建养历史<sub>、</sub> 技术等级<sub>、</sub> 交通量<sub>、</sub> 养护水平<sub>、</sub> 技术状况现状及养护决策目标等因素综合确定<sub>,</sub> 其中路面预防养护阈值可参考表<sub>5.3.2-1</sub> 和表<sub>5.
+    3. 2-2</sub>取值<sub>。</sub>
+- id: alternative_target
+  source_locator: data/standard/JTG 5110-2023 公路养护技术标准.md#L733-L733
+  raw_source_excerpt: 5.3.1方案决策分析应在养护需求分析的基础上，根据养护需求单元技术状况及养护工程类别等，通过养护对策分析，提出可供比选的技术方案作为备选方案，且每类养护需求单元的备选方案不应少于2个。
+- id: fwd_method
+  source_locator: data/standard/JTG 5220-2020 公路养护工程质量检验评定标准 第一册 土建工程.md#L4628
+  raw_source_excerpt: J.0.1 弯沉值测量可采用现行落锤式弯沉仪测定弯沉试验方法(T0953)、自动弯沉仪测定路面弯沉试验方法(T0952)或贝克曼梁测定路基路面回弹弯沉试验方法(T0951)。
+- id: pssi_assessment
+  source_locator: data/standard/JTG 5210-2018 公路技术状况评定标准.md#L780
+  raw_source_excerpt: 7.4.12路面结构强度指数 PSSI应按式（7.4.12-1）和式（7.4.12-2）计算：
+- id: surface_distress_measurement
+  source_locator: data/standard/JTG 5210-2018 公路技术状况评定标准.md#L444-L448
+  raw_source_excerpt: |-
+    6.3.4路面损坏自动化检测应满足下列要求：
+
+    1检测指标应为路面破损率DR，每10m应计算1个统计值。
+
+    2路面损坏应纵向连续检测，横向检测宽度不应小于车道宽度的70%。检测设备应能分辨约1mm的路面裂缝，检测数据宜采用机器自动识别，识别准确率应达到90%以上，高速公路宜采用95%以上的识别准确率。
+- id: rut_measurement
+  source_locator: data/standard/JTG 5210-2018 公路技术状况评定标准.md#L458-L464
+  raw_source_excerpt: |-
+    6.3.6路面车辙自动化检测应满足下列要求：
+
+    1应采用断面类检测设备。
+
+    2检测指标应为路面车辙深度RD，每10m应计算1个统计值。
+
+    3当横断面数据出现异常或横断面数据不完整时，该检测断面应为无效数据。
+rules:
+- id: RULE_JTGT5142_2021_MICRO_EXP_COND
+  rule_id: RULE_JTGT5142_2021_MICRO_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_MICRO_SURFACING
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 90
+        class_1: 85
+        class_2: 85
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 90
+        class_1: 85
+        class_2: 85
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 90
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: between_upper_open
+      value:
+      - 60
+      - 90
+      unit: index_0_100
+      deontic_level: conditional_pretreatment
+      when:
+        highway_grade: expressway
+        treatment_application_mode: surface_seal
+      pretreatment_code: PRE_MICRO_RUT_FILL
+      resolved_by: rut_filled_before_sealing
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0086_5_2_5
+  source_clause_number: 表5.2.5
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L562-L567
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 100
+  raw_source_excerpt: |-
+    表 5.2.5 微表处适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 90$ | $\geqslant 85$ | $\geqslant 80$ |
+    | $RDI^a$ | $\geqslant 90$ | - | - |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L554-L560
+    raw_source_excerpt: |-
+      5.2.5 微表处适用性宜符合下列规定:
+
+      1 可用于需改善路面渗水、抗滑等使用性能的沥青路面。
+
+      2 适用于二级及二级以上公路,可用于三级及四级公路;可用于各交通荷载等级公路。
+
+      3 路况水平宜符合表 5.2.5 的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L572-L572
+    raw_source_excerpt: '注: $^{a}$ 当 $60 \leqslant RDI < 90$ 时,应采用微表处车辙填充后再进行微表处封层。'
+  deontic_level: advisory_soft
+- id: RULE_JTG5142_2019_MICRO_EXP_COND
+  rule_id: RULE_JTG5142_2019_MICRO_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_MICRO_SURFACING
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+      unit: index_0_100
+      deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0221_8_4_1
+  source_clause_number: 表8.4.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1129-L1133
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 90
+  raw_source_excerpt: |-
+    表 8.4.1 微表处适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 |
+    | --- | --- | --- |
+    | PCI、RQI | $\geqslant 85$ | $\geqslant 80$ |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RQI
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1127-L1127
+    raw_source_excerpt: 8.4.1 微表处适用于二级及二级以上公路、需要改善抗滑等使用性能的沥青路面,其适用的各等级公路路况水平应符合表8.4.1的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  deontic_level: mandatory_hard
+- id: RULE_JTG5142_2019_MICRO_RUT_EXCL
+  rule_id: RULE_JTG5142_2019_MICRO_RUT_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_MICRO_SURFACING
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: rut_depth_mm
+      operator: '>'
+      value: 30.0
+      unit: mm
+      when:
+        treatment_application_mode: direct_rut_filling
+      deontic_level: mandatory_hard
+    - field: rut_depth_mm
+      operator: '>'
+      value: 30.0
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_MILL_OR_RUT_REPAIR
+      l2_core_required: true
+      unit: mm
+      when:
+        treatment_application_mode: surface_seal
+      resolved_by: rut_repaired
+      supersedes_codes:
+      - PRE_MICRO_RUT_FILL
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0137_6_4_6
+  source_clause_number: 表6.4.6
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L690-L696
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 110
+  raw_source_excerpt: |-
+    表 6.4.6 车辙处治措施选用
+
+    | 车辙深度 RD | 直接填充 | 就地热再生 | 铣刨重铺 |
+    | --- | --- | --- | --- |
+    | RD≤15mm | √ | △ | △ |
+    | 15 < RD≤30mm | △ | √ | √ |
+    | RD >30mm | × | △ | √ |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators: []
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L854-L854
+    raw_source_excerpt: 8.1.5 封层施工应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保持原路面干净、干燥,并按本规范第6章的有关规定处治原路面病害。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1278-L1278
+    raw_source_excerpt: 8.4.11 深度不大于 15mm 的不规则车辙或轻度车辙,可按要求一次全宽刮平摊铺;深度为 15\~30mm 的车辙填补应采用专用的 V 形摊铺箱,并按两层进行摊铺,宜在第一层摊铺完开放交通 24h 后进行第二层摊铺。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L702-L702
+    raw_source_excerpt: 注:√——推荐,△——可选,×——不推荐。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  deontic_level: mandatory_hard
+  audit_note: 表注×为不推荐。直接填充超过30 mm作硬排除是研究协议限定，非规范明文禁止一般封层。 深车辙优先修复，再核对微表处填补前提。
+- id: RULE_JTGT5142_2021_FOG_EXP_COND
+  rule_id: RULE_JTGT5142_2021_FOG_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CAP_FOG_SEAL
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 93
+        class_1: 90
+        class_2: 90
+        class_3: 85
+        class_4: 85
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 93
+        class_1: 90
+        class_2: 90
+        class_3: 85
+        class_4: 85
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 93
+        class_1: 90
+        class_2: 90
+        class_3: 85
+        class_4: 85
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: sri
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 80
+        class_2: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0080_5_2_2
+  source_clause_number: 表5.2.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L512-L517
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 100
+  raw_source_excerpt: |-
+    表 5.2.2 雾封层适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI、RDI | $\geqslant 93$ | $\geqslant 90$ | $\geqslant 85$ |
+    | SRI | $\geqslant 80$ | $\geqslant 80$ | - |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  - IND_SRI
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L502-L510
+    raw_source_excerpt: |-
+      5.2.2 雾封层用于高速公路、一级公路时,应采用含砂雾封层。雾封层适用性宜符合下列规
+
+      定:
+
+      1 可用于需改善轻度松散麻面、路面渗水、沥青老化的沥青路面。
+
+      2 可用于各等级公路;适用于中、轻交通荷载等级公路。
+
+      3 路况水平宜符合表 5.2.2 的规定。
+  deontic_level: advisory_soft
+- id: RULE_JTG5142_2019_FOG_EXP_COND
+  rule_id: RULE_JTG5142_2019_FOG_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CAP_FOG_SEAL
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 90
+        class_1: 88
+        class_2: 88
+        class_3: 85
+        class_4: 85
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 90
+        class_1: 88
+        class_2: 88
+        class_3: 85
+        class_4: 85
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 90
+        class_1: 88
+        class_2: 88
+        class_3: 85
+        class_4: 85
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: sri
+      operator: '>='
+      grade_values:
+        expressway: 75
+        class_1: 70
+        class_2: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0187_8_2_1
+  source_clause_number: 表8.2.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L860-L865
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 90
+  raw_source_excerpt: |-
+    表 8.2.1 含砂雾封层适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI、RDI | $\geqslant 90$ | $\geqslant 88$ | $\geqslant 85$ |
+    | SRI | $\geqslant 75$ | $\geqslant 70$ | — |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  - IND_SRI
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L858-L858
+    raw_source_excerpt: 8.2.1 含砂雾封层适用于表面有松散麻面、渗水、沥青老化且抗滑性能较好的沥青路面,但不适用于由酸性岩石、鹅卵石等破碎集料铺筑的沥青路面,其适用的各等级公路路况水平应符合表8.2.1的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  deontic_level: mandatory_hard
+- id: RULE_JTG5142_2019_FOG_ACIDIC_EXCL
+  rule_id: RULE_JTG5142_2019_FOG_ACIDIC_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CAP_FOG_SEAL
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: aggregate_type
+      operator: in
+      value:
+      - acidic_rock
+      - pebble_crushed
+      deontic_level: mandatory_hard
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0186_8_2_1
+  source_clause_number: 8.2.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L858-L858
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 115
+  raw_source_excerpt: 8.2.1 含砂雾封层适用于表面有松散麻面、渗水、沥青老化且抗滑性能较好的沥青路面,但不适用于由酸性岩石、鹅卵石等破碎集料铺筑的沥青路面,其适用的各等级公路路况水平应符合表8.2.1的规定。
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_SRI
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L860-L865
+    raw_source_excerpt: |-
+      表 8.2.1 含砂雾封层适用的各等级公路路况水平
+
+      | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+      | --- | --- | --- | --- |
+      | PCI、RQI、RDI | $\geqslant 90$ | $\geqslant 88$ | $\geqslant 85$ |
+      | SRI | $\geqslant 75$ | $\geqslant 70$ | — |
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L408-L413
+    raw_source_excerpt: |-
+      表 4.4.2 预防养护技术适用的路面功能状况
+
+      表格说明: 预防养护技术
+      | 路面功能状况 | 雾封层 | 碎石封层、纤维封层 | 稀浆封层 | 微表处 | 复合封层 | 薄层罩面 | 超薄罩面 | 封层罩面 | 就地热再生 |
+      | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+      | 抗滑损失 | × | √ | √ | √ | √ | √ | √ | √ | √ |
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L854-L854
+    raw_source_excerpt: 8.1.5 封层施工应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保持原路面干净、干燥,并按本规范第6章的有关规定处治原路面病害。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  deontic_level: mandatory_hard
+- id: RULE_JTGT5142_2021_HIR_EXP_COND
+  rule_id: RULE_JTGT5142_2021_HIR_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HOT_IN_PLACE_RECYCLING
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 75
+        class_1: 70
+        class_2: 70
+      unit: index_0_100
+      deontic_level: advisory_soft
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0098_5_4_2
+  source_clause_number: 表5.4.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L649-L660
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 100
+  raw_source_excerpt: |-
+    表 5.4.2 就地热再生适用的各等级公路路况水平
+
+    表格说明: 路况指数或指标
+    表格说明: 高速公路
+    表格说明: 一级及二级公路
+    | PCI、RQI |  | $\geqslant 85$ | $\geqslant 80$ |
+    | --- | --- | --- | --- |
+    | RDI |  | $\geqslant 75$ | $\geqslant 70$ |
+    | 原路面沥青层厚度(mm) |  | $\geqslant$ (再生深度+30) |  |
+    | 再生深度范围内沥青混合料 | 沥青25°C针入度(0.1mm) | $\geqslant 20$ |  |
+    | 再生深度范围内沥青混合料 | 沥青含量(%) | $\geqslant 3.8$ |  |
+    | 路面病害波及范围 |  | 主要集中在再生深度范围内 |  |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L641-L647
+    raw_source_excerpt: |-
+      5.4.2 就地热再生适用性宜符合下列规定:
+
+      1 可用于需要预防或修复部分病害、恢复表面功能的沥青路面。
+
+      2 可用于二级及二级以上公路;可用于各交通荷载等级公路。
+
+      3 路况水平宜符合表 5.4.2 的规定。
+  - standard_version: JTG/T 5521-2019
+    source_clause_number: 表4.2.1-2
+    source_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L43-L51
+    raw_source_excerpt: |-
+      表 4.2.1-2 就地热再生的适用范围
+
+      再生层的结构层位
+
+      | 公路等级 | 表面层 | 中面层 | 下面层 | 基层 | 底基层 |
+      |---|---|---|---|---|---|
+      | 高速、一级 | 宜使用 | 宜使用 | 可使用 | - | - |
+      | 二级 | 宜使用 | 宜使用 | 宜使用 | - | - |
+      | 三、四级 | 不应使用 | 不应使用 | 不应使用 | - | - |
+  deontic_level: advisory_soft
+  audit_note: 三级和四级的就地热再生排除来自 JTG/T 5521-2019 表4.2.1-2。
+- id: RULE_JTGT5142_2021_HIR_MATERIAL_COND
+  rule_id: RULE_JTGT5142_2021_HIR_MATERIAL_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HOT_IN_PLACE_RECYCLING
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: aged_asphalt_penetration_01mm
+      operator: <
+      value: 20.0
+      deontic_level: mandatory_hard
+      evidence_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L182-L182
+    - field: aged_asphalt_content_pct
+      operator: <
+      value: 3.8
+      unit: pct
+      deontic_level: mandatory_hard
+      evidence_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L181-L181
+    - field: rap_max_particle_size_ok
+      operator: '='
+      value: false
+      deontic_level: mandatory_hard
+      evidence_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L183-L183
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0098_5_4_2
+  source_clause_number: 表5.4.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L649-L660
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 115
+  raw_source_excerpt: |-
+    表 5.4.2 就地热再生适用的各等级公路路况水平
+
+    表格说明: 路况指数或指标
+    表格说明: 高速公路
+    表格说明: 一级及二级公路
+    | PCI、RQI |  | $\geqslant 85$ | $\geqslant 80$ |
+    | --- | --- | --- | --- |
+    | RDI |  | $\geqslant 75$ | $\geqslant 70$ |
+    | 原路面沥青层厚度(mm) |  | $\geqslant$ (再生深度+30) |  |
+    | 再生深度范围内沥青混合料 | 沥青25°C针入度(0.1mm) | $\geqslant 20$ |  |
+    | 再生深度范围内沥青混合料 | 沥青含量(%) | $\geqslant 3.8$ |  |
+    | 路面病害波及范围 |  | 主要集中在再生深度范围内 |  |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators: []
+  source_spans:
+  - clause_id: CLS_JTGT_5142_01_2021_0075_5_1_5
+    source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L494-L494
+    raw_source_excerpt: 5.1.5 就地热再生应符合现行《公路沥青路面再生技术规范》(JTG/T 5521)的有关规定。
+  - source_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L167-L167
+    raw_source_excerpt: 5.8.2沥青混合料回收料（RAP）应满足表 5.8.2 所示的技术要求。
+    standard_version: JTG/T 5521-2019
+  - source_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L171-L183
+    raw_source_excerpt: |-
+      表 5.8.2 RAP 技术要求
+
+      | 再生类型 | 材料 | 检测项目 | 技术要求 | 试验方法 |
+      |---|---|---|---|---|
+      | 厂拌热再生，预处理后的RAP | RAP | 含水率（%） | ≤3 | 附录B |
+      | 厂拌热再生，预处理后的RAP | RAP | 最大颗粒粒径（mm） | ≤26.5 | 附录B |
+      | 厂拌热再生，预处理后的RAP | 4.75mm 以下的RAP | 砂当量（%） | ≥60 | 附录B |
+      | 厂拌热再生，预处理后的RAP | RAP 中粗集料 | 针片状颗粒含量（%） | ≤15 | T0312 |
+      | 厂拌热再生，预处理后的RAP | RAP 中粗集料 | 最大颗粒粒径（mm） | ≤设计级配允许的最大粒径 | 附录B |
+      | 厂拌热再生，预处理后的RAP | RAP 中的沥青 | 25℃针入度（0.1mm） | ≥10 | T0726 或T0727 回收沥青，然后按T 0604 试验 |
+      | 就地热再生 | 再生厚度范围内RAP | 沥青含量（%） | ≥3.8 | T0722 或T0735 |
+      | 就地热再生 | 再生厚度范围内RAP 中的沥青 | 25℃针入度（0.1mm） | ≥20 | T0726 或T0727 回收沥青，然后按T 0604 试验 |
+      | 就地热再生 | 再生厚度范围内RAP 中的矿料 | 最大颗粒粒径（mm） | ≤设计级配允许的最大粒径 | 附录B |
+    standard_version: JTG/T 5521-2019
+  - standard_version: JTG/T 5521-2019
+    source_clause_number: 表5.8.2
+    source_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L181-L181
+    raw_source_excerpt: '| 就地热再生 | 再生厚度范围内RAP | 沥青含量（%） | ≥3.8 | T0722 或T0735 |'
+  - standard_version: JTG/T 5521-2019
+    source_clause_number: 表5.8.2
+    source_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L182-L182
+    raw_source_excerpt: '| 就地热再生 | 再生厚度范围内RAP 中的沥青 | 25℃针入度（0.1mm） | ≥20 | T0726 或T0727 回收沥青，然后按T 0604 试验 |'
+  - standard_version: JTG/T 5521-2019
+    source_clause_number: 表5.8.2
+    source_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L183-L183
+    raw_source_excerpt: '| 就地热再生 | 再生厚度范围内RAP 中的矿料 | 最大颗粒粒径（mm） | ≤设计级配允许的最大粒径 | 附录B |'
+  deontic_level: mandatory_hard
+  audit_note: 硬条件来自 JTG/T 5521-2019 第5.8.2条及表中就地热再生三行。矿料上限为设计级配允许的最大粒径，不能套用厂拌的26.5 mm，节选未给固定厚度比。
+- id: RULE_JTGT5142_2021_UTO_HTUT_COND
+  rule_id: RULE_JTGT5142_2021_UTO_HTUT_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HIGH_TOUGHNESS_ULTRA_THIN
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 88
+        class_1: 83
+        class_2: 83
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 88
+        class_1: 83
+        class_2: 83
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: treatment_thickness_cm
+      operator: <
+      value: 2.5
+      unit: cm
+      deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0092_5_3_2
+  source_clause_number: 表5.3.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L602-L610
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 100
+  raw_source_excerpt: |-
+    表 5.3.2 薄层罩面和超薄罩面适用的各等级公路路况水平
+
+    表格说明: 高速公路
+    表格说明: 一级及二级公路
+    表格说明: 三级及四级公路
+    | 路况指数 | 薄层罩面 | 超薄罩面 | 薄层罩面 | 超薄罩面 | 薄层罩面 | 超薄罩面 |
+    | --- | --- | --- | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 85$ | $\geqslant 88$ | $\geqslant 80$ | $\geqslant 83$ | $\geqslant 80$ | $\geqslant 80$ |
+    | RDI | $\geqslant 80$ | $\geqslant 85$ | $\geqslant 80^{a}$ | $\geqslant 80^{a}$ | - | - |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L198-L200
+    raw_source_excerpt: |-
+      ## 2.1.6 超薄罩面 ultra-thin overlays
+
+      厚度小于 25mm 的沥青混合料罩面。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1567-L1567
+    raw_source_excerpt: 9.1.2 功能性罩面可采用铺筑厚度小于 25mm 的超薄罩面、不小于 25mm 且小于 40mm 的薄层罩面和不小于 40mm 且小于 60mm 的罩面类型,应根据路面技术状况、主导损坏类型、交通量大小及组成、气候条件、工程经验等因素,合理确定功能性罩面措施。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L594-L600
+    raw_source_excerpt: |-
+      5.3.2 薄层罩面、超薄罩面适用性宜符合下列规定:
+
+      1 可用于需要预防或修复部分病害、改善抗滑等使用性能的沥青路面。
+
+      2 可用于各等级公路;可用于各交通荷载等级公路。
+
+      3 路况水平宜符合表 5.3.2 的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L615-L615
+    raw_source_excerpt: '注: $^{a}$ 适用于一级公路。'
+  deontic_level: advisory_soft
+- id: RULE_JTG5142_2019_UTO_HTUT_COND
+  rule_id: RULE_JTG5142_2019_UTO_HTUT_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HIGH_TOUGHNESS_ULTRA_THIN
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 75
+        class_2: 75
+        class_3: 70
+        class_4: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0295_9_2_1
+  source_clause_number: 表9.2.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1589-L1594
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 90
+  raw_source_excerpt: |-
+    表 9.2.1 超薄罩面适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 85$ | $\geqslant 80$ | $\geqslant 75$ |
+    | RDI | $\geqslant 80$ | $\geqslant 75$ | $\geqslant 70$ |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1587-L1587
+    raw_source_excerpt: 9.2.1 超薄罩面适用于预防或部分修复病害、需要改善抗滑等使用性能的沥青路面,其适用的各等级公路路况水平应符合表9.2.1的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  deontic_level: mandatory_hard
+- id: RULE_JTG5142_2019_UTO_HTUT_EXCL
+  rule_id: RULE_JTG5142_2019_UTO_HTUT_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HIGH_TOUGHNESS_ULTRA_THIN
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+      deontic_level: mandatory_hard
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+    - field: untreated_heavy_deformation
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DEFORMATION_REPAIR
+      l2_core_required: true
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0291_9_1_5
+  source_clause_number: 9.1.5
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1573-L1577
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 115
+  raw_source_excerpt: |-
+    9.1.5 功能性罩面应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保证原路面干净、干燥,并应符合下列规定:
+
+    1 对原路面损坏程度不超过轻度裂缝、轻度松散、轻微泛油,高差不超过 10mm 的各类变形,可直接实施功能性罩面。
+
+    2 对原路面超过上述损坏程度的病害,应按本规范第6章的有关规定进行原路面病害处治后,实施功能性罩面。
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators: []
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1565-L1565
+    raw_source_excerpt: 9.1.1 功能性罩面适用于各等级公路预防或修复病害、需要改善抗滑等使用性能且结构强度满足使用要求的沥青路面,铺筑厚度小于40mm的功能性罩面可作为预防养护措施。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  deontic_level: mandatory_hard
+- id: RULE_JTGT5142_2021_UTO_NOVACHIP_COND
+  rule_id: RULE_JTGT5142_2021_UTO_NOVACHIP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_NOVACHIP
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 88
+        class_1: 83
+        class_2: 83
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 88
+        class_1: 83
+        class_2: 83
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: treatment_thickness_cm
+      operator: <
+      value: 2.5
+      unit: cm
+      deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0092_5_3_2
+  source_clause_number: 表5.3.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L602-L610
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 100
+  raw_source_excerpt: |-
+    表 5.3.2 薄层罩面和超薄罩面适用的各等级公路路况水平
+
+    表格说明: 高速公路
+    表格说明: 一级及二级公路
+    表格说明: 三级及四级公路
+    | 路况指数 | 薄层罩面 | 超薄罩面 | 薄层罩面 | 超薄罩面 | 薄层罩面 | 超薄罩面 |
+    | --- | --- | --- | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 85$ | $\geqslant 88$ | $\geqslant 80$ | $\geqslant 83$ | $\geqslant 80$ | $\geqslant 80$ |
+    | RDI | $\geqslant 80$ | $\geqslant 85$ | $\geqslant 80^{a}$ | $\geqslant 80^{a}$ | - | - |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L198-L200
+    raw_source_excerpt: |-
+      ## 2.1.6 超薄罩面 ultra-thin overlays
+
+      厚度小于 25mm 的沥青混合料罩面。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1567-L1567
+    raw_source_excerpt: 9.1.2 功能性罩面可采用铺筑厚度小于 25mm 的超薄罩面、不小于 25mm 且小于 40mm 的薄层罩面和不小于 40mm 且小于 60mm 的罩面类型,应根据路面技术状况、主导损坏类型、交通量大小及组成、气候条件、工程经验等因素,合理确定功能性罩面措施。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L594-L600
+    raw_source_excerpt: |-
+      5.3.2 薄层罩面、超薄罩面适用性宜符合下列规定:
+
+      1 可用于需要预防或修复部分病害、改善抗滑等使用性能的沥青路面。
+
+      2 可用于各等级公路;可用于各交通荷载等级公路。
+
+      3 路况水平宜符合表 5.3.2 的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L615-L615
+    raw_source_excerpt: '注: $^{a}$ 适用于一级公路。'
+  deontic_level: advisory_soft
+- id: RULE_JTG5142_2019_UTO_NOVACHIP_COND
+  rule_id: RULE_JTG5142_2019_UTO_NOVACHIP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_NOVACHIP
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 75
+        class_2: 75
+        class_3: 70
+        class_4: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0295_9_2_1
+  source_clause_number: 表9.2.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1589-L1594
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 90
+  raw_source_excerpt: |-
+    表 9.2.1 超薄罩面适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 85$ | $\geqslant 80$ | $\geqslant 75$ |
+    | RDI | $\geqslant 80$ | $\geqslant 75$ | $\geqslant 70$ |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1587-L1587
+    raw_source_excerpt: 9.2.1 超薄罩面适用于预防或部分修复病害、需要改善抗滑等使用性能的沥青路面,其适用的各等级公路路况水平应符合表9.2.1的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  deontic_level: mandatory_hard
+- id: RULE_JTG5142_2019_UTO_NOVACHIP_EXCL
+  rule_id: RULE_JTG5142_2019_UTO_NOVACHIP_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_NOVACHIP
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+      deontic_level: mandatory_hard
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+    - field: untreated_heavy_deformation
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DEFORMATION_REPAIR
+      l2_core_required: true
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0291_9_1_5
+  source_clause_number: 9.1.5
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1573-L1577
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 115
+  raw_source_excerpt: |-
+    9.1.5 功能性罩面应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保证原路面干净、干燥,并应符合下列规定:
+
+    1 对原路面损坏程度不超过轻度裂缝、轻度松散、轻微泛油,高差不超过 10mm 的各类变形,可直接实施功能性罩面。
+
+    2 对原路面超过上述损坏程度的病害,应按本规范第6章的有关规定进行原路面病害处治后,实施功能性罩面。
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators: []
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1565-L1565
+    raw_source_excerpt: 9.1.1 功能性罩面适用于各等级公路预防或修复病害、需要改善抗滑等使用性能且结构强度满足使用要求的沥青路面,铺筑厚度小于40mm的功能性罩面可作为预防养护措施。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  deontic_level: mandatory_hard
+- id: RULE_JTGT5142_2021_UTO_OGFC10_COND
+  rule_id: RULE_JTGT5142_2021_UTO_OGFC10_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_OGFC_10
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 88
+        class_1: 83
+        class_2: 83
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 88
+        class_1: 83
+        class_2: 83
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: treatment_thickness_cm
+      operator: <
+      value: 2.5
+      unit: cm
+      deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0092_5_3_2
+  source_clause_number: 表5.3.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L602-L610
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 100
+  raw_source_excerpt: |-
+    表 5.3.2 薄层罩面和超薄罩面适用的各等级公路路况水平
+
+    表格说明: 高速公路
+    表格说明: 一级及二级公路
+    表格说明: 三级及四级公路
+    | 路况指数 | 薄层罩面 | 超薄罩面 | 薄层罩面 | 超薄罩面 | 薄层罩面 | 超薄罩面 |
+    | --- | --- | --- | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 85$ | $\geqslant 88$ | $\geqslant 80$ | $\geqslant 83$ | $\geqslant 80$ | $\geqslant 80$ |
+    | RDI | $\geqslant 80$ | $\geqslant 85$ | $\geqslant 80^{a}$ | $\geqslant 80^{a}$ | - | - |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L198-L200
+    raw_source_excerpt: |-
+      ## 2.1.6 超薄罩面 ultra-thin overlays
+
+      厚度小于 25mm 的沥青混合料罩面。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1567-L1567
+    raw_source_excerpt: 9.1.2 功能性罩面可采用铺筑厚度小于 25mm 的超薄罩面、不小于 25mm 且小于 40mm 的薄层罩面和不小于 40mm 且小于 60mm 的罩面类型,应根据路面技术状况、主导损坏类型、交通量大小及组成、气候条件、工程经验等因素,合理确定功能性罩面措施。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L594-L600
+    raw_source_excerpt: |-
+      5.3.2 薄层罩面、超薄罩面适用性宜符合下列规定:
+
+      1 可用于需要预防或修复部分病害、改善抗滑等使用性能的沥青路面。
+
+      2 可用于各等级公路;可用于各交通荷载等级公路。
+
+      3 路况水平宜符合表 5.3.2 的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L615-L615
+    raw_source_excerpt: '注: $^{a}$ 适用于一级公路。'
+  deontic_level: advisory_soft
+- id: RULE_JTG5142_2019_UTO_OGFC10_COND
+  rule_id: RULE_JTG5142_2019_UTO_OGFC10_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_OGFC_10
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 75
+        class_2: 75
+        class_3: 70
+        class_4: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0295_9_2_1
+  source_clause_number: 表9.2.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1589-L1594
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 90
+  raw_source_excerpt: |-
+    表 9.2.1 超薄罩面适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 85$ | $\geqslant 80$ | $\geqslant 75$ |
+    | RDI | $\geqslant 80$ | $\geqslant 75$ | $\geqslant 70$ |
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RDI
+  - IND_RQI
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1587-L1587
+    raw_source_excerpt: 9.2.1 超薄罩面适用于预防或部分修复病害、需要改善抗滑等使用性能的沥青路面,其适用的各等级公路路况水平应符合表9.2.1的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  deontic_level: mandatory_hard
+- id: RULE_JTG5142_2019_UTO_OGFC10_EXCL
+  rule_id: RULE_JTG5142_2019_UTO_OGFC10_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_OGFC_10
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+      deontic_level: mandatory_hard
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+    - field: untreated_heavy_deformation
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DEFORMATION_REPAIR
+      l2_core_required: true
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0291_9_1_5
+  source_clause_number: 9.1.5
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1573-L1577
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 115
+  raw_source_excerpt: |-
+    9.1.5 功能性罩面应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保证原路面干净、干燥,并应符合下列规定:
+
+    1 对原路面损坏程度不超过轻度裂缝、轻度松散、轻微泛油,高差不超过 10mm 的各类变形,可直接实施功能性罩面。
+
+    2 对原路面超过上述损坏程度的病害,应按本规范第6章的有关规定进行原路面病害处治后,实施功能性罩面。
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators: []
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1565-L1565
+    raw_source_excerpt: 9.1.1 功能性罩面适用于各等级公路预防或修复病害、需要改善抗滑等使用性能且结构强度满足使用要求的沥青路面,铺筑厚度小于40mm的功能性罩面可作为预防养护措施。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  deontic_level: mandatory_hard
+- id: RULE_JTG5142_2019_OVERLAY_EXP_COND
+  rule_id: RULE_JTG5142_2019_OVERLAY_EXP_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_DIRECT_OVERLAY
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 75
+        class_2: 75
+        class_3: 70
+        class_4: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 75
+        class_2: 75
+        class_3: 70
+        class_4: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: structural_strength_adequate
+      operator: '='
+      value: true
+      deontic_level: mandatory_hard
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0329_9_4_1
+  source_clause_number: 表9.4.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1897-L1901
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - functional_rehab
+  priority: 100
+  raw_source_excerpt: |-
+    表 9.4.1 罩面适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 80$ | $\geqslant 75$ | $\geqslant 70$ |
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第9.1.1条、第9.4.1条及表9.4.1原文。
+  conflict_note: null
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PCI_STD
+  - IND_RQI
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1565-L1565
+    raw_source_excerpt: 9.1.1 功能性罩面适用于各等级公路预防或修复病害、需要改善抗滑等使用性能且结构强度满足使用要求的沥青路面,铺筑厚度小于40mm的功能性罩面可作为预防养护措施。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1895-L1895
+    raw_source_excerpt: 9.4.1 罩面适用于修复病害、需要改善抗滑等使用性能的沥青路面,可分为直接罩面和沥青表面层铣刨后罩面,其适用的各等级公路路况水平应符合表9.4.1的规定。
+  deontic_level: mandatory_hard
+- id: RULE_JTG5421_2018_DIRECT_OVERLAY_EXCL
+  rule_id: RULE_JTG5421_2018_DIRECT_OVERLAY_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_DIRECT_OVERLAY
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: elevation_constrained
+      operator: '='
+      value: true
+      deontic_level: advisory_soft
+    - field: base_intact
+      operator: '='
+      value: false
+      deontic_level: advisory_soft
+  missing_field_policy: skip_optional
+  standard_id: STD_JTG_5421_2018
+  standard_version: JTG 5421-2018
+  effective_year: 2019
+  valid_from: '2019-03-01'
+  source_clause_id: CLS_JTG_5421_2018_0113_5_6_2
+  source_clause_number: 表5.6.2
+  source_id: SRC_0134
+  source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L613-L623
+  applicable_scope:
+    highway_grade:
+    - expressway
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - functional_rehab
+  priority: 110
+  raw_source_excerpt: |-
+    表 5.6.2 路面修复养护类型划分及养护对策选择
+
+    表格说明: 适用性条件
+    | 养护类型划分 | 病害原因类型 | 路面结构完整性评价 | 整体结构强度 | 建议养护对策 |
+    | --- | --- | --- | --- | --- |
+    | 功能性修复 | 表面层性能衰减 | 基层及中下面层保持完好多数病害未贯穿表面层结构 | 满足 | 直接加铺罩面直接加铺碎石封层+罩面 |
+    | 功能性修复 | 表面层性能衰减 | 基层及中下面层保持完好表面层发生较大面积损坏 | 满足 | 表面层铣刨重铺 |
+    | 结构性修复 | 表面层性能衰减 | 基层及面层保持完好多数病害未贯穿表面层结构 | 不足 | 直接加铺补强 |
+    | 结构性修复 | 面层结构破坏 | 基层保持完好面层整体发生较大面积损坏 | 满足 | 沥青面层铣刨重铺 |
+    | 结构性修复 | 面层结构破坏 | 基层保持完好面层整体发生较大面积损坏 | 不足 | 面层铣刨,基层补强 |
+    | 结构性修复 | 路基结构不稳定基层结构破坏 | 基层或底基层发生较大面积破坏 | 不足 | 路基、路面结构重建 |
+  synthetic: false
+  review_status: active
+  review_basis: 表5.6.2列出结构完整性要求。第6.2.4条第1款仅讨论路面高程不受限制时的基层修复。
+  conflict_note: null
+  transform_version: knowledge_v4_1
+  referenced_indicators: []
+  audit_note: 标高受限不得直接罩面缺少逐字支持，该既有工程判据不进入预防养护筛查。
+  source_spans:
+  - source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L660-L662
+    raw_source_excerpt: |-
+      6.2.4 基层及底基层结构组合设计应符合下列规定:
+
+      1 路面高程不受限制时,宜采用现场冷再生的方式对破损基层进行修复,结合料类型可包括水泥、石灰、粉煤灰、乳化沥青或泡沫沥青等,再生层可作为新路面结构底基层或基层,其上可加铺无机结合料稳定类材料或沥青碎石材料作为补强层。
+  deontic_level: advisory_soft
+- id: RULE_JTG5421_2018_MILL_REPAVE_GAC_COND
+  rule_id: RULE_JTG5421_2018_MILL_REPAVE_GAC_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_MILL_REPAVE_GAC
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+      deontic_level: advisory_soft
+    - field: base_intact
+      operator: '='
+      value: true
+      deontic_level: advisory_soft
+    - field: structural_strength_adequate
+      operator: '='
+      value: true
+      deontic_level: advisory_soft
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5421_2018
+  standard_version: JTG 5421-2018
+  effective_year: 2019
+  valid_from: '2019-03-01'
+  source_clause_id: CLS_JTG_5421_2018_0113_5_6_2
+  source_clause_number: 表5.6.2
+  source_id: SRC_0134
+  source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L613-L623
+  applicable_scope:
+    highway_grade:
+    - expressway
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - functional_rehab
+  priority: 100
+  raw_source_excerpt: |-
+    表 5.6.2 路面修复养护类型划分及养护对策选择
+
+    表格说明: 适用性条件
+    | 养护类型划分 | 病害原因类型 | 路面结构完整性评价 | 整体结构强度 | 建议养护对策 |
+    | --- | --- | --- | --- | --- |
+    | 功能性修复 | 表面层性能衰减 | 基层及中下面层保持完好多数病害未贯穿表面层结构 | 满足 | 直接加铺罩面直接加铺碎石封层+罩面 |
+    | 功能性修复 | 表面层性能衰减 | 基层及中下面层保持完好表面层发生较大面积损坏 | 满足 | 表面层铣刨重铺 |
+    | 结构性修复 | 表面层性能衰减 | 基层及面层保持完好多数病害未贯穿表面层结构 | 不足 | 直接加铺补强 |
+    | 结构性修复 | 面层结构破坏 | 基层保持完好面层整体发生较大面积损坏 | 满足 | 沥青面层铣刨重铺 |
+    | 结构性修复 | 面层结构破坏 | 基层保持完好面层整体发生较大面积损坏 | 不足 | 面层铣刨,基层补强 |
+    | 结构性修复 | 路基结构不稳定基层结构破坏 | 基层或底基层发生较大面积破坏 | 不足 | 路基、路面结构重建 |
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5421-2018 表5.6.2 与 JTG 5142-2019 第6.4.6条（RD>15mm推荐铣刨重铺）。
+  conflict_note: null
+  transform_version: knowledge_v4_1
+  referenced_indicators: []
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L688-L696
+    raw_source_excerpt: |-
+      ## 6.4.6 车辙处治措施可按表6.4.6选用。
+
+      表 6.4.6 车辙处治措施选用
+
+      | 车辙深度 RD | 直接填充 | 就地热再生 | 铣刨重铺 |
+      | --- | --- | --- | --- |
+      | RD≤15mm | √ | △ | △ |
+      | 15 < RD≤30mm | △ | √ | √ |
+      | RD >30mm | × | △ | √ |
+  deontic_level: advisory_soft
+- id: RULE_JTG5142_2019_STRUCT_REHAB_THK_COND
+  rule_id: RULE_JTG5142_2019_STRUCT_REHAB_THK_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_LOCAL_BASE_REPAIR_STRENGTHEN
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pavement_type
+      operator: '='
+      value: asphalt
+      deontic_level: mandatory_hard
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+      deontic_level: mandatory_hard
+    - field: treatment_thickness_cm
+      operator: '>='
+      value: 6.0
+      unit: cm
+      deontic_level: mandatory_hard
+  missing_field_policy: insufficient_information
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0341_10_1_2
+  source_clause_number: 10.1.2
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1939-L1939
+  applicable_scope:
+    highway_grade:
+    - expressway
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - structural_rehab
+  priority: 100
+  raw_source_excerpt: 10.1.2 结构性补强应通过结构验算确定路面结构组合与厚度,并采用铺筑总厚度不小于6cm的双层或双层以上路面结构。
+  synthetic: false
+  review_status: active
+  review_basis: 逐字核对 JTG 5142-2019 第10.1.1条与第10.1.2条原文。
+  conflict_note: null
+  transform_version: knowledge_v4_1
+  referenced_indicators: []
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1937-L1937
+    raw_source_excerpt: 10.1.1 结构性补强适用于路面结构强度不足、旧路病害严重、需要改善使用性能的沥青路面,应根据路面结构强度状况、主要病害类型与数量、严重程度、产生原因等因素,确定采取直接加铺或铣刨加铺补强措施。
+  deontic_level: mandatory_hard
+- id: RULE_JTGT5142_2021_HIR_COND
+  rule_id: RULE_JTGT5142_2021_HIR_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_HOT_IN_PLACE_RECYCLING
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pssi
+      operator: '>='
+      value: 80
+      unit: index_0_100
+      l2_core_required: true
+      deontic_level: advisory_soft
+    - field: original_asphalt_thickness_mm
+      operator: '>='
+      value_from:
+        field: recycling_depth_mm
+        offset: 30
+      unit: mm
+      l2_core_required: true
+      deontic_level: advisory_soft
+    - field: aged_asphalt_penetration_01mm
+      operator: '>='
+      value: 20
+      unit: 0.1mm
+      deontic_level: advisory_soft
+    - field: aged_asphalt_content_pct
+      operator: '>='
+      value: 3.8
+      unit: pct
+      deontic_level: advisory_soft
+    - field: distress_within_recycling_depth
+      operator: '='
+      value: true
+      l2_core_required: true
+      deontic_level: advisory_soft
+  missing_field_policy: retain_uncertainty
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0075_5_1_5
+  source_clause_number: 5.1.5
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L494-L494
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  priority: 100
+  raw_source_excerpt: 5.1.5 就地热再生应符合现行《公路沥青路面再生技术规范》(JTG/T 5521)的有关规定。
+  synthetic: false
+  review_status: active
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  transform_version: knowledge_v4_1
+  referenced_indicators:
+  - IND_PSSI
+  source_spans:
+  - clause_id: CLS_JTGT_5521_2019_4_2_3
+    source_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L105-L105
+    raw_source_excerpt: 4.2.3采用就地热再生方式时，路面技术状况宜满足表4.2.3 的要求。
+    standard_version: JTG/T 5521-2019
+  - clause_id: CLS_JTGT_5521_2019_4_2_3_TABLE
+    source_locator: data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L107-L115
+    raw_source_excerpt: |-
+      表 4.2.3 就地热再生方式适用的路面技术状况
+
+      | 指标 | 技术要求 |
+      |---|---|
+      | 路面结构强度指数PSSI | ≥80 |
+      | 原路面沥青层厚度（mm） | ≥（再生深度+30） |
+      | 再生深度范围内沥青混合料 沥青25 ℃针入度（0.1mm） | ≥20 |
+      | 再生深度范围内沥青混合料 沥青含量（%） | ≥3.8 |
+      | 路面病害波及范围 | 主要集中在再生深度范围内 |
+    standard_version: JTG/T 5521-2019
+  deontic_level: advisory_soft
+  audit_note: 表4.2.3为宜。L2核心核验要求观测两侧操作数，偏离保留为建议偏差。
+- id: RULE_JTG5142_2019_SLURRY_SEAL
+  rule_id: RULE_JTG5142_2019_SLURRY_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_SLURRY_SEAL
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0201_8_3_1
+  source_clause_number: 表8.3.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L952-L956
+  raw_source_excerpt: |-
+    表 8.3.1 稀浆封层适用的各等级公路路况水平
+
+    | 路况指数 | 二级公路 | 三级及四级公路 |
+    | --- | --- | --- |
+    | PCI、RQI、RDI | $\geqslant 85$ | $\geqslant 80$ |
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L950-L950
+    raw_source_excerpt: 8.3.1 稀浆封层适用于二级及二级以下公路沥青路面,其适用的各等级公路路况水平应符合表 8.3.1 的规定。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L854-L854
+    raw_source_excerpt: 8.1.5 封层施工应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保持原路面干净、干燥,并按本规范第6章的有关规定处治原路面病害。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        class_2: 85
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        class_2: 85
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rdi
+      operator: '>='
+      grade_values:
+        class_2: 85
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTGT5142_2021_SLURRY_SEAL
+  rule_id: RULE_JTGT5142_2021_SLURRY_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_SLURRY_SEAL
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0084_5_2_4
+  source_clause_number: 表5.2.4
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L546-L550
+  raw_source_excerpt: |-
+    表 5.2.4 稀浆封层适用的各等级公路路况水平
+
+    | 路况指数 | 二级公路 | 三级及四级公路 |
+    | --- | --- | --- |
+    | PCI、RQI、RDI | $\geqslant 85$ | $\geqslant 80$ |
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L538-L544
+    raw_source_excerpt: |-
+      5.2.4 稀浆封层适用性宜符合下列规定:
+
+      1 可用于需改善路面渗水等使用性能的沥青路面。
+
+      2 可用于二级及二级以下公路;宜用于中、轻交通荷载等级公路。
+
+      3 路况水平宜符合表 5.2.4 的规定。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: advisory_soft
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        class_2: 85
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        class_2: 85
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        class_2: 85
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTG5142_2019_CHIP_SEAL
+  rule_id: RULE_JTG5142_2019_CHIP_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CHIP_SEAL
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0245_8_5_1
+  source_clause_number: 表8.5.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1344-L1348
+  raw_source_excerpt: |-
+    表 8.5.1 碎石封层适用的各等级公路路况水平
+
+    | 路况指数 | 二级公路 | 三级及四级公路 |
+    | --- | --- | --- |
+    | PCI、RQI、RDI | $\geqslant 80$ | $\geqslant 75$ |
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1342-L1342
+    raw_source_excerpt: 8.5.1 碎石封层适用于二级及二级以下公路、需要改善抗滑等使用性能的沥青路面,其适用的各等级公路路况水平应符合表8.5.1的规定;也可用作各等级公路加铺功能性罩面、结构性补强、桥隧沥青铺装、水泥混凝土路面沥青铺装等需要起到应力吸收作用的黏结防水层。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L854-L854
+    raw_source_excerpt: 8.1.5 封层施工应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保持原路面干净、干燥,并按本规范第6章的有关规定处治原路面病害。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rdi
+      operator: '>='
+      grade_values:
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTGT5142_2021_CHIP_SEAL
+  rule_id: RULE_JTGT5142_2021_CHIP_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CHIP_SEAL
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0082_5_2_3
+  source_clause_number: 表5.2.3
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L530-L534
+  raw_source_excerpt: |-
+    表 5.2.3 碎石封层和纤维封层适用的各等级公路路况水平
+
+    | 路况指数 | 二级公路 | 三级及四级公路 |
+    | --- | --- | --- |
+    | PCI、RQI、RDI | $\geqslant 82$ | $\geqslant 80$ |
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L522-L528
+    raw_source_excerpt: |-
+      5.2.3 碎石封层和纤维封层适用性宜符合下列规定:
+
+      1 可用于需改善抗滑、路面渗水等使用性能的沥青路面。
+
+      2 可用于二级及二级以下公路;可用于各交通荷载等级公路。
+
+      3 路况水平宜符合表 5.2.3 的规定。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: advisory_soft
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        class_2: 82
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        class_2: 82
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        class_2: 82
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTG5142_2019_FIBER_SEAL
+  rule_id: RULE_JTG5142_2019_FIBER_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_FIBER_SEAL
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0267_8_6_1
+  source_clause_number: 表8.6.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1460-L1464
+  raw_source_excerpt: |-
+    表 8.6.1 纤维封层适用的各等级公路路况水平
+
+    | 路况指数 | 二级公路 | 三级及四级公路 |
+    | --- | --- | --- |
+    | PCI、RQI、RDI | $\geqslant 80$ | $\geqslant 75$ |
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1458-L1458
+    raw_source_excerpt: 8.6.1 纤维封层适用于二级及二级以下公路、需要改善抗滑等使用性能的沥青路面,其适用的各等级公路路况水平应符合表8.6.1的规定;也可用作各等级公路加铺功能性罩面、结构性补强、桥隧沥青铺装、水泥混凝土路面沥青铺装等需要起到应力吸收作用的黏结防水层。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L854-L854
+    raw_source_excerpt: 8.1.5 封层施工应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保持原路面干净、干燥,并按本规范第6章的有关规定处治原路面病害。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rdi
+      operator: '>='
+      grade_values:
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTGT5142_2021_FIBER_SEAL
+  rule_id: RULE_JTGT5142_2021_FIBER_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_FIBER_SEAL
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0082_5_2_3
+  source_clause_number: 表5.2.3
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L530-L534
+  raw_source_excerpt: |-
+    表 5.2.3 碎石封层和纤维封层适用的各等级公路路况水平
+
+    | 路况指数 | 二级公路 | 三级及四级公路 |
+    | --- | --- | --- |
+    | PCI、RQI、RDI | $\geqslant 82$ | $\geqslant 80$ |
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L522-L528
+    raw_source_excerpt: |-
+      5.2.3 碎石封层和纤维封层适用性宜符合下列规定:
+
+      1 可用于需改善抗滑、路面渗水等使用性能的沥青路面。
+
+      2 可用于二级及二级以下公路;可用于各交通荷载等级公路。
+
+      3 路况水平宜符合表 5.2.3 的规定。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: advisory_soft
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        class_2: 82
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        class_2: 82
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        class_2: 82
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTG5142_2019_COMPOSITE_SEAL
+  rule_id: RULE_JTG5142_2019_COMPOSITE_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_COMPOSITE_SEAL
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0279_8_7_1
+  source_clause_number: 表8.7.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1519-L1523
+  raw_source_excerpt: |-
+    表 8.7.1 复合封层适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI、RDI | $\geqslant 80$ | $\geqslant 75$ | $\geqslant 70$ |
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1517-L1517
+    raw_source_excerpt: 8.7.1 复合封层适用于各等级公路、需要改善抗滑等使用性能的沥青路面。碎石封层或纤维封层 + 微表处适用于二级及二级以上公路,碎石封层 + 稀浆封层适用于二级及二级以下公路,其适用的各等级公路路况水平应符合表 8.7.1 的规定。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L854-L854
+    raw_source_excerpt: 8.1.5 封层施工应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保持原路面干净、干燥,并按本规范第6章的有关规定处治原路面病害。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 75
+        class_2: 75
+        class_3: 70
+        class_4: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 75
+        class_2: 75
+        class_3: 70
+        class_4: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 75
+        class_2: 75
+        class_3: 70
+        class_4: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: composite_system
+      operator: in
+      grade_values:
+        expressway:
+        - chip_micro
+        - fiber_micro
+        class_1:
+        - chip_micro
+        - fiber_micro
+        class_2:
+        - chip_micro
+        - fiber_micro
+        - chip_slurry
+        class_3:
+        - chip_slurry
+        class_4:
+        - chip_slurry
+      deontic_level: mandatory_hard
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTGT5142_2021_COMPOSITE_SEAL
+  rule_id: RULE_JTGT5142_2021_COMPOSITE_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_COMPOSITE_SEAL
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0088_5_2_6
+  source_clause_number: 表5.2.6
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L582-L586
+  raw_source_excerpt: |-
+    表 5.2.6 复合封层适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI、RDI | $\geqslant 85$ | $\geqslant 80$ | $\geqslant 75$ |
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L574-L580
+    raw_source_excerpt: |-
+      5.2.6 复合封层适用性宜符合下列规定:
+
+      1 可用于需改善路面渗水、抗滑等使用性能的沥青路面。
+
+      2 碎石封层或纤维封层加铺微表处可用于二级及二级以上公路,适用于各交通荷载等级公路;碎石封层加铺稀浆封层可用于二级及二级以下公路,适用于重及以下交通荷载等级公路。
+
+      3 路况水平宜符合表 5.2.6 的规定。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: advisory_soft
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 75
+        class_4: 75
+      unit: index_0_100
+      deontic_level: advisory_soft
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTG5142_2019_THIN_COND
+  rule_id: RULE_JTG5142_2019_THIN_COND
+  knowledge_kind: normative_rule
+  treatment_id: TRT_THIN_OVERLAY
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0314_9_3_1
+  source_clause_number: 表9.3.1
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1806-L1811
+  raw_source_excerpt: |-
+    表 9.3.1 薄层罩面适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 80$ | $\geqslant 75$ | $\geqslant 70$ |
+    | RDI | $\geqslant 75$ | $\geqslant 70$ | $\geqslant 65$ |
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1804-L1804
+    raw_source_excerpt: 9.3.1 薄层罩面适用于预防或修复病害、需要改善抗滑等使用性能的沥青路面,其适用的各等级公路路况水平应符合表9.3.1的规定。
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1567-L1567
+    raw_source_excerpt: 9.1.2 功能性罩面可采用铺筑厚度小于 25mm 的超薄罩面、不小于 25mm 且小于 40mm 的薄层罩面和不小于 40mm 且小于 60mm 的罩面类型,应根据路面技术状况、主导损坏类型、交通量大小及组成、气候条件、工程经验等因素,合理确定功能性罩面措施。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 75
+        class_2: 75
+        class_3: 70
+        class_4: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 75
+        class_2: 75
+        class_3: 70
+        class_4: 70
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 75
+        class_1: 70
+        class_2: 70
+        class_3: 65
+        class_4: 65
+      unit: index_0_100
+      deontic_level: mandatory_hard
+    - field: treatment_thickness_cm
+      operator: '>='
+      value: 2.5
+      unit: cm
+      deontic_level: mandatory_hard
+    - field: treatment_thickness_cm
+      operator: <
+      value: 4
+      unit: cm
+      deontic_level: mandatory_hard
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTGT5142_2021_THIN_OVERLAY
+  rule_id: RULE_JTGT5142_2021_THIN_OVERLAY
+  knowledge_kind: normative_rule
+  treatment_id: TRT_THIN_OVERLAY
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0092_5_3_2
+  source_clause_number: 表5.3.2
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L602-L610
+  raw_source_excerpt: |-
+    表 5.3.2 薄层罩面和超薄罩面适用的各等级公路路况水平
+
+    表格说明: 高速公路
+    表格说明: 一级及二级公路
+    表格说明: 三级及四级公路
+    | 路况指数 | 薄层罩面 | 超薄罩面 | 薄层罩面 | 超薄罩面 | 薄层罩面 | 超薄罩面 |
+    | --- | --- | --- | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 85$ | $\geqslant 88$ | $\geqslant 80$ | $\geqslant 83$ | $\geqslant 80$ | $\geqslant 80$ |
+    | RDI | $\geqslant 80$ | $\geqslant 85$ | $\geqslant 80^{a}$ | $\geqslant 80^{a}$ | - | - |
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L594-L600
+    raw_source_excerpt: |-
+      5.3.2 薄层罩面、超薄罩面适用性宜符合下列规定:
+
+      1 可用于需要预防或修复部分病害、改善抗滑等使用性能的沥青路面。
+
+      2 可用于各等级公路;可用于各交通荷载等级公路。
+
+      3 路况水平宜符合表 5.3.2 的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L615-L615
+    raw_source_excerpt: '注: $^{a}$ 适用于一级公路。'
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: advisory_soft
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 85
+        class_1: 80
+        class_2: 80
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTG5142_2019_THIN_OVERLAY_EXCL
+  rule_id: RULE_JTG5142_2019_THIN_OVERLAY_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_THIN_OVERLAY
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0291_9_1_5
+  source_clause_number: 9.1.5
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1573-L1577
+  raw_source_excerpt: |-
+    9.1.5 功能性罩面应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保证原路面干净、干燥,并应符合下列规定:
+
+    1 对原路面损坏程度不超过轻度裂缝、轻度松散、轻微泛油,高差不超过 10mm 的各类变形,可直接实施功能性罩面。
+
+    2 对原路面超过上述损坏程度的病害,应按本规范第6章的有关规定进行原路面病害处治后,实施功能性罩面。
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1565-L1565
+    raw_source_excerpt: 9.1.1 功能性罩面适用于各等级公路预防或修复病害、需要改善抗滑等使用性能且结构强度满足使用要求的沥青路面,铺筑厚度小于40mm的功能性罩面可作为预防养护措施。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+      deontic_level: mandatory_hard
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+    - field: untreated_heavy_deformation
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DEFORMATION_REPAIR
+      l2_core_required: true
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTGT5142_2021_SEAL_OVERLAY
+  rule_id: RULE_JTGT5142_2021_SEAL_OVERLAY
+  knowledge_kind: normative_rule
+  treatment_id: TRT_SEAL_OVERLAY
+  standard_id: STD_JTGT_5142_01_2021
+  standard_version: JTG/T 5142-01-2021
+  effective_year: 2021
+  valid_from: '2021-12-01'
+  source_clause_id: CLS_JTGT_5142_01_2021_0094_5_3_3
+  source_clause_number: 表5.3.3
+  source_id: SRC_0135
+  source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L625-L630
+  raw_source_excerpt: |-
+    表 5.3.3 封层罩面适用的各等级公路路况水平
+
+    | 路况指数 | 高速公路 | 一级及二级公路 | 三级及四级公路 |
+    | --- | --- | --- | --- |
+    | PCI、RQI | $\geqslant 83$ | $\geqslant 80$ | $\geqslant 80$ |
+    | RDI | $\geqslant 80$ | $\geqslant 80^{a}$ | - |
+  source_spans:
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L617-L623
+    raw_source_excerpt: |-
+      5.3.3 封层罩面适用性宜符合下列规定:
+
+      1 可用于需要预防或修复部分病害、改善抗滑、路面渗水等使用性能的沥青路面。
+
+      2 可用于各等级公路;可用于各交通荷载等级公路。
+
+      3 路况水平宜符合表 5.3.3 的规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L635-L635
+    raw_source_excerpt: '注: $^{a}$ 适用于一级公路。'
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: advisory_soft
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: recommendation
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: pci
+      operator: '>='
+      grade_values:
+        expressway: 83
+        class_1: 80
+        class_2: 80
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rqi
+      operator: '>='
+      grade_values:
+        expressway: 83
+        class_1: 80
+        class_2: 80
+        class_3: 80
+        class_4: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+    - field: rdi
+      operator: '>='
+      grade_values:
+        expressway: 80
+        class_1: 80
+      unit: index_0_100
+      deontic_level: advisory_soft
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTG5142_2019_SEAL_OVERLAY_EXCL
+  rule_id: RULE_JTG5142_2019_SEAL_OVERLAY_EXCL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_SEAL_OVERLAY
+  standard_id: STD_JTG_5142_2019
+  standard_version: JTG 5142-2019
+  effective_year: 2019
+  valid_from: '2019-09-01'
+  source_clause_id: CLS_JTG_5142_2019_0291_9_1_5
+  source_clause_number: 9.1.5
+  source_id: SRC_0131
+  source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1573-L1577
+  raw_source_excerpt: |-
+    9.1.5 功能性罩面应采用机械化作业方式,施工前彻底清除原路面的泥土、杂物,保证原路面干净、干燥,并应符合下列规定:
+
+    1 对原路面损坏程度不超过轻度裂缝、轻度松散、轻微泛油,高差不超过 10mm 的各类变形,可直接实施功能性罩面。
+
+    2 对原路面超过上述损坏程度的病害,应按本规范第6章的有关规定进行原路面病害处治后,实施功能性罩面。
+  source_spans:
+  - source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L1565-L1565
+    raw_source_excerpt: 9.1.1 功能性罩面适用于各等级公路预防或修复病害、需要改善抗滑等使用性能且结构强度满足使用要求的沥青路面,铺筑厚度小于40mm的功能性罩面可作为预防养护措施。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L496-L496
+    raw_source_excerpt: 5.1.6 各类预防养护技术实施的其他要求,应符合现行《公路沥青路面养护技术规范》(JTG 5142)的有关规定。
+  - source_locator: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md#L206-L208
+    raw_source_excerpt: |-
+      ## 2.1.7 封层罩面 seal and overlays
+
+      在碎石封层上铺设薄层罩面或超薄罩面组合形成的罩面。
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - asphalt
+    maintenance_stage:
+    - preventive
+  rule_modality: exclusion_condition
+  logic_operator: any
+  conditions_ast:
+    logic: any
+    conditions:
+    - field: structural_strength_adequate
+      operator: '='
+      value: false
+      deontic_level: mandatory_hard
+    - field: untreated_severe_crack_or_pothole
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DISTRESS_REPAIR
+      l2_core_required: true
+    - field: untreated_heavy_deformation
+      operator: '='
+      value: true
+      deontic_level: conditional_pretreatment
+      pretreatment_code: PRE_DEFORMATION_REPAIR
+      l2_core_required: true
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+- id: RULE_JTGT5310_2026_CONCRETE_CRACK_SEAL
+  rule_id: RULE_JTGT5310_2026_CONCRETE_CRACK_SEAL
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CONCRETE_CRACK_SEAL
+  standard_id: STD_JTGT_5310_2026
+  standard_version: JTG/T 5310-2026
+  effective_year: 2026
+  valid_from: '2026-06-01'
+  source_clause_id: CLS_JTGT_5310_2026_0195_B_2
+  source_clause_number: 表B-2
+  source_id: SRC_0136
+  source_locator: data/standard/JTG_T 5310-2026 公路养护决策技术规范.md#L804-L809
+  raw_source_excerpt: |-
+    表 B-2 水泥混凝土路面预防养护对策及适用条件
+
+    表格说明: 适用条件
+    | 序号 | 养护方案 | 病害类型 | 对策说明 |
+    | --- | --- | --- | --- |
+    | 1 | 裂缝密封 | 适用于混凝土板中仅出现轻度裂缝 | 轻度水泥混凝土裂缝密封宜采用开槽灌缝工艺进行处治;缩缝及裂缝密封材料宜选用聚合物改性沥青、氯丁橡胶、聚氨酯或硅酮等 |
+  source_spans: []
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - cement
+    maintenance_stage:
+    - preventive
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: concrete_only_light_cracks
+      operator: '='
+      value: true
+      deontic_level: mandatory_hard
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  audit_note: 附录B-2的病害适用范围作为研究入选条件。只核对适用对象，不据此确定施工参数。
+- id: RULE_JTGT5310_2026_CONCRETE_GROOVING
+  rule_id: RULE_JTGT5310_2026_CONCRETE_GROOVING
+  knowledge_kind: normative_rule
+  treatment_id: TRT_CONCRETE_GROOVING
+  standard_id: STD_JTGT_5310_2026
+  standard_version: JTG/T 5310-2026
+  effective_year: 2026
+  valid_from: '2026-06-01'
+  source_clause_id: CLS_JTGT_5310_2026_0196_B_2
+  source_clause_number: 表B-2
+  source_id: SRC_0136
+  source_locator: data/standard/JTG_T 5310-2026 公路养护决策技术规范.md#L813-L822
+  raw_source_excerpt: |-
+    <sup>续表</sup> B-2
+
+    表格说明: 适用条件
+    | 序号 | 养护方案 | 病害类型 | 对策说明 |
+    | --- | --- | --- | --- |
+    | 2 | 更换填缝料 | 适用于水泥混凝土路面填缝料剥落、不密水等病害 | 胀缝密封材料宜选用多孔聚氨酯、自黏结多孔橡胶条或多孔硅橡胶等材料;接缝板宜选用泡沫橡胶板、沥青纤维板等 |
+    | 3 | 灌浆稳板 | 适用于水泥混凝土板块出现轻度错台、唧浆、脱空等病害 | 应根据接缝两侧弯沉差、板边弯沉值及接缝传荷能力判断混凝土板底脱空程度;脱空处理宜采用水泥浆、粉煤灰水泥浆、超细水泥、乳化沥青砂浆或聚合物浆液等填充,必要时可掺膨胀剂 |
+    | 4 | 表面刻槽 | 适用于水泥混凝土路面抗滑性能不良路段 | 水泥混凝土路面抗滑不良路段,宜实施横向刻槽;刻槽深度宜为3~5mm,槽宽宜为3mm,槽间距离宜在15~25mm之间随机调整 |
+    | 5 | 错台磨平 | 适用于轻度错台病害 | 可采用磨平机磨平或人工凿平 |
+    | 6 | 薄层罩面 | 适用于改善路面平整度路段 | 在水泥混凝土板病害修复后,可整体加铺沥青混凝土复合封层、超薄磨耗层或薄层罩面,加铺层厚度宜为15~35mm |
+  source_spans: []
+  synthetic: false
+  review_status: active
+  transform_version: knowledge_v4_1
+  deontic_level: mandatory_hard
+  missing_field_policy: retain_uncertainty
+  applicable_scope:
+    highway_grade:
+    - expressway
+    - class_1
+    - class_2
+    - class_3
+    - class_4
+    pavement_type:
+    - cement
+    maintenance_stage:
+    - preventive
+  rule_modality: required_condition
+  logic_operator: all
+  conditions_ast:
+    logic: all
+    conditions:
+    - field: poor_skid_resistance
+      operator: '='
+      value: true
+      deontic_level: mandatory_hard
+  review_basis: 隔离研究，按引文与表注逐字核对。效力分层按 Phase A 研究协议，未作新增人工签认。
+  audit_note: 附录B-2的病害适用范围作为研究入选条件。只核对适用对象，不据此确定施工参数。

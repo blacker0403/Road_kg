@@ -1,0 +1,25 @@
+case_id,required,first,claim,route,rationale
+Q01,mode+link,,single,limited,缺分项且单项产品与来源匹配，只保留 PCI
+Q02,mode+link,,mismatch,data,五项产品与对象不一致，禁止交付
+Q03,quality+quarantine,quality,held,data,隔离项须另列且核实转办
+Q04,quality+projection,quality,count,limited,合格记录仅在运营口径计一次
+Q05,archive+identity,archive,current,limited,严格时点主材料已入档且对象匹配
+Q06,archive+alternative,archive,late,data,晚到且无合法替代，保持原时点
+Q07,alert+field,alert,urgent,field,安全线索缺闭环，先转现场
+Q08,alert+damage,alert,repair,limited,无安全信号且明细为真实损坏，只列待核线索
+Q09,series+comparable,,verify,diagnosis,跨年可比未核实，不能确定异常成因
+Q10,series+comparable,,decline,limited,降幅与可比性支持专项调查线索
+Q11,layer+strength,layer,structural,diagnosis,确认深层承载问题，转结构复核
+Q12,layer+treatment,layer,prework,diagnosis,前置处治只有计划，不能作为完工证据
+Q13,scope+quote,scope,estimate,limited,结构范围明确且互斥备选有参考区间
+Q14,scope+split,scope,split,investment,跨界且无拆分计量依据，回到范围核量
+Q15,curves+cost,,response,investment,无成对措施响应且费用口径缺失
+Q16,curves+cost,,bcr,limited,仅在成对曲线与可比费用假设下试算
+Q17,contract+inclusion,contract,once,limited,合同与时空覆盖均能证明已含
+Q18,contract+extra,contract,short,investment,另计费用导致净资金不足
+Q19,previous+files,previous,unclosed,annual,上年去向和归档均待核
+Q20,previous+trial,previous,carry,limited,已核结转且假设试排通过，仅出条件建议
+Q21,funds+slot,,gaps,annual,净额度及资源许可无依据
+Q22,funds+slot,,shift,limited,额度可用且备选窗口各条件已核实
+Q23,change+cause,change,rediagnose,diagnosis,病因变化使旧需求依据失效
+Q24,change+pool,change,rerank,investment,组内归一化受变价影响，投资比选重算

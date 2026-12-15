@@ -1,0 +1,22 @@
+:root {
+  color-scheme: light;
+  --bg-canvas: #f4f7f5;
+  --bg-surface: #ffffff;
+  --bg-soft: #edf5f1;
+  --bg-warn: #fff3df;
+  --text-primary: #14201c;
+  --text-muted: #4d5c57;
+  --text-brand: #075c4d;
+  --text-blue: #005d90;
+  --text-warn: #864000;
+  --text-inverse: #ffffff;
+  --ui-control: #76857f;
+  --ui-focus: #0072b2;
+  --ui-green: #007859;
+  --ui-orange: #bd4c00;
+  --ui-purple: #984775;
+  --line: #dbe4df;
+  --radius: 14px;
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}

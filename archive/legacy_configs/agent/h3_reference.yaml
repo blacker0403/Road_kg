@@ -1,0 +1,42 @@
+version: "h3-research-1"
+scope: local_research_only
+# 人工核对原版和原始表格的定位。示例参数只用于复算。
+standards:
+  - id: JTG/T 5310—2026
+    location: "6.2、6.3、附录 D，PDF 24～25、38～41 页"
+    sha256: dfa3253bc81fb2755cafe6fa25c0339eed64969a2847746ed9343664fd13cfdd
+  - id: JTG 5610—2020
+    location: "3.2.4～3.2.7、4.0.5、5.1，PDF 9～10、12～16 页"
+    sha256: 6d84783e494c2682ea623b93103722cb2b3f28ca3586975ecc827b4ffb3f3439
+  - id: JTG 5421—2018
+    location: "附录 C，特别是 C.2.7～C.2.13，PDF 42～45 页"
+    sha256: 7197649145811c7fde4c21ca76dade45aa0a187947a44a59fed01d2f9fdf68bc
+  - id: JTG/T 5142-01—2021
+    location: "附录 A，PDF 61～62 页"
+    sha256: 023b669df996a869663d5ae38f24a71582bda7cbc43466f3e8afa6aeccdf68bc
+price_source:
+  path: data/raw/养护措施费用.docx
+  sha256: 83624b321b47a034ee227d7dd94dcaeba00af56b23b3520aa8db2b8663c667be
+  # 仅为原表复核索引。每行依次为工法 ID、参考厚度 cm、下限和上限元/㎡。
+  checked:
+    CREF_009: [TRT_HIGH_TOUGHNESS_ULTRA_THIN, 1, 85, 85]
+    CREF_011: [TRT_HOT_IN_PLACE_RECYCLING, 4, 50, 90]
+    CREF_017: [TRT_NOVACHIP, 2, 65, 70]
+example_d4:
+  source: "JTG/T 5310—2026 表 D.4.1、表 D.4.3、表 D.4.4"
+  weights: {pqi: 0.5, aadt: 0.3, grade: 0.1, age_ratio: 0.1}
+  pqi_boundary: 70
+  grade_scores: {1: 100, 2: 75, 3: 50, 4: 25}
+  design_years: {1: 15, 2: 12, 3: 10, 4: 8}
+  # 序号、PQI、AADT(pcu/d)、等级、路龄、表列 MRI、表列顺序
+  rows:
+    - [1, 75, 5879, 2, 14, 60.8, 4]
+    - [2, 80, 3532, 2, 9, 39.3, 7]
+    - [3, 85, 10748, 1, 8, 34.3, 8]
+    - [4, 63, 8590, 1, 16, 81.0, 2]
+    - [5, 88, 7731, 2, 5, 17.3, 10]
+    - [6, 80, 22221, 1, 17, 72.2, 3]
+    - [7, 82, 8906, 1, 10, 42.4, 6]
+    - [8, 83, 1256, 3, 8, 26.2, 9]
+    - [9, 71, 721, 4, 13, 59.7, 5]
+    - [10, 55, 15999, 1, 18, 91.3, 1]

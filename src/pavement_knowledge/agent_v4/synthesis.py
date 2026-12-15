@@ -1,0 +1,364 @@
+"""Short domain explanations plus deterministic, receipt-bound engineering findings."""
+from collections import Counter
+from functools import lru_cache
+import re
+
+from pavement_knowledge.knowledge_v4_1 import load_config
+
+from . import EMPTY
+from .planner import (ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
+                      treatment_names)
+from .schemas import TypedClaimV4
+from .session_state import ReplyV4
+from .verifier import OOD, has_ood, resolve_path
+
+NOTE = "参考单价 ≠ 结算价，模型预测 ≠ 实测或因果收益，研究建议 ≠ 行政批复。"
+LAYERS = dict(units="单元", historical_metrics="历年指标", distress_items="病害", structures="结构",
+              traffic="交通", maintenance_records="养护记录")
+REASONS = dict(previous_method_excluded="原工法受限", no_feasible_contiguous_window="无法形成连续施工窗口",
+               no_eligible_ordinary_option="无合格普通路段工法", outside_segment_scope="已移出分析范围",
+               not_selected_under_current_budget_and_constraints="当前预算与约束下未入选")
+TESTS = dict(PKG_FWD="弯沉与结构强度复核", PKG_CORING="取芯与病害深度核查",
+             PKG_LASER_SURFACE="路表病害与车辙复测", PKG_RAP_LAB="再生旧料试验")
+
+
+def guidance(meta):
+    parts = [f"项目 {meta.project_id} 的完整度为 {meta.completeness_tier}。"]
+    if meta.project_id == EMPTY:
+        parts.append("可直接讨论工法和规范。导入 CSV、XLSX 或 Parquet 时，先核对路线编号、单元 ID、检测年份和标准 PCI，"
+                     "确认映射、桩号单位与重复记录。")
+    else:
+        parts.append(f"已登记 {len(meta.route_ids)} 条路线。可先查工程事实和 L1 工法证据。")
+    if meta.completeness_tier == "pci_only":
+        parts.append("可做 PCI 单指标预测，PQI 留空。连片计价还需方向、车道、起终点、等级、路面类型、结构和面积。")
+    elif meta.completeness_tier in ("no_fwd", "no_history"):
+        parts.append("先做 L1 比选，按 VoI 安排弯沉与取芯复核。历史不足时标明迁移预测的外推风险。")
+    if meta.missing_fields:
+        parts.append("待补字段包括 " + "、".join(meta.missing_fields) + "。")
+    return "".join(parts)
+
+
+def discussion(state, turn):
+    text = turn.message.upper()
+    if any(k in text for k in ("润色", "改写", "改成", "改为", "精简", "扩写")) and state.messages:
+        text += " " + state.messages[-2]["content"].upper()
+    topics = [
+        (("微表处", "微表面"), "微表处利用改性乳化沥青与级配集料形成薄层，通过恢复表面纹理改善抗滑和封水性能。"
+         "应区分表层磨耗与深层变形，先核实车辙成因、裂缝活动性和层间黏结。结构性病害需先处理病因。"),
+        (("就地热再生", "HIR"), "就地热再生通过加热、翻松、补充再生材料、拌和与压实恢复旧面层性能。"
+         "适用性取决于病害深度、旧料老化程度和下承层状况，宜结合钻芯与材料试验确定再生深度。"),
+        (("车辙",), "车辙可能来自面层高温剪切流动、重复荷载下的压密，或基层与路基变形。"
+         "先对照轮迹横断面与重车分布，再用钻芯分层厚度和弯沉资料判断变形来源，避免只修补表面。"),
+        (("裂缝", "开裂"), "裂缝形态与位置是诊断起点。轮迹带网裂可提示疲劳损伤，规则横裂需核查温缩及基层反射。"
+         "结合发展速率、排水、弯沉和芯样判断裂缝深度，再比较封缝、局部修复与结构处理。"),
+        (("抗滑", "磨耗"), "抗滑衰减应从集料磨光、表面构造与排水条件分别排查。先复测湿态摩擦和纹理，再结合交通暴露与现场记录确定复核顺序。"),
+        (("LCCA", "寿命周期", "全寿命"), "LCCA 在统一分析期和价格基期内折现初建、养护与更新费用，扣除期末残值，"
+         "再按现值或等额年费用比较。需同时检验折现率、寿命和交通组织成本对排序的影响。"),
+        (("SMAA", "可接受"), "SMAA-2 对允许的权重和不确定指标联合抽样，用各方案落入每个名次的频率表示排名可接受度。"
+         "应同时报告期望名次与进入前列的概率，并检查权重分布和候选池改变后结论是否稳定。"),
+        (("投资组合", "连片施工", "MILP"), "养护投资组合要同时考虑处治的风险覆盖、连续施工长度和进场费。"
+         "单元排序给出优先程度，组合优化再决定哪些相邻单元可以一起施工。预算有结余时，应先核查工法与施工窗口。"),
+        (("预测", "马尔可夫"), "次年模型给出单元 PCI 的预测分布。五年规划另用马尔可夫模型，按各路况等级的概率计算期望值，"
+         "不从次年中位数接着推算。历史数据中有向好转移，因此期望值可能回升，不能据此判断路面自行恢复或养护有效。"),
+        (("规范", "JTG", "条款"), "先核对规范版本、道路等级和路面类型，再区分硬性条件、建议条件与可通过预处治消除的障碍。"
+         "引用时应回查原文条款及适用范围，项目级检测留到设计复核。"),
+    ]
+    parts = [body for keys, body in topics if any(k in text for k in keys)]
+    if not parts:
+        return "我没能确定你想了解的内容。你想问这个助手的能力、养护原理，还是某段路的具体情况？"
+    writing = any(k in text for k in ("写", "稿", "论文", "润色", "简报", "说明书"))
+    return ("**技术说明（草稿）**\n" if writing else "**专业分析推断**\n") + "\n".join(parts[:3])
+
+
+@lru_cache(maxsize=1)
+def _packages():
+    return load_config()["test_packages"]
+
+
+def _screening(d, state, value):
+    rows = [(i, row) for i, row in enumerate(d["decisions"]) if row["region"] != "NEG"
+            and row["treatment_id"] not in state.excluded_treatments
+            and (state.allowed_treatments is None or row["treatment_id"] in state.allowed_treatments)]
+    rows.sort(key=lambda pair: (not pair[1].get("candidate"), pair[1]["region"] not in ("POS_L1", "POS_FULL")))
+    if not rows:
+        return "L1 当前条件下未找到可列为备选的工法，按障碍项核查预处治与 VoI 补测。"
+    sid = rows[0][1]["segment_id"]
+    options, needed = [], set()
+    for i, row in rows:
+        if row["segment_id"] != sid:
+            continue
+        label = treatment_names().get(row["treatment_id"], row["treatment_id"])
+        needed.update(row.get("l2_missing", []))
+        lo, hi = (value(f"decisions.{i}.{k}") for k in ("Bel_hard", "Pl_hard"))
+        options.append(f"{label}（{row['region']}，[{lo:.3f}, {hi:.3f}]）")
+        if len(options) == 3:
+            break
+    tests = [TESTS.get(k, k) for k, spec in _packages().items() if needed.intersection(spec["fields"])]
+    gaps = "、".join(tests) or "适用条件与尚缺的现场资料"
+    scope = (f"筛查范围共 {value('scope_unit_count')} 个运营单元，其中 {value('candidate_count')} 个为预防养护候选，"
+             if "scope_unit_count" in d else "")
+    return (scope + f"L1 初筛示例 {sid}，各工法硬条件 [Bel, Pl] 为" + "、".join(options) +
+            f"。L2 可将{gaps}纳入 VoI 补测比选。"
+            "BND_ADVISORY 表示建议条件有偏离，需单独论证。")
+
+
+def _render_v3_2_evidence(d, value, msg):
+    ev = d["v3_2_evidence"]
+    transitions = ev.get("transitions") or []
+    if not transitions:
+        return None
+    mentioned_pairs = {(int(a), int(b)) for a, b in re.findall(r"(20\d\d)\D{1,8}(20\d\d)", msg)}
+    selected = [
+        (i, row) for i, row in enumerate(transitions)
+        if (row["as_of_year"], row["after_eval_year"]) in mentioned_pairs
+    ]
+    if not selected:
+        selected = [
+            (i, row) for i, row in enumerate(transitions)
+            if row["evidence_class"] in (
+                "same_lane_same_year_order_unknown", "same_lane_strict_order",
+                "suspected_routine_patch", "conflict",
+            ) or (row.get("target_delta_pci_standard") or 0) > 0
+        ] or [(i, row) for i, row in enumerate(transitions)]
+    parts = [f"{ev['segment_id']} 历史年度证据"]
+    for i, row in selected[:4]:
+        prefix = f"v3_2_evidence.transitions.{i}."
+        y0 = value(prefix + "as_of_year")
+        y1 = value(prefix + "after_eval_year")
+        p0 = value(prefix + "pci_standard_t", "分")
+        p1 = value(prefix + "target_pci_standard_t1", "分")
+        cls = row["evidence_class"]
+        if cls in ("same_lane_strict_order", "same_lane_same_year_order_unknown"):
+            cnt = value(prefix + "candidate_count")
+            nb_r = value(prefix + "neighbor_rises")
+            nb_n = value(prefix + "neighbor_n")
+            order_note = "同年无具体施工与检测月日，无法仅凭年份判定先后顺序" if cls == "same_lane_same_year_order_unknown" else "严格位于两次检测年之间"
+            verb = "升至" if p1 > p0 else "降至" if p1 < p0 else "保持在"
+            parts.append(
+                f"{y0}→{y1} 年标准 PCI 由 {p0:.2f} {verb} {p1:.2f}，"
+                f"匹配同车道候选事件 {row.get('event_ids') or '未编号'}（去重计数 {cnt}），"
+                f"相邻 {nb_n} 个单元中有 {nb_r} 个同步回升；{order_note}"
+            )
+        elif cls == "suspected_routine_patch":
+            clues = []
+            if row.get("trans_crack_m_t") is not None and row.get("trans_patch_m_t1") is not None:
+                clues.append(
+                    f"横裂 {value(prefix + 'trans_crack_m_t', 'm'):.2f} m 次年未见正值且横裂条状修补为 {value(prefix + 'trans_patch_m_t1', 'm'):.2f} m"
+                )
+            if row.get("long_crack_m_t") is not None and row.get("long_patch_m_t1") is not None:
+                clues.append(
+                    f"纵裂 {value(prefix + 'long_crack_m_t', 'm'):.2f} m 次年未见正值且纵裂条状修补为 {value(prefix + 'long_patch_m_t1', 'm'):.2f} m"
+                )
+            hist_note = "养护历史栏均空白" if row.get("history_unprovided") else "未匹配到养护事件"
+            verb = "升至" if p1 > p0 else "降至" if p1 < p0 else "保持在"
+            parts.append(
+                f"{y0}→{y1} 年标准 PCI 由 {p0:.2f} {verb} {p1:.2f}，{hist_note}，"
+                + ("、".join(clues) + "，" if clues else "")
+                + "仅归类为 suspected_routine_patch 间接修补线索，需日常工单或病害图像核实，不能仅凭分数回升认定养护"
+            )
+        elif cls == "conflict":
+            parts.append(
+                f"{y0}→{y1} 年标准 PCI 由 {p0:.2f} 变化至 {p1:.2f}，存在养护标注冲突（conflict），保留冲突标记不作强行归因"
+            )
+        else:
+            sri_note = ""
+            if row.get("sri_t") is not None and row.get("target_sri_t1") is not None:
+                s0 = value(prefix + "sri_t", "分")
+                s1 = value(prefix + "target_sri_t1", "分")
+                s_verb = "降至" if s1 < s0 else "升至" if s1 > s0 else "保持在"
+                sri_note = f"，同期 SRI 由 {s0:.2f} {s_verb} {s1:.2f}"
+            diff_val = value(prefix + "pci_abs_delta", "分")
+            cls_note = "未提供养护历史" if cls == "history_unprovided" else "未见对应养护记录"
+            parts.append(
+                f"{y0}→{y1} 年标准 PCI 由 {p0:.2f} 变为 {p1:.2f}（幅度 {diff_val:.2f} 分）{sri_note}，"
+                f"{cls_note}（{cls}），证据不足以归因于确定施工或纯测量误差"
+            )
+    return "；".join(parts) + "。"
+
+
+def _render_v3_2_forecast(d, value, is_intervention=False, target_year=None):
+    v32 = d["v3_2_preview"]
+    sid = v32["segment_id"]
+    y0 = value("v3_2_preview.y0", "分")
+    x0 = value("v3_2_preview.x0_mean", "分")
+    x0_lo = value("v3_2_preview.x0_q05", "分")
+    x0_hi = value("v3_2_preview.x0_q95", "分")
+    origin_y = value("v3_2_preview.as_of_year")
+    nat = v32["natural_path"]
+    traj = "、".join(
+        f"{value(f'v3_2_preview.natural_path.{i}.target_year')}年 {value(f'v3_2_preview.natural_path.{i}.x_mean', '分'):.2f}"
+        for i in range(len(nat))
+    )
+    last_i = next((i for i, row in enumerate(nat) if row.get("target_year") == target_year), len(nat) - 1)
+    end_y = value(f"v3_2_preview.natural_path.{last_i}.target_year")
+    tau = value("v3_2_preview.tau_crit", "分")
+    x_risk = value(f"v3_2_preview.natural_path.{last_i}.x_risk")
+    y_lo = value(f"v3_2_preview.natural_path.{last_i}.y_q05", "分")
+    y_hi = value(f"v3_2_preview.natural_path.{last_i}.y_q95", "分")
+    y_risk = value(f"v3_2_preview.natural_path.{last_i}.y_risk")
+    pqi_note = "该单元为 pci_fallback 模式，仅预测标准 PCI，PQI 留空。" if v32["input_mode"] == "pci_fallback" else "口径为标准 PCI。"
+    if is_intervention and v32.get("intervention"):
+        iv = v32["intervention"]
+        tyear = value("v3_2_preview.intervention.treatment_year")
+        n_proj = value("v3_2_preview.intervention.n_projects")
+        mixed_p = value("v3_2_preview.intervention.mixed_projects")
+        if iv["applied_rho"] is None:
+            return (
+                f"{sid} {origin_y} 年实测 PCI {y0:.2f}、潜在初值均值 {x0:.2f}。"
+                f"指定 {tyear} 年实施 {iv['treatment_name']} 时，截至 {value('v3_2_preview.trained_through')} 年本地严格跨年工程数为 {n_proj} 项"
+                f"（含混合回填候选 {mixed_p} 项），证据等级为 {iv['evidence_tier']}，不虚构恢复点值。"
+                f"保留无养护自然潜态轨迹：{traj}（施工前轨迹逐年一致；检测前与检测后施工两套时序均回退自然路径），"
+                f"{end_y} 年预计检测 P05–P95 区间 [{y_lo:.2f}, {y_hi:.2f}]，单次实测仍可能因观测波动高于上年。{pqi_note}"
+            )
+        rho = value("v3_2_preview.intervention.applied_rho")
+        pre_traj = "、".join(
+            f"{value(f'v3_2_preview.intervention.pre_inspection_path.{i}.target_year')}年 {value(f'v3_2_preview.intervention.pre_inspection_path.{i}.x_mean', '分'):.2f}"
+            for i in range(len(iv["pre_inspection_path"]))
+        )
+        post_traj = "、".join(
+            f"{value(f'v3_2_preview.intervention.post_inspection_path.{i}.target_year')}年 {value(f'v3_2_preview.intervention.post_inspection_path.{i}.x_mean', '分'):.2f}"
+            for i in range(len(iv["post_inspection_path"]))
+        )
+        route_note = f"严格样本来源路线：{iv['routes']}（跨路线迁移需结合本地结构核验）。" if iv.get("routes") else ""
+        support_note = ""
+        if not iv.get("in_support") and iv.get("pci_min") is not None and iv.get("pci_max") is not None:
+            pmin = value("v3_2_preview.intervention.pci_min", "分")
+            pmax = value("v3_2_preview.intervention.pci_max", "分")
+            support_note = f"注意：施工前预估 PCI 位于严格支持域 [{pmin:.2f}, {pmax:.2f}] 之外（域外外推）。"
+        return (
+            f"{sid} {origin_y} 年实测 PCI {y0:.2f}、潜在初值均值 {x0:.2f}。"
+            f"指定 {tyear} 年实施 {iv['treatment_name']}（严格工程 {n_proj} 项，参考恢复率 {rho:.3f}，非因果效果）："
+            f"施工前与无养护自然轨迹（{traj}）逐年一致；检测前施工潜态均值 {pre_traj}，检测后施工潜态均值 {post_traj}。"
+            f"{route_note}{support_note}{pqi_note}"
+        )
+    legacy_note = ""
+    if d.get("annual") and d.get("envelope"):
+        old_med = value("annual.0.pci_standard_q50", "分")
+        old_y0 = value("annual.0.target_year")
+        env_idx = next((i for i, e in enumerate(d["envelope"]) if e.get("target_year") == end_y), len(d["envelope"]) - 1)
+        old_end_y = value(f"envelope.{env_idx}.target_year")
+        old_end = value(f"envelope.{env_idx}.pci_stabilized_ipcw", "分")
+        legacy_note = f" 旧版归档对照（独立口径未拼接）：{old_y0} 年年度中位数 {old_med:.2f}，五年马尔可夫 {old_end_y} 年期望 {old_end:.2f}。"
+    return (
+        f"{sid} {origin_y} 年实测 PCI {y0:.2f}，经状态滤波的潜在初值均值 {x0:.2f}（P05–P95 区间 [{x0_lo:.2f}, {x0_hi:.2f}]）。"
+        f"在 {v32['scenario']} 交通情景与无新增养护下，潜在 PCI 均值单调不升：{traj}；"
+        f"{end_y} 年潜态低于 {tau:.1f} 分概率 {x_risk:.1%}。"
+        f"共享观测层预计 {end_y} 年检测 PCI P05–P95 区间为 [{y_lo:.2f}, {y_hi:.2f}]（检测低于阈值概率 {y_risk:.1%}），"
+        f"因此单次检测仍可能高于上年而不代表路面自行恢复。{pqi_note}{legacy_note}"
+    )
+
+
+def _finding(r, state, claims, message=""):
+    d, name = r.result, r.tool_name
+
+    def value(path, unit=None):
+        v = resolve_path(d, path)
+        claims.append(TypedClaimV4(receipt_id=r.receipt_id, result_path=path, value=v, unit=unit,
+                                   execution_mode=r.execution_mode, is_counterfactual=r.is_counterfactual,
+                                   evidence_refs=r.evidence_refs[:2]))
+        return v
+
+    if name == SEARCH:
+        card = next((c for c in d["cards"] if c["anchor_verified"] and c.get("standard")
+                     and c.get("review_status") in ("active", "approved")), None)
+        if not card:
+            return "规范要求", "本次没有可直接引用的已审核条文，需核对版本与适用范围。"
+        return "规范要求", f"可回查《{card['standard']}》{card.get('clause_number') or ''}，原文位置见本地核验锚点。"
+    if name == FACTS:
+        if d.get("v3_2_evidence") and any(w in message for w in ("为什么", "为何", "原因", "修补", "横裂", "纵裂", "回升", "升到", "只升", "核查", "冲突")):
+            if rendered := _render_v3_2_evidence(d, value, message):
+                return "工程事实", rendered
+        sizes = "、".join(f"{label} {value('layer_counts.'+k)}" for k, label in LAYERS.items())
+        scope = d["units"][0]["segment_id"] + " " if len(d["units"]) == 1 else "当前抽查范围"
+        return "工程事实", f"{scope}的记录数为{sizes}。空白养护记录保留为未知，表内统计不外推到全线。"
+    if name == SCREEN:
+        return "规范要求", _screening(d, state, value)
+    if name == VOI:
+        packages = "、".join(sorted({TESTS.get(o["package_id"], o["package_id"]) for o in d["workorders"]})) or "当前无入选检测包"
+        return "研究情景假设", (f"VoI 补测覆盖 {value('tested_units')} 个单元，费用 {value('spent_yuan','元'):,.2f} 元，"
+                                f"检测包为 {packages}。检测费与通过率采用情景值。")
+    if name in (PREDICT, ARCHIVE):
+        if d.get("v3_2_preview"):
+            if name == PREDICT and r.params.get("overrides", {}).get("v3_2_intervention"):
+                return "模型预测", _render_v3_2_forecast(d, value, is_intervention=True)
+            if name == ARCHIVE and (
+                len(d.get("annual", [])) == 1
+                and any(w in message for w in ("不养护", "无养护", "自然", "五年", "5年", "变化", "潜在", "波动", "PCI"))
+            ):
+                return "模型预测", _render_v3_2_forecast(d, value, is_intervention=False, target_year=r.params.get("target_year"))
+        rows = d.get("forecasts", d.get("annual", []))
+        lines = [f"覆盖 {value('unit_count')} 个运营单元"]
+        if d.get("rapid_decay"):
+            top = [f"{x['segment_id']} 下降 {value(f'rapid_decay.{i}.drop_points','分'):.2f} 分"
+                   for i, x in enumerate(d["rapid_decay"][:3])]
+            lines.append(f"至 {value('rapid_decay.0.target_year')} 年，预计 PCI 降幅靠前的单元有" + "、".join(top))
+        elif name == ARCHIVE and d.get("envelope"):
+            lines.append(f"至 {value('envelope.0.target_year')} 年，指定情景未检出满足条件的正降幅")
+        if rows:
+            key = "annual.0." if name == ARCHIVE else "forecasts.0."
+            row = rows[0]
+            lines.append(f"次年预测示例为 {row['segment_id']}，{value(key+'target_year')} 年 PCI 中位数为 "
+                         f"{value(key+'pci_standard_q50','分'):.2f}，共形区间 "
+                         f"[{value(key+'pci_standard_conformal_lo'):.2f}, {value(key+'pci_standard_conformal_hi'):.2f}]")
+        if "pqi" in r.missing_fields or any(row["input_mode"] == "pci_fallback" for row in rows):
+            lines.append("pci_fallback 单元仅预测 PCI，PQI 留空")
+        if name == PREDICT and state.horizon_years > 1:
+            lines.append("本次仅支持次年推理，未将次年结果当作多年轨迹")
+        return "模型预测", "，".join(lines) + "。"
+    if name == SMAA:
+        if not d["rankings"]:
+            return "专业分析推断", "当前范围没有可排序的候选，未运行 SMAA 抽样，可复核范围及筛查条件。"
+        return "专业分析推断", (f"SMAA 候选池 {value('candidate_pool_size')} 个单元，{d['rankings'][0]['segment_id']} "
+                f"期望名次 {value('rankings.0.expected_rank'):.2f}，进入前 {value('rankings.0.top_k')} 名的"
+                f"可接受概率为 {value('rankings.0.p_top_k'):.1%}。")
+    if name == LCCA:
+        if not d["options"]:
+            return "研究情景假设", "当前没有可计价工法，先保留 L1 备选并核查 " + "、".join(r.missing_fields or ["工程量与价格"]) + "。"
+        o = d["options"][0]
+        return "研究情景假设", (f"LCCA 比较 {value('option_count')} 项，示例 {o['segment_id']} 的 {o['name']} "
+                             f"等额年费用 {value('options.0.lcca_euac_yuan','元/年'):,.2f} 元，进场费另计。")
+    if name == SOLVE:
+        if not d.get("plan_id"):
+            reason = "求解器未认证结果" if d["solver_status"] == "solver_failed" else "当前约束无法组成非空方案"
+            return "专业分析推断", reason + "。" + "".join(d["relaxation_suggestions"])
+        tilt = (f"抗滑权重增量为 {value('skid_priority_tilt'):g}，安全预留上限为预算的 {value('safety_cap_ratio'):.1%}。"
+                if d.get("skid_priority_tilt") else "")
+        return "研究情景假设", (f"{d['plan_id']} 预算 {value('budget_yuan','元'):,.2f} 元，路面支出 "
+                f"{value('spend_yuan','元'):,.2f} 元，余 {value('remaining_yuan','元'):,.2f} 元，"
+                f"入选 {value('n_candidates')} 个候选、{value('n_sections')} 个施工段，"
+                f"覆盖 {value('safety_covered')} 个安全复核单元。{tilt}L1 备选与 VoI 补测分别见施工段和现场检测台账。")
+    if name == COMPARE:
+        reasons = Counter(d["cancellation_reasons"].values())
+        why = "、".join(f"{REASONS.get(k, k)} {n} 个" for k, n in reasons.items()) or "无取消单元"
+        return "专业分析推断", (f"差异 {d['plan_a']} → {d['plan_b']}，路面支出由 {value('before.cost_yuan','元'):,.2f} 元"
+                f"变为 {value('after.cost_yuan','元'):,.2f} 元，新增 {len(d['added_units'])}、取消 {len(d['removed_units'])} 个单元。"
+                f"取消原因按单元归类为{why}。")
+    if name == INSPECT:
+        if d["ledger"].startswith("06_") and d["rows"] and "方案值" in d["rows"][0]:
+            amounts = [f"{row['指标']} {value(f'rows.{i}.方案值','元'):,.2f} 元" for i, row in enumerate(d["rows"][:3])]
+            return "研究情景假设", d["plan_id"] + " " + "，".join(amounts) + "。专项和补测另计。"
+        return "研究情景假设", f"{d['plan_id']} 台账 {d['ledger']} 匹配 {value('row_count')} 行。"
+    raise ValueError("No renderer for registered operation")
+
+
+def render_answer(state, meta, turn):
+    lines, claims = [], []
+    if turn.intent == "chat":
+        lines.append(discussion(state, turn))
+    elif turn.intent == "onboard":
+        lines.append(guidance(meta))
+    for r in turn.receipts:
+        kind, body = _finding(r, state, claims, turn.message)
+        scenario = " · 反事实" if r.is_counterfactual else ""
+        reuse = " · 缓存复用" if r.cached_reuse else ""
+        lines.append(f"**{kind}** [{r.receipt_id}] {r.execution_mode}{reuse}{scenario}  {body}")
+        if caveat := r.uncertainty.get("causal_availability"):
+            lines.append(caveat)
+    if any(has_ood(r.result) for r in turn.receipts):
+        lines.append(f"**模型预测** {OOD}，该路线与输入模式缺少历史支持，外推结果需用本地检测复核。")
+    if any(r.tool_name in (SOLVE, SMAA, LCCA, VOI, SCREEN) for r in turn.receipts):
+        lines.append(NOTE)
+    lines.extend(turn.diagnostics)
+    if not lines:
+        lines.append("请给出路面试排预算或补充分析范围。" if turn.intent == "portfolio" else guidance(meta))
+    return ReplyV4(answer="\n\n".join(lines), claims=claims)

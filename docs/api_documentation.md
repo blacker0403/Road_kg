@@ -150,3 +150,73 @@ uv run --frozen python scripts/experiments/retest_legacy_baseline.py
 P5 采用幂等 MERGE，P6 回填后同步 Neo4j，P7 按语料、案例、模型与配置快照复用或更新索引。删除上游记录后须单独规划图谱清理。更新或命令行检索前先退出持有嵌入式索引的服务进程。阶段 8 的新评估写入 `results/evaluation_replay`。冻结输入变更时会明确中止，历史基线留在 `results/evaluation`。
 
 可用 `doctor` 检查数据表、Neo4j 连通性及语料快照，模型权重与完整索引签名在实际打开索引时验证。Neo4j 暂停期间，结构化事实接口仍可使用。
+
+---
+
+## v2 统一预测、区间规则预筛与五年规划接口（`/api/v2/*`）
+
+v2 服务通过工厂函数 `create_v2_unified_app()`（[api_v2.py](../src/pavement_knowledge/prediction_v2/api_v2.py)）保留全部原有 `/api/v1/*` 路由，同时挂载 [knowledge_v3/api_v3.py](../src/pavement_knowledge/knowledge_v3/api_v3.py) 与四组离线可用的 `/api/v2/*` 接口。所有预测与规划输出统一标记 `knowledge_kind = "model_prediction"`、`advisory_only = True`，`2024` 起报历史评价标记 `regime_tag = "exploratory_post_unsealing"`。
+
+### 启动统一服务
+
+```bash
+.venv/bin/python -m uvicorn pavement_knowledge.prediction_v2.api_v2:create_v2_unified_app --factory --host 127.0.0.1 --port 8000
+```
+
+若本机已启动持有 `databases/p7_index/qdrant/.lock` 的外部检索服务，纯 v2 接口可完全离线读取只读 DuckDB、Parquet 面板及 [active_rules_v3.json](../results/research/knowledge_v3/active_rules_v3.json)，不依赖在线 Neo4j 或 Qdrant 守护进程。
+
+### 接口列表与字段契约
+
+| 方法与路径 | 请求载荷 / 查询参数 | 关键响应字段与语义 |
+| --- | --- | --- |
+| `GET /api/v2/health` | 无 | 返回 `status`（`ok` / `degraded`）、`offline: true`、`artifacts`（`panel`、`operational`、`historical_predictions`、`runtime_bundle`、`planning_units`、`planning_envelope`、`active_rules`、`database` 各制品就绪状态）、`active_rules`（`26`）、`treatments` 与 `planning_available` |
+| `POST /api/v2/prediction/query` | `PredictionQuery` JSON（`segment_id`、`route_id`、`lane_code`、`as_of_year` ∈ `{2022,2023,2024,2025}`、`input_mode` ∈ `{full_5,pci_fallback}`、`page`、`limit` 1–50、`evaluation_limit` 0–20、`treatment_id`、`maintenance_stage`） | 分页返回单元预测：`model_predictions` 严格分离 `point`、`raw_p10`/`raw_p90` 与校准 `conformal_lo`/`conformal_hi`；`pci_fallback` 行标记 `pqi_risk_status = "unavailable_pci_only"` 且 `prob_pqi_lt90 = null`；显式返回 `model_age_years`（含非建成年说明）、仅正向（`weight > 0`）`k2_contributors`、外推/冷启动支持域标志及超出 `evaluation_limit` 单元显式标记 `normative_status = "not_evaluated"` |
+| `POST /api/v2/normative/prescreen` | `TypedRuleInput` JSON（四层字段：`observed_facts`、`model_predictions`、`structural_maintenance_context`、`missing_unknown_fields`）及可选查询参数 `treatment_id` | 返回 `normative_status`（`rule_conflict`、`certain_trigger`、`insufficient_data`、`boundary_uncertain`、`certain_pass` 五态）、独立 `recommendation_status`（`met` / `not_met` / `boundary_uncertain` / `insufficient_data` / `not_applicable`）、命中条款溯源列表 `rules` 与可操作现场核验清单 `field_inspection_checklist` |
+| `GET /api/v2/envelope/2026_2030` | 可选查询参数 `segment_id` | 未传 `segment_id` 时返回全网情景汇总（`scope = "network"`），传入时返回对应百米单元 2026–2030 四模型 × 四情景多年规划轨迹（`scope = "segment"`），含 `cold_start_unit` 及年龄/交通支持域外溢标记 |
+
+当所需 v2 Parquet、Pickle、清单或规则快照文件缺失/损坏/与清单哈希不一致时，`/api/v2/prediction/query`、`/api/v2/normative/prescreen` 与 `/api/v2/envelope/2026_2030` 统一返回受控 `HTTP 503`。
+
+## Agent 编排前置接口（S1）
+
+使用 `.venv/bin/python scripts/knowledge_service.py serve` 或下方工厂启动。环境需安装 `prediction` 附加依赖。启动后检查 `GET /api/v2/health` 的 `decision_contract == "s1"`、`status == "ok"` 和 `artifacts.quality_manifest == true`。缺预测依赖时 CLI 仅提供旧版路由。前一节的 `api_v2:create_v2_unified_app` 是冻结实验入口，保留原合同以便回放。Agent 只应注册本节的 v2 工具，不混用 v1 和旧版 v2 服务。
+
+```bash
+.venv/bin/python -m uvicorn pavement_knowledge.prediction_v2.decision_api:create_decision_app --factory --host 127.0.0.1 --port 8000
+```
+
+### 时间与数据质量
+
+每次调用携带同一 `knowledge_time_mode` 和 `as_of_date`，知识查询用 `year`，预测和预筛用 `as_of_year`。案例截止日可进一步缩短知识可见时间。年度快照截止日不超过基准年末，未完成的基准年不能使用整年预测。返回的 `temporal_context` 用于复核，跨工具调用时需沿用最早有效截止日。
+
+| 模式 | 可用范围 |
+|---|---|
+| `retrospective` | 知识默认回顾。年度预测支持 2022、2023、2024，后者为解封后探索性复核。回顾时不能调用五年运营情景。 |
+| `strict_as_of` | 必填截止日。知识仅使用有可用日期凭据的证据，拒绝外传无凭据的条件和案例特征。当前预测缺少完整入档凭据，年度预测、预筛和五年情景均返回 `time_unavailable`，无预测和规则结论。 |
+| `operational_forecast` | 2025 年末固定快照，支持 2026 年预测和 2026 至 2030 年情景。未指定模式时预测与预筛按基准年推定，五年情景默认为运营模式。 |
+
+- 知识接口 `POST /api/v2/knowledge/query` 和 `rag_query` 在规则与派生推理前核对清单。广云异常 2025 年记录仅在 `quarantined_observations` 返回来源定位，相关请求返回 `status=quality_blocked`。范围内含异常时整次拒判，应拆分单元核验。历史有效年份独立保留。涉及异常后测的子案例及其汇总父案例不参与匹配。
+- 指定异常单元的运营预测、预筛和规划同样返回 `quality_blocked`。2024 年基准观测仍在知识层，若缺少可用的下一年终点，历史预测查询返回 `no_data`，不披露事后异常。普通 `not_flagged` 仅表示未命中这份排除清单。
+- `POST /api/v2/prediction/query` 保留原有分页和 `evaluation_limit`。原始分位数、单项边际区间及五项联合区间分别使用 `raw_p10/p90`、`conformal_lo/hi`、`joint_lo/hi`。五项分量按联合区间预筛，检查记录标记 `interval_basis=joint_5`。PQI 没有该联合区间。缺少联合边界时该条件未知，边界矛盾时报告冲突，禁止回退到点值或边际区间。
+- `pci_fallback` 只提供 PCI 趋势与补测提示。年度及分段五年响应均标注 `decision_limits.pci_trend_only=true`，不提供 PQI 风险界限、不放行工法。所有模式都禁止用未预警自动排除养护。网络汇总中的 PQI 均值只代表 Full-5。
+- 预筛只反映受审条款在给定区间下的判定。调用者须先检查顶层状态，再检查单元的 `normative_status`、`decision_limits` 和各条款依据，任何 `not_evaluated`、信息不足、冲突或边界不确定均不得当作通过。
+
+### 独立预筛请求变更
+
+S1 的 `POST /api/v2/normative/prescreen` 从服务端按单元和年份读取绑定的预测。原有四层任意输入请求仅能在冻结实验入口回放。新接口将工法 ID 放在请求体中，允许补充现场核查字段，禁止上传替代预测、覆盖已知字段或切换输入模式。示例中的现场值为接口演示假设，不代表实测。
+
+```json
+{
+  "segment_id": "G0422_XINBO_DOWN_B_859800_859900",
+  "as_of_year": 2024,
+  "knowledge_time_mode": "retrospective",
+  "as_of_date": "2024-12-31",
+  "treatment_id": "TRT_MICRO_SURFACING",
+  "maintenance_stage": "general_maintenance",
+  "structural_maintenance_context": {
+    "rut_depth_mm": 10,
+    "untreated_severe_crack_or_pothole": false
+  }
+}
+```
+
+该例返回 `boundary_uncertain`。两个边际下界均达到规则阈值，联合区间仍跨界。验收复跑见 `scripts/audits/verify_decision_preconditions.py` 和 `tests/decision/test_preconditions.py`。

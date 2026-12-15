@@ -1,0 +1,37 @@
+workspace:
+  projects_root: databases/agent_v4/projects
+  forecast_bundle: databases/agent_v4/models/forecast_bundle_2024.pkl
+  checkpoints: databases/agent_v4/checkpoints.sqlite3
+  results: results/research/agent_v4
+llm_usage:
+  database: databases/agent_v4/interactive_llm_usage_v4.sqlite3
+  evaluation_database: databases/agent_v4/llm_usage_v4.sqlite3
+  evaluation_max_calls: 240
+  max_calls: 500
+corpus:
+  clauses: data/processed/clauses.jsonl
+  treatments: data/processed/treatment_knowledge.jsonl
+  distress: data/processed/distress_knowledge.jsonl
+  cases: data/processed/maintenance_cases.jsonl
+  standards: data/processed/standards.jsonl
+  rules: ontology/rules/verified_standard_rules_v4_1.yaml
+  edges: ontology/clause_edge_reviews_v4.jsonl
+  originals: data/standard
+road_kg_default:
+  read_only: true
+  database: databases/pavement_knowledge.duckdb
+  matrix: results/research/knowledge_v4_1/evidential_unit_matrix_v4_1.parquet
+  forecasts: data/prediction_v3_1/operational_2025_v3_1.parquet
+  envelope: data/prediction_v3_1/5yr_ipcw_envelope_v2_1.parquet
+  decision: results/research/decision_v3
+  observations: data/prediction_v2/operational_2025_v2.parquet
+  panel: data/prediction_v2/asphalt_panel_v2.parquet
+  features: data/prediction_v2/operational_features_2025.parquet
+  donors: data/prediction_v2/p6_registry.parquet
+  h1: data/operational_inputs/h1/units.jsonl
+  h2: data/operational_inputs/h2/assessments.jsonl
+pcst:
+  char_budget: 6000
+  max_case_char_ratio: 0.25
+  edge_cost: 0.15
+  hops: 2

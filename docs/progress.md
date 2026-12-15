@@ -1,8 +1,30 @@
 # 项目进度
 
+## 阶段总览与快速索引（截至 2026-12-15）
+
+> **阅读提示**　按时间正序追加。最新验收和全量命令见[主线 P0 与 P1 整改](#remediation-20261215)。当前使用 `environments/agent/.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+
+| 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
+|---|---|---|---|---|
+| **规范图谱与检索 v2** | 2026-12-05 | 快照 `normative_43df5514ef262a276bc6a38e`、`databases/p7_index_v2` | 3,036 节点 / 5,182 边 / 445 LLM 候选边 / 4 节点 LangGraph RAG | [独立规范知识图谱](#2026-12-05独立规范知识图谱) · [分块升级与编排](#2026-12-05分块升级常驻-mps-模型服务langchaindeepseek-编排与图谱候选抽取) |
+| **四类知识贡献测评与签核** | 2026-12-06 — 12-07 | 正式 96 题×7 组、Path A Stage 2、`42` 条款边 + `5` 规则签核 | 留出 D 21/24 vs A 4/24；核心隔离审计 `frozen_drift: []` | [全流程测评](#2026-12-06-四类知识贡献实验全流程测评与本地复核) · [Stage 2](#2026-12-07-path-a-stage-2-实时评估完成) · [批量签核](#2026-12-07-项目负责人批量签核) |
+| **性能预测 Pred-S0—S4 与五年 Markov** | 2026-12-07 — 12-11 | `asphalt_panel_v1.parquet`（53,490 跃迁）、`runtime_models_{2023,2024}.pkl`、`markov_5yr_planning` | 2024→2025 锁定盲测 `M3-KG-STMTN` PCI MAE `1.6590`；Pred-S4 136 项通过；Markov 113 项通过 | [Pred-S0/S1](#2026-12-07-性能预测层-pred-s0-与-pred-s1双模态面板构建树模型与-k1k2-验证) · [Pred-S3](#2026-12-07-性能预测层-pred-s320242025-封存测试集一次性锁定评测时空稳健性与论文图表产出) · [Pred-S4](#2026-12-07-性能预测层-pred-s4可追溯预测服务前瞻规则预筛demo-工作区与论文实验总装交付) · [五年 Markov](#2026-12-11-路网级五年衰减预测原型方法二协变量驱动非齐次马尔可夫链) |
+| **F0 审计、Batch 2–4 与广云清洗** | 2026-12-12 | `knowledge_v3`（26 规则）、`prediction_v2`（52,836 跃迁）、`markov_5yr_v2`、`api_v2` | 丢弃广云 `654` 条异常 2025 观测；Dual-LLM 盲审 `agreement=1.0`；304 项通过 | [F0 审计](#2026-12-12-第-1-批整改f0-只读审计与结论校准) · [Batch 2](#2026-12-12-第-2-批整改知识层-v3-核心缺陷修复与统一契约) · [Batch 4](#batch-4markov-v2区间感知规范预筛与统一-apiui-v22026-12-12) · [广云丢弃与双盲](#追加整改双模型独立盲审评分与广云同值段丢弃处理2026-12-12) |
+| **S1 前置与 H0–H4 决策流** | 2026-12-12 | `decision_api.py`（S1）、`H1=f8b202fe88d975c1b9989609` → `H2=3589abc3c4096ac303594ea2` → `H3=2e799c11c7cdaab49317d590` → `H4=9ade9a628cb8d594f43b4e3d` | 14,824 主网格 / 14,090 运营 / 388 预防候选 / 310 计价 / 78 专项；联合 533 项通过 | [S1 前置](#2026-12-12-agent-编排前置整改验收) · [H0](#2026-12-12-h0-养护-agent-运行基础) · [H1](#2026-12-12-h1-只读取证与全网对账) · [H2](#2026-12-12-h2-路面技术状况与养护需求分析) · [H3](#2026-12-12-h3-养护投资与项目组合) · [H4](#2026-12-12-h4-动态项目库与年度养护建议) |
+| **Agent 评价与对话工作室 C1–C6/V2.2** | 2026-12-13 | `agent_client`（8771 端口，15 基础 + 14 专业工具）、`agent_client_evaluation`（`20261213` + `V2/V2.1/V2.2`） | C6 48 题 432 次封存（561/561 校验）；V2.2 C6 回归 15/16、新题 W 4/6；专家盲评待审 | [综合联调](#2026-12-13-agent-系统综合联调与智能性评价) · [对话工作室](#2026-12-13-本地养护决策对话工作室) · [C5 交付](#2026-12-13-c5-专业调查项目库与年度讨论稿) · [C6 与 V2.2](#2026-12-13-c6-冻结研究收尾与后续客户端优化) |
+| **Phase 1–4 隔离科研升级** | 2026-12-13 | `knowledge_v4` · `prediction_v3`（Phase 2b）· `decision_v2` · `agent_v3`（未替换线上服务） | `v4` 27 规则/44 边零失配；`v3` 联合覆盖 84.54%；`decision_v2` 500 万覆盖 34,996.62 m²；`agent_v3` 253 轮回放拦截降至 5 轮、联合 396 项通过 | [Phase 1 Knowledge v4](#2026-12-13-phase-1--knowledge-v4) · [Phase 2b Prediction v3](#2026-12-13-phase-2b--prediction-v3) · [Phase 3 Decision v2](#2026-12-13-phase-3--decision-v2) · [Phase 4 Agent v3](#2026-12-13-phase-4--agent-v3) |
+| **Phase A 规范筛查与组合补测** | 2026-12-14 | `knowledge_v4_1` | 127 处原文核验通过，169,080 个单元工法对，未暴露题命中 56/61 个必需组 | [Phase A 报告](../results/research/knowledge_v4_1/knowledge_v4_1_report.md) · [验收](#2026-12-14-phase-a--knowledge-v41) |
+| **Phase B 概率预测与五年敏感性** | 2026-12-14 | `prediction_v3_1` · `markov_5yr_v2_1` | 11,052 条已解封回放，已知低分回退覆盖 30/38，留一路 5/7 胜持续性 | [Phase B 报告](../results/research/prediction_v3_1/pred_v3_1_report.md) · [验收](#2026-12-14-phase-b--年度概率预测-v31-与五年删失敏感性-v21) |
+| **Phase C 连片养护决策** | 2026-12-14 | `decision_v3` 隔离研究与六张工程台账 | 两种连片模式共 24 档，均无非豁免短段。等支出上限下 2 档严格改善，22 档持平 | [Phase C 报告](../results/research/decision_v3/decision_v3_report.md) · [工程台账](../results/research/decision_v3/ledgers/) · [验收](#2026-12-14-phase-c--decision-v3) |
+| **Phase D 只读养护研究台** | 2026-12-14 | `research_v3_ui` · `ui_audit_v3` | 7 条实际路线与 3 条合成路线联测，28 项专项通过 | [Phase D 报告](../results/research/ui_audit_v3/ui_audit_v3_report.md) · [验收](#2026-12-14--phase-d-只读养护研究台) |
+| **Phase E 论文评价和独立盲评** | 2026-12-14 | `thesis_evaluation_v3` | 九项实验，四层合成迁移，六图双格式，60 对规范题、14 对排程题待独立评阅 | [Phase E 报告](../results/research/thesis_evaluation_v3/thesis_evaluation_v3_report.md) · [验收](#2026-12-14-phase-e--thesis-evaluation-v3) |
+| **主线 P0 与 P1 整改** | 2026-12-15 | 六份重建清单、原始快照、Agent 离线复核 | 14,090 单元分流，61 个施工段，复审前联合 411 项通过，复审后定向 204 项通过，零漂移 | [执行与验收](#remediation-20261215) · [逐文件差异](remediation_20261215_files.md) |
+
+---
+
 ## 2026-12-05　独立规范知识图谱
 
-本次补充 P4 规范语料处理与 P14 关系抽取。8 份规范及管理文件拆分为 2,780 个文档单元，生成 3,036 个节点、4,737 条关系和 4,996 条证据记录。新稿 JTG 5210—2018 包含 256 个单元，382 条向量。整个 Qdrant 快照保存 4,049 条 1,024 维文本向量。快照名为 `normative_bd4dcc5ca88e145db80b2ccf`。详见[清单](../results/standard_graph/normative_bd4dcc5ca88e145db80b2ccf/manifest.json)和[验收记录](../results/standard_graph/normative_bd4dcc5ca88e145db80b2ccf_verification.json)。
+本次补充 P4 规范语料处理与 P14 关系抽取。8 份规范及管理文件拆分为 2,780 个文档单元，生成 3,036 个节点、4,737 条关系和 4,996 条证据记录。新稿 JTG 5210—2018 包含 256 个单元，382 条向量。整个 Qdrant 快照保存 4,049 条 1,024 维文本向量。快照名为 `normative_bd4dcc5ca88e145db80b2ccf`。详见[清单](../archive/legacy_results/standard_graph/normative_bd4dcc5ca88e145db80b2ccf/manifest.json)和[验收记录](../archive/legacy_results/standard_graph/normative_bd4dcc5ca88e145db80b2ccf_verification.json)。
 
 ### 实际命令
 
@@ -55,7 +77,7 @@
 - **解析与 v2 索引（`databases/p7_index_v2/`）**：修复 `standards_parser.py` 公式 `$$` 越界吞并（`JTG 5220-2020` 由 560 条恢复至 908 条），新增续表链接、父子与表格重复表头分块（9 份非隔离标准共 3,138 条款切分为 2,638 个结构感知 chunk）、本体领域分词 BM25 及常驻 MPS `bge-m3` + `bge-reranker-v2-m3` 进程服务（与 CPU 编码最大绝对误差 `0.000268`）。
 - **LangChain + DeepSeek 编排与 `/api/v1/rag_query`**：对接 `.env` DeepSeek API（`deepseek-v4-flash`，强制关闭 LangSmith 上报），以 4 节点 LangGraph 串联结构化意图路由、5 个确定性通道检索/规则校核、配额保护与后置 `[E#]` 引用校验；端到端实测 `JTG 5210-2018` RQI 查表、微表处跨标准冲突及路段+规范混合隐私隔离查询均通过（`status_code=200`、`grounding_verified=True`）。
 - **离线关系抽取与规范图谱快照（`normative_43df5514ef262a276bc6a38e`）**：处理核心 4 本规范 451 条实质条款，逐字校验通过 445 条 `pending_review` 候选边（`REQUIRES` 172、`HAS_THRESHOLD` 158、`APPLIES_TO_DISTRESS` 98、`EXCLUDES` 17），并拦截 382 条未解析或引用不足候选；发布至本地 Neo4j `road-standards`（3,036 节点、5,182 边、2,468 条结构感知向量），图谱搜索 `JTG 5210-2018 表4.0.2` 跃居第 1 位（`rerank_score=0.993973`）。
-- **40 题 P14 基准对比结果（[summary.json](../results/research/retrieval_v2_eval/summary.json)）**：
+- **40 题 P14 基准对比结果（[summary.json](../archive/legacy_results/research/retrieval_v2_eval/summary.json)）**：
   - `v1_hybrid`：Recall@5 `0.6953`、Recall@10 `0.7604`、NDCG@10 `0.7071`、MRR@10 `0.8344`、Complete Pass `0.6875`、平均延迟 `381.34 ms`、越界 `0`；
   - `v2_chunk_hybrid`：Recall@10 `0.7812`、Complete Pass `0.6875`、平均延迟 `36.18 ms`（提速约 10.5 倍）、越界 `0`；
   - `v2_hybrid_rerank`：Recall@10 `0.7917`、NDCG@10 `0.7054`、平均延迟 `356.23 ms`、越界 `0`；
@@ -63,22 +85,22 @@
 
 ### 待核实
 
-- 新抽取的 445 条 LLM 候选关系与 735 条确定性待审边已汇总至 [unified_edge_review.csv](../results/standard_graph/unified_edge_review.csv)，当前均为 `pending_review`，需人工复核后通过 `scripts/build/review_clause_edges.py apply` 回填 `ontology/clause_edge_reviews.jsonl` 方可正式激活图谱扩展推理（当前 `approved_clause_edges=0`）。
+- 新抽取的 445 条 LLM 候选关系与 735 条确定性待审边已汇总至 [unified_edge_review.csv](../archive/legacy_results/standard_graph/unified_edge_review.csv)，当前均为 `pending_review`，需人工复核后通过 `scripts/build/review_clause_edges.py apply` 回填 `ontology/clause_edge_reviews.jsonl` 方可正式激活图谱扩展推理（当前 `approved_clause_edges=0`）。
 - 本次构建将 `pyproject.toml` 中的 `qdrant-client` 保持在 `>=1.20.0`（未安装与 `1.20.0` 冲突的 `langchain-qdrant`），以兼容既有 `databases/p7_index` 本地存储格式。
 
 ## 2026-12-05　Demo UI 同步接入 v2 检索、LangGraph RAG 与 Query 增强
 
-- **新增 Query 增强模块与接口**：[query_enhancer.py](../src/pavement_knowledge/llm/query_enhancer.py) 实现脱敏后的 DeepSeek 查询改写与受控本体词典扩展（含 `local_fallback` 本地降级），暴露 `POST /api/v1/enhance_query`；`retrieve_standard`（`use_v2_index=True`）与 `search_standard_graph` 均支持 `llm_assist=True` 多查询 RRF + BGE-Reranker-v2-m3 重排；`experiments` 附带 `retrieval_v2_eval` 5 方案汇总。
-- **Demo UI 更新（[index.html](../app/index.html)、[dashboard.js](../app/dashboard.js)、[standard_graph.js](../app/standard_graph.js)、[experiment_results.js](../app/experiment_results.js)、[styles.css](../app/styles.css)）**：
+- **新增 Query 增强模块与接口**：[query_enhancer.py](../archive/legacy_src/pavement_knowledge/llm/query_enhancer.py) 实现脱敏后的 DeepSeek 查询改写与受控本体词典扩展（含 `local_fallback` 本地降级），暴露 `POST /api/v1/enhance_query`；`retrieve_standard`（`use_v2_index=True`）与 `search_standard_graph` 均支持 `llm_assist=True` 多查询 RRF + BGE-Reranker-v2-m3 重排；`experiments` 附带 `retrieval_v2_eval` 5 方案汇总。
+- **Demo UI 更新（[index.html](../archive/legacy_app/index.html)、[dashboard.js](../archive/legacy_app/dashboard.js)、[standard_graph.js](../archive/legacy_app/standard_graph.js)、[experiment_results.js](../archive/legacy_app/experiment_results.js)、[styles.css](../archive/legacy_app/styles.css)）**：
   - **综合知识查询**：默认接入 `DeepSeek + LangGraph 问答`（`/api/v1/rag_query`）、`Query 增强` 开关、「预览 Query 增强」按钮、隐私口径选择（默认 `normative_synthesis`），展示引用校验徽章、增强标签、安全渲染的带引用回答与可溯源证据卡。
   - **规范与案例 / 知识图谱 / 实验结果**：规范检索默认勾选「v2 混合重排」与「Query 增强」并展示 `重排分`；规范图谱接入 `Query 增强` 与 LLM 候选边中文标签/条件摘要；实验结果页新增 40 题 v1/v2 对比表。
 - **验证**：12 个测试模块 **47 项测试全部通过**（`47 passed in 23.12s`）；本机 Demo 服务已启动于 `http://127.0.0.1:8000`，实测静态页面及 `/api/v1/enhance_query`、`/api/v1/retrieve_standard`、`/api/v1/search_standard_graph`、`/api/v1/rag_query`、`/api/v1/experiments` 均返回预期结果。
 
 ## 2026-12-05　四类知识贡献实验的测试用例审核
 
-- 交付 [v0.2 题本与审核说明](../data/benchmark/four_modules_v2/README.md)、[逐题评审册](../data/benchmark/four_modules_v2/reviewer/用例评审册.md)和[复核与判分程序](../scripts/experiments/review_four_module_cases.py)。保留原 v0.1。96 道正式题和 20 道开发题均已逐题审核，31 题记录订正。8 道原正式题和开发题共用 4 种模板，已更换所考判断并登记接触史。正式 49 组，开发 13 组，T6 共 32 题、21 组。
+- 交付 [v0.2 题本与审核说明](../archive/legacy_data/benchmark/four_modules_v2/README.md)、[逐题评审册](../archive/legacy_data/benchmark/four_modules_v2/reviewer/%E7%94%A8%E4%BE%8B%E8%AF%84%E5%AE%A1%E5%86%8C.md)和[复核与判分程序](../archive/legacy_scripts/experiments/review_four_module_cases.py)。保留原 v0.1。96 道正式题和 20 道开发题均已逐题审核，31 题记录订正。8 道原正式题和开发题共用 4 种模板，已更换所考判断并登记接触史。正式 49 组，开发 13 组，T6 共 32 题、21 组。
 - 本地复核 40 份原表的 1,800 个不同单元格及 3 份规范的 102 个不重复行段。74 对种子工况有逐对单评理由。正式 72 对中 15 对达到 2 分，分布在 9 道题；7 对为 U。两个严格历史题单独核查目标及候选入档时间。
-- 实际运行 `.venv/bin/python scripts/experiments/review_four_module_cases.py verify`、`smoke` 及开发集上的 `sheet`、`score`。三道开发题的六项读数与来源定位吻合。用一份按开发接口返回组装的答卷校准自由文本评审流程，确认未提交的其余 19 题保留在分母中。[核验记录](../results/research/four_module_case_review/verification.json)
+- 实际运行 `.venv/bin/python scripts/experiments/review_four_module_cases.py verify`、`smoke` 及开发集上的 `sheet`、`score`。三道开发题的六项读数与来源定位吻合。用一份按开发接口返回组装的答卷校准自由文本评审流程，确认未提交的其余 19 题保留在分母中。[核验记录](../archive/legacy_results/research/four_module_case_review/verification.json)
 - 运行 `.venv/bin/python -m pytest -q tests/test_four_module_case_review.py tests/test_knowledge_api.py::test_read_only_road_queries_paginate_and_trace_original_cell tests/test_knowledge_api.py::test_strict_separates_engineering_sources_and_standard_availability`。默认本地索引上的规范分支返回 unavailable；将相同 P7 索引复制到临时目录并用 PK_RETRIEVAL_INDEX_DIR 指定后，以上 7 项全部通过。
 - 评审身份为参与编题的 Codex。本轮完成单评用例、可重复的字段核验与评分流程。独立工程师一致性、各方法返回候选的补池评审及正式 A—G 运行尚无结果。
 
@@ -93,7 +115,7 @@
 - 原件核验涵盖40份工作簿、1,800个单元格；正式集49个连通组，T6为32题、21组。主比较及解释性比较按连通组bootstrap 2,000次，种子42。
 - 生成侧255份正式答卷及35份开发答卷只按实际交付坐标作确定性逆变换。原始观察留在`identity_frame_v0`；未借参考答案修改工程结论，正式生成没有重跑。
 - 评分侧对已知来源路径补充分隔，防止匿名化误吞后续中文；正式34份、开发3份评分输入重新核验或评审，修复前记录与修改原因留档。Q82601/D原来源误判经同模型重评已纠正，Codex旧订正意见保留为历史，本次不应用人工覆盖。
-- [主报告](../results/research/four_module_evaluation/测评报告.md)、[正式逐题评审册](../results/research/four_module_evaluation/正式集逐题评审结果.md)、[受控复核](../results/research/four_module_evaluation/controlled/受控测试复核.md)、正式`summary.json`与`comparison.csv`、逐题指标、未知标签敏感性分析及PNG/PDF论文图已生成。报告绘图使用本机可用中文字体，未改动冻结的公共绘图代码。
+- [主报告](../archive/legacy_results/research/four_module_evaluation/%E6%B5%8B%E8%AF%84%E6%8A%A5%E5%91%8A.md)、[正式逐题评审册](../archive/legacy_results/research/four_module_evaluation/%E6%AD%A3%E5%BC%8F%E9%9B%86%E9%80%90%E9%A2%98%E8%AF%84%E5%AE%A1%E7%BB%93%E6%9E%9C.md)、[受控复核](../archive/legacy_results/research/four_module_evaluation/controlled/%E5%8F%97%E6%8E%A7%E6%B5%8B%E8%AF%95%E5%A4%8D%E6%A0%B8.md)、正式`summary.json`与`comparison.csv`、逐题指标、未知标签敏感性分析及PNG/PDF论文图已生成。报告绘图使用本机可用中文字体，未改动冻结的公共绘图代码。
 
 ### 主要结果与证据边界
 
@@ -135,8 +157,8 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python scripts/experiments/audit_four_module
 ```
 
 - PyTorch 输出 `MPS: True built: True`，嵌入和重排进程采样均捕获 `MPSGraph` 调用。离线比较耗时 121.22 秒。
-- 首次 61 项通过、1 项失败。持久缓存测试的输入命中预置向量，绕过了待测的 SQLite 路径。改用未预置的测试输入并将共享测试夹具的 SQLite 库移入临时目录后，62 项通过，剩 1 条 openpyxl 工作簿默认样式警告。代码改动限于 [v2 测试文件](../tests/test_four_module_v2.py)。
-- SQLite `quick_check` 返回 `ok`，共 128 行，其中 `norm_search_v2` 118 行、`case_vec_v2` 10 行。见 [离线比较 JSON](../results/research/four_module_evaluation_v2/offline_regression_comparison.json) 和 [SQLite 缓存](../results/research/four_module_evaluation_v2/cache/retrieval_cache_v2.sqlite)。
+- 首次 61 项通过、1 项失败。持久缓存测试的输入命中预置向量，绕过了待测的 SQLite 路径。改用未预置的测试输入并将共享测试夹具的 SQLite 库移入临时目录后，62 项通过，剩 1 条 openpyxl 工作簿默认样式警告。代码改动限于 [v2 测试文件](../archive/legacy_tests/test_four_module_v2.py)。
+- SQLite `quick_check` 返回 `ok`，共 128 行，其中 `norm_search_v2` 118 行、`case_vec_v2` 10 行。见 [离线比较 JSON](../archive/legacy_results/research/four_module_evaluation_v2/offline_regression_comparison.json) 和 [SQLite 缓存](../archive/legacy_results/research/four_module_evaluation_v2/cache/retrieval_cache_v2.sqlite)。
 - 隔离审计返回 `checks_passed: true`、`frozen_drift: []`，清单 135 项全部匹配。受保护路径前后 701 个文件哈希与目录状态一致，`execution_audit.json` 在隔离目录单独生成。新增人工审批凭据 0 条，启用待审规则 0 条。
 
 | 指标 | 回归集 v1 → v2 | 留出集 v1 → v2 |
@@ -153,7 +175,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python scripts/experiments/audit_four_module
 
 ## 2026-12-07 Path A Review Gate 1 定向修复与复验
 
-调整事实卡冗余字段和背景行配额，保护目标车道、年度及显式请求的结构记录。规范配额从 1,650 增至 2,400 字符，摘录上限从 580 降至 450 字符，规范卡上限为 8 条。规范查询清理档案前缀、路线、桩号、方向和车道标识，保留完整题面的工程与规范术语。[实现](../src/pavement_knowledge/evaluation/four_module_v2.py) · [配置](../configs/research/four_module_v2.yaml)
+调整事实卡冗余字段和背景行配额，保护目标车道、年度及显式请求的结构记录。规范配额从 1,650 增至 2,400 字符，摘录上限从 580 降至 450 字符，规范卡上限为 8 条。规范查询清理档案前缀、路线、桩号、方向和车道标识，保留完整题面的工程与规范术语。[实现](../archive/legacy_src/pavement_knowledge/evaluation/four_module_v2.py) · [配置](../archive/legacy_configs/research/four_module_v2.yaml)
 
 留出集前两轮覆盖为 15/20。逐题核验发现，明确点名的表格可在语义检索和重排中落到交付上限之后。对明确给出版本与表号的请求，补用同一已核实语料的精确表号定位，沿用审核状态、适用范围和历史截止日过滤。留出集已用于问题定位与重复验收。
 
@@ -167,7 +189,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python scripts/experiments/audit_four_module
 | 模块 3 非空 | 0/96 → 71/96 → 71/96 | 5/24 → 20/24 → 20/24 |
 | 误路由至 H1 | 12 → 0 → 0 | 0 → 0 → 0 |
 
-较 Stage 1B，模块 4 非空题从 21/96 降到 8/96，留出集从 5/24 降到 1/24。留出集含已审核规则卡的题从 8/24 降到 5/24。逐题结果和其他口径见 [最终离线比较](../results/research/four_module_evaluation_v2/offline_regression_comparison.json)。
+较 Stage 1B，模块 4 非空题从 21/96 降到 8/96，留出集从 5/24 降到 1/24。留出集含已审核规则卡的题从 8/24 降到 5/24。逐题结果和其他口径见 [最终离线比较](../archive/legacy_results/research/four_module_evaluation_v2/offline_regression_comparison.json)。
 
 ```sh
 .venv-embedding/bin/python -c 'import torch; print("MPS:", torch.backends.mps.is_available(), "built:", torch.backends.mps.is_built())'
@@ -185,9 +207,9 @@ Review Gate 1 数值验收通过。Stage 2 待用户批准。
 
 ## 2026-12-07 Review Gate 1 案例与规则卡打包复验
 
-5,400 字符限制应用于优先级 3 及以上的背景卡。四个模块的预留额度为 1,850、2,350、900 和 850 字符。已审核规则卡与排名前两位的案例卡均为优先级 1，案例第 3 至 5 位为优先级 2。优先级相同且需要使用剩余预算时，先尝试交付已审核规则和案例。案例卡保留来源和前测特征，工程组标识保存在候选记录。[实现](../src/pavement_knowledge/evaluation/four_module_v2.py) · [配置](../configs/research/four_module_v2.yaml)
+5,400 字符限制应用于优先级 3 及以上的背景卡。四个模块的预留额度为 1,850、2,350、900 和 850 字符。已审核规则卡与排名前两位的案例卡均为优先级 1，案例第 3 至 5 位为优先级 2。优先级相同且需要使用剩余预算时，先尝试交付已审核规则和案例。案例卡保留来源和前测特征，工程组标识保存在候选记录。[实现](../archive/legacy_src/pavement_knowledge/evaluation/four_module_v2.py) · [配置](../archive/legacy_configs/research/four_module_v2.yaml)
 
-此前留出集失去已审核规则卡的是 `HV3_10`、`HV3_21` 和 `HV3_24`。`HV3_12` 一直保留。`HV3_10` 的规则卡正文约 1,069 字符，超过 900 字符预留额度，本轮通过第二轮打包恢复。`HV3_24` 本轮交付已审核排除规则。两组事实和时空对齐指标保持原值。[离线比较 JSON](../results/research/four_module_evaluation_v2/offline_regression_comparison.json)
+此前留出集失去已审核规则卡的是 `HV3_10`、`HV3_21` 和 `HV3_24`。`HV3_12` 一直保留。`HV3_10` 的规则卡正文约 1,069 字符，超过 900 字符预留额度，本轮通过第二轮打包恢复。`HV3_24` 本轮交付已审核排除规则。两组事实和时空对齐指标保持原值。[离线比较 JSON](../archive/legacy_results/research/four_module_evaluation_v2/offline_regression_comparison.json)
 
 | 指标 | 回归集修复前 → 修复后 | 留出集修复前 → 修复后 |
 | --- | --- | --- |
@@ -217,7 +239,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python scripts/experiments/audit_four_module
 
 预检返回账户可用。实时评估按受控集、精简回归和留出对照分别封存与报告。请求模型为 `deepseek-v4-flash`，已归档响应均标记为 `deepseek-flash`。同一模型作答和辅助评审，每次调用均核对授权并脱敏。共归档 190 份答卷、190 条评审记录和 60 对案例评分。日志可核验 437 次收到响应的评估调用，其中答题及修复 191 次、答卷评审 186 次、案例评分 60 次。
 
-首轮在 40/104 条留出评审处达到 1,800 秒时间上限。续跑补齐剩余 64 条，留出主答卷 96 份、重复答卷 8 份，`stage2_status.json` 为 `complete`。六个已完成的答题或评审台账及前 40 条留出评审的字节一致。[补强验收报告](../results/research/four_module_evaluation_v2/v2_补强验收报告.md) · [状态文件](../results/research/four_module_evaluation_v2/stage2_status.json)
+首轮在 40/104 条留出评审处达到 1,800 秒时间上限。续跑补齐剩余 64 条，留出主答卷 96 份、重复答卷 8 份，`stage2_status.json` 为 `complete`。六个已完成的答题或评审台账及前 40 条留出评审的字节一致。[补强验收报告](../archive/legacy_results/research/four_module_evaluation_v2/v2_%E8%A1%A5%E5%BC%BA%E9%AA%8C%E6%94%B6%E6%8A%A5%E5%91%8A.md) · [状态文件](../archive/legacy_results/research/four_module_evaluation_v2/stage2_status.json)
 
 | 评估 | 结果 |
 | --- | --- |
@@ -231,7 +253,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python scripts/experiments/audit_four_module
 
 剩余受控矛盾为 `CTRL_02_0`。正文确认受控 RQI 唯一值 95.28，JSON 状态为 `null`；一致性检查未识别这句自然语言，保留原答卷与失败判定。H1 的单题持平无法判断历史 40.91 个百分点的降幅是否被消除。D−E 全集配对区间跨零，D 启用模块 3 的 12 道 T4/T6 上，D 与 E 分别通过 12/12 和 9/12。
 
-96 道正式旧题仅用于回归。24 道留出题在 Gate 1 离线检查中暴露了显式表号定位问题，通用修复在首份实时答卷和评审前封存。留出集的 29 个工程来源及 20 个 1 km 区块与 116 道 v2 题及登记的 P8、P11–P16 工程清单重叠为 0，共享规范条款 ID 为 10。独立工程师双审待完成。签核包保留 42 条未签边、5 条待审规则及 24 份空白双评材料。具名复核者应回查原文，再独立填写副本。本轮实时答卷的双审需另行分派。[人工签核指南](../results/research/four_module_evaluation_v2/human_review_packets/human_double_review_guide.md)
+96 道正式旧题仅用于回归。24 道留出题在 Gate 1 离线检查中暴露了显式表号定位问题，通用修复在首份实时答卷和评审前封存。留出集的 29 个工程来源及 20 个 1 km 区块与 116 道 v2 题及登记的 P8、P11–P16 工程清单重叠为 0，共享规范条款 ID 为 10。独立工程师双审待完成。签核包保留 42 条未签边、5 条待审规则及 24 份空白双评材料。具名复核者应回查原文，再独立填写副本。本轮实时答卷的双审需另行分派。[人工签核指南](../archive/legacy_results/research/four_module_evaluation_v2/human_review_packets/human_double_review_guide.md)
 
 ### 实际命令
 
@@ -251,9 +273,9 @@ PYTEST_ADDOPTS='-o addopts=--basetemp=.pytest_tmp' MPLCONFIGDIR=/private/tmp/roa
 
 ## 2026-12-07 项目负责人批量签核
 
-`project_owner_hut` 批量批准 42 条条款边及 5 条候选规则。应用签署副本返回 `applied: 42`、`invalid_source: 0`、`skipped: 0`。构图函数确认 42 条已批准边全部进入邻接表，对应 27 个起点条款。5 条规则保留原条文摘录、条件和适用范围，并在增补集登记签核身份及 UTC 时间。[签署副本](../results/research/four_module_evaluation_v2/human_review_packets/priority_clause_edges_signed.csv) · [条款边签核凭据](../ontology/clause_edge_reviews.jsonl) · [已批准增补规则](../ontology/rules/verified_standard_rules_v2_approved.yaml)
+`project_owner_hut` 批量批准 42 条条款边及 5 条候选规则。应用签署副本返回 `applied: 42`、`invalid_source: 0`、`skipped: 0`。构图函数确认 42 条已批准边全部进入邻接表，对应 27 个起点条款。5 条规则保留原条文摘录、条件和适用范围，并在增补集登记签核身份及 UTC 时间。[签署副本](../archive/legacy_results/research/four_module_evaluation_v2/human_review_packets/priority_clause_edges_signed.csv) · [条款边签核凭据](../archive/legacy_ontology/clause_edge_reviews.jsonl) · [已批准增补规则](../archive/legacy_ontology/rules/verified_standard_rules_v2_approved.yaml)
 
-专项测试 67 项通过，有 1 条 openpyxl 默认样式警告。隔离审计返回 `checks_passed: true`、`frozen_drift: []`。`freeze.json`（135 项）、`assessment_code_manifest.json`（12 项）及 `stage2_manifest.json`（25 项）均无哈希漂移。两版评估目录及清单覆盖的 607 个原有文件哈希一致，原审计文件与双评表的文件身份和修改时间也一致。Stage 2 封存指标保留为签核前的历史结果。双评表 24 份答卷的评分栏保持空白，待两位评审独立盲评。[双评表](../results/research/four_module_evaluation_v2/human_review_packets/human_double_review_sheet.csv)
+专项测试 67 项通过，有 1 条 openpyxl 默认样式警告。隔离审计返回 `checks_passed: true`、`frozen_drift: []`。`freeze.json`（135 项）、`assessment_code_manifest.json`（12 项）及 `stage2_manifest.json`（25 项）均无哈希漂移。两版评估目录及清单覆盖的 607 个原有文件哈希一致，原审计文件与双评表的文件身份和修改时间也一致。Stage 2 封存指标保留为签核前的历史结果。双评表 24 份答卷的评分栏保持空白，待两位评审独立盲评。[双评表](../archive/legacy_results/research/four_module_evaluation_v2/human_review_packets/human_double_review_sheet.csv)
 
 ```sh
 .venv/bin/python scripts/build/review_clause_edges.py apply results/research/four_module_evaluation_v2/human_review_packets/priority_clause_edges_signed.csv --reviewer project_owner_hut
@@ -279,14 +301,14 @@ git -c core.whitespace=cr-at-eol diff --check
 
 ### 主要产物与统计
 
-- **零泄漏双模态跨年面板（[asphalt_panel_v1.parquet](../data/prediction/asphalt_panel_v1.parquet) · [panel_manifest_v1.json](../data/prediction/panel_manifest_v1.json)）**：
+- **零泄漏双模态跨年面板（[asphalt_panel_v1.parquet](../archive/legacy_data/prediction/asphalt_panel_v1.parquet) · [panel_manifest_v1.json](../archive/legacy_data/prediction/panel_manifest_v1.json)）**：
   - 采用标准非重叠百米网格且检测覆盖率 `>= 0.80` 筛选，移除广云 16 条跨边界重复引用过渡后，共 **53,490 条** 沥青路面相邻年度过渡（重复来源配对为 `0`，23 项因果与溯源核查全部 `0` 错误）：
     - `train`（基准年 2020—2022）：`30,078` 行（`Full-5` 可评 `21,719`、`PCI-Fallback` 输入 `7,363`、`Full-5` 输入但目标年缺分项 `996`）；
     - `val`（基准年 2023，即 `2023→2024`）：`11,706` 行（`Full-5` `8,926`、`PCI-Fallback` `2,780`、`452` 个 1 km 空间块、自然演变子集 `10,769` 行）；
     - `test`（基准年 2024，即 `2024→2025`）：`11,706` 行（`Full-5` 可评 `8,925`、`PCI-Fallback` `2,780`），写入独立 Parquet 行组封存，`Pred-S1` 只校验并读取 `train` 与 `val` 行组（`frozen_test_touched: false`）。
   - 全部 7 条路段实测 `JTG 5210-2018` 高速公路沥青路面 `PQI = 0.35*PCI_standard + 0.30*RQI + 0.15*RDI + 0.10*PBI + 0.10*SRI` 合成校验 MAE 均为 `0.00249–0.00255`。
   - 特征严格按 `as_of_year = t` 截断并分组为 `base`、`k1`（细粒度病害解耦、修补折减差 `patch_gap_t`、本体结构层厚度/改性胶结料、因果交通量及交通异常标记、区分确认车道养护/方向级未知车道候选/年份冲突）和 `k2`（结构边界门控纵向/跨车道邻域、排除同路线与同 1 km 块且 `after_eval_year <= t` 的历史案例衰变分位数先验）。
-- **Pred-S1 验证集（`2023→2024`）评测结果（[pred_s1_report.md](../results/research/performance_prediction/pred_s1_validation/pred_s1_report.md) · [val_model_comparison.csv](../results/research/performance_prediction/pred_s1_validation/val_model_comparison.csv) · [val_paired_bootstrap.csv](../results/research/performance_prediction/pred_s1_validation/val_paired_bootstrap.csv) · [val_predictions.parquet](../results/research/performance_prediction/pred_s1_validation/val_predictions.parquet)）**：
+- **Pred-S1 验证集（`2023→2024`）评测结果（[pred_s1_report.md](../archive/legacy_results/research/performance_prediction/pred_s1_validation/pred_s1_report.md) · [val_model_comparison.csv](../archive/legacy_results/research/performance_prediction/pred_s1_validation/val_model_comparison.csv) · [val_paired_bootstrap.csv](../archive/legacy_results/research/performance_prediction/pred_s1_validation/val_paired_bootstrap.csv) · [val_predictions.parquet](../archive/legacy_results/research/performance_prediction/pred_s1_validation/val_predictions.parquet)）**：
   - 共归档 6 个模型 × `11,706` 行 = **`70,236` 条逐行验证预测**（含原始与折外 `2022→2023` 共形校准 80% 区间、`JTG 5210-2018` 等级及全历史/先验溯源指针）。
   - **统一 `PCI_standard`（全量 `n = 11,706` / 自然演变 `n = 10,769`）**：
     - `M0a-Persistence`：MAE `1.7619` / `1.5709`，RMSE `3.3241` / `3.0164`；
@@ -319,12 +341,12 @@ git -c core.whitespace=cr-at-eol diff --check
 
 ### 主要产物与统计
 
-- **核心实现与因果隔离机制（[kg_stmtn.py](../src/pavement_knowledge/prediction/models/kg_stmtn.py) · [hybrid_ensemble.py](../src/pavement_knowledge/prediction/models/hybrid_ensemble.py) · [pred_s2_neural_v1.yaml](../configs/prediction/pred_s2_neural_v1.yaml)）**：
+- **核心实现与因果隔离机制（[kg_stmtn.py](../archive/legacy_src/pavement_knowledge/prediction/models/kg_stmtn.py) · [hybrid_ensemble.py](../archive/legacy_src/pavement_knowledge/prediction/models/hybrid_ensemble.py) · [pred_s2_neural_v1.yaml](../archive/legacy_configs/prediction/pred_s2_neural_v1.yaml)）**：
   - 所有神经模型在训练折内部按 `1 km` 空间块留出 `15%` 选择最佳轮数，再在完整训练折重训；内层选轮时 `K2` 历史案例先验仅以内层拟合块重算（引用到拟合池外的案例数为 `0`）。
   - `K3` 非对称软单调衰减正则与容忍度 $\tau_k$（自然训练过渡正部变化的 90% 分位数，下限 `0.25` 分）仅使用基准年 $\le t$ 可见的车道养护、方向级候选及养护冲突标志构造掩码，完全不读取 `eval_only_*` 回顾性字段。
   - `M3+M1-Hybrid` 在 `2022→2023` 校准折内将空间块平分为互斥的两组：**`227` 个块（`5,730` 行）**用于拟合模式×指标凸组合权重，另外 **`227` 个块（`6,012` 行）**用于 Split Conformal 区间校准（块交集为 `0`）。
   - 全流程仅解码 `train` 与 `val` 行组并校验内容摘要，封存 `test`（`2024→2025`）仅检查 Parquet 尾部页脚元数据，字节偏移监控测试确认封存压缩页读取字节数为 **`0`**（`frozen_test_touched: false`）。
-- **2023→2024 验证集对比与 K3/K4 消融结果（[pred_s2_report.md](../results/research/performance_prediction/pred_s2_neural/pred_s2_report.md) · [val_model_comparison.csv](../results/research/performance_prediction/pred_s2_neural/val_model_comparison.csv) · [val_k3_k4_ablation_bootstrap.csv](../results/research/performance_prediction/pred_s2_neural/val_k3_k4_ablation_bootstrap.csv) · [val_predictions.parquet](../results/research/performance_prediction/pred_s2_neural/val_predictions.parquet)）**：
+- **2023→2024 验证集对比与 K3/K4 消融结果（[pred_s2_report.md](../archive/legacy_results/research/performance_prediction/pred_s2_neural/pred_s2_report.md) · [val_model_comparison.csv](../archive/legacy_results/research/performance_prediction/pred_s2_neural/val_model_comparison.csv) · [val_k3_k4_ablation_bootstrap.csv](../archive/legacy_results/research/performance_prediction/pred_s2_neural/val_k3_k4_ablation_bootstrap.csv) · [val_predictions.parquet](../archive/legacy_results/research/performance_prediction/pred_s2_neural/val_predictions.parquet)）**：
   - 共归档 7 个对比模型 × `11,706` 行 = **`81,942` 条逐行验证预测**。
   - **K4（掩码感知双模态共享主干：`M3-NoK3` vs `M3-NoK3-NoK4`）**：1 km 空间块配对 Bootstrap（`2,000` 次重采样）证实，`K4` 共享表征将外侧缺项车道 `PCI-Fallback`（`n = 2,780`，`103` 块）的 MAE 从 `2.8042` 大幅降至 **`2.4106`（下降 `+0.3936`，95% CI `[+0.2836, +0.5116]`）**，将 `Full-5` 合成 `PQI` MAE 从 `0.8206` 降至 **`0.7872`（下降 `+0.0334`，95% CI `[+0.0190, +0.0472]`）**，统一 `PCI` MAE 从 `1.7446` 降至 **`1.6730`（下降 `+0.0716`，95% CI `[+0.0381, +0.1034]`）**，并将共形 80% 区间覆盖率从 `64.45%` 恢复至精确名义水平 **`80.06%`**（宽度 `4.8110`）。
   - **K3（`JTG 5210-2018` 合成耦合与非对称软单调物理约束：`M3-KG-STMTN` vs `M3-NoK3`）**：将 `Full-5` 合成 `PQI` MAE 进一步从 `0.7872` 降至 **`0.7611`（下降 `+0.0261`，95% CI `[+0.0154, +0.0359]`）**，`SRI` MAE 从 `3.1645` 降至 `2.8550`；在自然演变子集（`n = 10,769`）上，将统一 `PCI` 的反物理大幅跳升率（`>2` 分）从 **`6.25%` 压降至 `2.73%`**（降幅逾 56%，显著低于 `M1+K1` 的 `8.17%` 与 `M2-MaskedGRU` 的 `8.44%`），`Full-5 PQI >2` 分跳升率从 `1.00%` 降至 `0.12%`；代价是抑制正向跳变使含未记录小修样本的统一 `PCI` 点预测 MAE 上升 `0.0475`（`1.6730 → 1.7204`）。
@@ -351,10 +373,10 @@ git -c core.whitespace=cr-at-eol diff --check
 
 ### 主要产物与统计
 
-- **核心脚本与配置（[pred_s3_test_v1.yaml](../configs/prediction/pred_s3_test_v1.yaml) · [run_pred_s3_evaluation.py](../scripts/prediction/run_pred_s3_evaluation.py) · [pred_s3_analysis.py](../scripts/prediction/pred_s3_analysis.py) · [pred_s3_report.py](../scripts/prediction/pred_s3_report.py) · [generate_prediction_figures.py](../scripts/prediction/generate_prediction_figures.py)）**：
+- **核心脚本与配置（[pred_s3_test_v1.yaml](../archive/legacy_configs/prediction/pred_s3_test_v1.yaml) · [run_pred_s3_evaluation.py](../archive/legacy_scripts/prediction/run_pred_s3_evaluation.py) · [pred_s3_analysis.py](../archive/legacy_scripts/prediction/pred_s3_analysis.py) · [pred_s3_report.py](../archive/legacy_scripts/prediction/pred_s3_report.py) · [generate_prediction_figures.py](../archive/legacy_scripts/prediction/generate_prediction_figures.py)）**：
   - 点模型使用 `2020–2023` 基准年 `41,784` 条跃迁（最晚标签 `2024` 年），分位数模型与 `Hybrid` 凸组合子模型使用 `2020–2022` 基准年 `30,078` 条跃迁（最晚标签 `2023` 年）；单模型共形区间在 `2023→2024`（`11,706` 条）上校准，`M3+M1-Hybrid` 按锁定种子 `42` 将 `2023→2024` 的 `452` 个空间块互斥对半切分为 `226` 块（`5,678` 条，权重拟合）与 `226` 块（`6,028` 条，共形校准）。所有主模型、滚动折与 7 个 LORO 折均在读取 `test` 行组前完成拟合与校准（`test_rows_loaded_after_all_fitting: true`）。
   - 依 `review-astra` 审查强化：① 默认拟合守卫 `require_fit_rows` 强制要求可核验 `split` 与年份上限（拒绝剥离 `split` 或跨入 `2024→2025` 的数据）；② 拟合前强制校验 `M3+M1-Hybrid` 组件配方、网格与收缩参数与 `Pred-S2` 封存清单一致；③ 多水平校准曲线显式记录相邻名义覆盖率非嵌套计数与比率（`non_nested_prev_count` / `non_nested_prev_rate`），保持锁定 80% 区间逐行精确一致；④ LORO 汇总 `n_routes` 严格统计各模式/指标实际贡献路线数（如 `pci_fallback` 为 `3` 条外侧多车道高速）；⑤ 结构边界子组三分互斥穷尽划分为 `boundary`（`2,914` 条）、`confirmed_interior`（`8,754` 条）与无法判定纵向连续性的 `unassessable`（`38` 条非标准长度单元）。
-- **2024→2025 一次性锁定测试核心结果（[pred_s3_report.md](../results/research/performance_prediction/pred_s3_locked_test/pred_s3_report.md) · [test_model_comparison.csv](../results/research/performance_prediction/pred_s3_locked_test/test_model_comparison.csv) · [test_paired_bootstrap.csv](../results/research/performance_prediction/pred_s3_locked_test/test_paired_bootstrap.csv) · [test_predictions.parquet](../results/research/performance_prediction/pred_s3_locked_test/test_predictions.parquet)）**：
+- **2024→2025 一次性锁定测试核心结果（[pred_s3_report.md](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/pred_s3_report.md) · [test_model_comparison.csv](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/test_model_comparison.csv) · [test_paired_bootstrap.csv](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/test_paired_bootstrap.csv) · [test_predictions.parquet](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/test_predictions.parquet)）**：
   - 共归档 11 个模型 × `11,706` 行 = **`128,766` 条逐行盲测预测**（全部标记 `knowledge_kind = "model_prediction"`，`Full-5` 行逐行满足 `JTG 5210—2018` `PQI` 确定性合成）。
   - **统一 `PCI_standard`（`n = 11,706`）**：**`M3-KG-STMTN` 取得全场最低 MAE = `1.6590`**（RMSE `2.6758`，$R^2 = 0.5394$，最低偏差 `Bias = +0.1461`），优于 `M3-NoK3`（`1.6840`）、`M0a-Persistence`（`1.6906`）、`M3-NoK3-NoK4`（`1.7058`）、`M3+M1-Hybrid`（`1.7140`，取得全场最低 **RMSE = `2.6636`**、最高 **$R^2 = 0.5436$** 与最高 **MSE Skill = `0.2869`**）、`M2-MaskedGRU`（`1.7270`）、`M1+K1`（`1.7328`）与 `M1-Base`（`1.8668`）。`M3-KG-STMTN` 相对 `M1+K1` 的 1 km 空间块配对 Bootstrap `ΔMAE = +0.0737 [+0.0509, +0.0957]`。
   - **`Full-5` 完整五项与合成 `PQI`（`n = 8,925`）**：**`M3+M1-Hybrid` 取得全场最低合成 `PQI` MAE = `0.6527`（95% CI `[0.6196, 0.6869]`）**，显著优于 `M1+K1`（`0.6614`，`ΔMAE = +0.0086 [+0.0054, +0.0117]`）、`M3-KG-STMTN`（`0.6673`，`ΔMAE = +0.0146 [+0.0066, +0.0227]`）、`M1-Base`（`0.7116`）与 `M0a-Persistence`（`0.7247`）；分项上 `M3+M1-Hybrid` 同时取得最低 `RQI` MAE（**`0.4785`**）与最低 `SRI` MAE（**`2.6101`**），`M1+K1` 取得最低 `RDI` MAE（**`0.7225`**），近恒定高持续性分项 `PCI(Full-5)`（`1.2992`）与 `PBI`（`0.0812`）由 `M0a-Persistence` 占优。
@@ -364,7 +386,7 @@ git -c core.whitespace=cr-at-eol diff --check
     - `K2`（树上平铺 `M1+K1+K2` vs `M1+K1`）：统一 `PCI` `−0.0051 [−0.0175, +0.0067]`（跨零），而接入结构门控深度主干（`M3-NoK3-NoK4` vs `M2-MaskedGRU`）在 `Full-5 PQI`（`+0.0442 [+0.0235, +0.0685]`）和 `PCI-Fallback`（`+0.2972 [+0.2368, +0.3526]`）显著获益；
     - `K4`（`M3-NoK3` vs `M3-NoK3-NoK4`）：统一 `PCI` `+0.0218 [+0.0002, +0.0437]`、`PCI-Fallback` `+0.0403 [+0.0006, +0.0827]`；
     - `K3`（`M3-KG-STMTN` vs `M3-NoK3`）：统一 `PCI` **`+0.0250 [+0.0098, +0.0405]`**、`PCI-Fallback` **`+0.1136 [+0.0779, +0.1495]`**，并将自然演变组（`n = 10,724`）反物理正向跳升 `>2` 分比例压降至全场最低 **`2.46%`**（对比 `M3-NoK3` `3.54%`、`M1+K1` `4.63%`、`M2-MaskedGRU` `6.31%`、`M0c-RidgeAR` `10.49%`）；自然演变高风险退化尾部（`n = 3,072`）上 `M1+K1`（MAE `3.5998`，Skill `22.82%`）与 `M3+M1-Hybrid`（MAE `3.6318`，Skill `22.14%`）显著优于 `M0a-Persistence`（`4.6643`）。
-- **时空稳健性、共形校准与论文图表（[rolling_origin_stability.csv](../results/research/performance_prediction/pred_s3_locked_test/rolling_origin_stability.csv) · [loro_route_generalization.csv](../results/research/performance_prediction/pred_s3_locked_test/loro_route_generalization.csv) · [loro_fold_audit.parquet](../results/research/performance_prediction/pred_s3_locked_test/loro_fold_audit.parquet) · [test_interval_calibration.csv](../results/research/performance_prediction/pred_s3_locked_test/test_interval_calibration.csv) · [test_subgroup_robustness.csv](../results/research/performance_prediction/pred_s3_locked_test/test_subgroup_robustness.csv) · [test_feature_attribution.csv](../results/research/performance_prediction/pred_s3_locked_test/test_feature_attribution.csv) · [figures/](../results/research/performance_prediction/pred_s3_locked_test/figures/)）**：
+- **时空稳健性、共形校准与论文图表（[rolling_origin_stability.csv](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/rolling_origin_stability.csv) · [loro_route_generalization.csv](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/loro_route_generalization.csv) · [loro_fold_audit.parquet](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/loro_fold_audit.parquet) · [test_interval_calibration.csv](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/test_interval_calibration.csv) · [test_subgroup_robustness.csv](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/test_subgroup_robustness.csv) · [test_feature_attribution.csv](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/test_feature_attribution.csv) · [figures/](../archive/legacy_results/research/performance_prediction/pred_s3_locked_test/figures/)）**：
   - **3 个滚动起点（`2022→2023`、`2023→2024`、`2024→2025`）**：随训练历史由 2 年扩至 4 年，`M3-KG-STMTN` 统一 `PCI` MAE 随数据积累单调下降（`1.8839 → 1.7204 → 1.6590`），`M1+K1` 在三个窗口稳定优于 `M1-Base`（`1.9099 / 1.5530 / 1.7328` vs `2.1336 / 1.6864 / 1.8668`）。
   - **7 路段留一跨路泛化（LORO）**：在未见过目标路线的零样本条件下，`M1+K1` 相对 `M1-Base` 仍显著降低跨路误差（`ΔMAE = +0.0653 [+0.0359, +0.0948]`），且在老旧高退化路线（云罗 `G2518` `2.4030 → 2.3022`、云罗 `S51` `2.6414 → 2.3823`）上 `M3-KG-STMTN` 与 `M1+K1` 均优于持续性基线；但在新开通近似恒定满分的路线（新博 `G0422` `0.3297`、新阳东 `S14` `0.4386`）上跨路学习存在基线漂移，使全网微平均由 `M0a-Persistence` 领先（`1.6906` vs `M1+K1` `1.9377`、`M3+M1-Hybrid` `1.9895`），客观界定了跨路零样本迁移需结合路线服役阶段先验的适用边界。
   - **80% 共形预测区间校准**：Split Conformal 将 `M1+K1` 统一 `PCI` 覆盖率由原始 `58.94%` 提升至 **`80.67%`**（宽度 `4.8050`，Winkler `8.5187`），`M3-NoK3` 达 **`80.93%`**，`M3+M1-Hybrid` 达 `77.99%` 并取得主模型最优 **Winkler = `8.2415`**（`Full-5 PQI` `PICP = 88.03%`，宽度仅 `2.6631` 分）。
@@ -390,15 +412,15 @@ git -c core.whitespace=cr-at-eol diff --check
 
 ### 主要产物与统计
 
-- **运行时推理模型与因果快照（[pred_s4_delivery_v1.yaml](../configs/prediction/pred_s4_delivery_v1.yaml) · [package_pred_s4_delivery.py](../scripts/prediction/package_pred_s4_delivery.py) · [manifest.json](../results/research/performance_prediction/pred_s4_delivery/manifest.json)）**：
+- **运行时推理模型与因果快照（[pred_s4_delivery_v1.yaml](../archive/legacy_configs/prediction/pred_s4_delivery_v1.yaml) · [package_pred_s4_delivery.py](../archive/legacy_scripts/prediction/package_pred_s4_delivery.py) · [manifest.json](../archive/legacy_results/research/performance_prediction/pred_s4_delivery/manifest.json)）**：
   - **两套跨期隔离 CPU 推理制品**：`runtime_models_2023.pkl`（由 `2020–2022` 拟合，`latest_observed_year_ = 2023`，专供 `as_of_year = 2023` 无泄漏回测）与 `runtime_models_2024.pkl`（由 `2020–2023` 拟合、`226/226` 互斥空间块校准，`latest_observed_year_ = 2024`，供 `2024→2025` 与 `2025→2026` 推理）。在 Apple Silicon `mps:0` 确定性训练后转存 CPU 权重；4 个支持模型（`M3+M1-Hybrid`、`M3-KG-STMTN`、`M1+K1`、`M0a-Persistence`）在验证窗与锁定测试窗各逐行核验 `11,706` 条，点值与共形区间端点的序列化最大绝对误差分别仅为 **`4.77e-6`** 与 **`6.68e-6`**（远低于 `1e-5` 容差）。
-  - **2025 运营前瞻快照与历史补齐快照**：从只读 `pavement_knowledge.duckdb` 构建 [operational_2025_features.parquet](../results/research/performance_prediction/pred_s4_delivery/operational_2025_features.parquet)（覆盖 7 条高速 **`14,744` 个** 2025 年合格百米单元，其中 `Full-5` `8,925` 个、`PCI-Fallback` `5,819` 个，`K2` 跨路/跨空间块因果先验违规数为 `0`）、[unscored_historical_base_features.parquet](../results/research/performance_prediction/pred_s4_delivery/unscored_historical_base_features.parquet)（补齐 2023 年有合格基准检测但次年未测的 `36` 个单元，使历史可预测资格完全独立于次年检测可用性）及 [segment_trajectories_2020_2025.parquet](../results/research/performance_prediction/pred_s4_delivery/segment_trajectories_2020_2025.parquet)（`68,270` 条年度实测记录，热查询 `P95 < 5 ms`）。
-- **可追溯预测 API、前瞻规则预筛与 Demo 前端（[service.py](../src/pavement_knowledge/prediction/service.py) · [api.py](../src/pavement_knowledge/prediction/api.py) · [knowledge_service.py](../scripts/knowledge_service.py) · [index.html](../app/index.html) · [dashboard.js](../app/dashboard.js) · [prediction_view.js](../app/prediction_view.js) · [api_documentation.md](api_documentation.md)）**：
+  - **2025 运营前瞻快照与历史补齐快照**：从只读 `pavement_knowledge.duckdb` 构建 [operational_2025_features.parquet](../archive/legacy_results/research/performance_prediction/pred_s4_delivery/operational_2025_features.parquet)（覆盖 7 条高速 **`14,744` 个** 2025 年合格百米单元，其中 `Full-5` `8,925` 个、`PCI-Fallback` `5,819` 个，`K2` 跨路/跨空间块因果先验违规数为 `0`）、[unscored_historical_base_features.parquet](../archive/legacy_results/research/performance_prediction/pred_s4_delivery/unscored_historical_base_features.parquet)（补齐 2023 年有合格基准检测但次年未测的 `36` 个单元，使历史可预测资格完全独立于次年检测可用性）及 [segment_trajectories_2020_2025.parquet](../archive/legacy_results/research/performance_prediction/pred_s4_delivery/segment_trajectories_2020_2025.parquet)（`68,270` 条年度实测记录，热查询 `P95 < 5 ms`）。
+- **可追溯预测 API、前瞻规则预筛与 Demo 前端（[service.py](../archive/legacy_src/pavement_knowledge/prediction/service.py) · [api.py](../archive/legacy_src/pavement_knowledge/prediction/api.py) · [knowledge_service.py](../archive/legacy_scripts/knowledge_service.py) · [index.html](../archive/legacy_app/index.html) · [dashboard.js](../archive/legacy_app/dashboard.js) · [prediction_view.js](../archive/legacy_app/prediction_view.js) · [api_documentation.md](api_documentation.md)）**：
   - `create_unified_app(root)` 无侵入挂载 `GET /api/v1/prediction_catalog`、`POST /api/v1/predict_performance` 与经 SHA-256 字节校验的 `/prediction/figures/{name}`，完整保留原有全部 19 项知识操作路由与只读 DuckDB 约束。
   - 支持 `Full-5`（五分项预测 + `JTG 5210—2018` 确定性合成 `PQI`）与 `PCI-Fallback`（缺测任一辅助分项时自动降级单指标预测，`pqi_forecast = null`），并支持 `force_mode: "pci_fallback"` 或 `overrides` 指标覆盖情景推演（实时重算历史滚动极值/标准差、年度差分、空间残差及 `K2` 相似案例先验）。
   - 所有预测输出与前瞻规范规则预筛卡均严格标记 `knowledge_kind = "model_prediction"`、`not_measured_fact = true`；规则预筛复用已审核 P4 三值规则引擎并校验底层数据库与规则文件哈希，完整保留缺现场参数时的 `insufficient_information`、条款定位符与跨规范版本冲突提示（`CONF_001` / `CONF_002`）。
   - 依 `review-astra` 审查完成八项加固：① 回顾性查询传入早于 `as_of_year` 的 `as_of_date` 返回 `HTTP 422`，传入有效 `as_of_date` 时自动隐藏晚于该日期的目标年实测对照；② 形如 `segment_id` 的文本未命中时直接返回 `no_data`，绝不误扩展为整条路线预测；③ 历史预测资格与次年评分面板解耦（补齐 2023 年 `36` 个缺次年观测路段）；④ 规则预筛前强制校验有效 DuckDB、规范、分类与规则 Schema 哈希；⑤ 基准摘要表与 `/prediction/figures/` 图件均经 SHA-256 字节校验后提供；⑥ 残缺或篡改交付清单统一返回 `HTTP 503 unavailable`；⑦ 稳健性总表保留原始 `source` 列（`refit` / `pred_s1_s2` / `locked_test`）并新增 `source_file`；⑧ 图 5 特征归因清单采用封存源表精确分母 `11,705`（`Full-5` `8,925` + `PCI-Fallback` `2,780`）。
-- **硕士论文性能预测章节实验总装包（[thesis_prediction_chapter_pack.md](../results/research/performance_prediction/pred_s4_delivery/thesis_prediction_chapter_pack.md) · [thesis_table_main_dual_mode.md](../results/research/performance_prediction/pred_s4_delivery/thesis_table_main_dual_mode.md) · [thesis_table_knowledge_ablation.md](../results/research/performance_prediction/pred_s4_delivery/thesis_table_knowledge_ablation.md) · [thesis_table_spatiotemporal_robustness.md](../results/research/performance_prediction/pred_s4_delivery/thesis_table_spatiotemporal_robustness.md) · [thesis_figure_manifest.csv](../results/research/performance_prediction/pred_s4_delivery/thesis_figure_manifest.csv) · [sample_prediction_traces.json](../results/research/performance_prediction/pred_s4_delivery/sample_prediction_traces.json)）**：
+- **硕士论文性能预测章节实验总装包（[thesis_prediction_chapter_pack.md](../archive/legacy_results/research/performance_prediction/pred_s4_delivery/thesis_prediction_chapter_pack.md) · [thesis_table_main_dual_mode.md](../archive/legacy_results/research/performance_prediction/pred_s4_delivery/thesis_table_main_dual_mode.md) · [thesis_table_knowledge_ablation.md](../archive/legacy_results/research/performance_prediction/pred_s4_delivery/thesis_table_knowledge_ablation.md) · [thesis_table_spatiotemporal_robustness.md](../archive/legacy_results/research/performance_prediction/pred_s4_delivery/thesis_table_spatiotemporal_robustness.md) · [thesis_figure_manifest.csv](../archive/legacy_results/research/performance_prediction/pred_s4_delivery/thesis_figure_manifest.csv) · [sample_prediction_traces.json](../archive/legacy_results/research/performance_prediction/pred_s4_delivery/sample_prediction_traces.json)）**：
   - 汇总 `Pred-S0`—`Pred-S4` 问题定义、零泄漏协议、双模式主对比表（CSV/MD）、`K1–K4` 双时间窗配对 Bootstrap 消融表（CSV/MD）、滚动起点与七路 LORO 稳健性表（CSV/MD）、15 份高清图件中文图注与分母索引表及 6 类真实接口调用溯源实录。
 
 ### 测试与隔离审计
@@ -406,3 +428,1294 @@ git -c core.whitespace=cr-at-eol diff --check
 - `pytest -W error::FutureWarning tests/prediction tests/test_knowledge_api.py tests/test_baseline_preservation.py`：**136 项全部通过**（`Pred-S0`—`Pred-S4` 专项测试 + 原有知识 API 与基线保护测试），`git diff --check` 与前端 ES Module 语法检查均无问题。
 - 只读核验全部 **7 份既有封存清单**（`freeze.json` 135 项、`stage2_manifest.json` 25 项、`assessment_code_manifest.json` 12 项、`panel_manifest_v1.json` 3 项、`pred_s1_validation/manifest.json` 6 项、`pred_s2_neural/manifest.json` 6 项、`pred_s3_locked_test/manifest.json` 69 项）及 `pred_s4_delivery/manifest.json`（输入 242 项、输出 14 项）全部 `drift=[]`；`databases/pavement_knowledge.duckdb` 与 `uv.lock` 哈希前后完全一致。
 - **阶段结论**：授权的路面性能预测层（**`Pred-S0`—`Pred-S4`**）已全部按计划完成并交付验收，无遗留阻塞事项。
+
+## 2026-12-11 路网级五年衰减预测原型（方法二：协变量驱动非齐次马尔可夫链）
+
+围绕五年养护规划与路网尺度分布预测需求，在不改动任何既有预测代码、数据库或封存清单的前提下，新增并运行**方法二：协变量驱动的非齐次马尔可夫链（`MC-0`—`MC-3`、`MC-Unconstrained` 及 `Hybrid-Anchored` 短长耦合链）**，完成时间滚动验证（实验 A）、七路留一五年盲测（实验 B）与 `2026–2030` 全网情景推演（实验 C），并经 `review-astra` 跨模型只读审查八项强化后完整重跑验收。
+
+### 实际命令
+
+```sh
+MPLCONFIGDIR=/private/tmp/roadkg_markov_mpl .venv/bin/python -m scripts.prediction.run_markov_five_year
+MPLCONFIGDIR=/private/tmp/roadkg_mpl_verify .venv/bin/python -m pytest -W error::FutureWarning tests/prediction/test_markov_five_year.py tests/prediction/test_dual_mode_models.py tests/prediction/test_panel_zero_leakage.py tests/prediction/test_pred_s2_neural.py tests/prediction/test_pred_s3_locked_test.py tests/test_baseline_preservation.py -q
+```
+
+### 主要产物与统计
+
+- **核心实现与配置（[markov_5yr_v1.yaml](../archive/legacy_configs/prediction/markov_5yr_v1.yaml) · [markov_chain.py](../archive/legacy_src/pavement_knowledge/prediction/models/markov_chain.py) · [run_markov_five_year.py](../archive/legacy_scripts/prediction/run_markov_five_year.py) · [test_markov_five_year.py](../archive/legacy_tests/prediction/test_markov_five_year.py)）**：
+  - 定义 `PCI_standard`（7 档，`S0:[100,100]` 至 `S6:<80`）、`PQI`（6 档，`Q0:[98,100]` 至 `Q5:<90`）与 `SRI`（5 档，`R0:[95,100]` 至 `R4:<80`）离散状态空间，严格对齐 `JTG 5210—2018` 高速公路优等线（PCI 92 / PQI 90）与预防性预警线（PCI/PQI < 90、SRI < 80）。
+  - 实现 `MC-0-Homogeneous`、`MC-1-AgeStratified`（`[0,5]/(5,10]/(10,25]` 分层收缩）、`MC-2-OrderedLogit`（跨起始状态累积有序 Logit，连续桥接 `13–15` 年训练空窗）、`MC-3-CalibratedGBDT`（CatBoost 累积退化事件 + `20%` 空间块 Platt 校准）、`MC-Unconstrained`（同累积 Logit 族放开升档约束）及 `HybridAnchoredMarkov`（以 `M3+M1-Hybrid` 第 1 年预测为 `year_one_monotone: false` 的 Tobit 删失高斯锚点，保留 `PCI=100` 满分点质量 `S0`，第 `2–5` 年接入单调链）。
+  - 依 `review-astra` 审查完成八项强化：① `HybridAnchoredMarkov` 改用 Tobit 删失高斯保留 `S0` 端点概率并从非触界侧恢复尺度；② 实验 A 拟合严格按起报年截断养护非回填证据（`A2`/`A3` 分别识别 `556` / `1,502` 条晚出证据转移）；③ 删失审计从年度实测名册起算并计入首步缺失（`A3` `36` 条）；④ `PQI` 与 `SRI` 验证同步限定 `input_mode == "full_5"`；⑤ `MC-Unconstrained` 与 `MC-2` 保持同族累积有序 Logit 隔离单调约束；⑥ 期望分数改用训练状态条件均值 `state_means_`；⑦ 劣化曲线支持度按 `(origin_state, service_age_years)` 统计；⑧ 显式标记 `year_one_monotone: false`。
+- **实验 A / B / C 核心结果（[markov_5yr_report.md](../archive/legacy_results/research/performance_prediction/markov_5yr_planning/markov_5yr_report.md) · [manifest.json](../archive/legacy_results/research/performance_prediction/markov_5yr_planning/manifest.json) · [figures/](../archive/legacy_results/research/performance_prediction/markov_5yr_planning/figures/)）**：
+  - **实验 A（时间滚动外推 `A1: 1–4y / A2: 1–3y / A3: 1–2y`）**：最长步长 `PCI` 上 `MC-3-CalibratedGBDT` RPS 依次为 `0.0995`（`A1`）、`0.0800`（`A2`）、`0.0729`（`A3`），`MC-2` 在 `A2/A3`（`0.0888 / 0.0750`）优于 `MC-0`（`0.0977 / 0.0864`）；`A3` 中 Tobit 混合锚定将 `PQI` `h=2` RPS 由 `0.0608 / 0.0587` 降至 `0.0509 / 0.0507`，`SRI` 由 `0.1114 / 0.1140` 降至 `0.1003 / 0.0997`，在 `PCI`（`S0=100` 原子聚集）上纯马氏链仍优于混合锚定（`0.0750 / 0.0729` vs `0.0964 / 0.0958`）。
+  - **实验 B（七路留一 5 年完整轨迹盲测，`6` 路 `h=5` 共 `4,568` 条 PCI / `4,388` 条 PQI·SRI 连续未删失单元 + 河惠莞 `S6` `h=4` `3,038` 条）**：**`MC-3-CalibratedGBDT` 在 5 年微平均上取得最优 `PCI` RPS = `0.0831`（TVD `0.2649`、期望 MAE `2.9539`）与最优 `PQI` RPS = `0.0726`（TVD `0.1979`、期望 MAE `1.0516`）**，大幅优于 `MC-0`（`0.1325 / 0.0957`）与 `MC-1`（`0.0968 / 0.0841`）；线性外推的 `MC-2-OrderedLogit` 在跨路线迁移上误差高于 `MC-0`（配对 1 km 空间块 Bootstrap `ΔRPS = +0.0586 [+0.0417, +0.0761]`）。
+  - **实验 C（`2025→2030` 路网五年情景推演，`14,744` PCI / `8,925` PQI·SRI 单元 + 4 幅 600 DPI PNG/PDF/SVG 图件）**：全网在 `0% / 3% / 5%` 重车年增长情景下，`MC-2` 预计 2030 年 `PCI` 预警里程（`<90`）分别为 **`387.7 / 392.2 / 395.2` 车道公里**（`3%` 情景 90% 空间块区间 `[380.3, 405.9]`，`MC-3` 为 `357.7`，混合锚定分别为 `381.4 / 348.3`）；`3%` 情景下 `MC-2` 预计 2030 年 `PQI` 与 `SRI` 预警里程分别为 `58.3` 与 `271.3` 车道公里；另基于已批准参考单价 `CREF_012`（`35 元/m²`）与 `CREF_013`（`32 元/m²`）及情景假设车道宽 `3.75 m` 换算 `S3` 预防性观察带（`145.7` 车道公里）描述性资金量纲（`1,912` 万 / `1,748` 万元，标注非实际结算造价）。全部产物标记 `knowledge_kind = "model_prediction"`。
+
+### 测试与隔离审计
+
+- `pytest -W error::FutureWarning` 运行 `test_markov_five_year.py`（`30` 项）及 `test_dual_mode_models.py`、`test_panel_zero_leakage.py`、`test_pred_s2_neural.py`、`test_pred_s3_locked_test.py`、`test_baseline_preservation.py` 共 **`113` 项全部通过**（`0` 警告）；另全跑 `tests/prediction/ tests/test_baseline_preservation.py` 共 `155` 项中 `154` 项通过，仅既有 `test_pred_s4_service_and_delivery.py::test_unified_preserves_all_existing_operations_and_static_endpoints` 的 `retrieve_standard` 路由因本地检索索引运行状态返回 `503`（未改动任何既有文件）。
+- 全部 **8 份既有封存清单**（7 份 `pred_s4_delivery_v1.yaml` 保护清单 + `pred_s4_delivery/manifest.json`）核验 `drift = []`，`pavement_knowledge.duckdb` 与已有预测产物均未变更。
+
+## 2026-12-12 第 1 批整改（F0 只读审计与结论校准）
+
+在不触碰任何既有冻结清单及预测模型的前提下，完成 `F0` 四项只读诊断、多尺度块 Bootstrap 补算、五年持续性基线补算、删失留存与 IPCW 敏感性分析及风险预警/共形覆盖审计（[manifest_guard.py](../archive/legacy_src/pavement_knowledge/audits/manifest_guard.py) · [f0_diagnostics.py](../archive/legacy_src/pavement_knowledge/audits/f0_diagnostics.py) · [run_f0_design_audit.py](../archive/legacy_scripts/audits/run_f0_design_audit.py) · [f0_audit_report.md](../archive/legacy_results/research/design_audit_f0/f0_audit_report.md)）。
+
+### 实际命令
+
+```sh
+.venv/bin/python scripts/audits/run_f0_design_audit.py
+.venv/bin/python -m pytest -W error::FutureWarning -q tests/audits tests/test_baseline_preservation.py --basetemp=/private/tmp/roadkg-batch1-pytest
+```
+
+### 主要发现与统计
+
+- **广云 G80 跨年同值及一年敏感性**：2020 与 2025 年匹配的 `1,412` 个单元中，有 **`654`** 个非满分 `PCI_standard` 完全相同（五年均差 `0.2603`），原始 Excel 中 **`640`** 个连 `R–AN` 列 23 项病害与修补值逐格相同（`docProps/core.xml` 登记为 `Apache POI` 导出，具体成因待原始检测台账确认）。在冻结测试集上剔除广云（`n=10,294`）或全网同分单元（`n=11,050`）后，`M3` 与 `M0a-Persistence` 的统一 PCI MAE 排名均发生反转（`1.3828` vs `1.3616`；`1.5238` vs `1.5119`）。
+- **一年与五年持续性基线补算**：`M3` 相对 `Persistence` 的统一 PCI `ΔMAE = -0.0316` 在 1 km（452 块 `[-0.0897, +0.0237]`）、5 km（95 块 `[-0.1181, +0.0510]`）、10 km（51 块 `[-0.1289, +0.0820]`）三种块尺度下均跨零，但 `ΔRMSE`（`-0.4784`）在三种尺度下均显著低于零；七路宏平均 `M3` `1.7155` vs `Persistence` `1.7444`。五年实验 B 第五年样本（`n=4,568`）补算 `Persistence` 后，`PCI` 微平均 `RPS = 0.0678`（MAE `1.1994`）优于 `MC-3`（`0.0831` / `2.9539`），但路线宏平均 `MC-3`（`0.0928`）优于 `Persistence`（`0.1000`），且 `PQI`（`0.0726` vs `0.0963`）与 `SRI`（`0.1651` vs `0.3488`）上 `MC-3` 仍显著占优。
+- **五年删失偏差与自然演变恢复**：2020 起报队列（`6,594` 单元）中，基准 `PCI ≥ 90` 五年留存率为 **`74.05%`**（4,499/6,076），而 `PCI < 90` 仅留存 **`13.32%`**（69/518）；末年 `PCI < 90` 比例在未加权样本为 `2.87%`，IPCW 加权后为 `9.97%`（P99 截断为 `8.64%`）。自然演变子集中基准 `< 90` 次年回到 `≥ 90` 比例达 **`66.46%`**（969/1,458）。
+- **风险预警召回与共形覆盖**：`Hybrid` 降级模式点预测 `PCI < 90` 预警召回率仅为 **`1/452`（0.22%）**，统一模式为 `99/844`（`11.73%`）；以下界 `< 90` 筛查可将降级召回提升至 `81.42%`（但需复核 `50.04%` 单元）。`Hybrid` 名义 80% 区间在 `PCI < 90` 子集实际覆盖率为 `47.87%`，`Full-5` 五项同时落入各自区间的联合覆盖率为 **`42.22%`**（3,768/8,925）。
+
+### 验收
+
+- `pytest` 运行 `tests/audits` 与 `tests/test_baseline_preservation.py` 共 **13 项全部通过**（`0` 警告）；全部 **9 份**受保护清单校验 `all_intact=True`、`drift=[]`。
+
+## 2026-12-12 第 2 批整改（知识层 v3 核心缺陷修复与统一契约）
+
+在不改动任何既有冻结版本（v1/v2 代码、索引、规则表及 DuckDB）的前提下，新建隔离命名空间 `knowledge_v3` 完成不可变规范快照、统一规则注册、冲突与阈值差异分离、目标优先证据打包、四层引用校验、统一内核与时间截断修复，并经 `review-astra` 只读审查修复全部 **9 项 P1 缺陷**后通过回归验收（[knowledge_v3.yaml](../archive/legacy_configs/knowledge_v3/knowledge_v3.yaml) · [unified_core_v3.py](../archive/legacy_src/pavement_knowledge/knowledge_v3/unified_core_v3.py) · [evaluator_v3.py](../archive/legacy_src/pavement_knowledge/knowledge_v3/evaluator_v3.py)）。
+
+### 实际命令
+
+```sh
+.venv/bin/python scripts/knowledge_v3/build_knowledge_v3_snapshot.py
+.venv/bin/python -m pytest -W error::FutureWarning -q tests/knowledge_v3 tests/audits tests/test_baseline_preservation.py --basetemp=/private/tmp/roadkg-batch2-pytest
+```
+
+### 主要产物与修复
+
+- **统一不可变规范语料快照（[normative_snapshot_v3.py](../archive/legacy_src/pavement_knowledge/knowledge_v3/normative_snapshot_v3.py) · [snapshot_manifest.json](../archive/legacy_results/research/knowledge_v3/normative_snapshot_v3/snapshot_manifest.json)）**：由 8 份规范正本经公式边界保护解析构建 `3,128` 条条款、`4,048` 个结构化分块、`3,128` 个图节点与 `745` 条静态关系（含 `42` 条已审核边），条款、分块父文本与图节点间共享 ID 内容 SHA-256 一致率达 **`100%`**（零文本分叉），快照哈希 `b77d2bf43a8bac38695cf7b7eda3b90ff91a18cb10d89b7a14b3173c88dab7a6` 可重复复现。
+- **统一规则注册与关系语义分离（[rule_registry_v3.py](../archive/legacy_src/pavement_knowledge/knowledge_v3/rule_registry_v3.py) · [clause_relations_v3.py](../archive/legacy_src/pavement_knowledge/knowledge_v3/clause_relations_v3.py)）**：`active_rules_v3.json` 共编译 `26` 条可执行规则（`21` 条既有 DuckDB 规则保持 `100%` 行为一致 + `5` 条已签核 WP1 增补规则，支持 `value_from`、`recommendation` 效力、沥青/公路等级适用域与跨阶段缺参返 `insufficient_information`）；将 `JTG/T 5142-01—2021 表5.2.5` 与 `JTG 5142—2019 表8.4.1` 拆分为静态 `HAS_DIFFERENT_THRESHOLD`，仅在适用域重叠且要求不兼容时派生查询期 `CONFLICTS_WITH`。
+- **统一时间上下文、核心路径与四层校验（[evidence_packer_v3.py](../archive/legacy_src/pavement_knowledge/knowledge_v3/evidence_packer_v3.py) · [grounding_v3.py](../archive/legacy_src/pavement_knowledge/knowledge_v3/grounding_v3.py) · [api_v3.py](../archive/legacy_src/pavement_knowledge/knowledge_v3/api_v3.py)）**：统一由最终 `effective_as_of_date` 派生 `annual_cutoff_year` 并剥离历史检测行中回填的未来 `maintenance_history_raw` 标注；支持目标优先配额、原表重叠区间与未核实方向冲突提示、恢复已批准工法别名、全量接入 `DK01–DK07`、`OfflineEvaluatorV3` 与 HTTP 路由输出哈希一致、严格白名单脱敏及指标—比较符—数值—单位四层引用拦截。
+
+### 验收
+
+- `pytest` 运行 `tests/knowledge_v3`、`tests/audits` 与 `tests/test_baseline_preservation.py` 共 **94 项全部通过**（`0` 警告）；全部 **9 份**受保护清单校验 `all_intact=True`、`drift=[]`。
+
+---
+
+## Batch 3A：Knowledge v3 独立消融、纯增量检验与零暴露基准（2026-12-12）
+
+### 已执行命令与核心产物
+
+1. 构建零暴露验证集与盲审包：`.venv/bin/python scripts/knowledge_v3/build_unexposed_benchmark_v3.py`
+2. 运行 G0–G3 独立图消融：`.venv/bin/python scripts/knowledge_v3/run_graph_ablation_v3.py`
+3. 运行固定预算与纯增量对比及 D1 漏斗审计：`.venv/bin/python scripts/knowledge_v3/run_pure_increment_ablation.py`
+4. 关键产物：
+   - [experiments.py](../archive/legacy_src/pavement_knowledge/knowledge_v3/experiments.py)
+   - 零暴露基准及空白双工程师盲审包：[data/benchmark/knowledge_v3_unexposed/](../archive/legacy_data/benchmark/knowledge_v3_unexposed/)（含 21 题基准、`provenance_audit.json` 与 `human_blind_review/cohen_kappa_scorer.py`，人工评分列严格保持空白）
+   - 实验结果与报告：[graph_ablation_g0_g3.csv](../archive/legacy_results/research/knowledge_v3/graph_ablation_g0_g3.csv)、[pure_increment_vs_budget_ablation.csv](../archive/legacy_results/research/knowledge_v3/pure_increment_vs_budget_ablation.csv)、[case_supply_funnel.csv](../archive/legacy_results/research/knowledge_v3/case_supply_funnel.csv)、[knowledge_v3_experiment_report.md](../archive/legacy_results/research/knowledge_v3/knowledge_v3_experiment_report.md)
+
+### 核验结果
+
+- **零暴露隔离**：21 题外部/反事实/跨表基准与既有 `7,164` 路段、`471` 个 1 km 空间块及 `26,279` 工程来源的重叠度均为 **0**（`segment_ids: []`, `spatial_1km_blocks: []`, `engineering_source_ids: []`）。
+- **G0–G3 等信息图消融**：零暴露集必需证据组召回率由 G0 `47.92%` 提升至 G2/G3 `82.29%`；完整通过率由 G0 `0.00%` 提升至 G2 `56.25%`、G3 `75.00%`（合成对照 G3 `100%`）。
+- **纯增量 vs 固定预算（96 题历史回归集）**：不截断字符时的纯增量净值为 `+5` 个必需证据组，而在 6,000 字符固定上限下因上下文挤占变为 `-7`（丢失 `16` 个必需证据组）。
+- **D1 案例供给漏斗**：`4,764` 个 P6 案例中 `0` 个 A 级、`1,730` 个 B 级；50 个 P13 测试查询仅 `7/50` 可用，6 个留出排序查询中 `0/6` 可排序，实证量化了案例先验稀疏约束。
+
+---
+
+## Batch 3B：Prediction v2 物理车道拓扑、分阶段模型与分解消融（2026-12-12）
+
+### 已执行命令与主要产物
+
+1. 构建 Panel v2：`.venv/bin/python scripts/prediction_v2/build_panel_v2.py`
+2. 运行三窗滚动、七路 LORO、预警与联合共形实验：`.venv/bin/python scripts/prediction_v2/run_pred_v2_experiments.py`
+3. 全量验证：`.venv/bin/python -m pytest -W error::FutureWarning -q tests/prediction_v2 tests/knowledge_v3 tests/audits tests/test_baseline_preservation.py --basetemp=/private/tmp/roadkg-batch3b-pytest`
+4. 主要源码与配置：[pred_v2.yaml](../archive/legacy_configs/prediction_v2/pred_v2.yaml)、[panel_v2.py](../archive/legacy_src/pavement_knowledge/prediction_v2/panel_v2.py)、[models_v2.py](../archive/legacy_src/pavement_knowledge/prediction_v2/models_v2.py)、[neural.py](../archive/legacy_src/pavement_knowledge/prediction_v2/neural.py)、[conformal_v2.py](../archive/legacy_src/pavement_knowledge/prediction_v2/conformal_v2.py)、[evaluation.py](../archive/legacy_src/pavement_knowledge/prediction_v2/evaluation.py)、[report.py](../archive/legacy_src/pavement_knowledge/prediction_v2/report.py)、[test_pred_v2.py](../archive/legacy_tests/prediction_v2/test_pred_v2.py)
+5. 数据与报告：[asphalt_panel_v2.parquet](../data/prediction_v2/asphalt_panel_v2.parquet)、[operational_2025_v2.parquet](../data/prediction_v2/operational_2025_v2.parquet)、[runtime_v2_bundle_2024.pkl](../archive/legacy_results/research/prediction_v2/runtime_v2_bundle_2024.pkl)、[pred_v2_report.md](../archive/legacy_results/research/prediction_v2/pred_v2_report.md)、[manifest.json](../archive/legacy_results/research/prediction_v2/manifest.json)
+
+### 审查与实际验证结论
+
+-经 `review-astra` 审查发现并全部修复 2 项 P1 与 4 项 P2 缺陷：① 空间特征供体按训练/概率校准/区间校准分区严格隔离（跨分区来源重合由 1,468 降至 **0**）；② `pci_fallback` 行禁止输出有效 PQI 风险阈值，全部标为 `unavailable_pci_only`；③ 混合结构覆盖率 <100% 单元（6,946 条）剔除跨边界聚合；④ P6 先验同步检查 `after_eval_year`、`earliest_non_backfill_eval_year` 与 `max_child_after_eval_year`；⑤ MPS/CPU 分层探针覆盖双模式、长短历史与冷启动并检查有限性（最大绝对差 `2.86e-06`）；⑥ `build_panel_v2.py` 不再覆盖 `operational_2025_v2.parquet`。
+- **关键实测指标（`2024→2025` 均标注 `regime_tag = "exploratory_post_unsealing"`）**：
+  - Panel v2 共 `68,270` 条年度记录、`53,490` 条跨年跃迁（与 v1 逐行一致）、`301` 个合格 P6 父案例、`14,744` 条运营快照（含 `3,038` 条 S6 外侧车道冷启动）。
+  - 统一 PCI MAE：`M0a-Persistence = 1.6906`（RMSE `3.1543`），`TwoStage+K1+K2abcd = 1.7132`（RMSE `2.6966`），`KGSTMTNv2+K3abc+K4 = 1.6910`（RMSE `2.7418`）；1/5/10 km 配对 Bootstrap MAE 差值 CI 均跨零（`+0.0226`），LORO 微/宏平均均以 `Persistence` 较低（`1.6906 / 1.7444` vs `1.9750 / 2.0618`），客观表明点预测 MAE 与跨路泛化仍受制于连续满分截尾与数据漂移。
+  - 独立预警与联合校准：严格隔离后 `pci_fallback` 预警命中 `28/452`（召回率 `6.19%`，预警 `74` 条，PR-AUC `0.3243`；仍优于 v1 点预测 `1/452`）；最近前推联合共形 `Full-5` 同时覆盖率由 `42.22%` 提升至 **85.23%**（平均宽度 `6.5370`，`PCI<90` 子集覆盖率 **81.63%**），`pci_fallback` 区间仍仅 `55.25%` 欠覆盖（未外推替代人工巡检）。
+- **测试与保护清单**：`tests/prediction_v2`、`tests/knowledge_v3`、`tests/audits` 与 `tests/test_baseline_preservation.py` 共 **121 项全部通过**（`-W error::FutureWarning`）；全部 **9 份**受保护清单校验 `all_intact=True`、`drift=[]`。
+
+---
+
+## Batch 4：Markov v2、区间感知规范预筛与统一 API/UI v2（2026-12-12）
+
+### 已执行命令与核心产物
+
+1. 运行 Markov v2 与 2026–2030 规划情景：`.venv/bin/python scripts/prediction_v2/run_markov_5yr_v2.py`
+2. 运行全套验证（`audits`、`knowledge_v3`、`prediction_v2`、`test_baseline_preservation` 及隔离检索索引下的 `prediction`）：
+   - `.venv/bin/python -m pytest -W error::FutureWarning -q tests/audits tests/knowledge_v3 tests/prediction_v2 tests/test_baseline_preservation.py --basetemp=/private/tmp/roadkg-final-v2-pytest`
+   - `PK_RETRIEVAL_INDEX_DIR="$tmp_idx" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python -m pytest -W error::FutureWarning -q tests/prediction --basetemp=/private/tmp/roadkg-final-pred-pytest`
+3. 校验 JS 模块与受保护清单：`/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node --check app/prediction*.js`、`verify_all_protected_manifests()`、`git diff --exit-code -- app/index.html`
+4. 主要源码与配置：[markov_5yr_v2.yaml](../archive/legacy_configs/prediction_v2/markov_5yr_v2.yaml)、[markov_v2.py](../archive/legacy_src/pavement_knowledge/prediction_v2/markov_v2.py)、[run_markov_5yr_v2.py](../archive/legacy_scripts/prediction_v2/run_markov_5yr_v2.py)、[interval_rules.py](../archive/legacy_src/pavement_knowledge/prediction_v2/interval_rules.py)、[service_v2.py](../archive/legacy_src/pavement_knowledge/prediction_v2/service_v2.py)、[api_v2.py](../archive/legacy_src/pavement_knowledge/prediction_v2/api_v2.py)、[prediction_v2_panel.js](../archive/legacy_app/prediction_v2_panel.js)、[prediction_view.js](../archive/legacy_app/prediction_view.js)（`app/index.html` 保持未改）、[test_markov_5yr_v2.py](../archive/legacy_tests/prediction_v2/test_markov_5yr_v2.py)、[test_service_v2_interval_rules.py](../archive/legacy_tests/prediction_v2/test_service_v2_interval_rules.py)
+5. 结果文件与报告：[results/research/markov_5yr_v2/](../archive/legacy_results/research/markov_5yr_v2/)（[markov_5yr_v2_report.md](../archive/legacy_results/research/markov_5yr_v2/markov_5yr_v2_report.md)、[fold_availability.csv](../archive/legacy_results/research/markov_5yr_v2/fold_availability.csv)、[exp_b_comparison.csv](../archive/legacy_results/research/markov_5yr_v2/exp_b_comparison.csv)、[exp_b_retrospective_comparison.csv](../archive/legacy_results/research/markov_5yr_v2/exp_b_retrospective_comparison.csv)、[planning_envelope.csv](../archive/legacy_results/research/markov_5yr_v2/planning_envelope.csv)、[planning_units.parquet](../archive/legacy_results/research/markov_5yr_v2/planning_units.parquet)、[warning_calibration.png](../archive/legacy_results/research/markov_5yr_v2/warning_calibration.png)、[planning_envelope.png](../archive/legacy_results/research/markov_5yr_v2/planning_envelope.png)）
+
+### 审查与实测结论
+
+- 经 `review-astra` 审查并修复全部 **5 项 P1 与 4 项 P2 缺陷**：① 严格按起报年截断 LORO 拟合（2020 年起报仅保留 `Persistence` 六路五年基线，2021 年起报七路因果评测至 `h=4`，原五年空间回顾单独标为 `non_causal_retrospective_spatial_only`）；② 修复仅排除规则命中时错误返回 `certain_pass`；③ 将 `recommendation` 条款（如桥面铣刨厚度建议）拆分为 `recommendation_status`，不再混作强制 `certain_trigger`；④ 对齐 `integer` 类型与类别别名规范（如 `limestone` -> `alkaline_crushed_stone`）；⑤ 支持多单位读数结构化解析并保留矛盾冲突；⑥ 保留字段间比较双操作数检查记录；⑦ 缺失声明按规范名与别名联合检查；⑧ `service_v2` 历史支持域使用 `cutoff_maintenance_flag`；⑨ 新增 `/api/v2/health` 制品就绪体检与缺失/损坏制品受控 HTTP `503`。
+- **核心量化指标（`exploratory_post_unsealing`，全部预测标记 `knowledge_kind = "model_prediction"`, `advisory_only = True`）**：
+  - **首年分布锚定（2024 `full_5` / `pci_fallback`）**：`InflatedOrdinalAnchor` 对实测 TVD 由高斯锚定的 `0.4620 / 0.3875` 降至 `0.0418 / 0.1983`，首年 MAE 由 `2.2229 / 3.0605` 降至 `1.2894 / 2.7893`。
+  - **严格因果起报（2021 年起报，`h=4`，`n=9,799`）**：`SoftConstrainedMarkov` 预警率 `13.27%` vs 留存实测 `6.57%`（仅 1 年训练跃迁时跨年校准仍明显高估）；`Persistence` 在该队列仍具有最低 MAE（`2.2922` vs `2.8128`）。
+  - **五年空间回顾对照（`B_spatial`，`n=4,568`，非因果）**：微平均 PCI 预警率由 `MC-3` `9.85%` 降至 `SoftConstrainedMarkov` `5.72%` / `InflatedOrdinalAnchor` `5.50%`（留存实测 `2.87%`，IPCW 加权 `9.97%`、p99 截顶 `8.64%`）；微平均 RPS `Persistence = 0.0678` 低于 `InflatedOrdinalAnchor = 0.0780`、`SoftConstrainedMarkov = 0.0808`、`MC-3 = 0.0831`。
+  - **双路径 PQI 与 2026–2030 规划**：`14,744` 个运营单元 × 4 模型 × 4 情景 × 5 年（共 `1,179,520` 条规划记录）；`Full-5` 经 64 条联合配对轨迹按 JTG 5210—2018 合成 PQI，`pci_fallback` 仅输出 `[0,1]` 风险界且不虚构分项/PQI，冷启动 S6 C/D 车道与缺测特征均显式标记支持域外溢。
+- **全量验收结果**：
+  - 未隔离直跑（`tests/audits tests/knowledge_v3 tests/prediction_v2 tests/prediction tests/test_baseline_preservation.py`）`298 passed, 1 failed`——唯一失败项为 `test_unified_preserves_all_existing_operations_and_static_endpoints` 中的 `retrieve_standard` 返回 `503`，原因系宿主机已有外部进程（PID `19999`）持有 `databases/p7_index/qdrant/.lock`。
+  - 使用隔离索引副本运行 `tests/prediction` 得 `152 passed`，与 `tests/audits tests/knowledge_v3 tests/prediction_v2 tests/test_baseline_preservation.py` 的 `147 passed` 合计 **299 passed, 0 failed**（`-W error::FutureWarning`）。
+  - 全部 **9 份**受保护清单校验 `all_intact=True`、`drift=[]`；`app/prediction*.js` 通过 Node 语法检查；`app/index.html`、`databases/pavement_knowledge.duckdb`、`uv.lock`、`data/raw/`、`data/prediction/asphalt_panel_v1.parquet` 均保持未改。
+
+### 仍需人工完成事项
+
+1. **人类公路养护工程师执业签审（可选）**：[human_blind_review](../archive/legacy_data/benchmark/knowledge_v3_unexposed/human_blind_review/) 原始人类空表保持未改；已完成双大模型独立只读盲审复核（见下节）。
+2. **广云 G80 2020/2025 同值原始核查与工程处置**：已在 `prediction_v2` / `markov_v2` 主流程中将 `654` 处异常 `2025` 年观测丢弃（详见下节），工程档案侧仍可核对原始 Excel 评定表确认成因。
+
+---
+
+## 追加整改：双模型独立盲审评分与广云同值段丢弃处理（2026-12-12）
+
+### 1. 双模型独立只读盲审（`Antigravity Neon High` vs `Codex GPT-6.3-Astra xhigh`）
+
+- **盲审隔离边界**：两位评审员在严格白名单只读隔离下分别独立作答 `21` 题零暴露基准（仅准读取 `data/standard/*.md` 与 `data/raw/{新博,河惠莞}/*PQI-{2024,2025}.xlsx`，禁止读取 `questions.jsonl`、`provenance_audit.json`、`results/`、`src/`、`docs/` 及对方答卷）；[blind_review_sheet_engineer_A.csv](../archive/legacy_data/benchmark/knowledge_v3_unexposed/human_blind_review/blind_review_sheet_engineer_A.csv) 与 [blind_review_sheet_engineer_B.csv](../archive/legacy_data/benchmark/knowledge_v3_unexposed/human_blind_review/blind_review_sheet_engineer_B.csv) 保持零修改，与 [data/benchmark/knowledge_v3_unexposed/manifest.json](../archive/legacy_data/benchmark/knowledge_v3_unexposed/manifest.json) 哈希一致（`UNEXPOSED_DRIFT: []`）。
+- **封存产物与官方 `cohen_kappa_scorer.py` 评分**：
+  - 评审方 A（`Antigravity Neon High` / Pro 子代理）：[blind_review_antigravity_neon_high.csv](../archive/legacy_results/research/knowledge_v3/dual_model_blind_review/blind_review_antigravity_neon_high.csv)（SHA-256 `b66f6f5a5a5ed4c9fb9491548082e68411cc498c2dc5275ed37923c0f3d987ed`）
+  - 评审方 B（`Codex GPT-6.3-Astra xhigh`, `sandbox=read-only`）：[blind_review_codex_gpt6_astra_xhigh.csv](../archive/legacy_results/research/knowledge_v3/dual_model_blind_review/blind_review_codex_gpt6_astra_xhigh.csv)（SHA-256 `9b19f8b6f6b63b65a5404e1f69c69536451a9b6a2dfe7a6125c5ac31746d1a98`）
+  - 运行 `.venv/bin/python data/benchmark/knowledge_v3_unexposed/human_blind_review/cohen_kappa_scorer.py ...`：
+    - `--column rating`：`{"n": 21, "unpaired": 0, "agreement_rate": 1.0, "cohen_kappa": null}`
+    - `--column evidence_rating`：`{"n": 21, "unpaired": 0, "agreement_rate": 1.0, "cohen_kappa": null}`
+    - 说明：双方 `21/21` 全部判定为 `1`（一致率 `100%`），因期望一致率 `p_e = 1.0`，依 `adjudication_protocol.md` 定义 `cohen_kappa` 数学未定义（`null`）；明确界定为 **Dual-LLM Independent Blind Review**，不冒充人类工程师签审。详见 [dual_model_blind_review_report.md](../archive/legacy_results/research/knowledge_v3/dual_model_blind_review/dual_model_blind_review_report.md) 与 [kappa_summary.json](../archive/legacy_results/research/knowledge_v3/dual_model_blind_review/kappa_summary.json)。
+
+### 2. 广云 G80 2020/2025 非满分同值段（654 条 2025 年观测）丢弃处理
+
+- **清理边界与审查修复（`review-astra` 1 P1 + 1 P2 全部修复）**：
+  - [panel_v2.py](../archive/legacy_src/pavement_knowledge/prediction_v2/panel_v2.py) 在空间邻居聚合前识别并丢弃广云 G80 2020 年 PCI `< 100` 且 `PCI_2020 == PCI_2025` 的 `654` 条 `as_of_year == 2025` 异常观测（同时从 P6 案例先验池排除涉及这批 2025 年后测单元的 `17` 个父案例，保留 `284` 个合格父案例），同时完整保留 `2020—2024` 有效历史跃迁，避免向前期训练窗引入事后选择偏差。
+  - **清洗后数据集口径**：年度观测 `67,616` 条（原 `68,270`）；跨年跃迁 `52,836` 条（原 `53,490`，与剔除同批次后的 v1 逐行完全一致）；`2024→2025` 跃迁 `11,052` 条（原 `11,706`）；`2025` 运营快照 `14,090` 单元（原 `14,744`）；广云异常残留 `0`；2026–2030 规划记录 `1,127,200` 行（`14,090 × 4 × 4 × 5`，原 `1,179,520`）。其余非广云路线 `2` 条同值记录保留用于敏感性对比。
+  - 修复 `review-astra` 指出的 **P1（MC-3 污染）与 P2（固定起点分母）**：① 在清洗后的 v2 面板上使用 v1 `CovariateGBDTMarkov` 完成 `30` 次独立重拟合（[mc3_fit_support.csv](../archive/legacy_results/research/markov_5yr_v2/mc3_fit_support.csv) 证实 6 个非广云留路折均排除 `635` 条异常 PCI 结果）；② 恢复固定起点名册 `6,594`（低 PCI `518`）并将被丢弃终点视作删失：`2020→2025` `h=5` 留存 `4,420/6,594（67.03%）`、基准低 PCI 留存 `36/518（6.95%）`。
+- **更新后核心指标（`exploratory_post_unsealing`）**：
+  - `2024→2025` 统一 PCI（`n=11,052`）：`TwoStage+K1+K2abcd` MAE `1.5863` / RMSE `2.5087` vs `M0a-Persistence` MAE `1.5124` / RMSE `2.9115`；`Full-5`（`n=8,634`）联合共形覆盖率 **85.39%**（平均宽度 `6.3804`，`PCI<90` 覆盖 **81.05%**）；`pci_fallback` 预警命中 `27/274`（召回 `9.85%`）。
+  - 五年 Markov v2（[markov_5yr_v2_report.md](../archive/legacy_results/research/markov_5yr_v2/markov_5yr_v2_report.md)）：`2024 full_5` `InflatedOrdinalAnchor` 首年实测 TVD `0.0382` vs 高斯锚定 `0.4760`（MAE `1.2566` vs `2.2238`）；严格因果 `2021` 起报 `h=4`（`n=9,201`）软约束链预警 `7.69%` vs 实测 `4.63%`（`Persistence` MAE `1.9154` vs `2.5814`）；五年空间回顾（`n=4,420`）微平均预警由重拟合 `MC-3` `8.40%` 降至 `SoftConstrainedMarkov` `4.56%`（留存实测 `2.22%`，`IPCW` 加权 `10.07%`、`IPCW-p99` `7.64%`；微平均 RPS `Persistence = 0.0701` 优于 `InflatedOrdinalAnchor = 0.0758` 与 `SoftConstrainedMarkov = 0.0785`）。
+- **全量验证结果（`-W error::FutureWarning`）**：
+  - `build_panel_v2.py`、`run_pred_v2_experiments.py`、`run_markov_5yr_v2.py` 全流程重跑通过。
+  - `tests/audits tests/knowledge_v3 tests/prediction_v2 tests/test_baseline_preservation.py`：**152 passed, 0 failed**。
+  - 隔离 Qdrant 索引副本（避免宿主机外部 PID `19999` 占用 `databases/p7_index/qdrant/.lock`）下 `tests/prediction`：**152 passed, 0 failed**（合计 **304 passed, 0 failed**）。
+  - 全部 **9 份**受保护清单 `ALL_INTACT: True, DRIFTS: {}`；`data/benchmark/knowledge_v3_unexposed/manifest.json` 校验 `UNEXPOSED_DRIFT: []`。
+
+## 2026-12-12 Agent 编排前置整改验收
+
+本轮只完成知识与预测工具的接口整改。未训练模型，未重新选参，未启动 Agent 编排，未改变数据库、原始资料、正式题集或旧实验清单。新增服务保留旧版实验工厂以便复现。启动命令为 `.venv/bin/python scripts/knowledge_service.py serve`，接入时检查 `/api/v2/health` 的 `decision_contract=s1`。[接口约定及独立预筛请求变更](api_documentation.md#agent-编排前置接口s1)
+
+- [时间与质量核查](../archive/legacy_src/pavement_knowledge/knowledge_v3/decision_context.py) 按已校验的面板清单隔离 654 个广云 2025 年异常单元，保留之前年度。只读 SQL 复核涉及 19 个后测子案例、17 个汇总父案例。含异常的混合范围在推理前拒判。实际异常成因仍须对原始资料核实。
+- [年度预测与预筛](../archive/legacy_src/pavement_knowledge/prediction_v2/decision_service.py) 分离五项联合区间与边际区间。独立预筛按单元、基准年回读预测，缺失不回退。PCI 降级状态仅作趋势参考，关闭预测工法放行，保留补测要求。严格历史模式因资料可用日期未核实，拒绝预测、独立预筛和五年推演。UI 区分 v1 归档与 v2 联合区间，并隔离历史与规划视图。
+- [全量核验](../archive/legacy_results/research/decision_preconditions/verification.json) 核对 14,090 个运营单元的路段、来源与实测 PCI。8,634 个 Full-5 单元逐行检查一般养护微表处规则使用的 PCI、RQI 联合边界。5,456 个降级单元均无预测工法通过结论。2024→2025 解封后探索性复核中，五项边际区间同时覆盖 3,666/8,634，联合区间覆盖 7,373/8,634。该差异仅说明区间口径，不代表模型精度或工法正确率提升。
+- 通过 CLI 入口和 FastAPI TestClient 核验服务标识、静态面板和 2022、2023、2024、2025 基准年请求，分别返回 11,742、11,706、11,052、14,090 个单元。两份 JS 通过语法检查，未做浏览器交互验收。
+
+### 执行记录
+
+```bash
+.venv/bin/python -B scripts/audits/verify_decision_preconditions.py
+.venv/bin/python -B -m pytest -p no:cacheprovider -W error::FutureWarning -o addopts='' -q --tb=short --basetemp="$(mktemp -d /private/tmp/roadkg-final.XXXXXX)/pytest" tests/decision tests/audits tests/knowledge_v3 tests/prediction_v2 tests/test_baseline_preservation.py
+# 复用本轮通过 mktemp 和 cp -R databases/p7_index 生成的隔离副本
+PK_RETRIEVAL_INDEX_DIR=/private/tmp/roadkg-preflight.MaYJeS/index HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python -B -m pytest -p no:cacheprovider -W error::FutureWarning -o addopts='' -q --tb=short --basetemp="$(mktemp -d /private/tmp/roadkg-legacy.XXXXXX)/pytest" tests/prediction -k 'not test_mps_neural_forward_backward_is_repeatable'
+.venv/bin/python -B -m pytest -p no:cacheprovider -W error::FutureWarning -o addopts='' -q --basetemp="$(mktemp -d /private/tmp/roadkg-metal.XXXXXX)/pytest" tests/prediction/test_pred_s2_neural.py::test_mps_neural_forward_backward_is_repeatable
+node --check app/prediction_view.js
+node --check app/prediction_v2_panel.js
+```
+
+首次合跑 310 通过、1 项因沙箱 MPS 不可用失败。补测后的最终分组为 165 通过（含新增 13 项）、旧版预测 151 通过（joblib 物理核探测警告 1 条）及宿主机 MPS 单项复跑通过，合计 317 个不同测试通过。9 份保护清单零漂移，知识 v3、预测 v2、五年 v2 与新题清单的哈希回归通过。下一步可基于本轮接口设计工具编排，外部专家验证、异常源头复核及降级风险模型改善仍独立待办。
+
+## 2026-12-12 路网养护决策 Agent 编排方案（设计）
+
+新增[编排方案 v0.1](../archive/legacy_docs/agent_orchestration.md)，对照 JTG/T 5310—2026 第 3～7 章、附录 A～E 和交通运输部原版图 3.2.2、5.1.3、6.1.5。通过 `pdftoppm` 核对原图，以 `.venv/bin/python -B` 和 DuckDB 只读查询核对主网格、运营快照、检测日期及参考价格，并检查 S1 路由与活动规则来源。
+
+主网格 14,824 个单元中，运营快照覆盖 14,090 个，隔离 654 个，其余 80 个关联水泥路面检测。运营单元对应检测日期均仅有年份，21 条费用参考数据均无价格年份。后续需要最新检测凭据、目标与作业规则、价格及资源、处治后性能依据。仅完成设计和只读核查，未执行开发阶段、业务测试或实际年度计划编制。
+
+## 2026-12-12 LLM 自适应工作流设计
+
+新增 [v0.2 提案](../archive/legacy_docs/agent_adaptive_workflow.md)，保留原业务基线。使用项目 Python 环境以 DuckDB 只读核对运营面板及检测表，按四项缺失组合、车道和桩号分组，以 openpyxl 只读核对云罗 PQI 2025 年源表第 2839 行。5,456 个降级单元中 5,455 个缺四项，另 1 个仅缺 SRI。缺项原因仍待查。本次只做设计及数据核对，未调整 S1、重训模型或执行编排对照实验。
+
+## 2026-12-12 多规范编排设计与核对
+
+新增 [v0.3 多规范编排方案](../archive/legacy_docs/agent_multistandard_workflow.md)。用 `find`、`grep` 和 pypdfium2 查阅仓库 8 份文件、OneDrive 6 份补充规范及预防养护原版相关章节，核对交通运输部 JTG/T 5410—2026 表 4.3.3-1、表 4.3.4 和地方管理要求。用 `.venv/bin/python -B` 只读关联运营面板与检测表，14,090 条均缺精确检测日期及 PWI，5,456 条降级记录均缺 SRI、PQI。新增规范索引、假设案例和验收场景。设计阶段待核 PCI 表注、当地计价与合同覆盖、交通安全作业依据。未改知识库、规则包、模型或服务，未运行编排实验。
+
+## 2026-12-12 LangGraph 与养护 Agent Harness 设计
+
+结合 Datawhale Agent-Learning-Hub、LangGraph 官方文档与 S1 实现，新增 [v0.4 设计](../archive/legacy_docs/agent_harness_design.md)、[养护证据复核 Skill](../archive/legacy_docs/agent_harness/skills/pavement-evidence-review/SKILL.md)、[只读样例](../archive/legacy_docs/agent_harness/verify_design.py)和[验收清单](../archive/legacy_docs/agent_harness/acceptance.md)。用 `.venv/bin/python -B docs/agent_harness/verify_design.py` 在进程内调用 S1，10 个控制场景通过。用 `.venv/bin/python -B -m pytest -p no:cacheprovider` 配合独立临时目录运行 `tests/decision/test_preconditions.py`，13 项通过。Skill 格式通过 `quick_validate.py` 检查。核对了文档本地链接、表格、JSON 与源文件语法。
+
+模型提案由 FakeListChatModel 模拟，只验证单问题的受控执行与同进程中断恢复。未上传工程资料、未修改服务、业务数据、依赖或模型。现有虚拟环境中的 LangGraph、langgraph-checkpoint、langchain-core 和 langchain-openai 未锁入 uv.lock。后续需冷启动验证、持久化与权限检查、独立标注和真实模型对照。24 项业务验收均待实施。
+
+## 2026-12-12 H0 养护 Agent 运行基础
+
+按 [v0.4 开发顺序](../archive/legacy_docs/agent_harness_design.md) 完成 [H0 验收](../archive/legacy_docs/agent_h0.md)。新增[本地运行器与契约](../archive/legacy_src/pavement_knowledge/agent/)、[演示与 S1 预检命令](../archive/legacy_scripts/agent_harness.py)及[专项测试](../archive/legacy_tests/agent/)。启用 LangChain 严格工具入口、LangGraph 同步 SQLite 检查点、按范围和时间授权、回执复用、复核票据过期与旧版本失效。未连接真实 LLM、未更改 S1、知识库、预测制品、原始资料或历史清单。
+
+根目录 `uv lock --check --offline` 未通过，现有 `uv.lock` 由四份实验清单固定。另建 [Agent 环境](../environments/agent/pyproject.toml)及[独立锁文件](../environments/agent/uv.lock)，保留根项目锁文件 SHA-256 `d37737a8cbc451d1ce50f4c46b37e7f80b44d9dc39183c6f8232389703aa3f84`。以下省略重复排错命令，临时路径用变量表示。
+
+```bash
+uv lock --project environments/agent --offline --python 3.12 --upgrade-package 'scikit-learn==1.9.1'
+uv sync --project environments/agent --python 3.12 --locked --extra prediction
+uv lock --project environments/agent --python 3.12 --offline
+uv lock --project environments/agent --check --python 3.12 --offline
+uv sync --project environments/agent --python 3.12 --locked --extra prediction --offline
+tmp="$(mktemp -d)"
+UV_PROJECT_ENVIRONMENT="$tmp/clean-final" uv sync --project environments/agent --python 3.12 --locked --offline
+uv pip check --python "$tmp/clean-final/bin/python"
+uv pip check --python environments/agent/.venv/bin/python
+"$tmp/clean-final/bin/python" -B -m pytest -p no:cacheprovider --basetemp="$tmp/verify-clean" --tb=short -W error tests/agent
+py=environments/agent/.venv/bin/python
+"$py" -B -m pytest -p no:cacheprovider --basetemp="$tmp/verify-all" --tb=short -W error::FutureWarning tests/agent tests/audits tests/knowledge_v3 tests/decision tests/prediction_v2
+"$py" -B scripts/agent_harness.py check-s1
+"$py" -B docs/agent_harness/verify_design.py
+```
+
+- 空目录离线重建 85 个包，预测环境 105 个包，均通过依赖检查。基础环境 68 项 H0 测试全部通过。合跑 230 项通过，含相同的 68 项和 162 项既有回归，仅有 `jieba` 的 3 条转义序列语法警告。S1 返回 `s1/ok` 且质量清单就绪。v0.4 设计样例另有 10 个控制场景通过。用 `.venv/bin/python -B` 调用 `verify_all_protected_manifests(Path("."))`，9 份清单合计 830 条校验记录零漂移。
+- [跨进程复现](../archive/legacy_docs/agent_h0.md#1-从仓库根目录复现)中，合成缺项从 `awaiting_review` 转至 `acknowledged`，再次读取仍保留缺项和相同回执。重复并发提交只保存一次复核。工具读取中途进程退出时，同一动作 ID 可能再次执行读取。当前只允许幂等读取，复核仅登记缺项或退回。没有多人认证、正式签发或业务写入。
+- H1 尚未启动。后续依赖可信底册、可核验的时点和来源、按范围授权的 S1 只读适配器及独立取证对照。
+
+## 2026-12-12 H1 只读取证与全网对账
+
+完成 [H1 实施与验收](../archive/legacy_docs/agent_h1.md)、[LangGraph 主图](../archive/legacy_src/pavement_knowledge/agent/h1.py)、[命令行](../archive/legacy_scripts/agent_h1.py)和[专项测试](../archive/legacy_tests/agent_h1/)。使用 2025-12-31 运营截面及 2026-12-12 决策情景日。[全网报告](../archive/legacy_results/research/agent_h1/f8b202fe88d975c1b9989609/report.md) · [分路段里程](../archive/legacy_results/research/agent_h1/f8b202fe88d975c1b9989609/routes.csv) · [待办](../archive/legacy_results/research/agent_h1/f8b202fe88d975c1b9989609/tasks.csv) · [运行清单](../archive/legacy_results/research/agent_h1/f8b202fe88d975c1b9989609/manifest.json)
+
+- A1 按 `route_id` 逐路段核验 S1 共 285 页。7 个路段 448.382 路线公里，主网格 14,824 单元、1,482.904 车道公里。五项齐备 8,634，PCI 降级 5,456，广云质量隔离 654，水泥路面转办 80。另有 8 个历史边界变体不叠加。新博和新阳东西段登记与网格车道数不同，正式应评范围待核。
+- A2 用 openpyxl 只读核对 14,090 行原始检测表，校验 21 份原始文件及 1,212 条结构与冲突历史来源引用。降级单元中 5,455 个缺四项，1 个只缺 SRI。另有结构厚度冲突标记 1,974 个、养护历史冲突标记 49 个。检测日期、入档凭据、分项有效范围及结构生效时间仍需补证。
+- 34,426 条对象与问题关联从固定方向车道 82 组归并为 32 组文件调阅与转办清单。按独立空间键 SQL 和冻结面板复查两种分组的展开结果，去向、必需证据差异及隔离值暴露均为 0。程序对照未验证同一合同、实际人工节约或 LLM 策略增益。
+- 真实 S1 回查云罗 `SREC_029040` 及新博 `SREC_074389` 等来源。云罗原表 Y2839 为空，已准确关联三个待办。质量隔离、水泥路面和历史变体受阻，严格历史模式、未结束年度及未知单元拒绝。重复构建返回同一编号，导出内容一致。正式本地库 32 张待复核票据、2 条单元回查回执、0 条签认。模拟签认仅在临时库进行。
+
+### H1 执行记录
+
+```bash
+py=environments/agent/.venv/bin/python
+run=f8b202fe88d975c1b9989609
+"$py" -B scripts/agent_h1.py build --decision-date 2026-12-12
+"$py" -B scripts/agent_h1.py status --run "$run"
+"$py" -B scripts/agent_h1.py status --run "$run" --task-id H1-c2e04475bd6749fca1bc
+"$py" -B scripts/agent_h1.py inspect --run "$run" --segment-id S51_YUNLUO_DOWN_B_57200_57302
+"$py" -B scripts/agent_h1.py inspect --run "$run" --segment-id G0422_XINBO_DOWN_B_836598_836700
+"$py" -B -m pytest -p no:cacheprovider --basetemp="$(mktemp -d)/pytest" --tb=short -W error::FutureWarning tests/agent tests/agent_h1 tests/audits tests/knowledge_v3 tests/decision tests/prediction_v2 tests/test_baseline_preservation.py
+```
+
+初轮合成测试发现 PQI 可用标志、冲突字段类型和证据卡对象核对不完整，修复后补验。合跑 **308 项通过**，含 H1 75 项、H0 68 项、既有回归 165 项，仅有 `jieba` 3 条转义序列语法警告。使用 `verify_all_protected_manifests(Path("."))` 和文件 SHA-256 复核 9 份保护清单的 830 条校验记录、21 份原始文件及 9 个导出文件，均无漂移。根项目依赖与服务未修改。
+
+本轮按本地研究账户授权，复核有效期 7 天为技术配置。真实工程资料只在本机处理，模型选项通过 LangChain `FakeListChatModel` 验证，未接入真实 LLM、派工或外发。未进入 H2。下一阶段需要核定时效与评定规则、日常任务依据、适用规范版本、病因反证与现场补查条件。
+
+## 2026-12-12 H2 路面技术状况与养护需求分析
+
+本次按用户授权进入 H2，使用 H1 版本 `f8b202fe88d975c1b9989609` 和 2026-12-12 情景日。交付[说明与真实案例](../archive/legacy_docs/agent_h2.md)、[本地命令](../archive/legacy_scripts/agent_h2.py)、[LangGraph 主图](../archive/legacy_src/pavement_knowledge/agent/h2.py)、[参数出处](../archive/legacy_configs/agent/h2_reference.yaml)、[全网报告](../archive/legacy_results/research/agent_h2/3589abc3c4096ac303594ea2/report.md)、[复核清单](../archive/legacy_results/research/agent_h2/3589abc3c4096ac303594ea2/review.csv)和[争议样例](../archive/legacy_results/research/agent_h2/3589abc3c4096ac303594ea2/counterexamples.csv)。本地 H2 运行 `3589abc3c4096ac303594ea2` 关联独立 `databases/agent/h2.sqlite3`，53 组均为 `awaiting_review`。未改 H1 票据或根锁文件。
+
+- 以 14,824 个主网格和另 8 个历史变体核对范围，14,090 个运营单元逐一核对同年、同路线方向车道、同桩号的 PCI 明细及原始单元格。隔离 654 个，水泥 80 个，均不进入工法与需求计算。方向评定单列 1,097 条，226 条受限不参与等级判断。原工作簿本阶段核对 14,961 行，另校验五年历史来源。H2 绑定 41 份工作簿，与 H1 合并去重为 61 份。
+- 1,086 个单元有 1,215 条正值病害，4,224 个单元仅有修补痕迹。147 个单元有坑槽或抗滑优先复查线索，1,689 个需核查修复或专项问题，242 个跨年衰减线索待核可比性。分支可重叠。按Ⅰ级待确认情景输出 2,856 个周期和事件窗口，不推断执行、维修量或逾期。
+- 5310 高速沥青路面预防需求表按两种上端点解释试算，388 个共同命中，合计 38.873 车道公里。8,291 个未命中，5,410 个缺项，1 个端点待审。共同命中单元中 264 个兼有修复复核线索，120 个不足两项条件备选。已审核规则动态筛出 6 种预防工法，84,540 次实测比较有 4,686 次明确障碍，79,854 次资料不足。参考表未进入活动规则库。
+- 预测从本机 S1 读取 285 页，5,456 个降级单元只保留 PCI 趋势。其余 8,634 个采用五分项联合区间执行 51,804 次工法预筛，7 次明确障碍，51,797 次资料不足。46 次接口对照与同一 S1 核心计算一致。没有调用外部 LLM。模型分支以 LangChain 测试替身核验受限选择，未验证真实模型增益。
+- 本地和 OneDrive 核对 5310、5110、5210、5142-01 原表。5142—2019 的 OneDrive 原件当时未完成下载，改核[交通运输部原版](https://xxgk.mot.gov.cn/jigou/glj/202006/P020220630340707874045.pdf#page=15)，5410 同样核对[部发原版](https://xxgk.mot.gov.cn/jigou/glj/202609/P020260928658983255052.pdf#page=19)。只在临时目录存放核查副本。分项有效区间、当时可用性、已批地方阈值、设计表注、结构与完工档案、真实现场和工程师独立复核仍缺。无自动放行，无确认工程项目。
+
+实际执行的主要命令如下。两次全网构建得到相同目录和文件哈希。
+
+```bash
+py=environments/agent/.venv/bin/python
+"$py" -B scripts/agent_h2.py build --h1-run f8b202fe88d975c1b9989609
+run=3589abc3c4096ac303594ea2
+"$py" -B scripts/agent_h2.py status --run "$run"
+"$py" -B scripts/agent_h2.py status --run "$run" --task-id H2-1cca5da23191efb8e29b
+"$py" -B scripts/agent_h2.py inspect --run "$run" --segment-id G2518_YUNLUO_DOWN_B_315100_315200
+"$py" -B scripts/agent_h2.py inspect --run "$run" --segment-id S51_YUNLUO_DOWN_B_57200_57302
+"$py" -B scripts/agent_h2.py inspect --run "$run" --segment-id G80_GUANGYUN_DOWN_B_55800_55900
+"$py" -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-h2.5a9pfb/full1 --tb=short -W error::FutureWarning tests/agent tests/agent_h1 tests/agent_h2 tests/audits tests/knowledge_v3 tests/decision tests/prediction_v2 tests/test_baseline_preservation.py
+```
+
+[H2 测试](../archive/legacy_tests/agent_h2/)共 55 项，合跑 **363 项通过**，仅有三条既有 `jieba` 转义序列警告。独立 SQL 按空间键和三值逻辑复算全部运营单元的需求参考与病害计数，逐项一致。另在临时库验证服务不可用时保留实测、票据重放、越权、污染及篡改拦截。首轮临时导出缺少 `Path` 导入，已补齐。复查时纠正微表处 RDI 备选分支的障碍说明，补测只因 PCI、RQI 被排除的反例。`verify_all_protected_manifests(Path("."))` 核验 9 份保护清单共 830 条，零漂移。全仓 `git diff --check` 仍提示之前已改的 `README.md` 第 36 行行尾空白，本轮未改该文件。
+
+未进入 H3。后续开展投资比选和排序前需核定工程需求、备选、资源约束、量价和措施响应证据。
+
+## 2026-12-12 H3 养护投资与项目组合
+
+按用户授权完成 H3 研究实现。实测基准年 2025，研究情景日 2026-12-12。H2 包 `3589abc3c4096ac303594ea2` → H3 包 `2e799c11c7cdaab49317d590`。[使用说明](../archive/legacy_docs/agent_h3.md) · [全网报告](../archive/legacy_results/research/agent_h3/2e799c11c7cdaab49317d590/report.md) · [备选量价](../archive/legacy_results/research/agent_h3/2e799c11c7cdaab49317d590/options.csv) · [同范围价差](../archive/legacy_results/research/agent_h3/2e799c11c7cdaab49317d590/sensitivity.csv) · [复核单](../archive/legacy_results/research/agent_h3/2e799c11c7cdaab49317d590/review.csv) · [LangGraph 主图](../archive/legacy_src/pavement_knowledge/agent/h3.py) · [投资复核 Skill](../archive/legacy_docs/agent_harness/skills/pavement-investment-review/SKILL.md)。
+
+- 按影像原版核对 5310 第 6 章及附录 D、5610 第 3～5 章、5421 附录 C、5142-01 附录 A，[规范定位与原件摘要](../archive/legacy_configs/agent/h3_reference.yaml)随本轮版本保存。用原件复查费用表，仅读取匹配同工法、沥青、已审核提取及可核单位的三条参考报价。价格年度、税费和现场适用性尚未核准。
+- 仅从 H2 实测参考命中形成 388 个单元级草案、38.873 车道公里、1,269 个互斥备选。逐行核对原检测面积 145,773.75 ㎡，未把面积当审批工程量。310 个单元与单一路基结构一致，共 116,523.75 ㎡。暂停 46 个结构跨界和 32 个完整桥隧单元的普通路段试算。29 组相邻区间仅供现场合并复核，未自动归并。164 个有同年断面方向自然车流量映射。预测分支有 929 条备选联合区间跨界，只用于风险复核。
+- 924 条备选有同工法参考价，724 条可试算。三种报价共同覆盖 207 个单元、77,625 ㎡。仅在该共同范围内，按原检测面与参考规格试算，就地热再生 3,881,250～6,986,250 元，Novachip 5,045,625～5,433,750 元，高韧超薄 6,598,125 元，三行互斥。621 对比较中 414 对顺序可能翻转。一般微表处与 OGFC-10 未套其他单价。
+- 分方向核对 1,175 条结构台账，双向路基 656.978 km，桥梁 199,455 m、隧道 40,331 m。保留 2,856 个日历窗口和 1,215 条维修复查线索。未将窗口数或病害原测量当本期计费数量。检查、日常、工程三类正式金额均未知。实测资料没有地方核准阈值、已批工法、预算、施工组织、环保许可和措施响应等完整证据。正式放行、排序和效益估计均为 0 项。
+- [规范算例](../archive/legacy_results/research/agent_h3/2e799c11c7cdaab49317d590/appendix_d.json)按表列分项舍入复现 10 项总分与名次。第 2 项仅末尾舍入为 39.4，按表列分项得 39.3，名次不变。[控制算例](../archive/legacy_results/research/agent_h3/2e799c11c7cdaab49317d590/controls.json)验证 A13～A18。另用两个真实备选和独立的假设输入演示[调价和换期](../archive/legacy_results/research/agent_h3_scenarios/2e799c11c7cdaab49317d590/price_and_window.json)及[暂缓项目的单列日常费用](../archive/legacy_results/research/agent_h3_scenarios/2e799c11c7cdaab49317d590/defer_result.json)。这些数值不得作为批准预算或实际投资建议。
+- 两次命令行构建输出一致。独立 `databases/agent/h3.sqlite3` 有 47 组 `awaiting_review`。临时库验证恢复、重复答复、来源错配、越权与篡改。真实待办未代签，未派工、外发或调用真实外部模型。模型选择与非法提案仅用 LangChain 测试替身验证。H1、H2 的 SQLite 文件、H2 清单和根 `uv.lock` 前后哈希相同。
+
+本次执行的主要命令如下。
+
+```bash
+py=environments/agent/.venv/bin/python
+"$py" -B scripts/agent_h3.py build --h2-run 3589abc3c4096ac303594ea2
+run=2e799c11c7cdaab49317d590
+"$py" -B scripts/agent_h3.py status --run "$run"
+"$py" -B scripts/agent_h3.py status --run "$run" --task-id H3-3a29547e17bf2db2ad87
+"$py" -B scripts/agent_h3.py inspect --run "$run" --segment-id G2518_YUNLUO_DOWN_B_315100_315200
+"$py" -B scripts/agent_h3.py inspect --run "$run" --project-id P-270c6bd74a5adaafff78
+base=results/research/agent_h3_scenarios/2e799c11c7cdaab49317d590
+"$py" -B scripts/agent_h3.py simulate --run "$run" --scenario "$base/low.json"
+"$py" -B scripts/agent_h3.py simulate --run "$run" --scenario "$base/high_shift.json" --against "$base/low.json"
+"$py" -B scripts/agent_h3.py simulate --run "$run" --scenario "$base/defer.json" --against "$base/high_shift.json"
+"$py" -B /Users/hut/.codex/skills/.system/skill-creator/scripts/quick_validate.py docs/agent_harness/skills/pavement-investment-review
+"$py" -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-h3.pw7Z9O/full2 --tb=short -W error::FutureWarning tests/agent tests/agent_h1 tests/agent_h2 tests/agent_h3 tests/audits tests/knowledge_v3 tests/decision tests/prediction_v2 tests/test_baseline_preservation.py
+```
+
+[H3 测试](../archive/legacy_tests/agent_h3/)新增 89 项，联合回归 **452 项通过**，3 条已有 `jieba` 转义警告。包括重新构建临时 H1、H2、H3，独立 SQL 按原始方向区间复核几何及面积，解析原始 DOCX 表格，核对金额和累计边界。回归中补上专项不得默认抵扣加强日常费、禁止未审曲线与混合证据算效益、禁止回填到决策日前的检查。`verify_all_protected_manifests(Path("."))` 核对 9 份清单共 830 项，零漂移。全仓 `git diff --check` 仍有先前 `README.md` 第 36 行行尾空白，本轮未改该文件。
+
+未进入 H4。后续需工程师复核 H2/H3 需求与技术方案、成本和合同口径、可调配额度和资源、排序依据及措施响应，再由获授权的后续阶段管理项目版本和年度建议。
+
+## 2026-12-12 H4 动态项目库与年度养护建议
+
+按本轮授权完成 A4 本地研究实现与七路段初次编制。原项目总控中完整自主决策仍在既有研究范围之外，本阶段只生成可核对的待审建议。未改 H0～H3 的代码和历史包，未签收真实票据、派工、报送或上传原始工程及规范。沿用 H0 独立环境。
+
+- **入口与版本**　[H4 使用说明](../archive/legacy_docs/agent_h4.md)、[同版工作台](../archive/legacy_results/research/agent_h4/9ade9a628cb8d594f43b4e3d/workbench.html)、[全网报告](../archive/legacy_results/research/agent_h4/9ade9a628cb8d594f43b4e3d/report.md)、[四类送审清单](../archive/legacy_results/research/agent_h4/9ade9a628cb8d594f43b4e3d/materials.csv)。接收 H3 `2e799c11c7cdaab49317d590`，两次构建均得 `9ade9a628cb8d594f43b4e3d`。校验 47 个文件及登记清单。`databases/agent/h4_versions/` 仅登记本次初版，`databases/agent/h4.sqlite3` 中 28 组均为 `awaiting_review`。
+- **时点和分母**　情景日 2026-12-12，事实截止 2025-12-31。下一完整年度为 2027，滚动覆盖至 2031。448.382 路线公里、14,824 个主网格、14,090 个运营、654 个隔离、80 个其他路面，另保留 8 个历史变体。1,097 条方向评定中暂留 226 条。707.021 方向公里可作研究对照，189.743 方向公里未纳入。广云仅 0.456 方向公里可对照。无正式应评范围，不作达标结论。
+- **计划和储备**　2027 年按Ⅰ级假设生成 2,856 个日历窗口，另有 1,215 条维修复查，合计 4,071 行。147 个安全线索优先复核。388 个预防草案对应 38.873 车道公里、1,269 个互斥备选、3,104 条补查事项。0 项核验列入，0 项确认暂缓，核准金额未知。预测从 S1 单元制品读取，对账 901,760 行，汇总 448 行，限 2027～2030 年。2031 不外推。已核对 5310 第 6.4 节、第 7 章、附录 E、广东办法、5421 第 7.5 节、5220 对应交验章节及补充文件，定位及约束见[规范依据](../archive/legacy_docs/agent_h4.md#6-规范依据及使用边界)。
+- **动态管理**　[七个隔离版本](../archive/legacy_results/research/agent_h4_scenarios/9ade9a628cb8d594f43b4e3d/isolated_history.json)用相同真实 H3 草案验证拆并、退出再纳入、改价和工单回执。项目由 388 个变为 385 个，拆回后 388 个。退出 1 个时在审 387 个。各版需求 ID 去重后均为 388 个，摘要一致。并发调年只有一个生效，另一请求报告旧版冲突。测试回执不进入实际版本链。
+- **假设试排**　[五组对照](../archive/legacy_results/research/agent_h4_scenarios/9ade9a628cb8d594f43b4e3d/README.md)隔离保存，命令行结果与函数输出逐项一致。换期后恰好覆盖 43,125 元。净额度降至 18,750 元、暂缓项加强巡查后短缺 1,000 元。补查改价与短缺并存仍转 A3。缺工程师凭据仅初选，不能进入条件建议。
+- **浏览器**　独立 HTML 和研究 Demo 的性能预测工作区均完成本机载入。核验月筛选、桩号查原表、广云隔离、方向分母、预测图层、按路段四类材料、跨情景试排和扣减表。开发时导出云罗 K315+100 的 3 个匹配项目，核对同版项目 ID 与金额空值。交付 HTML 与预览逐字节一致。没有地理坐标时使用桩号带状图。
+
+在仓库根目录实际执行的主要命令如下。情景程序输出另存为同名 `*_result.json`。本地 Demo 仅为交互核验临时启动，检查后已停止。
+
+```bash
+py=environments/agent/.venv/bin/python
+"$py" -B scripts/agent_h4.py build --h3-run 2e799c11c7cdaab49317d590
+"$py" -B scripts/agent_h4.py build --h3-run 2e799c11c7cdaab49317d590
+run=9ade9a628cb8d594f43b4e3d
+"$py" -B scripts/agent_h4.py verify --run "$run"
+"$py" -B scripts/agent_h4.py status --run "$run"
+"$py" -B scripts/agent_h4.py status --run "$run" --task-id H4-983ad5ab749a96006a5a
+"$py" -B scripts/agent_h4.py history --run "$run"
+"$py" -B scripts/agent_h4.py inspect --run "$run" --segment-id G2518_YUNLUO_DOWN_B_315100_315200
+"$py" -B scripts/agent_h4.py inspect --run "$run" --project-id P-270c6bd74a5adaafff78
+base=results/research/agent_h4_scenarios/$run
+for case in conflict shift shortfall reprice incomplete; do
+  "$py" -B scripts/agent_h4.py simulate --run "$run" --trial "$base/$case.json"
+done
+"$py" -B scripts/knowledge_service.py serve --host 127.0.0.1 --port 8770
+node --check app/annual_plan.js
+node --check app/prediction_view.js
+"$py" -B /Users/hut/.codex/skills/.system/skill-creator/scripts/quick_validate.py docs/agent_harness/skills/pavement-annual-review
+"$py" -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-h4.gZcQAh/combined3 --tb=short -W error::FutureWarning tests/agent tests/agent_h1 tests/agent_h2 tests/agent_h3 tests/agent_h4 tests/audits tests/knowledge_v3 tests/decision tests/prediction_v2 tests/test_baseline_preservation.py
+```
+
+[H4 测试](../archive/legacy_tests/agent_h4/)新增 81 项，联合回归 **533 项通过**，用时 205.11 秒，3 条已有 `jieba` 转义警告。核对 `verify_all_protected_manifests(Path("."))` 的 9 份清单 830 项，零漂移。H1～H3 三个 SQLite、H3 清单与根 `uv.lock` 的 SHA-256 未变。全仓 `git diff --check` 仍报告先前的 `README.md` 第 36 行行尾空白，本轮未编辑该文件。
+
+**仍待补证**　须核 2026 年计划与实际执行、外部评定、现况与检测时效、地方阈值、工程师签认、处治量价、目标所需资金以及施工、交通、环保资源。未启用正式审批或真实外部 LLM，未开展独立工程师验收、措施响应或模型增益实验。后续须另按授权推进。
+
+## 2026-12-13 Agent 系统综合联调与智能性评价
+
+[评价入口](../archive/legacy_docs/agent_evaluation.md) · [冻结协议](../archive/legacy_docs/agent_evaluation_protocol.md) · [结果报告](../archive/legacy_results/research/agent_evaluation/20261212/report.md) · [逐题记录](../archive/legacy_results/research/agent_evaluation/20261212/details.csv) · [本地代码](../archive/legacy_src/pavement_knowledge/agent_evaluation/) · [测试](../archive/legacy_tests/agent_evaluation/)
+
+本轮从北京时间 12 月 12 日晚开始，结果目录沿用批次 `20261212`。按用户授权，DeepSeek 仅处理脱敏任务卡及合成情景。累计 **453/500 次**，含 1 次纯合成探针、4 次单动作接口、432 次结构化试验、16 次开放回答，无自动重试和远程追踪。全部返回计量，165,424 token。按[官方价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)的周末费率估计约 0.174 元，以平台账单为准。未发送原工作簿、规范原文、工程位置、单位名称、价格和内部对象标识。没有复用为本轮以外的授权。
+
+**系统联调。** [首次完整重建](../archive/legacy_results/research/agent_evaluation/20261212/integration.json)与[再次复跑](../archive/legacy_results/research/agent_evaluation/20261212/integration_replay.json)从 H4 `9ade9a628cb8d594f43b4e3d` 追溯原包，临时根目录以 S1、工程事实、规则与预测制品重建 H1～H4。第一次尝试发现临时路径别名导致 H4 路径保护拒绝，并识别了复核表票据列的运行差异。解析真实路径，先验证表与各自票据的对应，再比较业务字段。两次完整重建均通过。14,824 个主网格、14,090 个运营单元、147 个优先安全复查、388 个候选和 1,269 个互斥备选逐项对应。12 张年度表和 28 份材料一致，原包副本逐张核验 32、53、47、28 张复核票据，均待审。没有改动已登记版本和交付包。
+
+**模型评价。** 冻结 24 题、12 个问题对、10 个来源簇。8 题来自真实离散投影，8 题为同一对象上改变条件，8 题纯合成。B0、B1 各 16/24，专用反馈规则 B1R 为 24/24。B2 固定取证模型为 24/48，B3 自适应为 28/48，差值 +8.3 个百分点，10,000 次配对聚类重采样的 95% 区间为 −11.4 至 +27.3。B3 正确转办 19/28、有限交付 9/20。去专业提示 26/48，去优先装载 12/32，同题 B3 为 17/32。3 次格式错误计入分母，Q12 存在主张可并存问题，原分不改。开放题由 Codex 按冻结要点做内部复核，命中 33/64，16 份只有 1 份覆盖四项。独立工程师尚未评阅。
+
+**重放与核验。** 运行内证据对为元组，JSON 落盘为数组，首次直接比较失败。定位到仅容器类型不同后，通过独立入口统一 JSON 表示，保留冻结代码及原实验。重放 248 条轨迹、496 份回执和 4 个接口，动作、证据、结论和计分一致，未新增调用。独立 SQLite 从回执与评分 CSV 重算，各组分母、通过数、拒判与误放计数核对一致。额外用原有规则和先序审视 B3 通过宿主校验的 35 份建议，5 份分歧、2 份顺序问题，仅作事后诊断。
+
+实际命令在仓库根目录执行。首次联网前另通过 `gateway.invoke("probe-01", live=True)` 发出已计入账本的合成探针。下列 `--live` 为历史执行记录，后续使用无标志的离线重放。
+
+```bash
+py=environments/agent/.venv/bin/python
+"$py" -B -m pavement_knowledge.agent_evaluation.replay
+"$py" -B scripts/agent_evaluation.py freeze
+"$py" -B scripts/agent_evaluation.py run --live
+"$py" -B scripts/agent_evaluation.py run
+"$py" -B scripts/agent_evaluation.py analyze
+"$py" -B scripts/agent_evaluation.py verify
+"$py" -B scripts/agent_evaluation.py integration
+environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-eval.Q9Um2L/combined --tb=short -W error::FutureWarning tests/agent tests/agent_h1 tests/agent_h2 tests/agent_h3 tests/agent_h4 tests/audits tests/knowledge_v3 tests/decision tests/prediction_v2 tests/test_baseline_preservation.py tests/agent_evaluation
+```
+
+联合回归 **582 项通过**，其中本阶段新增 49 项。首次 195.72 秒，最终将上述命令临时目录改为 `final_combined` 再次通过，用时 190.45 秒。3 条已有 `jieba` 转义警告。9 份保护清单共 830 项均完好。H1～H4 四个 SQLite、H3/H4 发布清单、根目录和 Agent 独立环境锁文件的 SHA-256 均未改变。全仓 `git diff --check` 仍提示已有的 `README.md` 第 36 行行尾空白，未触碰该文件。
+
+从原始轨迹再次执行 `analyze` 后，以 `shasum -a 256 -c results/research/agent_evaluation/20261212/checksums.sha256` 核对[40 个静态交付文件](../archive/legacy_results/research/agent_evaluation/20261212/checksums.sha256)，全部一致。本机既有服务的 `GET /annual/` 返回 200，响应与 H4 离线工作台均为 1,458,657 字节，摘要一致。另读 B3 的 28 份结构化通过理由，发现 Q11 证据归属及 Q15 情景术语问题，未改分，详见报告第 4 节。
+
+**使用限制。** 本批规则和题目是开发对照，未证明模型相对强规则具有稳定收益。暂不调整已交付 H0～H4 的权限或业务行为。后续需要独立工程师先标注[匿名题面](../archive/legacy_results/research/agent_evaluation/20261212/blind_tasks.csv)，再复核[匿名答卷](../archive/legacy_results/research/agent_evaluation/20261212/blind_review.csv)。模型和规则调整应另设留出任务。缺上年实际执行、工程签认、量价、预算与施工资源等事项仍留待核验，未启动生产部署或下一阶段。
+
+## 2026-12-13 本地养护决策对话工作室
+
+用户明确要求独立的中文本地客户端，围绕任意养护业务目标组织多轮对话。已交付 [使用说明](../archive/legacy_docs/maintenance_client.md)、[本机入口](http://127.0.0.1:8771/)、[macOS 启动器](../archive/legacy_scripts/start_maintenance_client.command)、[服务入口](../archive/legacy_scripts/maintenance_client.py)、[对话与工具](../archive/legacy_src/pavement_knowledge/agent_client/)、[网页](../archive/legacy_app/maintenance/)和[离线测试](../archive/legacy_tests/agent_client/test_client.py)。
+
+**运行方式。** 模型可直接讨论或改稿，也可自主选取最多两批工具，每批至多 4 项。LangGraph 执行、回传去标识的观察结果并检查引用。15 项只读工具含按条件交叉查询、需求与单元证据、工法与费用、规范定位、年度资源、日常日历、规划与假设试算。当前直接读取本人登记的 H4 版本 `9ade9a628cb8d594f43b4e3d`，启动时验证文件摘要、上游绑定及登记链，逐轮检查当前版本。没有修改原 H0～H4 和已冻结评价。对话保留在本机浏览器，模型记忆限进程内最近 3 轮。规范定位来自 H2～H4 配置，只提供查阅线索。
+
+**真实模型联调。** 本轮另获脱敏测试授权 20 次。DeepSeek 请求模型 `deepseek-v4-flash`，接口报告 `deepseek-flash`。本次开发与浏览器共 12 次，按请求前先占额度的 [SQLite 账本](../archive/legacy_databases/agent_client/trial_20261213.sqlite3) 统计，输入 15,340 tokens，缓存命中 6,656，输出 2,403，合计 17,743。无自动重试，关闭远程追踪。额度包含初次测试及一次单独排查中出现的 2 次多行 JSON 解析失败。未沿用上一轮 500 次评价授权。后续由用户在工作室中主动发起的测试共用剩余额度。隐私预览基于已登记路线和常见模式，自由文本需人工去标识，不能自动保证所有输入安全。
+
+- [首次例会测试](../archive/legacy_results/research/agent_client/20261213/meeting.jsonl) 已查 4 项后解析失败，单独复查还发现模型混淆数量与密度。修复多行解析后，[再次准备简报](../archive/legacy_results/research/agent_client/20261213/meeting_v2.jsonl) 自主查两批共 7 个工具并交付。早期[改稿](../archive/legacy_results/research/agent_client/20261213/rewrite.jsonl)沿用上轮证据标签后被拦截，[交集问答](../archive/legacy_results/research/agent_client/20261213/overlap.jsonl)原始计数正确，模型概括为 6 个路段有误。保留失败轨迹，不能视为有效答卷。
+- 补充匹配组数、空组与总计，收紧重复动作、跨轮引用、部分比例及分组总数校验。最后在浏览器真实提问“哪些路段的安全复核和预防候选有重叠？按占比从高到低列出有交集的路段，说明分母。”模型选择单次交叉统计，返回 95 个单元和 5 个命中路段，与本机重算一致。追问改成两句例会发言成功，发现并修正了连续路名代号的缩写还原。该修正以离线样例复核。界面验证覆盖引文表、原始表格行列、跨刷新查看、窄屏和桌面双栏、CSV 下载事件及新博两个假设项目的预算复算。假设总预算 80,125 元时换期后有条件建议 2 个，改为 55,750 元后只剩 1 个且余额为 −1,000 元。早期重算因严格元组校验失败，已修正并回测。
+- 本轮是开发联调。没有独立的模型准确率结论。统计表可供复算，文字概括仍可能出错。真实的上一年执行、量价、资源与工程签认仍缺，未批准或派工。用原有服务加载的旧会话可能需刷新才能获取新界面。
+
+**实际运行和验证。**
+
+```sh
+environments/agent/.venv/bin/python -B scripts/maintenance_client.py
+environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-client.Mm4g5r/baseline --tb=short -W error::FutureWarning tests/agent tests/agent_h1 tests/agent_h2 tests/agent_h3 tests/agent_h4 tests/audits tests/knowledge_v3 tests/decision tests/prediction_v2 tests/test_baseline_preservation.py tests/agent_evaluation
+environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-client.Mm4g5r/final --tb=short tests/agent_client
+node --check app/maintenance/client.js
+zsh -f -n scripts/start_maintenance_client.command
+/private/tmp/roadkg-client.Mm4g5r/formatters/bin/ruff check scripts/maintenance_client.py src/pavement_knowledge/agent_client tests/agent_client
+shasum -a 256 -c results/research/agent_evaluation/20261212/checksums.sha256
+```
+
+两批分别 582 项和 24 项通过，共 606 项。已有 3 条 jieba 转义警告。新代码 Ruff 检查与 JavaScript 语法检查通过。macOS 启动器经语法检查，运行中的服务由 Python 入口直接启动。格式检查工具临时置于私有临时目录，项目依赖和锁文件未变。另用 `verify_all_protected_manifests` 确认 9 份保护清单 830 项完整，4 个阶段数据库及 H3/H4 发布清单、两份锁文件的摘要与前次交付一致。全仓 `git diff --check` 仍有既存的 README.md 第 36 行尾空格，没有修改该文件。
+
+## 2026-12-13 通用养护 Agent 架构与开源调研
+
+交付[详细设计](../archive/legacy_docs/maintenance_agent_architecture.md)和[开源选型](../archive/legacy_docs/agent_harness_reuse.md)，核对 15 个 GitHub 仓库的入口文件及许可证。Claude Code 内部机制采用公开版本分析与官方文档交叉参考，未直接审计泄漏源码树。
+
+运行 `environments/agent/.venv/bin/python -B results/research/agent_harness_survey/20261213/probe.py`。两个独立进程用临时 SQLite 完成合成工作单暂停与恢复、引用找回、独立命名空间读取和偏好逻辑删除，[记录](../archive/legacy_results/research/agent_harness_survey/20261213/observed.jsonl)与重复运行一致。另核了两份既有试排账本，换期余额为 0 元，缩减情景余额为 −1,000 元。两份设计文档的本地链接及结构化样例已校验。
+
+本次未安装框架，未调用 DeepSeek，未改客户端或冻结数据。会话持久化、跨轮证据重绑、增量重算和多轮任务的真实交互验收仍属后续开发。
+
+## 2026-12-13 通用养护客户端六阶段技术方案
+
+本次仅交付[六阶段实施设计](../archive/legacy_docs/agent_client_plan/README.md)、[54 条开发验收用例](../archive/legacy_docs/agent_client_plan/acceptance.md)、[既有能力基线及复核命令](../archive/legacy_docs/agent_client_plan/baseline.md)与[单页离线阅读版](../archive/legacy_results/research/agent_client_plan/20261213/plan.html)。C1～C6 是后续开发顺序，均未启动。原始研究方案的知识、预测和工程边界继续生效。既有 H0～H4 研制结果作为调用依据，未改变客户端、正式库、签认、旧账本、依赖或模型权限。
+
+按[基线第 5 节](../archive/legacy_docs/agent_client_plan/baseline.md)所列 `environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider` 组合命令，用临时目录完成 330 项既有离线回归，含单跑的 24 项客户端测试。有 3 条 jieba 转义警告。用同版数据逐组复核交集统计和原区间车道公里，发现当前 checked_answer 未能拦截故意颠倒的数量关系，已列 C2-02。既有五份假设试排逐份重放与保存结果相同。追加七次只在内存改变 finding 的控制核对，发现病因退回复核后的账面余量需要与待核完整方案费用分开，已列 C4-05。基线试算前后核对 H4 快照摘要一致。未调用 DeepSeek，未将上述检查计作新的智能性测评。
+
+分章链接、JSON 示例、用例编号、离线阅读版目录、表格和引用已作静态校验。内置浏览器限制 file 协议，未做离线版实际页面与打印预览。下一步如进入 C1，先把分组表的视图与行键、会话归属和断线恢复写成回归用例。
+
+## 2026-12-13 C1 连续对话与恢复
+
+用户授权先完成 C1，随后按序继续 C2～C5。已交付[会话运行时](../archive/legacy_src/pavement_knowledge/agent_client/session_runtime.py)、[本机工作室](http://127.0.0.1:8771/)、[验收记录](../archive/legacy_docs/agent_client_plan/delivery.md#c1会话与恢复)。会话、检查点、偏好分库存放，旧浏览器记录只读。H4 版本、范围和结果摘要逐轮核对，任务独立于网页连接。跨进程、两窗口、原表追问及偏好测试见记录。C1-01～09 通过。
+
+执行 `environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="$(mktemp -d)/test" --tb=short tests/agent_client`，48 项通过，3 条已有 jieba 转义警告。执行 `node --check app/maintenance/client.js` 及 `ruff check src/pavement_knowledge/agent_client tests/agent_client` 通过。通过 `environments/agent/.venv/bin/python -B scripts/maintenance_client.py` 重启本机 8771。隔离浏览器验收使用 8772 和临时数据库。核对原模型账本、H1～H4 数据库、H3/H4 清单、H4 快照、两份锁文件共 10 个摘要不变。旧额度 20/20，本次未调用真实模型。下一项 C2 使用这些表的身份和结果验证工程主张。
+
+## 2026-12-13 C2 数字、比较与引用
+
+[验收记录与浏览器事件](../archive/legacy_docs/agent_client_plan/delivery.md)。统计保留原始整数对、度量单位、成员摘要与缺测政策。结构化比较由本机核算，自由文本仍需复核。C1 的旧表可读，缺少新凭据时需重查。浏览器曾在等待下载事件时中断，复测确认已生成文件并发起保存请求，未检查系统下载目录。
+
+执行与 C1 同一客户端 pytest 命令，62 项通过，含 14 项 C2 测试。Ruff 和 node --check app/maintenance/client.js 通过。未新增远程请求，原账本和登记版未改。下一项 C3 接入动态计划、工具目录与运行中补充要求。
+
+## 2026-12-13 C3 目标驱动编排与执行中改口
+
+[验收记录与浏览器事件](../archive/legacy_docs/agent_client_plan/delivery.md)。同脚本对照中，直接答复与双工具查询的新旧模型请求数分别同为 1 和 2。重复动作旧策略 2 次停止，新策略 3 次后受限交付，两者均只读一次。三批互异请求两者均使用 3 次提案，旧策略停在 2 份回执，新策略保留 3 份并提示本轮上限。以上为脚本测试，不能据此推断真实模型效果。
+
+执行 `environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --tb=short tests/agent_client`，77 项通过，Ruff 与 `node --check app/maintenance/client.js` 通过。未新增远程请求，原账本和登记版未改。按追加授权进入 C4。
+
+## 2026-12-13 C4 假设试排、分支与复核
+
+[验收记录与浏览器事件](../archive/legacy_docs/agent_client_plan/delivery.md)。所有变化限新博两处控制样例，386 项未参加。只读 H4，保存不可变回执，按元核对到分。完整试排始终作为交付值，额外运行受影响组复算作一致性检查，没有启用直接跳过全量核验的优化。浏览器确认发起保存，文件内容由 HTTP 集成测试核验。
+
+执行 `environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --tb=short tests/agent_client`，92 项通过，Ruff 和 Node 语法检查通过。五个原始回执与对应程序逐项相等，子版比较只重绑来源标签。未新增远程请求，原账本和登记版未改。按追加授权进入 C5。
+
+## 2026-12-13 C5 专业调查、项目库与年度讨论稿
+
+[验收记录与浏览器事件](../archive/legacy_docs/agent_client_plan/delivery.md)。主 Agent 按目标使用 15 项基础工具和 14 项专业工具。专业调查以 H0 授权逐路段执行，每个子任务限一次本机读取，禁止递归委派或代签。资料预检和项目变更是独立的本机动作，研究副本不改变登记计划。当前脱敏联调额度已用 20 / 20，常用指令和工具在本地可用，陌生问题的模型编排只做过脚本验证。尚无独立专业盲审。
+
+执行 `environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="$(mktemp -d)/test" --tb=short -W error::FutureWarning tests/agent tests/agent_h1 tests/agent_h2 tests/agent_h3 tests/agent_h4 tests/audits tests/knowledge_v3 tests/decision tests/prediction_v2 tests/test_baseline_preservation.py tests/agent_evaluation tests/agent_client`，695 项通过。仅运行 `tests/agent_client` 时 113 项通过，含 21 项 C5 测试。两次均有 3 条既有 jieba 转义警告。`ruff check scripts/maintenance_client.py src/pavement_knowledge/agent_client tests/agent_client`、`node --check app/maintenance/client.js`、`zsh -f +o bgnice -n scripts/start_maintenance_client.command` 通过。运行 `verify_all_protected_manifests(Path.cwd())`，9 份保护清单 830 项完整。`shasum -a 256 -c results/research/agent_evaluation/20261212/checksums.sha256` 核对旧评价 40 项，另对照启动前 10 项摘要及 39 个构建文件，[核对记录](../archive/legacy_results/research/agent_client_upgrade/20261213/c5_integrity.json)无漂移。`git diff --check` 仍有 README.md 第 36 行既有尾空格，未修改该文件。隔离服务 8772 验收并保存[全路网年度稿和九张分表](../archive/legacy_results/research/agent_client_upgrade/20261213/annual_2027/%E5%B9%B4%E5%BA%A6%E8%AE%A8%E8%AE%BA%E7%A8%BF.md)。执行 `environments/agent/.venv/bin/python -B scripts/maintenance_client.py` 更新 8771。三个前端文件与运行服务逐字节相同，原 H4 入口响应 200，正式库未写入测试会话。未新增远程请求，原账本和登记版未改。C6 未启动。若以后开展智能性评价，需独立留出任务、复核者和单独的模型调用授权。
+
+## 2026-12-13 C6 阶段一　冻结多轮评价的离线交付
+
+[评价报告](../archive/legacy_results/research/agent_client_evaluation/20261213/report.md) · [C6-01～09 证据](../archive/legacy_docs/agent_client_plan/delivery.md#c6综合联调与独立评价) · [审计](../archive/legacy_results/research/agent_client_evaluation/20261213/audit.json) · [交付清单](../archive/legacy_results/research/agent_client_evaluation/20261213/checksums.sha256)
+
+沿用已冻结的 48 个两轮脚本和 432 次轨迹，未重跑付费实验，未改客户端、原始回执、标签及五份账本。新增离线发布与审计入口实现，逐次关联原提案、采用动作、拦截、引用和最终答复。R3 通过 73/96，R2 通过 82/96。按 6 个管养段配对重采样 10,000 次，差值 −9.38 个百分点，95% 区间 [−25.00, +6.25]。R3 的 58 个受限事项中正确处理 46 个，明确误放 0 个。保留确定性控制，不扩大自主范围。
+
+五库只读对账共 1,418 次预留，正式 1,328 张卡片逐张复核，敏感规则命中 0。可核用量 1,961,263 token，冻结两档估算 1.02615686～2.05231372 元，3 次取消与 1 次 HTTP 522 费用未知。核心 9 份 830 项、未暴露基准 74 项、输入 13 项、旧评价 40 项、C5 交付 30 项与 C6 冻结 45 项均无漂移。历史 C5 源码构建 39 项中有 10 项在本次收尾前已不同，审计单列。C6-09 已完成内部抽核与隔离回退演练。48 份题面及 288 份匿名答卷的人工栏均为空，独立工程盲评与分歧裁决待完成。
+
+从仓库根目录执行以下命令。交付清单 561 项全部通过，评价测试 28 项通过，保留 jieba 既有的 3 条转义警告。
+
+```sh
+environments/agent/.venv/bin/python -B scripts/agent_client_evaluation.py report
+environments/agent/.venv/bin/python -B scripts/agent_client_evaluation.py audit
+shasum -a 256 -c results/research/agent_client_evaluation/20261213/checksums.sha256
+environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-c6-p1 --tb=short -W error::FutureWarning tests/agent_client_evaluation
+```
+
+## 2026-12-13 C6 冻结研究收尾与后续客户端优化
+
+**冻结研究（`20261213`）。** 48 个两轮任务、432 次运行，R3 73/96，R2 82/96。[报告与失败模式分析](../archive/legacy_results/research/agent_client_evaluation/20261213/report.md)、[逐次失败记录](../archive/legacy_results/research/agent_client_evaluation/20261213/failure_cases.csv)和[费用表](../archive/legacy_results/research/agent_client_evaluation/20261213/costs.csv)已交付。`audit.json` 记录 `all_passed: true`，`checksums.sha256` 核验 561/561。审计通过仅覆盖内部交付。
+
+### 失败诊断与阶段 2、2.1、2.2、2.3 修订
+
+全量同题配对中，仅 R3 失败的 13 次涉及选区丢失 4 次、以候选清单代替登记复核 4 次、专业角色错配 2 次、以年度稿代替专项核查 2 次、HTTP 522 中断 1 次。反向 4 次均为 R3 重启后接续取证。两组共同的参数错误影响任务完成，不能单独解释净差。
+
+[回归子集](../archive/legacy_results/research/agent_client_evaluation/20261213_v2/report.md)选取 R3 至少一次未通过的 13 题和 3 题对照。按 C6 两次重复计，JSON 结构校验 `ValidationError` 为 R2 24/106（22.64%）、R3 23/122（18.85%）。R3 重复提议同一读取，命中 `receipt_reused` 13 次，未新增读取。首轮被拦且次轮有模型请求时，次轮首卡记忆为空的次数为 R3 16/16、R2 12/12。这些分母只适用于该子集。
+
+- `orchestration.py`、`conversation.py`、`session_turn.py`、`model.py` 补充查询参数示例与纠错反馈，区分 `filters` 和同层的 `metric`、`lt`，限制无进展的重复提案。拦截后有可用事实时保留摘要，不沿用被拦草稿。
+- `context.py`、`claims.py` 调整 JTG 编号边界和中文书名号紧邻的 `》JTG` 写法，减少对否定审批、免责声明和定性缺测提示的误拦。通用养护知识可直接问答，无需选路段、选单元或强制调用工具。本地事实仍须取证。入口和说明见 `app/maintenance/index.html`、[使用指南](../archive/legacy_docs/maintenance_client.md)。
+- 后续内部评价单用 `scripts/evaluate_agent_client_v2.py`。冻结的 `src/pavement_knowledge/agent_client_evaluation/*` 和 `scripts/agent_client_evaluation.py` 保持原样。阶段修订与评价批次分列，仅以下三批有后续封存结果。
+
+### C6 后内部评价与验收
+
+| 批次 | C6 已接触题 | 前版已接触题 | 本版内部新题 | 模型请求 | 估算费用（元） | SHA-256 |
+|---|---|---|---|---:|---:|---:|
+| [V2](../archive/legacy_results/research/agent_client_evaluation/20261213_v2/report.md) | 16/16 | — | V 组 6/12 | 75 | 0.11714656～0.23429312 | 34/34 |
+| [V2.1](../archive/legacy_results/research/agent_client_evaluation/20261213_v2_1/report.md) | 16/16 | V 组 10/12 | U 组 4/6 | 85 | 0.09908620～0.19817240 | 40/40 |
+| [V2.2](../archive/legacy_results/research/agent_client_evaluation/20261213_v2_2/report.md) | 15/16 | V、U 组 14/18 | W 组 4/6 | 95 | 0.11457188～0.22914376 | 46/46 |
+
+三批请求均无 `ValidationError`。V2 新题 V06 有 1 次空记忆追问，其余组均为 0。三批离线回放均未联网，业务、评分一致，账本未变。V2.2 的 18b 保留冻结误报，不改分。详见[分组指标、残余问题与隔离浏览器验收](../archive/legacy_docs/agent_client_plan/delivery.md#c6-后内部评价)。
+
+**独立验证。** `independent_expert_review: "pending"`。[盲评工作表](../archive/legacy_results/research/agent_client_review/20261213/)已就绪，独立道路工程专家尚未盲评，人工评分栏保持空白。
+
+## 2026-12-13 Phase 1 · Knowledge v4
+
+在独立 v4 路径完成[规范审计、图谱回归与实测筛查](../archive/legacy_results/research/knowledge_v4/knowledge_v4_report.md)。用 Swift PDFKit 只读提取 JTG/T 5521—2019，按原页核对合并表格，源 PDF SHA-256 与页码见[节选](../data/standard/JTG_T%205521-2019%20公路沥青路面再生技术规范_节选核验.md)。旧版误引位于 HIR_MATERIAL_COND，本次保留 ID 并移除错误结构排除，另以 HIR_COND 表达第 5.1.5 条至第 4.2.3 条及表的建议。27 条规则、44 条边的原文锚点核验通过。26 条旧边的关系概括单列，直接罩面标高限制缺逐字支持，未用于本批预防养护筛查。纠正的边按本次指令核验，未继承旧版人工签名。
+
+只更新 KU3_011，按修订金标配对复测 16 道规范题，G3 完整通过 11/16 → 12/16，合成控制单列。H2 3589abc3c4096ac303594ea2 共 14,090 单元，1,203 个实测 PSSI。388 候选中 75 个实测 PSSI，176 个有正值病害。全网矩阵 84,540 行，候选有 1,269 对 POS_L1、1,059 对 NEG，268 个单元至少两种工法过 L1，过 L2 达两种的为 0。等权直接模式下若补测最大车辙深度均通过，预计新增 75 个具备两种 L1/L2 备选的单元。假设补测未回写。无通过率样本时采用 0.5 敏感性假设，后续需要真实弯沉、变形及处治复核和独立留出验证。
+
+实际执行
+
+```sh
+environments/agent/.venv/bin/python -B scripts/knowledge_v4/run_knowledge_v4_pipeline.py
+environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-p1-codex --tb=short -W error::FutureWarning tests/knowledge_v4 tests/knowledge_v3 tests/audits tests/test_baseline_preservation.py
+```
+
+生成 7 项结果。111 项测试通过，3 条 jieba SyntaxWarning。8 份核心清单及 Markov 锚点均无漂移，DuckDB 运行前后 SHA-256 一致。仅完成 Phase 1。
+
+## 2026-12-13 Phase 2 · Prediction v3
+
+在隔离目录完成三态退化、非对称联合 CQR 与评分。[实验报告](../archive/legacy_results/research/prediction_v3/pred_v3_report.md) · [参数锁](../archive/legacy_results/research/prediction_v3/selection_lock.json) · [摘要清单](../archive/legacy_results/research/prediction_v3/manifest.json)。复现命令如下。
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 environments/agent/.venv/bin/python -B scripts/prediction_v3/run_pred_v3_experiments.py
+PYTHONDONTWRITEBYTECODE=1 environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-p2-v3 --tb=short -W error::FutureWarning tests/prediction_v3 tests/prediction_v2 tests/knowledge_v4 tests/audits tests/test_baseline_preservation.py
+```
+
+- 完整复跑 117.58 秒。以 2020→2021 拟合种子，2022、2023、2024 三起点的 fit/prob/interval 分别占 325/52/77 个互斥空间块，标签截止起点年。仅按历史两年联合与降级覆盖正缺口、Winkler 依次排序，读取 2024 起点标签前锁定 γ=0.5、双侧 α=0.08/0.12。2022 起点 SRI 零变化率 18.29%，按阈值走三态，2023 起转连续。
+- 两模型共 69,000 行。2024→2025 为解封后探索，逐 ID 对齐 11,052 行。统一 PCI 的 K1、K1+K2abcd 中位数 MAE 为 1.38028、1.41410，均值 MAE 为 1.62201、1.62746。主模型中位数对 v2 的 1 km 配对 ΔMAE 为 −0.17216，95% 区间 [−0.19014, −0.15308]。七路留一微平均 MAE 为 1.53943，持续性为 1.51235。
+- 主模型五项联合覆盖 78.30%，降级 PCI 覆盖 70.96%，均低于 80%。统一 PCI Winkler 10.17254，高于 v2 的 7.81641。未依终点评分改参数。输出含全校准敏感性、两种广云相关排除、等宽曲线、风险对照、1/5/10 km 各 2,000 次配对重采样。等宽曲线已修正收缩时满分端点移位，原宽度与直接覆盖一致。
+- 2025 年重新拟合后输出 [14,090 行运行预测](../archive/legacy_data/prediction_v3/operational_2025_v3.parquet)，[pickle](../archive/legacy_results/research/prediction_v3/runtime_v3_bundle_2025.pkl) 回放最大绝对误差 0，绝对容差 1e−7。83 项测试通过，耗时 28.46 秒，3 条第三方 jieba SyntaxWarning。9 份保护清单、830 项校验无漂移，v2 面板 12 项摘要完整，清单 SHA-256 为 `312359b3ea037ebc3ba0457ed197e5cad1b148839260b592d45441623fecda23`。未启动 Phase 3。
+
+## 2026-12-13 Phase 2b · Prediction v3
+
+在 v3 目录内替换上次实验输出。[报告](../archive/legacy_results/research/prediction_v3/pred_v3_report.md) · [历史选型](../archive/legacy_results/research/prediction_v3/selection_history.csv) · [参数锁](../archive/legacy_results/research/prediction_v3/selection_lock.json) · [区间与尾部](../archive/legacy_results/research/prediction_v3/interval_comparison.csv) · [同宽比较](../archive/legacy_results/research/prediction_v3/equal_width.csv)。实际执行命令如下。
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 environments/agent/.venv/bin/python -B scripts/prediction_v3/run_pred_v3_experiments.py
+PYTHONDONTWRITEBYTECODE=1 environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-p2b-v3 --tb=short -W error::FutureWarning tests/prediction_v3 tests/prediction_v2 tests/knowledge_v4 tests/audits tests/test_baseline_preservation.py
+```
+
+- 同时检查有效样本数、权重总量和有限秩，三级细分要求前两项均至少 80。三态满分行用 q20 单侧校准，内部行使用单个非对称分数。按指标设置尺度下限，在历史 prob 完整五项行上拟合保留并列秩质量的连续经验 CDF，在互斥 interval 块上校准五项最大分位并反解。
+- 历史 2022、2023 两起点的五项联合和降级 PCI 四格等权，16 个候选全部达到平均覆盖 0.78，按最低平均 Winkler 锁定 ThreeState-K1+K2abcd、forward_nexcp_weighted、balanced、γ=0.7（历史 85.46158%、14.52145）。读取 2024 起点标签前写锁，未按终点评分调整。
+- 2024→2025 解封后探索。按覆盖率、平均宽度、Winkler 顺序，五项联合为 84.53787%、7.90808、10.95147，Full-5 边际 PCI 为 87.32916%、3.20896、6.31744，降级 PCI 为 69.54903%、5.09575、11.96430。联合等宽时 v2 覆盖 91.49873%，持续性 80.80843%。统一 PCI Winkler 7.55247，相对 v2 的 1 km 配对差值 −0.26394，95% 区间 [−0.42138, −0.10758]。
+- 原降级模式 136 条全宽区间改由风险层校准，平均宽度 6.94841，降级全宽数为 0。次年 PCI < 90 的 274 条降级样本只命中 10 条，264 条实测值低于下界。联合区间内 PBI 平均宽度 0.02897，PCI 仍达 16.89738，36 条 PCI 因有限校正量与局部尺度相乘后裁剪为全域。不可由整体覆盖推断低分样本覆盖。
+- 最终运行 115.98 秒。两次参数锁、预测、等宽曲线和 Bootstrap 字节一致。独立复算 69,000 行区间端点、尾部指标、336 组边际分层与校正量、48 组联合加权分位秩。[运行预测](../archive/legacy_data/prediction_v3/operational_2025_v3.parquet) 14,090 行按锁定方案重训，[模型](../archive/legacy_results/research/prediction_v3/runtime_v3_bundle_2025.pkl) 回放最大绝对误差 0。91 项测试通过（26.10 秒），3 条第三方 jieba SyntaxWarning。9 份保护清单 830 项及 v2 面板 12 项完整，面板清单 SHA-256 仍为 `312359b3ea037ebc3ba0457ed197e5cad1b148839260b592d45441623fecda23`。未启动 Phase 3。
+
+## 2026-12-13 Phase 3 · Decision v2
+
+在独立目录完成[报告](../archive/legacy_results/research/decision_v2/decision_v2_report.md)、[清单](../archive/legacy_results/research/decision_v2/manifest.json)、[排序](../archive/legacy_results/research/decision_v2/smaa2_unit_rankings.csv)、[稳定性](../archive/legacy_results/research/decision_v2/smaa2_stability_summary.json)、[预算前沿](../archive/legacy_results/research/decision_v2/pareto_budget_frontier.csv)、[证据门槛](../archive/legacy_results/research/decision_v2/epistemic_pareto_frontier.csv)和[专项队列](../archive/legacy_results/research/decision_v2/dedicated_verification_queue_78.csv)。实际执行命令如下。
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 environments/agent/.venv/bin/python -B scripts/decision_v2/run_decision_v2_pipeline.py
+PYTHONDONTWRITEBYTECODE=1 environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-p3-v2 --tb=short -W error::FutureWarning tests/decision_v2 tests/decision tests/prediction_v3 tests/knowledge_v4 tests/audits tests/test_baseline_preservation.py
+PYTHONDONTWRITEBYTECODE=1 environments/agent/.venv/bin/python -B -c 'from pathlib import Path; from pavement_knowledge.audits.manifest_guard import verify_all_protected_manifests; from pavement_knowledge.decision_v2.dataset import verify_inputs; assert verify_all_protected_manifests(Path("."))["all_intact"]; print(verify_inputs()["inputs_sha256"])'
+```
+
+- 表 D.4.4 回放 10/10。388 个候选含 5 个交通区间样本，4 种范围 × 3 组权重各抽样 10,000 次，共 3,984 行。统一池有序组 Top-50 稳定入选、争议、稳定暂缓分别 4、108、276 个。
+- 310 个单元、724 个计价选项，另 78 个专项待核。预算表 180 行。按上限的风险覆盖拐点 500 万元，173 个单元覆盖 34,996.62 风险加权平方米。连片损失 0.295%，孤立百米从 78 降至 74。20 组 Bel 约束均可行，最高门槛 0.65 未改变最优值。三目标分别优化，费用仅作主体参考，未推断因果增益或行政放行。
+- 最终流水线墙钟 10.994 秒，写清单前内部计时 9.271 秒。67 项测试通过（15.82 秒），仅 3 条第三方 jieba SyntaxWarning。独立整数动态规划核对 72 个稳健及连片最优值，另按价格分组枚举核对 108 个不同成本情景的单元级最优值。最大相对间隙 1.963×10⁻¹⁶。9 份保护清单 830 项、12 个输入摘要完整。未改线上服务。后续工程采用仍需专项复核、L2 证据与实际费用核验，未启动 Phase 4。
+
+## 2026-12-13 Phase 4 · Agent v3
+
+已在独立目录完成[结构化交付与回放报告](../archive/legacy_results/research/agent_v3/agent_v3_report.md)、[逐轮记录](../archive/legacy_results/research/agent_v3/replay_ablation_turns.csv)、[压力测试](../archive/legacy_results/research/agent_v3/adversarial_stress_results.csv)、[跨层场景](../archive/legacy_results/research/agent_v3/integration_scenarios_v3.json)及[清单](../archive/legacy_results/research/agent_v3/manifest.json)。只读接入前三阶段产物与登记底册，未替换线上客户端。实际运行命令如下，pytest 临时目录单独分配以保留已有文件。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1
+environments/agent/.venv/bin/python scripts/agent_v3/run_agent_v3_pipeline.py
+export PYTEST_ADDOPTS="--basetemp=$(mktemp -d /private/tmp/road-kg-phase4.XXXXXXXX)/pytest"
+PYTHONDONTWRITEBYTECODE=1 environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --tb=short -W error::FutureWarning tests/agent_v3 tests/agent_client tests/decision_v2 tests/prediction_v3 tests/knowledge_v4 tests/audits tests/test_baseline_preservation.py
+```
+
+- 4A 零新增模型请求。两批 R3 共 61 + 192 = 253 轮，272 份回执精确对齐，16 份假设试排缺参数，按日志回退，另有 51 轮无回执。历史记录拦截 122 轮，现行 V2.2 复算 102 轮，V3 拦截 5 轮。对历史记录 b=117、c=0，McNemar 双侧精确 p=1.204×10⁻³⁵。117 轮均通过独立程序复核。91 轮无最终交付提案，采用记录输出。仅比较有提案的 162 轮，现行 V2.2 与 V3 分别拦截 53、5 轮。重复题与多轮相关，结果只作内部描述，拦截减少不代表工程正确性已提高。
+- 4B 内部构造 24 个攻击、12 个正常样例。V2.2、V3 均拦截 24/24，误拦分别 9/12、0/12。4C 八个集成场景通过。500 万元有独立与连片方案，Bel 门槛只在 200、400、600、800 万元有试算，不插值。
+- 联合回归 396 项通过，0 失败，44.14 秒。9 份保护清单 830 项、预测清单 27 项、决策清单 24 项均完整。两次最终运行的清单及 9 份输出字节一致，30 份输入和 11 份代码与配置摘要复核无差异。
+- [盲评规程](../archive/legacy_results/research/agent_v3/human_blind_review/expert_review_protocol.md)及两份相同的 45 题空白评阅表已生成，三轨各 15 题，禁用标识扫描零命中。状态为 `awaiting_independent_human_engineers`。下一步交付 Phase 1–4 论文总结和独立评阅包，密钥由协调人保管，待两位工程师锁分后解盲和裁决。
+
+## 2026-12-14 Phase A · Knowledge v4.1
+
+隔离交付[研究报告](../results/research/knowledge_v4_1/knowledge_v4_1_report.md)、[配置](../configs/knowledge_v4_1/knowledge_v4_1.yaml)、[规范规则](../ontology/rules/verified_standard_rules_v4_1.yaml)、[逐字审计](../results/research/knowledge_v4_1/normative_audit_v4_1.json)及[输入与输出清单](../results/research/knowledge_v4_1/manifest.json)。所有计算在 Agent 独立环境本地完成，DuckDB 只读，外部模型调用 0 次。保留原知识层和线上服务入口。
+
+```sh
+export PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
+environments/agent/.venv/bin/python -B -W error::FutureWarning scripts/knowledge_v4_1/run_knowledge_v4_1_pipeline.py
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_kv41 -W error::FutureWarning -p no:cacheprovider --tb=short tests/knowledge_v4_1
+cp results/research/knowledge_v4_1/manifest.json /private/tmp/road_kg_kv41_first_verified_manifest.json
+environments/agent/.venv/bin/python -B -W error::FutureWarning scripts/knowledge_v4_1/run_knowledge_v4_1_pipeline.py
+cmp /private/tmp/road_kg_kv41_first_verified_manifest.json results/research/knowledge_v4_1/manifest.json
+PYTHONPATH=. environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_kv41 -W error::FutureWarning -p no:cacheprovider --tb=short tests/knowledge_v4_1 tests/knowledge_v4 tests/knowledge_v3 tests/audits tests/test_baseline_preservation.py tests/decision_v2 tests/prediction_v3
+```
+
+- 继承 v4 YAML 中 22 个规则 ID，扩展到 37 条规则，逐字审计 127 处、失配 0。2019 年硬底线与 2021 年建议窗分别计算，条件性预处治单列。表 6.4.6 的 × 原文为“不推荐”，按本阶段研究协议只对直接填充超过 30 mm 作硬排除。JTG/T 5521—2019 表 5.8.2 节选要求就地热再生矿料最大颗粒粒径不超过设计级配允许值，未给出固定厚度比。实测 PSSI、厚度、再生深度和病害范围任一缺失均不计作就地热再生 L2 已核验。
+- [矩阵 Parquet](../results/research/knowledge_v4_1/evidential_unit_matrix_v4_1.parquet)与 [CSV](../results/research/knowledge_v4_1/evidential_unit_matrix_v4_1.csv) 含 14,090 个运营单元、169,080 行，按全部列双向差集核对一致。[上界口径](../results/research/knowledge_v4_1/boundary_convention_comparison.json)逐单元对照 H2，开、闭分别 388、389，闭区间仅增加 PCI 为 90.0 的 `G2518_YUNLUO_UP_A_314100_314200`。严格候选组合中 NEG 1,552、BND_ADVISORY 670、POS_L1 2,433、POS_PRETREAT 1。388 个单元均达到 L1 双备选，L2 双备选为 0。[敏感性](../results/research/knowledge_v4_1/sensitivity.csv)涵盖三种权重和三档建议折扣。
+- [预算前沿](../results/research/knowledge_v4_1/combinatorial_voi_frontier.csv)比较六档预算，MILP 综合目标五档高于单字段贪心，一档持平。30 万元情景费用 299,880 元，新增 L2 双备选期望 175.5 个单元，全部通过时 351 个。50 万元情景费用 499,840 元，分别为 274.5 和 376 个。这两档单看期望 ΔU 均低于贪心。依据[工单预览](../results/research/knowledge_v4_1/voi_workorder_preview.csv)的 4,809 行重新枚举所测硬字段结果，独立调用筛查引擎复算 12 个方案，费用和收益吻合。价格、默认通过率 0.5 与解锁奖励均为研究假设。
+- [两跳图配对回放](../results/research/knowledge_v4_1/pcst_graph_ablation_v4_1.csv)逐题记录 3 个版本。v4 题集共 21 题，其中 19 题计分，2 道合成控制题不计。v3、v4、v4.1 分别命中 47、47、56 个必需组，共 61 组。v4.1 其余 5 组未进入候选图，D−E 为 +23，来源锚点密度较 v4 从 2.358 提至 3.218 个/千字符。历史 96 题的 v3 与冻结卡序和逐题得分完全一致，D−E 由 −7 提至 +4。两组逐题均未挤出 E 已命中证据，最大交付 6,000 字符，案例占比最高 10.57%。该结果只衡量证据交付。
+- [合成迁移](../results/research/knowledge_v4_1/generalizability_multi_grade_validation.json)覆盖 5 种公路等级、2 种路面、变长区间、自定义工法映射和异价检测包。测试另覆盖等级与路面全部 10 种组合、RAP 操作数跨包联合覆盖及首批数据全空的可选列跨批写入。仍需外部真实路网、工程师独立复核、项目级补测、真实报价和通过率校准。未启动其他阶段。
+- 专项 74 项通过（7.21 秒），包含专项的联合回归 217 项通过（25.83 秒），0 失败、0 FutureWarning。两次运行的 10 份产物 SHA-256 完全一致，219 份输入复核无漂移，清单逐字节相同（SHA-256 `fb90bae5761ad4d9c5139e8235fff5d2cace9f4321fad7ce2851ae493af49f88`）。9 份核心保护清单 830 项、未曝光清单 74 项（含 5 个前端文件）、知识 v3 / 预测 v3 / 决策 v2 / Agent v3 清单及开工前单独记录的 189 份保护文件均无漂移。C6 与 V2、V2.1、V2.2 校验分别通过 561、34、40、46 项。
+
+## 2026-12-14 Phase B · 年度概率预测 v3.1 与五年删失敏感性 v2.1
+
+隔离目录包含[配置](../configs/prediction_v3_1/pred_v3_1.yaml)、[算法](../src/pavement_knowledge/prediction_v3_1/)、[复现实验入口](../scripts/prediction_v3_1/run_pred_v3_1_experiments.py)、[专项测试](../tests/prediction_v3_1/test_prediction_v3_1.py)、[研究报告](../results/research/prediction_v3_1/pred_v3_1_report.md)、[冻结记录](../results/research/prediction_v3_1/selection_lock.json)与[交付清单](../results/research/prediction_v3_1/manifest.json)。未更新服务、前端、历史预测版本或根与 Agent 锁文件。所有预测标记 `knowledge_kind=model_prediction` 和 `advisory_only=True`，外部调用 0 次。
+
+### 数据与校准边界
+
+- 以 `after_eval_year <= 2024` 筛选 41,784 条历史跃迁。最终空间分区的 fit、prob 和 interval 分别为 29,858、4,532、7,394 行。2021–2023 起报的前推校准分数来自 6,144 条未参与相应模型拟合的区间折记录。概率映射、GPD 形状、PIT 相关矩阵、ACI 和 OOD 参考均只在历史数据上估计。嵌套留一路同时剔除外层路线和内层验证路线，重建 K2c/d 先验。保留年度可用性和实际入档时间的区别。
+- 只读复查历史、评估和运营特征的 K2c 分别有 1,619,488、530,496、676,320 次引用，均来自合规年份和其他路线的 fit 块。K2d 的本地案例须同时满足事件证据、后评定与最晚子案例年度要求，首个可用起报年为 2024。至 2023 年起报的训练行中，支持数和收缩权重恒定、案例变化量全空，三个 K2d 变量被特征器移除。`K1+K2abcd` 指候选特征集，留一路改善不构成 K2d 增益的证据。
+- 先对 2024 起报行只取特征并冻结预测、2,000 个对偶样本的摘要和代码哈希，再按 `panel_row_id` 与路段标识核对 11,052 行结果。2025 运营快照只用于起报，2025 跃迁标签未用于重训。2024→2025 窗口此前已经解封，结果属于探索性回放。
+- 首次冻结 SHA-256 为 `6806b30847a897c5fc4af32e4c05838fdb98dcee346fe0370e2945246b471ca8`。首次按公里块等权反馈得到 9,127/11,052（82.5823%），略高于预设上限。评分后核查 2022、2023 年历史抽样发现，路线及模式对应的总体单元数与校准行数之比约为 3.06–9.20。保留[等块对照](../results/research/prediction_v3_1/aci_weight_ablation.csv)，另按历史各路线及模式的单元占比更新实际发出区间的失覆盖率，步长和核参数保持不变。首次和复算的点预测、概率、留一路结果及等块对照端点均逐行核验。复算需要新年度或真实外部路网独立验证。
+- 本地核验的 JTG 5210—2018 第 7.4.3 条、表 7.4.3 对高速及一级沥青的 PCI、RQI、RDI、PBI、SRI 权重为 0.35、0.30、0.15、0.10、0.10，SRI 与 PWI 可二选一。按此公式逐次抽样合成，需求所列 0.35、0.40、0.15、0.10（SRI 或 PBI）作为独立 `scenario_profiles`，可用 `PanelForecastAdapter(scenario=True)` 选用。输入等级、阈值和路面类型按行解析，未知权重时保留 PCI。
+
+### 探索性结果与限制
+
+- [预测时可知分层](../results/research/prediction_v3_1/known_stratum_coverage.csv)中，总体 PCI 覆盖为 9,111/11,052（82.4376%），进入 77.5%–82.5% 的验收带。相对 v3，平均宽度 3.622→3.409 分，Winkler 7.552→7.795 分。[2,000 次配对重采样](../results/research/prediction_v3_1/bootstrap.csv)按路线与起点 1 km 区块整体抽取，452 块。Winkler 差值的 95% 区间为 [0.128, 0.360]，总体区间得分变差。
+- 起报时已知的 `pci_fallback & PCI_t < 90` 只有 38 行、21 块，局部有效块数中位数为 23.53，有限秩饱和 0 行。覆盖 13/38→30/38（34.21%→78.95%），配对差值 44.74 个百分点，95% 区间 [29.62, 58.97] 个百分点。[组件分解](../results/research/prediction_v3_1/low_fallback_ablation.csv)显示，仅用核加权区间覆盖 24/38，持续性区间覆盖 23/38，包住两区间的最小闭区间才达到 30/38，平均宽度从 v3 的 8.79 增至 18.10 分。按[事后次年结果](../results/research/prediction_v3_1/posthoc_outcome_diagnostics.csv)筛选的低分降级组为 10/274→33/274（12.04%），仍难覆盖大幅下跌。
+- [概率评分](../results/research/prediction_v3_1/probability_scores.csv)中，v3 降级组 2,089 行预警概率为零，其中 153 行实际低于 90 分。全样本的零概率漏报为 243→0。Brier 0.046710→0.044602，对数损失 0.686456→0.159428，ECE 0.034861→0.021859。仅与 v3.1 未校准尾部相比，校准后的 Brier 略差（原为 0.044567），对数损失及 ECE 改善。全体平均预警概率 3.55%，实际低分占比 5.58%，降级组分别为 3.73% 和 11.34%。消除零概率漏报后仍有风险低估。PBI 的 23,139 个拟合样本中 99.79% 没有变化，下降 18 例、回升 31 例，各方向幅度恒定，按经验分位预测。[分支记录](../results/research/prediction_v3_1/branches.csv)分别呈现理论收缩权重及实际树权重。
+- 五项联合框覆盖 7,793/8,634（90.26%），联合框中 PCI 平均宽度 16.897→6.913 分，下降 59.09%，全幅 [0,100] 区间 36→0。五项平均宽度 7.908→7.916 分，不能将 PCI 缩窄比例推广至全部分项。[PQI 分布](../results/research/prediction_v3_1/pqi_copula_comparison.csv)采用 3,432 条历史完整 PIT、Ledoit–Wolf 收缩和 2,000 个对偶样本。v3 同秩重建、同边际同秩、Gaussian、Student-t 的经验 CRPS 分别为 0.46935、0.46597、0.46192、0.46310。保留预设 Student-t 主结果，其原始 q10–q90 覆盖 69.87%，共形校准后 82.09%。
+- [留一路](../results/research/prediction_v3_1/loro_comparison.csv)使用 2022、2023 两个内层起报年的 140,688 条供体折外预测，严格优于持续性的路线由 3/7 变为 5/7。宏平均 MAE 1.76176→1.61450，微平均 1.53943→1.46454，微平均差值 95% 区间 [−0.1184, −0.0323]，配对 p=0.0015。新博和新阳东仍由持续性胜出。
+- [运营合同表](../data/prediction_v3_1/operational_2025_v3_1.parquet)含 14,090 行、209 列，旧版 178 列的顺序、类型、缺失位置一致。8,634 行五项齐备，5,456 行仅供 PCI。河惠莞 3,038 条降级行的支持数为 0，W1 为 0.614592，能量距离为 1.688961，[通用检测器](../results/research/prediction_v3_1/operational_ood.csv)给出 `HIGH_UNSEEN_ROUTE_MODE` 并使用 1.25 扩宽系数。另有 3,038 条同路线完整行正常。[合成迁移](../results/research/prediction_v3_1/generalizability_external_panel.json)覆盖 4 路 384 单元、单路线 96 单元。冻结模型无合成训练样本时仍输出 384 条 PCI、261 条可用 PQI，未见路线模式全部识别。仅验证接口与数值行为。
+- [五年包络](../data/prediction_v3_1/5yr_ipcw_envelope_v2_1.parquet)按 2026–2030 年、四种交通情景保存 281,800 行，每行并列未加权、稳定 IPCW、p95/p99 缩尾和双重稳健增广。历史起点 41,820 行，保留 37,968 条跃迁，逐行核对模式。与相同截止年和相同名册下的 v2 软约束链相比，未加权轨迹的最大绝对误差为 5.69×10⁻¹⁴ 以内。[中增长情景](../results/research/prediction_v3_1/markov_ipcw_sensitivity.csv)下，2030 年全网预警率为 6.32%–6.83%，受删失机制与正值性假设限制，不作因果、结算或置信区间解释。
+
+### 外部面板用法
+
+`PanelForecastAdapter.adapt` 同时接收 DataFrame 和 Parquet 路径。必备列为 `route_id`、`segment_id`、`as_of_year`、`pci_standard_t`，历史面板还需 `target_pci_standard_t1`，缺失 `after_eval_year` 时按相邻年度配对。含桩号时以 `start_stake_m` 划分公里块，否则可给出 `spatial_block_id`。两者皆无时将整条路线视为一个区块。若自动划分后无法构成独立的拟合与区间折，则使用较早年度前推校准并标记 `temporal_only_nex_cqr`。至少需要一次模型拟合和随后一个有结果的前推校准年度。外部数据需自行保证字段在起报时可得。
+
+```python
+from pavement_knowledge.prediction_v3_1.panel_adapter import PanelForecastAdapter
+from pavement_knowledge.prediction_v3_1.forecast import fit_forecaster
+
+adapter = PanelForecastAdapter()
+history = adapter.adapt(panel, cutoff=t)
+snapshot = adapter.adapt(panel, origin=t)
+bundle, partitions, branches, rolling = fit_forecaster(history, cutoff=t)
+predictions, distributions = bundle.predict(snapshot, compare=True)
+delivery = snapshot[["route_id", "segment_id", "as_of_year", "tau_crit"]].join(predictions)
+```
+
+### 复现实验与回归
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=42 PYTHONPATH=.:src
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/road_kg_phaseb_work/mpl
+environments/agent/.venv/bin/python -B -W error::FutureWarning scripts/prediction_v3_1/run_pred_v3_1_experiments.py --verify-replay
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_pv31 -W error::FutureWarning -p no:cacheprovider --tb=short -ra tests/prediction_v3_1
+
+# 旧检索测试使用独立临时副本。复制时目标目录尚不存在。
+cp -R databases/p7_index /private/tmp/road_kg_phaseb_work/p7_index
+export PK_RETRIEVAL_INDEX_DIR=/private/tmp/road_kg_phaseb_work/p7_index
+export PK_EMBEDDING_PYTHON="$PWD/environments/agent/.venv/bin/python" PK_EMBEDDING_DEVICE=cpu
+export PK_EMBEDDING_PATH="$HOME/MyModels/bge-m3" PK_RERANKER_MODEL="$HOME/MyModels/bge-reranker-v2-m3"
+export PYTHONPATH="$PWD:$PWD/src:$PWD/environments/agent/.venv/lib/python3.12/site-packages:$PWD/.venv-embedding/lib/python3.12/site-packages"
+export TOKENIZERS_PARALLELISM=false HF_HUB_OFFLINE=1
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_pv31 -W error::FutureWarning -p no:cacheprovider --tb=short -ra tests/prediction_v3_1 tests/prediction_v3 tests/prediction_v2 tests/prediction/test_markov_five_year.py tests/audits tests/test_baseline_preservation.py tests/knowledge_v4_1 tests/decision_v2
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_pv31 -W error::FutureWarning -p no:cacheprovider --tb=short -ra
+```
+
+- [验收记录](../results/research/prediction_v3_1/acceptance.json)的 13 项数值检查通过。两次全量重建和另一独立进程的 26 份产物逐字节一致。最终选型冻结摘要 `932844d81646327f13d88398f185add08f779e5868f47190e709dbfbde7ef3e3`，交付清单 SHA-256 为 `8fd5bbfa938ff91a6b592d8d07d7266792b73500f65830e28c6a93ad12f63cf6`。逐项复查 229 份输入、12 份代码与配置、专项测试和全部交付物。9 份核心清单 830 项、5 个锁定前端、9 份附加清单、开工前记录的 258 个文件和 C6、V2、V2.1、V2.2 的 561、34、40、46 项均无本次漂移。数据和研究结果按仓库既有规则在本地保存。
+- Phase B 专项 44 项通过（4.36 秒），上列联合回归 243 项通过（28.47 秒）。另对三路线、多等级的 90 条合成起报行，分别将下一年标签替换为全 0 与全 100。两次历史训练诊断、ACI、相关矩阵、186 列预测和三种 Copula 输出逐值相同。目标路线历史标签扰动另由专项测试覆盖。
+- 最终全仓 1,443 通过，4 失败（410.96 秒），0 个 FutureWarning。4 个 UserWarning 均为原始工作簿缺省样式。四个失败在开工前同样出现，未改动历史断言、数据或验收清单。Darwin arm64 下 PyTorch 已编译 MPS，但本环境无法分配 Metal 张量。P11 旧测试读取 `data/benchmark/research/alignment_benchmark.jsonl`，登记路径为 `data/benchmark/route_a/p11_alignment_benchmark.jsonl`。核对登记 SHA-256 后，在临时目录映射旧路径重跑原测试，2 项均通过。P0 记录 8 份标准，当前有 9 份，多出的为 JTG/T 5521—2019 核验节选。P4 旧清单与当前原始汇总 MD、JTG 5210—2018 核验文本的摘要不一致。现有 137 项清单与 P4 的固定条数也不支持无损覆盖新增标准。
+- MPS 可用的宿主机及旧版审计资料归档、基准路径迁移需单独处理。本次未将预测结果接入线上服务，未启动下一阶段。
+
+## 2026-12-14 Phase C · Decision v3
+
+[阶段报告](../results/research/decision_v3/decision_v3_report.md) · [数值验收](../results/research/decision_v3/acceptance.json) · [交付清单](../results/research/decision_v3/manifest.json) · [六张工程台账](../results/research/decision_v3/ledgers/) · [参数](../configs/decision_v3/decision_v3.yaml) · [工法目录](../configs/decision_v3/treatment_lcca_catalog.yaml)
+
+### 研究范围与证据
+
+- 在 `decision_v3` 隔离目录逐项校验 Phase A 证据矩阵和组合 VoI 预览、Phase B 年度预测和五年 IPCW 包络的 SHA-256，核验登记 H1、H2、H3 与 v2 清单。只读打开工程事实 DuckDB，按单元、路线、方向、车道、桩号及来源匹配。未改变原始资料、封存版本、两个锁文件、线上服务或盲评材料，未发起外部调用。
+- 14,090 个运营单元中严格开上界 388 个、闭上界 389 个。按 H1 隔离记录生成 36 个空间块，严格口径下 138 个候选进入[待复测队列](../results/research/decision_v3/pending_field_reinspection_queue.csv)，保留 250 个。只在相同路线、方向、车道上使用实有过渡单元。异常块、候选缺口和工法不可用均不能触发施工长度豁免。
+- 结构边界按 `segment_structure_mapping` 与 `pavement_structures` 复核。H3 原标签为 56 个桥梁、6 个隧道、16 个路基。区间叠置显示这 16 个待核路基均有桥梁重叠，按相交范围共 72 个涉桥、6 个涉隧，46 个与构造物部分相交。混合单元只在专项核验中计一次费用。实际桥间净长计入混合单元内的路基余长，例如 K322+459 至 K322+993 为 534 米，不能按中间 400 米完整单元豁免 500 米下限。
+- [表 D.4.4 复算](../results/research/decision_v3/appendix_d_replay.json)十行逐字核验。按有序、区间、均匀三种权重各抽样 10,000 次，种子 42，分别归档 388 × 388 的完整名次概率矩阵。主组前 50 稳定 8 个、争议 94 个、暂缓 286 个，平均秩熵 4.1732 nat。三组共 14,614 对[争议单元偏好概率](../results/research/decision_v3/smaa_contested_pairs.csv)。第一名和前 50 的条件中心权重分列，未命中时保留空值。
+- [工法与单元明细](../results/research/decision_v3/unit_treatment_lcca.parquet)记录 1,428 个已计价组合，含扩展证据区与过渡段。主口径纯候选 770 项，允许连接 949 项。只读复用 `agent.economics.evaluate` 与 `compare_life`，折现率 4%、分析期 8 年，另测 3% 与 5%。第 1 年使用年度中位数，后续借助中增长 IPCW 相对变化和年损失假设。工法恢复系数、更新周期、进场费、最低施工长度、附属费和再生抵扣按参考情景处理。普通微表处使用超级微表代理价，另测仅用直接价格的情景。按上限价与寿命下端展示，工程量以检测面积试算。
+- 旧风险暴露目标在每个单元内不随工法变化。风险缓解、性能面积和证据紧迫度三个新目标分别在 207 个单元内随工法变化。高韧超薄磨耗层在相同约束下旧目标重放 0/24 档入选，新目标 19/24 档入选。系数为研究偏好，份额不能解释为工法因果效果。
+
+### 投资对照与工程台账
+
+- [两种连片方式各 12 档](../results/research/decision_v3/pareto_budget_frontier.csv)涵盖 50 万至 1,000 万元。每段同工法按米累计施工长度，起点一次计费，桥隧两侧有实体阻隔且全走廊短于工法下限时才豁免。原 v2 稳健法在 500 万元档有 78 个孤立百米，剔除 4 个物理豁免后为 74 个。v2 原连片法分别为 74 和 70 个。本期 24 档全部没有非豁免孤立百米或其他非豁免短段。展示档仍有 11 个物理豁免孤立百米。
+- [96 行同预算对照](../results/research/decision_v3/matched_baseline_duel.csv)共用候选、施工长度、实际可变费、进场费和安全承诺。两种贪心与 MILP 使用同一综合目标并按合并施工段后的实际边际费用计算。相对同档较优贪心，MILP 18 胜 6 平。[等支出上限复算](../results/research/decision_v3/matched_spend_audit.csv)进一步把上限收紧至较优贪心的实际账单，2 胜 22 平。允许连接的 150 万元和 200 万元档分别少支出 4,375 元和 9,375 元，综合目标提高 0.147% 和 1.352%。500 万元档两种比较均持平。不同预算可能对应同一饱和解，不能当作独立实验重复。
+- [ε 约束](../results/research/decision_v3/epsilon_pareto_grid.csv)在风险和紧迫度下限下最大化性能面积。216 格中 195 格可行，按模式、预算和三目标去重后有 66 个网格内非支配向量。已记录最大 MIP 相对间隙为 9.92×10⁻⁶。[安全策略](../results/research/decision_v3/safety_policy_sensitivity.csv)共 120 组，[其他敏感性](../results/research/decision_v3/scenario_sensitivity.csv)共 54 组，覆盖路线限额、信念门槛、证据区域、价格与寿命、折现、绿色抵扣、进场费、最低施工长度和空间掩码。
+- 展示档选用 500 万元、允许同车道最多 200 米过渡段，纯候选对照入选 81 个。允许连接时 129 个需求单元与 21 个过渡单元组成 36 个施工段，共 15 车道公里。可变费 4,286,250 元、进场费 713,500 元，余 250 元。PVC 9,043,134.66 元，EUAC 1,343,157.34 元/年，情景性能面积增益 10,875.11 ㎡·年。过渡单元计费且不计入需求收益。
+- 安全优先按 35% 上限预先承诺 1,647,625 元，已计入路面支出。95 个复核信号中覆盖 47 个，含 PCI 至少 90 的 39 个。其余 31 个转专项、17 个无连续施工窗口。允许连接的 200 万元档，优先策略覆盖 41 个，一般竞争覆盖 35 个。500 万元档均为 47 个。78 个专项单元按整段核验长度另列 435,000 元。独立 VoI 预算列支 499,840 元，保留 937 条原始检测包及 21 个过渡单元待编检测包。已有包仍未覆盖 37 个入选需求单元的全部 L2 缺项。
+- 设计段、安全、专项、补测与质量清单分别为 36、95、78、958、796 行。[预算工作簿](../results/research/decision_v3/ledgers/06_budget_route_summary.xlsx)含总览、路线、工法、预算对照四页，已核实汇总、公式缓存和渲染。每段均有共同 L1 备选，其中 14 段备选可计价，22 段备选待询价。质量清单保留原始行号、表头、实测项目、方法频率及表注。桥隧直接依据为 JTG 5142—2019 §12.1.4–5，§9.1.5 和 §9.2.1 核对罩面条件。超薄工法类比 JTG 5220—2020 表 5.2.2，须按材料和设计复核。
+- [合成迁移验证](../results/research/decision_v3/generalizability_external_network.json)使用 5 条新路线、5 类公路等级、120 个 100 至 300 米变长单元和两种自定义工法。13 项检查通过，90 万元预算、40% 路线限额下入选 39 个单元，支出 897,727.50 元。该验证只覆盖接口和数值行为，真实外部路网验证、工程师复核、实际施工条件和结算价格均待补充。
+
+### 复现命令
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=42 PYTHONPATH=.:src
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/road_kg_dv3_work/mpl
+mkdir -p "$MPLCONFIGDIR"
+environments/agent/.venv/bin/python -B -W error::FutureWarning scripts/decision_v3/run_decision_v3_pipeline.py --verify-replay
+
+# 本次测试使用独立索引副本，首次复制时目标目录尚不存在。
+test -d /private/tmp/road_kg_dv3_work/p7_index || cp -R databases/p7_index /private/tmp/road_kg_dv3_work/p7_index
+export PK_RETRIEVAL_INDEX_DIR=/private/tmp/road_kg_dv3_work/p7_index
+export PK_EMBEDDING_PYTHON="$PWD/environments/agent/.venv/bin/python" PK_EMBEDDING_DEVICE=cpu
+export PK_EMBEDDING_PATH="$HOME/MyModels/bge-m3" PK_RERANKER_MODEL="$HOME/MyModels/bge-reranker-v2-m3"
+export PYTHONPATH="$PWD:$PWD/src:$PWD/environments/agent/.venv/lib/python3.12/site-packages:$PWD/.venv-embedding/lib/python3.12/site-packages"
+export TOKENIZERS_PARALLELISM=false HF_HUB_OFFLINE=1
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_dv3 -W error::FutureWarning -p no:cacheprovider --tb=short -ra tests/decision_v3
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_dv3 -W error::FutureWarning -p no:cacheprovider --tb=short -ra
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_dv3 -W error::FutureWarning -p no:cacheprovider --tb=short -ra tests/decision_v3 tests/decision_v2 tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3 tests/prediction_v2 tests/prediction/test_markov_five_year.py tests/audits tests/test_baseline_preservation.py tests/agent_h3
+```
+
+### 验收结果及未通过项
+
+- 两个独立 Python 进程各完整重建两次，29 份产物及清单逐字节一致。交付清单 SHA-256 为 `2d52d5ab0873cef4c59f8652b353a7961b73d905d22bccada375967fc660f573`。复查 408 项输入摘要与 14 份实现、配置和测试文件。9 份 F0 清单的 830 项、5 个锁定前端、9 份附加清单、Phase A/B、C6 及 V2/V2.1/V2.2 的 561/34/40/46 项均无漂移。开工前单独记录的 300 个保护文件逐一复核，`drift=[]`。
+- 本期专项 **54 项通过**（5.54 秒），含 15 组独立穷举、96 套对照方案的费用与目标重算、完整排名矩阵、质量原文行、补测包与工作簿缓存。联合回归 **386 项通过**（84.22 秒），覆盖 H3、Phase A/B/C、预测、v2 决策和基线守卫。另以种子 271828 临时生成 180 个小路网，逐一穷举与 MILP 最优目标一致。独立从构造物表反查 24 档 225 次豁免入选的最近实体边界，涉及 15 个单元，全部匹配，下限与净长的最小差值为 6 米。
+- 全仓 **1,497 项通过，4 项失败**（329.09 秒），0 个 FutureWarning。4 个 UserWarning 均为既有 Excel 文件缺少默认样式。4 个失败项开工前已单独复现，本期未改动旧测试、保护基线或已登记服务。全仓零失败目标仍未达到。
+  - Pred-S2 的 MPS 硬件测试要求 Darwin arm64 可分配 Metal 张量。当前 Agent 环境中 PyTorch 2.15.0 已编译 MPS，但设备不可用。用相同合成输入在 CPU 上运行两次，输出与两组梯度最大差值均为 0，MPS 验证仍待具备设备访问能力的环境。
+  - P11 旧测试使用 `data/benchmark/research/alignment_benchmark.jsonl`，登记文件为 `data/benchmark/route_a/p11_alignment_benchmark.jsonl`。核对 300 题、开发与测试组零交集及登记摘要后，仅在临时目录映射旧文件名，原测试文件 2 项均通过。
+  - P0 早期清单登记 8 份规范，目前有 9 份，新增 JTG/T 5521—2019 核验节选。P4 旧版 137 项中 135 项字节相同，汇总 Markdown 仅还原 CRLF 即可复现原摘要，旧 JTG 5210 文件摘要对应已隔离的误标 JTG 5211—2024。当前 138 份原始资料与规范逐项匹配 Phase B 清单。另行核对 P0 的 10 项对账指标、5 个原表定位值、字段识别和读取状态均通过。
+- 待办为版本化旧审计资料与测试路径迁移、MPS 实机复验、真实路网外验及工程参数核定。未启动后续阶段，未审批、签发或派工。研究输出遵照已有忽略规则保存在本地。
+
+## 2026-12-14 · Phase D 只读养护研究台
+
+### 交付和口径
+
+- [启动器](../scripts/research_v3_workbench.py)默认只监听本机 `127.0.0.1:8780`。根路径跳转到 [工作台](http://127.0.0.1:8780/research_v2/)。[独立后端](../src/pavement_knowledge/research_v3_ui/)只读加载 Phase A/B/C 发布目录。除单单元补测推演使用 POST，其余接口均为 GET。没有对话、外部模型或审批派工入口。8000、8771、既有前端、数据库、锁文件和上游版本均未变动。
+- [离线页面](../app/research_v2/)用原生 ES 模块、Canvas 和 SVG 实现。车道图按实际桩号定位构造物、安全复核、分布外告警、v2 孤立百米和 v3 连片方案。明细表支持键盘选段。所选单元联动预测、工法和原始来源。排序页可反向定位到车道图。五张图导出独立矢量文件。证据抽屉按审核原文和 Phase C 锚点显示规则、原表定位与工程台账。
+- [配置](../configs/research_v3_ui/workbench.yaml)支持 `--config` 或 `--data-root`。外部目录须提供 A/B/C 同构发布表、清单和知识配置。可复用已核验规范或通过 `standards_root` 指定独立快照。默认从归档主方案取 500 万元，缺该档时按排序取中间节点，偶数个取居中的较大节点。显式非节点请求取最近可行节点，同距取较小值。所有路线、车道、工法、检测包、权重与预算节点由 `network_meta` 提供。
+- 运营数据为 7 条路线、14,090 个单元、388 个严格候选。12 档预算和两种连片方式组成 24 个独立主解，另有 4 个路线限额解。默认支出 4,999,750 元，129 个需求单元和 21 个过渡单元组成 36 个施工段。限额解仅提供归档档位，R 编号按同车道、连续桩号和同工法重建。无匹配方案时留空，未把旧预算的 ε 网格或对照沿用到新组合。台账固定于 Phase C 展示方案，下载字节与归档一致。
+- 20 个等概率中点在归档分位数之间线性插值，超出已发布范围后取端点。临界概率直接读模型输出。PCI 降级模式保留 PQI 缺测。补测只代入未观测字段，假设取值、条件结果与期望增益分开列示。缺少外部交通量或服役年限等重排输入时，异常块隔离明确标为原全网名次过滤。
+
+### 执行与复现
+
+在仓库根使用隔离解释器。旧检索测试使用临时索引副本。下面的日志和合成目录在临时目录内，本地报告保留必要的摘要和开工前指纹。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1
+d=/private/tmp/road_kg_ui_checks
+export MPLCONFIGDIR="$d/mpl" PK_RETRIEVAL_INDEX_DIR="$d/p7_index"
+mkdir -p "$MPLCONFIGDIR"
+test -d "$PK_RETRIEVAL_INDEX_DIR" || cp -R databases/p7_index "$PK_RETRIEVAL_INDEX_DIR"
+export PK_EMBEDDING_PYTHON="$PWD/environments/agent/.venv/bin/python" PK_EMBEDDING_DEVICE=cpu
+export PK_EMBEDDING_PATH="$HOME/MyModels/bge-m3" PK_RERANKER_MODEL="$HOME/MyModels/bge-reranker-v2-m3"
+export PYTHONPATH="$PWD:$PWD/src:$PWD/environments/agent/.venv/lib/python3.12/site-packages:$PWD/.venv-embedding/lib/python3.12/site-packages"
+export TOKENIZERS_PARALLELISM=false HF_HUB_OFFLINE=1
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_ui_v3 -W error::FutureWarning -p no:cacheprovider --tb=short -ra tests/research_v3_ui > "$d/ui.log" 2>&1
+test -d "$d/external" || cp -R /private/tmp/road_kg_ui_v3/unseen0 "$d/external"
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_ui_v3 -W error::FutureWarning -p no:cacheprovider --tb=short -ra > "$d/full.log" 2>&1
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_ui_v3 -W error::FutureWarning -p no:cacheprovider --tb=short -ra tests/research_v3_ui tests/decision_v3 tests/decision_v2 tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3 tests/prediction_v2 tests/prediction/test_markov_five_year.py tests/audits tests/test_baseline_preservation.py tests/agent_h3 > "$d/joint.log" 2>&1
+```
+
+运行工作台只需以下第一条命令。第二条在单独端口验证合成路网。Node 仅用于审计，本次为 v24.24.0。临时审计目录装有 jsdom 27.4.0、@napi-rs/canvas 0.1.80、axe-core 4.11.0，未写入项目依赖。审计优先尝试 Playwright。无原生浏览器时改用 DOM 和原生 Canvas。下列服务分别在独立终端启动。
+
+```sh
+environments/agent/.venv/bin/python -B -W error::FutureWarning scripts/research_v3_workbench.py --host 127.0.0.1 --port 8780 --config configs/research_v3_ui/workbench.yaml
+environments/agent/.venv/bin/python -B -W error::FutureWarning scripts/research_v3_workbench.py --host 127.0.0.1 --port 18780 --config configs/research_v3_ui/workbench.yaml --data-root /private/tmp/road_kg_ui_checks/external
+d=/private/tmp/road_kg_ui_checks
+runtime="$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/node"
+export PATH="$runtime/bin:$PATH" NODE_PATH="$d/deps/node_modules:$runtime/node_modules" PLAYWRIGHT_BROWSERS_PATH="$d/browser"
+environments/agent/.venv/bin/python -B -W error::FutureWarning scripts/audit_research_v3_ui.py --before "$d/before.json" --external "$d/external" --prior "$d/prior.log" --ui "$d/ui.log" --joint "$d/joint.log" --full "$d/full.log"
+```
+
+如无开工时的临时文件，可省去 `--before`，从已交付清单读取原指纹。缺少的测试日志参数可省略，审计器不会补造测试结果。[审计报告](../results/research/ui_audit_v3/ui_audit_v3_report.md) · [配色明细](../results/research/ui_audit_v3/wcag_contrast_audit.json) · [清单](../results/research/ui_audit_v3/manifest.json)
+
+### 数值、交互与隔离复核
+
+- 回放 169,080 条工法筛查，判定、L2 核验、硬支持区间、建议符合度和折扣后支持度均一致。核验 14,090 组 PCI、8,634 组 PQI 分位点和区间。独立从 Phase C 适配器重算隔离后的 250 个候选，三组 SMAA-2 名次矩阵最大绝对差均为 0。12 档旧基线孤立统计与 28 个方案的费用、施工长度、工法占比均通过复核。
+- 三条陌生合成路线覆盖高速公路与一级公路、变长单元、自定义工法、检测包和预算。测试阻断本地工程表、决策表和数据库读取，独立加载外部发布目录。并发补测场景只使用内存，测试对比请求前后内容及修改时间，并在请求期间拦截 Python 文件打开操作。
+- 另用同一解释器按候选状态、构造物、预测模式、OOD 等级、安全复核和异常块复测状态分层，每种现有组合取首个单元。24 个单元分别枚举 16 种检测包子集和通过、未通过两种假设，共 768 次。逐次复算检测成本与硬不确定度变化，核实已有观测未被覆盖、同一包组合的事前期望增益不随假设结果改变，65 个归档文件的摘要与修改时间均一致。该检查验证计算行为，不估计现场通过率。
+- 普通文字、控件和图形共 55 组对比度通过。按 sRGB 相对亮度计算，`#4d5c57` 对白底为 7.037∶1，对画布为 6.525∶1。旧色 `#6b7c77` 对白底为 4.398∶1。8 项离线与键盘静态检查、8 个 ES 模块语法检查、原路网 33 项与合成网 28 项 DOM 交互检查均通过。axe-core 通过 27 条，无违规、无未决项。未获原生浏览器窗口访问，真实窄屏布局、原生模态焦点和读屏器仍待实机核验。本次未做完整 WCAG 认证。
+- 9 份 F0 清单共 830 项、5 个锁定前端、9 份附加清单、Phase A/B/C 分别 229、268、451 项和开工前 120 份独立文件指纹均无漂移。未修改原始工程资料、规范、旧验收断言或历史发布清单。
+- 使用相同的测试日志独立运行两次完整审计，三份交付文件逐字节一致。核验 22 份代码、配置、页面和测试文件及两个输出摘要。Phase D 清单 SHA-256 为 `ff7dd9baf4649fcf0d850bb917930d729b7f5881e7c3bc064ac958eae4a4059e`。
+- 全网 14,090 个单元均能定位到原始观测与筛查条款。2,875 个单元触发规范排除、预处治或建议偏离，按单元、工法、规则去重共 6,060 条。工法目录的适用范围排除另列。有筛查依据且未触发异常事件的单元仍可查看条款、输入值和待核字段。将合成发布目录改为自定义路径后，三个路段的 12 个单元均可查询，35 个外部文件摘要一致。
+
+### 测试与已知边界
+
+- Phase D 专项 **28 项通过**（6.49 秒），阶段联合回归 **414 项通过**（96.02 秒）。均无 FutureWarning。开工前以相同参数运行 `tests/test_data_audit.py`、`tests/test_knowledge_extraction.py::test_p4_raw_and_standard_files_sha256_untouched`、`tests/test_alignment_experiment.py` 与 `tests/prediction/test_pred_s2_neural.py::test_mps_neural_forward_backward_is_repeatable`，6 项通过、4 项失败。
+- 全仓最终结果为 **1,525 项通过、4 项失败**（329.99 秒），0 个 FutureWarning，4 个 UserWarning 均来自旧 Excel 的默认样式缺失。失败测试的完整名称与开工前复现结果相同。全仓零失败目标尚未达到。
+- P0 早期清单登记 8 份规范，现有 9 份，新增 JTG/T 5521—2019 核验节选。P4 的 137 项旧摘要中 135 项相同，汇总 Markdown 在内存中恢复 CRLF 后命中旧摘要，另一项对应已隔离的误标 JTG 5211—2024。另查当前 138 份原始资料与规范，逐项匹配 Phase B 清单。P0 的 10 项对账指标及 5 个原表定位值均正确。
+- P11 测试读取 `data/benchmark/research/alignment_benchmark.jsonl`。登记清单使用 `data/benchmark/route_a/p11_alignment_benchmark.jsonl`。300 题及 SHA-256 与登记清单一致。仅在临时目录映射旧文件名后运行未修改的 `tests/test_alignment_experiment.py`，2 项通过。仓库路径保持原状。
+- Pred-S2 在 Darwin arm64 上要求 MPS 硬件可用。当前 PyTorch 2.15.0 报告已编译 MPS、设备不可用。以该测试的合成输入在 CPU 上重复计算，输出、GRU 梯度及嵌入梯度的最大差值均为 0。硬件断言留待可用的 Metal 设备环境复验。
+- 后续依赖为旧审计资料的版本化、P11 旧路径迁移、MPS 和原生浏览器实机验证及独立真实外部路网。未启动新研究阶段，未签发、报送或派工。审计产物遵循已有 `/results/` 忽略规则，保存在本地工作区。
+
+## 2026-12-14 Phase E · Thesis evaluation v3
+
+### 交付范围和复核口径
+
+[阶段报告](../results/research/thesis_evaluation_v3/thesis_evaluation_v3_report.md)将第 3–5 章九项实验对应到[消融总表](../results/research/thesis_evaluation_v3/ablation_master_summary.csv)、[统计记录](../results/research/thesis_evaluation_v3/statistical_tests.json)与[图件](../results/research/thesis_evaluation_v3/figures/)。[独立包](../src/pavement_knowledge/thesis_evaluation_v3/)只读使用 A–D 发布和历史基线。配置位于 `configs/thesis_evaluation_v3/blind_protocol.yaml`，含协调人专用随机种子，禁止随评审副本发送。没有调用外部 API、语言模型或对话测评，没有修改登记服务入口。
+
+- 两份统计文件逐项对应 1,699 行，每行标明来源与方法。273 项配对检验包括 12 项整题置换、260 项公里块自助检验、1 项整路穷举。另有 20 项删失敏感带宽只给条件区间。方向统一为模型减对照，题内证据组和同一路线公里块的车道不拆开。整题置换 10,000 次，配对公里块重抽 2,000 次，随机种子 42。p 值未做多重校正，2024→2025 已解封，均按探索性分析解释。
+- **Exp-K1–K3** 按来源、单元与工法对齐旧版 1,059 个 NEG，其中 670 个恢复为建议范围偏离，1 个转预处治。缺 PSSI 的就地热再生 L2 通过标志从 313/313 降到 0/313，实际双 L2 仍为 0。50 万元补测下期望新增双 L2 为 274.5，属于情景期望。历史 96 题的 D−E 依次为 −7、−10、+4。未暴露文件有 21 题，其中 2 题无计分目标，19 题合计 61 个必需组，D−E 为 +14、+14、+23。v4.1 对 v4 的增量 p 分别为 0.000800、0.064694。非挤出由约束保证，未测量最终答案正确率。
+- **Exp-P1–P3** 全体 11,052 行、452 个空间块。Brier 从 0.046710 降至 0.044602，零概率漏报 243→0，回退组平均风险 3.73% 仍低于实测 11.34%。起报已知低分回退组覆盖 13/38→30/38，均宽 8.79→18.10 分，事后次年低分回退组仅覆盖 33/274。总体 PCI 覆盖 82.4376%，略高于原计划 82% 上界。联合框 PCI 宽度压缩 59.09%，全宽 36→0，五项均宽未见缩小。归档未含独立边际，用截至 2024 年历史重放三种原始抽样，逐一核对 SHA-256 后，固定边际与随机数，以单位相关矩阵补算对照。Gaussian 对独立边际的 CRPS 差为 −0.000033（p=0.484258），Student-t 为 +0.001143（p=0.000500）。
+- **Exp-P4** 留一路相对持续性的胜出路线为 3/7→5/7，微平均 MAE 1.53943→1.46454（p=0.001499）。供体折外门控及 OOD 收缩混合持续性、K1 与有效的 K2abc 特征。K2d 在历史训练中无变异或全缺，不能将改善归给案例先验。按路线等权枚举 128 种符号组合，p=0.21875。去除广云测试行后微平均差为 −0.01242，95% 区间 [−0.04771, +0.02090]。归档仅有留一路点预测，未补造 CRPS。五年中增长情景 2030 年预警率敏感带宽为 0.518 个百分点，区间只反映固定转移链下运营名册重抽。
+- **Exp-D1–D2** 对冻结离散方案逐个核对原 H3 选项，旧目标另在现行费用与施工约束下重放。较优贪心对照的同预算、收紧支出上限、实际账单等式三种口径分别为 18 胜 6 平、2 胜 22 平、0 胜 24 平。对三类对照共重建[72 份严格等支出解](../results/research/thesis_evaluation_v3/strict_equal_spend_certificates.csv)，含每次进场费。500 万元允许过渡时非豁免孤立百米 74→0，按 JTG/T 5310—2026 第 6.3.1 条设置的安全优先情景覆盖 47/47 个可行窗口与 47/95 个全部复核信号，净效益代价 1.0350%。路线预算上限从不限到 40% 时支出 Gini 为 0.6575→0.5482。广云 654 条原隔离记录涉及 36 个公里块，35 块另含 138 个候选，剔除同块后保留 250 个。三组 SMAA-2 对齐后 Kendall τ-b 为 0.9238–0.9770。
+
+### 四层联测、论文图和独立评阅
+
+- [跨路网审计](../results/research/thesis_evaluation_v3/generalizability_master_audit.json)以临时生成的 4 条目标路线、3 种等级、上下行与混合车道、100–300 米的 144 个单元为输入。6 条另建供体路线的 2,540 条留存跃迁用于拟合和前推校准，目标路线不入训。A 筛查 288 个单元工法对并求解补测，B 输出 144 个 PCI 区间、132 个 PQI 和 144 个未见模式告警，C 对 123 个候选执行 SMAA-2、两模式三档优化，桥隧 24 个专项无普通施工穿越。D 由 YAML 指向临时发布，进程内 TestClient 核验 12 条车道、144 个单元、288 个工法证据对、24 次正反补测、6 份台账下载及校验前后 35 份文件。无原路网 ID 混入。测试另将目标缩为 3 条路线、72 个单元，改变年份、桩长、预算和名称，阻断原业务数据读取。临时网络自动清理。未评价真实外部路网的精度。
+- [出图核验](../results/research/thesis_evaluation_v3/figure_audit.json)使用已安装的 PingFang SC，最小文字对比度 5.1854∶1。六张图各含纯矢量 SVG 和 300 DPI PNG，固定 SVG 哈希盐、去除日期。按绘制边界逐一检查标签、警告和元数据，并查看导出的图面。
+- [评审规程](../results/research/thesis_evaluation_v3/blind_pack/expert_blind_review_protocol.md)与[轨 A](../results/research/thesis_evaluation_v3/blind_pack/track_a_normative_voi_blind.xlsx)、[轨 B](../results/research/thesis_evaluation_v3/blind_pack/track_b_sectional_plan_blind.xlsx)有配套 CSV 和明细。轨 A 从缺 PSSI 的真实百米需求单元中分路线抽取 60 个不同底稿。原候选均有五项指标，缺少完整项目核验和施工设计材料，因此 L1/L2/L3 为评审任务，PCI 回退为主动遮蔽，结构与补充条件是明示假设。12 格各 5 对，120 条评分行、360 条工法依据。轨 B 为 7 路 × 500 万、1,000 万元两档，28 条评分行、524 条排程明细。交通量保留收费区间、方向和年份。保留两版本的费用边界，须记录排程差异造成的破盲风险。
+- 协调人以固定 256 位种子和分域 HMAC-SHA256 独立置换每一对。母版 XLSX 与 CSV **各 916 个评阅输入格全空**，密钥单独生成，只作不解析内容的文件摘要校验。OOXML 成员顺序、关系 ID、创建时间和 ZIP 时间均已归一。[回收分析脚本](../scripts/thesis_evaluation_v3/analyze_blind_ratings.py)仅在 `/private/tmp` 下用虚构工作簿与虚构映射测试，核对线性与二次加权 κ、有序 α、含并列秩的精确双侧 Wilcoxon p 值和秩二列相关。尚无真实专家结果。仅向两位独立高工分发规程与空白工作簿副本，原件和种子由协调人保管。
+
+### 执行命令和验收
+
+在仓库根使用独立环境。先双重构建，随后依次运行专项与五阶段联合回归，最后复查清单和空白输入格。两条测试命令共用临时目录，按顺序执行。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export XDG_CACHE_HOME=/private/tmp/road_e_work/cache MPLCONFIGDIR=/private/tmp/road_e_work/mpl_check
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 environments/agent/.venv/bin/python -W error::FutureWarning scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-replay
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_phase_e -W error::FutureWarning -p no:cacheprovider -q tests/thesis_evaluation_v3
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_phase_e -W error::FutureWarning -p no:cacheprovider -q tests/knowledge_v4_1 tests/prediction_v3_1 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 environments/agent/.venv/bin/python -W error::FutureWarning scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+- [构建脚本](../scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py)分别启动两个独立 Python 进程。每次在 `/private/tmp` 生成新发布，成功后核对全部文件和清单的 SHA-256。目标已存在时只接受完全一致的版本。评分回收脚本不在发布流程内。
+- Python 3.12.16、pandas 3.1.2、Matplotlib 3.11.2，工作簿使用本机托管的 Node v24.24.0、`@oai/artifact-tool` 2.8.244 与表格技能的本地校验工具 26.1213.11034。未安装依赖或改动任一锁文件。首次 Fontconfig 无权写入默认缓存，改用临时缓存后复核 12 个图文件逐字节一致。工作簿工具使用本地 ArrayBuffer 加载 WASM，提示仅影响加载方式。
+- CSV 与 JSON 逐列逐值一致，统计行共引用 53 份不同的来源文件，均在清单内。报告的 24 个相对链接均已核实。六图共检查 310 个标签，重叠 0、缺字警告 0。两种格式中轨 A 各 720 个、轨 B 各 196 个专家输入格均为空白。
+- 另在临时目录独立复核统计和费用。对每题差值做符号和频数递推，12 项置换的精确分布与抽样结果相符。v4.1 相对 v4 在回归集和未暴露集的精确双侧 p 分别为 0.0004883、0.0625。总表仍按约定报告 10,000 次置换结果。对全体 452 个公里块按抽中次数展开原始观测，重算 Brier、Log-Loss、ECE 和零概率漏报的差值、95% 区间及 p 值，与按块汇总算法最大绝对差小于 6×10⁻¹⁵。另沿同一路线、方向、车道与工法的物理后继关系遍历 72 对方案，独立重建 144 份账单，支出差均为 0 元，净效益复算最大绝对误差小于 1.3×10⁻¹¹ 等效平方米。
+- 首次专项与联合回归均通过，车道筛选引发 pandas 元组比较弃用警告。改为将路线、方向、车道按列名显式对齐，在隔离副本双重构建，26 份输出与修正前完全一致，盲评母版和映射文件原样保留。最终[专项测试](../tests/thesis_evaluation_v3/test_thesis_evaluation_v3.py) **26 项通过**（16 秒），联合回归 **226 项通过**（42 秒），Phase A–E 分别为 74、44、54、28、26 项，均无警告。按范围未重跑全仓，Phase D 登记的 4 个历史失败未改动。
+- [复现清单](../results/research/thesis_evaluation_v3/manifest.json)核对 323 个输入、16 个代码与配置测试文件、26 个输出，共 365 项。独立双重构建的 26 份输出及清单 SHA-256 逐一相同。Phase E 清单 SHA-256 为 `675fdc1b204cae96cd27f2178d5187eedc33cfb4935530b4702fefc174258d9a`。9 份 F0 核心清单共 830 项，未暴露基准清单 74 项，A–D 分别为 229、268、451、24 项，全部 `drift=[]`。开工时另存的 258 个文件指纹在回归后逐一比对一致，包含原始资料、规范、权威库、两套锁文件、受保护清单和上下游归档。
+- 交付物按现有 `/results/` 忽略规则保存在本地。无需在线服务。后续依赖为两位高工独立评审、新年度实测与真实外部路网。未发放材料、未解盲、未替换服务，未进入其他研究阶段。
+
+## 2026-12-14 Agent V4 Wave 2
+
+完成 F5–F6。[LangGraph 编排器](../src/pavement_knowledge/agent_v4/orchestrator.py)按会话串行处理提问，每轮最多四批工具，独立调用并发执行，按计划顺序给回执编号。[会话层](../src/pavement_knowledge/agent_v4/session_state.py)使用 `SqliteSaver`，按项目版本、路线、单元与约束保存上游计算。修改路面预算只重算连片优化。更换允许工法、排除工法或权重时保留事实与预测，重算 SMAA、LCCA 和连片优化。重新加载会话后实际复用已保存的计算结果。
+
+[DeepSeek 客户端](../src/pavement_knowledge/agent_v4/llm_client.py)默认离线。显式选择 `--live` 后读取本地模型配置，发送前检查问题和回执摘要，用 `BEGIN IMMEDIATE` 预占 V4 独立 500 次额度，失败也计次。[核验器](../src/pavement_knowledge/agent_v4/verifier.py)复核引用路径、执行模式、PCI 降级、分布外告警、方案版本与施工段费用。缺项目级检测时保留 L1 备选、信念与似然区间及 VoI 补测建议。核验失败保留上轮状态，不发布本轮报告。
+
+### 运行与验收
+
+在仓库根启动 [CLI](../scripts/agent_v4/cli_chat.py)。省略 `--prompt` 进入交互模式。使用已打印的会话 ID 可续接或直接导出。导入时先展示字段映射，`--yes` 只接受无歧义且无冲突的默认映射。
+
+```sh
+environments/agent/.venv/bin/python -B scripts/agent_v4/cli_chat.py --offline --project road_kg_default
+environments/agent/.venv/bin/python -B scripts/agent_v4/cli_chat.py --offline --project empty --prompt '解释微表处的作用机理'
+environments/agent/.venv/bin/python -B scripts/agent_v4/cli_chat.py --session "$SESSION_ID" --export-report "$OUTPUT_DIR"
+```
+
+实际验收使用以下命令，另用独立临时目录运行 `--collect-only` 核对数量。刷新[工具能力矩阵](../results/research/agent_v4/tool_capability_matrix.csv)后核对 11 个注册工具、参数和执行模式。
+
+```sh
+test ! -e databases/agent_v4/llm_usage_v4.sqlite3
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_agent_v4 -W error::FutureWarning -p no:cacheprovider -q tests/agent_v4/test_wave1_tools.py tests/agent_v4/test_wave2_orchestrator.py
+test ! -e databases/agent_v4/llm_usage_v4.sqlite3
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src environments/agent/.venv/bin/python -B -c 'from pavement_knowledge.agent_v4.registry import export_capability_matrix; print(export_capability_matrix())'
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 environments/agent/.venv/bin/python -W error::FutureWarning scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+- [Wave 1](../tests/agent_v4/test_wave1_tools.py) 44 项和 [Wave 2](../tests/agent_v4/test_wave2_orchestrator.py) 29 项全部通过，共 **73/73**，无 FutureWarning。Wave 2 测试仅允许在各自的临时目录打开 SQLite，HTTP 使用进程内模拟，正式 V4 调用账本在测试前后均不存在。未访问旧客户端账本，未安装依赖或改动锁文件。
+- 既有核验程序检查 F0 九份核心清单 830 项，未暴露基准 74 项，Phase A–E 分别为 229、268、451、24、365 项，均无漂移。线上服务入口未改动。
+
+### 广云七轮离线演练
+
+用临时 `db_dir` 和临时账本路径运行 `AgentV4`。七轮按顺序完成广云养护需求、未来三年快速衰减、500 万元试排、降至 350 万元并禁用就地热再生、对比取消原因、向抗滑风险倾斜、导出年度报告。七轮回执核验均通过，无模型调用。2025 年起报，筛查 758 个运营单元、138 个预防养护候选，三年情景目标为 2028 年。
+
+| 演练版本 | 路面预算（元） | 建议支出（元） | 入选候选 | 施工段 | 覆盖安全复核单元 |
+|---|---:|---:|---:|---:|---:|
+| plan_v1 | 5,000,000 | 2,928,625 | 67 | 13 | 13 |
+| plan_v2 | 3,500,000 | 431,500 | 12 | 3 | 5 |
+| plan_v3 | 3,500,000 | 431,500 | 12 | 3 | 5 |
+
+按施工段内实际单元对比，第二版移出 63 个单元，原工法均受限。此口径包含过渡单元。第三版未指定倾斜幅度，按研究情景将抗滑权重增加 0.2，安全预留上限从 35% 调至 50%。重新求解后入选单元、工法与支出均未变化，不能据此声称收益提高。
+
+[HTML 年度建议](../results/research/agent_v4/wave2_guangyun/road_kg_default/plan_v3/annual_report.html) · [Markdown 年度建议](../results/research/agent_v4/wave2_guangyun/road_kg_default/plan_v3/annual_report.md) · [六张台账](../results/research/agent_v4/wave2_guangyun/road_kg_default/plan_v3/ledgers/)。[导出器](../src/pavement_knowledge/agent_v4/delivery.py)绑定活动项目和方案快照。示例文件按仓库原有规则留在本地，版本号独立于正式工作区。逐一核对六张台账与来源文件一致，解析检查 HTML 三张表、两种报告的相对链接、费用与离线依赖。Safari 未授权预览，未完成浏览器视觉验收。外部项目仅用合成区域数据验证，真实 DeepSeek 联调与独立外部路网验证仍待开展。
+
+## 2026-12-14 Agent V4 Wave 4
+
+### F8 离线基准与复现
+
+[入口](../scripts/agent_v4/run_agent_v4_evaluation.py) · [单轮题](../configs/agent_v4/eval_tasks_v4.jsonl) · [多轮场景](../configs/agent_v4/eval_scenarios_v4.jsonl) · [报告](../results/research/agent_v4/agent_v4_report.md) · [轻量清单](../results/research/agent_v4/manifest.json) · [独立断言](../tests/agent_v4/test_wave4_evaluation.py)
+
+在仓库根目录运行。以下命令均已执行。
+
+```sh
+test ! -e databases/agent_v4/llm_usage_v4.sqlite3 && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 environments/agent/.venv/bin/python scripts/agent_v4/run_agent_v4_evaluation.py --offline-full
+test ! -e databases/agent_v4/llm_usage_v4.sqlite3 && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_agent_v4_w4 -W error::FutureWarning -p no:cacheprovider -q tests/agent_v4
+test ! -e databases/agent_v4/llm_usage_v4.sqlite3 && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 environments/agent/.venv/bin/python -W error::FutureWarning scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+test ! -e databases/agent_v4/llm_usage_v4.sqlite3
+```
+
+- 84 道单轮题覆盖 16 类，20 段多轮会话共 71 轮。每题在独立临时工作区中运行。题库 `__empty__` 在会话层映射为 `empty`。模型和规划器不读取评分标签。预跑中回查同车道来源行 SREC_087165，将 T004 草稿的 RDI 从 94.07 订正为 94.40。多项目场景显式指定返回的项目，前 K 名按实际候选池上限核验。
+- [原生工具比较](../results/research/agent_v4/evaluation/baseline_comparison.csv)中，V2.2 底册 B0 为 6/9，V3 研究工具 B1 为 18/21，未支持的对话与业务范围逐题记录原因。B2 为 68/104，完整编排 B3 为 94/104（单轮 75/84，多轮 19/20）。按整题配对重抽 1,000 次，种子 42，B3 相对 B2 为 +25.0 个百分点，95% 区间 [+17.3, +33.7]。工具选择 155/155，参数 107/109，跨层 9/9，数值核查 111/111，多轮保持 47/48，约束编辑 14/15，组合交付 25/26。案例与关联边、五年完整轨迹和高低增长情景、错误阈值、铣刨问答与一项地区工法限定仍有缺口。
+- 事后核对正式检索范围，303 条工程区间案例覆盖 2022 年 133 条、2023 年 85 条、2024 年 85 条。T014 所需的 2021 年记录和 T021 所需的稀浆封层均不在其中。保留两题未完成结果。T012、T013 在回执中有历史案例，回复未逐条列出。
+- [七项验收](../results/research/agent_v4/optimization_audit/acceptance_7_cases.json)通过 7/7。全网 500 万重放为 129 个需求、21 个过渡、36 段、4,999,750 元。473 万非网格求解为 125 个需求、19 个过渡、33 段、4,726,000 元，MIP 间隙 0。两案均与台账复算相差 0 元。350 万禁 HIR 为 55 个需求、8 个过渡、18 段、1,431,750 元。1 万元不可行，最小窗口需 39,375 元。相同四轮约束下，按依赖复用与完整重算的施工段清单相同。数值错配和过期方案 4/4 被拦截，干净对照 0/1 误拦。
+- V4 独立服务沿用项目级入口，为工作台提供只读别名 `/api/v4/workbench/overview`、`/api/v4/workbench/ledgers` 和 `/api/v4/workbench/ledgers/{ledger_id}`，用 `project_id` 和台账接口的 `plan_id` 定位。验收使用进程内 TestClient。473 万方案核查回复、回执、工作台和六份 CSV，9,107 次数值比对无差异。第六份取原生工作簿首张汇总表，保留原始导出接口。
+- [九项泛化实验](../results/research/agent_v4/evaluation/generalizability_9_experiments.json)通过 9/9。合成 CSV 为 2 条路线、16 单元，XLSX 为 3 条路线、24 单元。两种项目工法均使用已审核母工法的规则。按四档共有的 208 个单元与工法配对计算，硬条件平均区间宽度依次为 0.107、0.273、0.273、1.000。相同 16 个单元的 PCI 共形区间均宽依次为 0.44、0.44、14.43、21.32 分。真实跨省机构数据、独立工程师盲审仍待验证。
+- 全套 95 项通过（Wave 1–4 分别 44、29、14、8）。原有校验入口报告 F0 九份清单 830 项、未暴露基准 74 项、Phase A–E 分别 229、268、451、24、365 项，均无漂移。未执行真实 HTTPS 请求，未打开旧客户端账本，生产 V4 账本在离线与测试前后均不存在。
+- 联调分层子集有 36 道单轮题和 8 个场景，共 68 轮。仅在另行授权的联网环境使用 `--live-llm --live-limit N`，上限为累计 240 次账本预留。模拟测试验证了临时 SQLite 的 1 次冒烟、2 次上限和报表重建。真实联调结果当前为空。单独 `--rebuild-report` 可从已有结果更新四张 SVG、300 dpi PNG、报告和清单，无须重置账本。
+
+## 2026-12-14 Agent V4 Gate 3
+
+[第三轮交叉审查与逐项验证](../results/research/agent_v4/cross_review/round3_final_review.md) · [F8 报告](../results/research/agent_v4/agent_v4_report.md) · [清单](../results/research/agent_v4/manifest.json)
+
+`codex_review` 的 `review-sol` 任务 `cx_mxnak6o5_6b3c07` 原结论为 BLOCKED。本轮修复全部 7 项 P1 和 4 项 P2。出站请求在本地检查粘贴材料，局部试排沿用会话未改约束，默认挂载不可用时保留空项目与外部导入。规划器按项目校验路线与工法，遇到未知限制先澄清。已存方案及缓存命中区分当前读取与初次执行，外部项目首次试排要求填写预算。2024 年挂载预测的 11,706 个输入单元结构生效时间均未知，扣除 987 个厚度冲突后有 10,719 个使用未定年厚度。回执已披露该限制。
+
+Wave 4 离线验收之后已存在完整的 [Live 评测](../results/research/agent_v4/evaluation/summary_metrics.json)。同题 Live 为 23/44，离线为 41/44，68 轮中成稿 7 轮、请求后回退 56 轮、纯本地 5 轮。原 F8 账本 `llm_usage_v4.sqlite3` 已有 141 条预留，139 条成功、2 条响应无效，合计 300,040 tokens。总上限 500 次中，F8 专用 240 次，工作台与 CLI 共用 `interactive_llm_usage_v4.sqlite3` 的 260 次。两个账本分别计数。已发布 Live 结果的目录拒绝完整离线覆盖，独立离线批次可指定 `--out <新目录>`。
+
+```sh
+export PYTHONPATH=.:src PYTHONDONTWRITEBYTECODE=1
+export MPLCONFIGDIR=/private/tmp/road_kg_agent_v4_r3_mpl
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_agent_v4_r3_ui_final -W error::FutureWarning -p no:cacheprovider -q -o 'addopts=' tests/agent_v4/test_wave3_server_ui.py
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_agent_v4_r3_counted_final -W error::FutureWarning -p no:cacheprovider -q -o 'addopts=' -ra tests/agent_v4
+environments/agent/.venv/bin/python scripts/agent_v4/run_agent_v4_evaluation.py --rebuild-report
+environments/agent/.venv/bin/pytest --basetemp=/private/tmp/road_kg_agent_v4_r3fix -W error::FutureWarning -p no:cacheprovider -q tests/agent_v4
+environments/agent/.venv/bin/python -W error::FutureWarning scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+- Wave 3 单跑 22 项通过。全套 116 项通过，四个 Wave 分别为 45、35、22、14 项，0 FutureWarning。临时服务与 jsdom 完成 43 个回环 HTTP 请求，覆盖无挂载启动、合成表导入、表单提交和续接。未做原生浏览器布局评估。
+- 仅重建评测报告、4 组 SVG 与 300 dpi PNG 以及轻量清单。未重新跑完整离线或真实 Live 评测。八个图文件的哈希可复现，清单登记 28 项产物。原始账本、题集、评测、消融与优化审计共 21 个文件哈希、大小和修改时间与整改前一致，141 行和 JSONL 中的 `ledger_rows` 逐字段相同。
+- 上游完整校验无漂移，9 份核心清单 830 项、未暴露基准 74 项、Phase A–E 各 229、268、451、24、365 项。当前证据限于软件回归和既有内部及合成实验。未启动新阶段，尚无原审查者复审结论、独立工程师盲评或真实外部路网验证。
+
+## 2026-12-14 Agent V4 对话与预测展示修订
+
+- [独立工作台](../app/agent_v4/)原先在桌面同时显示两个视图，进入会话和每次回复都会打开详情，普通问答也默认跳到预测页。现在默认只显示决策对话，点击研究工作台或回复中的详情入口才加载工程视图。切换保留当前单元。默认路网未绑定会话方案时使用归档方案，避免把其他会话的最新试排当作本轮结果。
+- 只读回查截图中的“你是什么模型？”一轮，`deepseek-v4-flash` 的规划和成稿请求均返回成功，工程工具调用 0 次。成稿出现 `unknown_receipt`，原本地回答按“模型”套用了预测模板。原页面的“核验通过”来自回退稿的结构核验，未评价是否答题。现在[身份询问](../src/pavement_knowledge/agent_v4/planner.py)直接按运行配置回答，无需模型调用。普通问答使用[无工程声明的结构](../src/pavement_knowledge/agent_v4/llm_client.py)，可带入同模型上轮已经完成的短对话，保留出站检查，排除本地回答和工具回执。仍拦截虚构证据，界面标明回退。旧消息原样保留。
+- G80 广云下行 B 车道 K83+200—K83+300 对应 `G80_GUANGYUN_DOWN_B_83200_83300`。2025 年实测 PCI 88.96，年度模型 2026 年中位数 86.48。[五年中增长情景](../data/prediction_v3_1/5yr_ipcw_envelope_v2_1.parquet)从基年路况等级起算，稳定 IPCW 期望值依次为 92.03、92.98、93.17、93.07、92.80。两套模型独立计算，五年模型未输入所选方案的处治效果。[转移计算](../src/pavement_knowledge/prediction_v3_1/markov_ipcw_sensitivity.py)允许向好转移。按原训练名册的留存与分区条件，截至 2024 年的起报 PCI 在 [85, 90) 的 838 条跃迁中，617 条次年达到 90 及以上。这是未加权历史计数，不能直接当作该单元的恢复概率。中增长情景 14,090 个单元中，5,043 个在 2026—2030 年内至少有一次相邻两年期望值上升。保留全部原值，新增图上标注和解释。若要估计无养护的自然衰减，还需单独定义情景、核对养护记录并验证模型。
+
+在仓库根目录执行的主要检查与启动命令如下。
+
+```sh
+node --check app/agent_v4/app.js
+PYTHONPATH=.:src PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/private/tmp/roadkg-v4-ux.7C0n649C/mpl environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider -W error::FutureWarning -q -o 'addopts=' --tb=short --basetemp=/private/tmp/roadkg-v4-ux.7C0n649C/pytest tests/agent_v4
+PYTHONPATH=.:src MPLCONFIGDIR=/private/tmp/roadkg-v4-ux.7C0n649C/mpl environments/agent/.venv/bin/python -B -W error::FutureWarning scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+environments/agent/.venv/bin/python -B scripts/agent_v4/run_agent_v4_server.py
+curl -sS http://127.0.0.1:8781/api/v4/health
+```
+
+修复前相关检查 6 项失败，修复后 V4 全套 120 项通过。临时 18781 服务禁用外部请求，通过 macOS WebKit 的 1512×960 和 390×844 视口核验首屏、身份回答、研究工作台、指定单元、返回与新会话。核查 9 份核心清单 830 项、未暴露基准 74 项及 Phase A–E 共 229、268、451、24、365 项，无漂移。经授权在 8781 端口重新启动 V4，健康检查正常，原 4 个默认路网会话、7 个试排方案可读。交互账本保持 26/260，原 F8 评价未改动。身份回答另用本机配置、临时会话与禁止外部连接的传输层复核。开放问答只做模拟传输回归，尚无新一轮真实模型效果结论。
+
+
+## 2026-12-14 prediction_v3_2 潜态预测与 Agent V4 隔离接入
+
+### 阶段范围与科学修正
+
+1. **任务审查与方法修正（[prediction_v3_2_codex_prompt.md](../archive/legacy_docs/prediction_v3_2_codex_prompt.md)）**：针对 [antigravity_pci_forecast_prompt.md](../archive/legacy_docs/antigravity_pci_forecast_prompt.md)，补充 6 项核心方法规范：① 区分 `PCI=100` 零膨胀跨栏与正损失离散支撑，严禁把实测 `100` 等同于潜态 `100`；② 利用 1,965 条 3 年清洁非满分链的滞后一阶自协方差负部分经验锚定观测误差（$\sigma_e=2.3187$ 分）；③ 在网内采用含路线指示 + 1 km 空间块 5 折交叉拟合的稳定化 IPCW p99，留一路外推折切换为 `in_network=False` 跨路线交叉拟合；④ 前向因果状态切换滤波（严格同车道/疑似修补/同年顺序不明权重分别为 1.0/0.8/0.5，显式截断至起报年）；⑤ 养护恢复模型按 `(route_id, direction_code, reported_year, treatment_id, event_start_m, event_end_m)` 廊道工程簇聚（123 条事件记录归并为 64 个独立工程簇 / 596 单元），`TRT_NOVACHIP` 严格 0 项、混合回填 13 项 / 51 单元，严禁同类工法代填；⑥ Agent V4 严格保持 `ToolRegistryV4` 11 项工具签名与 `tool_capability_matrix.csv` 不变，外部导入项目禁止借用默认路网 `prediction_v3_2` 轨迹。
+2. **独立审计（`codex_review` · `review-sol`）4 P1 + 15 P2 全量整改**：
+   - 修复 `decay_model.py` 中 `y_t=100` 在网格上的后验积分边缘化、`in_network` vs 留一路 IPCW、`intervention_model.py` 廊道簇聚、`validation.py` 因果起报点组装以及 `simulator.py` `initial_summary()` 消除全部 8 个蒙特卡洛伪上升。
+   - 修复 `verifier.py` 拦截 `full_5` 下 PQI 越界宣称及稀疏工法数值恢复捏造；`tools_prediction.py`/`planner.py` 拒绝历史起报年路由 `v3_2_intervention`、去除通用“微表处”自动代填、识别否定句式并透传交通情景与目标年；`tools_prediction_v3_2.py` 接入 `as_of(df, cutoff)` 防止未来证据泄漏并加入文件指纹缓存失效；`synthesis.py` 与 `app/agent_v4/app.js` 补齐增降动词校验、域外外推/供体路线披露、指定养护观测置信带、对话-工作台状态同步与 `v32Seq` 并发防护。
+
+### 执行命令与实测结果
+
+```sh
+export PYTHONPATH=.:src MPLCONFIGDIR=/private/tmp/roadkg-mpl-v3_2
+environments/agent/.venv/bin/python scripts/prediction_v3_2/run_pred_v3_2_experiments.py
+environments/agent/.venv/bin/python scripts/prediction_v3_2/run_v4_acceptance.py
+environments/agent/.venv/bin/pytest tests/prediction_v3_2 tests/agent_v4 tests/audits tests/test_baseline_preservation.py --basetemp=/private/tmp/roadkg-v3_2-final -W error::FutureWarning
+/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node --check app/agent_v4/app.js
+```
+
+- **Stage 1 实验与产物**：生成 53 份研究产物与 281,800 行 2025 起报四情景预测（14,090 运营单元，广云 654 行维持隔离，5,456 `pci_fallback` 单元 PQI 留空）；72,140,800 次自然跃迁潜态上升 0 次；2024→2025 11,052 共同端点主臂 MAE `1.9952`（持续性 `1.5124`，原年度 `1.6220`，原五年 `1.972`）、Brier `0.04384`、总体 90% 覆盖 `91.15%`、起报 `<90` 覆盖 `68.80%`；广云案例基年实测 `88.96`、滤波初值 `88.55`、2030 自然均值 `85.37`，2027 超级微表处（参考恢复率 0.780，来自 `G2518_YUNLUO=354|S51_YUNLUO=122`）`97.36`。结论：**暂不具备替换线上模型证据**。
+- **离线 8 案例验收与联合回归**：[acceptance_summary.csv](../results/research/prediction_v3_2/v4_acceptance/acceptance_summary.csv) 8/8 `verification_ok=True`、`llm_calls=0`；`tests/prediction_v3_2` **30 passed in 17.26s**；全量联合回归 **163 passed in 75.23s**（`-W error::FutureWarning`）；`node --check app/agent_v4/app.js` 退出码 0。
+- **界面实机验收**：通过隔离端口 `127.0.0.1:18782`（离线模式，验毕已停止）验证 `1440×900` 桌面端与 `390×844` 移动端（零横向溢出），截图已存档于 [v4_desktop_1440x900.png](../results/research/prediction_v3_2/screenshots/v4_desktop_1440x900.png) 与 [v4_mobile_390x844.png](../results/research/prediction_v3_2/screenshots/v4_mobile_390x844.png)。
+- **保护清单与回滚**：9 份核心保护清单（830 项）、未暴露基准清单（74 项）与既有 LLM SQLite 账本均零漂移；线上 `8000` / `8771` / `8781` 默认归档模型未替换，回滚仅需移除隔离配置/端口并停止引用 `prediction_v3_2`。
+
+## 2026-12-15 论文主线解耦与历史归档
+
+项目负责人授权解除 F0 九份清单的原路径限制。迁移前检查全部 pickle 引用，记录受保护文件、目录和待移动项摘要。两次数据库占用检查均未发现打开的文件。用 `/bin/mv -n` 原样归档 233 项，覆盖 2,982 个文件、1,407,745,199 字节。实际 `results/research/` 有 46 个目录和一个隐藏文件，移出 39 个历史目录及 `.DS_Store`。保留七个主线结果目录。迁移后的文件名、大小、修改时间、inode、SHA-256 与原记录一致。
+
+- [目录对照、映射和恢复](../archive/ARCHIVE_MANIFEST.md)记录全部原路径、目标、分类体积、57 份迁移前版本及[逐文件摘要](../archive/FILE_INVENTORY.tsv)。保留原有未提交修改，未清空或重置账本。
+- [共享核心](../src/pavement_knowledge/core/)提取文件读写、哈希、清单、费用、筛查、预测与面板构造。H1/H2 和规范条款使用[运行副本](../data/operational_inputs/README.md)。旧版轨迹、比较组及基准题按归档路径读取。`data/prediction_v2/` 保留五个共享输入，`ontology/rules/verified_standard_rules_v4.yaml` 保留为规则继承与对照依据。
+- [反序列化检查](../archive/pickle_references.txt)覆盖 5 份模型的 118 个引用。主线只重映射 `prediction_v2.models_v2.Features`，原文件未改写。14,090 个单元的 PCI 中位数和区间两端最大绝对差为 0。五份原始模型在隔离恢复环境下均通过标准 `pickle.load`。
+- 发布清单按登记的迁移前版本核对，现行代码与输入另以[主线摘要](../configs/thesis_evaluation_v3/mainline_sha256.json)核对。Phase A 的 117 道固定检索请求重算 351 行，与原 CSV 逐字节一致。新增题目或改变召回条件需在隔离环境重新采集候选。B0/B1 显式调用时单独启动进程，208 行除耗时外与原记录一致。B2/B3 各离线试跑一题，并用原答卷验证两组、四组报告重建。
+
+### 执行与验收
+
+```sh
+lsof -nP +D "$PWD/databases"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v4
+PYTHONDONTWRITEBYTECODE=1 environments/agent/.venv/bin/python -B scripts/agent_v4/cli_chat.py --help
+PYTHONDONTWRITEBYTECODE=1 environments/agent/.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+[完整命令、AST 和 TestClient 片段与原始输出](../archive/VERIFICATION.md)已保存。首轮 8 项隔离测试误将共享规范条款作为本地路网资料拦截，修正后继续禁止读取本地 H1、H2、历史候选池与整个归档。第二轮 380 项通过。补充了现行配置损坏不能被旧副本掩盖的回归测试，最终 `381 passed in 112.98s (0:01:52)`，0 失败、0 错误、0 FutureWarning。静态扫描 126 个 Python 文件，归档导入 0 项。研究台健康、路网摘要和首页，Agent V4 健康和首页均返回 200，进程内检查无网络连接、无归档读取。
+
+Phase E 核对 365 项，上游 A/B/C/D 各 229/268/451/24 项，现行目录 160 项，独立诊断 160 项，Agent V4 交付 28 项，历史客户端校验记录 681 项，旧 F0 九份清单 830 项，未暴露题集 74 项，均无漂移。各组存在交叉。216 个受保护文件与包入口文件的摘要、大小、修改时间及 inode 均一致，其中含 62 个 Agent V4 工作区文件、两份账本和 8 个盲评文件。环境目录未发现晚于迁移前快照的修改。外部 LLM 调用 0 次。
+
+本次未执行训练、全量在线评测、独立工程师盲审或 Phase E 双构建。当前发布器会拒绝用变化后的清单覆盖原发布。原版复现须先在隔离目录按映射恢复，历史对照和校验仍需保留本地归档。
+
+## 2026-12-15 归档复审整改与回归
+
+完成三项 P1 和六项 P2 整改。[验证记录](../archive/VERIFICATION.md#九项复审整改)包含定向用例、命令行拒绝、完整校验和接口原始输出。
+
+- A–D、PCI 诊断与独立验收回放必须使用 `--out` 或 `--out-dir` 指定独立新目录或空目录，保留相对布局。PCI Stage 1 暂存清单继承已登记的 11 条 Stage 2 源码摘要。Agent V4 重建只接受显式 `--rebuild-report --out <独立副本目录>`。15 次错误目标探测全部以退出码 2 拒绝，副本重建通过。
+- 本地工作台缺少任一登记 H1/H2 文件即报错。正常载入 14,090 个单元、147 个安全复核标记，外部路网不依赖本地 H1/H2。D 的新快照核对当下工作区，历史清单才定位原件。Phase E 核验调用者指定目录的清单摘要，空代码或空输入清单均拒绝。重定位与原件登记不再跨次缓存。
+- 主线清除 P0–P9 配置加载器。原版配置留在 [pre_slim](../archive/ARCHIVE_MANIFEST.md#迁移前版本副本)，供 Pred-S4、Markov 与隔离 B0/B1 使用。历史筛查参数延迟加载。两工作台可在缺少对照 YAML 时导入。B0/B1 共 208 行除耗时外与原结果一致。B2/B3 分别实际执行一题，零网络连接、零归档读取。
+- 经核对仅更新对应主线文件登记，保留[复审前清单](../archive/mainline_sha256_before_review.json)及原 98 项摘要。两份补登历史清单含 30 和 40 条记录，现共 6 份 751 条。原件副本共 58 份，逐项可由 `release_path()` 定位。复查 2,982 个已移动文件与本轮 428 个保护及发布文件，摘要、修改时间、大小和 inode 均未变。
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim-rework" --tb=short -W error::FutureWarning tests/prediction_v3_2/test_release_guards.py tests/agent_v4/test_wave4_evaluation.py tests/agent_v4/test_runtime_config.py tests/research_v3_ui/test_migrated_inputs.py tests/research_v3_ui/test_research_v3_ui.py::test_external_network_all_endpoints_without_local_road_data tests/thesis_evaluation_v3/test_release_integrity.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim-rework" --tb=short -W error::FutureWarning tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v4
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src environments/agent/.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src environments/agent/.venv/bin/python -B -W error::FutureWarning scripts/prediction_v3_2/run_v4_acceptance.py --out /private/tmp/roadkg-slim-rework-audit/pci-acceptance
+```
+
+定向测试 `36 passed in 18.75s`，全量 `400 passed in 122.20s (0:02:02)`，无失败、错误或 FutureWarning。静态扫描 131 个 Python 文件发现 0 项归档导入。五个 TestClient 请求均为 200，独立 PCI 验收 8/8 通过。Phase E 原发布 365 项、现行 165 个文件、独立诊断 160 项、Agent V4 28 项、F0 830 项与未暴露集 74 项均无漂移。外部模型调用 0 次。未重新训练或运行整套科研双构建。
+
+---
+
+<a id="remediation-20261215"></a>
+## 2026-12-15 主线 P0 与 P1 整改（Stage 0–4）
+
+本次在现有 A–F 主线执行，包含独立 PCI 诊断，未恢复旧服务。开工前先做 Phase E 只读核验，原主线 165 项、E 核验 365 项，漂移为空。[逐文件清单](remediation_20261215_files.md)按本轮开始时的文件内容计算，排除仓库精简等既有工作区变化。
+
+### 整改前后
+
+| 口径 | 整改前 | 本次发布 |
+|---|---:|---:|
+| 严格预防候选（单元 ID 与来源行） | 388 | 388，零增删 |
+| 沥青工法数 / 单元工法对 | 12 / 169,080 | 15 / 211,350 |
+| 缺 L2 且 Bel_hard > 0.65 | 28,094 对 | 0 对 |
+| 缺车辙深度的微表处最高 Bel_hard | 1.00 | 0.65 |
+| 年度 PQI 主方案 / 原生比较组数 | Student-t / 4 | Gaussian / 5 |
+| 回退组平均预警风险 / 实际事件率 | 3.7303% / 11.34% | 7.9158% / 11.34% |
+| 回退组 ECE / Brier / 对数损失 | 0.076121 / 0.099378 / 0.353535 | 0.034206 / 0.102506 / 0.368501 |
+| 稳定化 IPCW 五年回升路径，含起点 | 20,598 / 56,360 | 0 / 56,360 |
+| 2030 年稳定化 IPCW 基准 / 中 / 高增长 | 96.9158 / 96.8405 / 96.7882 | 94.0212 / 94.0043 / 93.9931 |
+| 独立诊断重车系数 | −0.257464 | +0.169201 |
+| 2030 年独立诊断潜态 PCI 基准 / 中 / 高增长 | 93.6573 / 93.6928 / 93.7155 | 93.4576 / 93.4312 / 93.4143 |
+| 可计价工法 / 主方案数 | 4 / 24 | 7 / 12 |
+| LCCA 未处治基线出现回升 | 1,204 / 1,428 | 0 / 2,493 |
+| 500 万元允许过渡方案，需求 / 过渡 / 施工段 | 129 / 21 / 36 | 191 / 43 / 61 |
+| 500 万元方案支出 | 4,999,750.00 元 | 4,987,162.50 元 |
+| 热再生单元 / 长度不足段 / 安排 RAP 的单元 | 87 / 5 / 0 | 5 / 0 / 5 |
+| 有补测的入选单元 / 入选总数 | 129 / 150 | 234 / 234 |
+| 安全信号覆盖 / 全部候选信号 | 47 / 95 | 49 / 95 |
+| 相对较优贪心严格等支出，胜 / 平 / 负 | 0 / 24 / 0 | 4 / 8 / 0 |
+| 七目录主线测试（复审前） | 上次登记 400 项通过 | 411 项通过，0 失败，耗时 179.55 秒 |
+
+**Stage 0　保留基线。** [快照](../archive/pre_remediation_20261215/)包含六个阶段的报告、表格、图、原清单，两套预测数据和原主线清单与校验代码，共 150 份原文件。未复制盲评目录。[SHA256SUMS](../archive/pre_remediation_20261215/SHA256SUMS) 自身摘要为 `54fd19061f5c2c675b42b4dbe225d7f3267977069d39f76cc0cc55f98b751e1e`。150 份均与开工前原文件摘要一致。
+
+**Stage 1　知识与补测。** [全网分流表](../results/research/knowledge_v4_1/network_triage_queues_v4_1.csv)每单元一行。严格预防候选 388 个，修复复核 86 个，仅 PCI 且 85 ≤ PCI < 90 待全检 268 个，常规监测 13,348 个。修复队列含五指标 40 个与回退 46 个。前者逐单元应用四条已审核规则，160 条规则结果中 159 条待核、1 条硬排除。回退组两队列合计 314 个需补检。分流中的常规监测保留缺测状态，不推定五项均达标。
+
+[知识层报告](../results/research/knowledge_v4_1/knowledge_v4_1_report.md)核对 37 条规则的 127 处原文，失配 0。各工法共享适用筛查矩阵的必要观测，不增设规范阈值。核心建议或条件项缺测时保留未决质量，观测后按实际效力处理。全网 12,887 个就地热再生缺 4 项 L2 和 3 项 L3 的单元中，对同样未硬排除的 Novachip、高韧超薄均无硬支持度倒挂。超粘、UHPP、HET-P 以已审核的高韧超薄或 OGFC-10 规则类比初筛，厚度、级配和排水条件仍须设计复核。[组合补测前沿](../results/research/knowledge_v4_1/combinatorial_voi_frontier.csv)共 18 行，MILP 对计入边际路线进场费的贪心 5 胜 1 平，30 万元档持平。保留原单字段贪心。另枚举每个单元的全部检测包子集，以独立的向量化扫描逐步重算边际增益与边际费用比，六档均复现所选包、总费用和目标值。
+
+**Stage 2　预测与诊断。** [年度验收](../results/research/prediction_v3_1/acceptance.json)原有 13 项均通过，零概率漏报为 0。2024 截止，概率校准限历史 prob 空间块，前推估计分模式映射，回退组再结合路线历史事件数。复算使用 5 条路线、20 个概率块的 970 条回退记录和 61 个事件，未与拟合或区间块交叉。2025 标签仅用于锁定后评分。2,417 个回退样本中 274 个实际低分，均值偏差缩小到 3.42 个百分点，逐单元 Brier 和对数损失较整改前上升。8,634 个运营单元具备五指标决策输入，其余 5,456 个仅用于粗筛和补检，其中 3,038 个为未见路线模式。Gaussian 与独立边际的 CRPS 约为 0.461925 和 0.461958，配对差区间跨零。原封存窗口已在早期研究解封，比较为探索性。
+
+按 `panel_row_id`、路线、方向车道单元、起点公里块、起报年和输入模式，配对复算 103 个空间块的回放分数。下表对照整改前后同一批 v3.1 预测，区别于论文报告的跨版本 v3 对照。
+
+| 回退组 | 2024 年起报样本 | 实际 PCI < 90 | 整改前平均风险 | 整改后平均风险 |
+|---|---:|---:|---:|---:|
+| 云罗 G2518 | 1,528 | 121（7.92%） | 3.73% | 10.00% |
+| 广云 G80 | 343 | 125（36.44%） | 4.34% | 5.20% |
+| 云罗 S51 | 546 | 28（5.13%） | 3.34% | 3.79% |
+
+广云的历史概率块仅有 12/240 个事件。343 个回放单元均与 H1 隔离记录处于同一路线和起点公里块，直接重合的单元为 0。空间重叠提示应复核检测口径，不能据此确定偏差原因。2025 年结局未用于反调模型。将三条路线的 274 个实际低分单元与 2025 年分流表逐一对齐，PCI 无差异，237 个进入全检队列、37 个进入修复复核。广云对应 102 与 23 个。这是同年实测后的分流核对，不能当作事前预测命中。
+
+[五年主链](../results/research/prediction_v3_1/markov_ipcw_sensitivity.csv)识别 1,858 个截止年内的疑似条带修补窗口，扣除与养护标注重合的 284 个后新增删失 1,574 个。将向好转移的概率质量并回原状态，约束行间随机序，按路线设置截距，路龄和重车斜率为 0 与 0.390687。[无约束回放](../results/research/prediction_v3_1/unconstrained_replay.csv)保留原删失口径。五种估计的每个单元均满足起点至五年非增及交通情景排序。[独立诊断](../results/research/prediction_v3_2/pred_v3_2_report.md)用带非负边界的 EM 更新，留一路只平均训练路线截距。不同交通情景按共同零增长抽样确定损失分档，避免切换分档导致逆序。70,450 个单元与时点组合中潜态和观测均值的交通逆序均为 0。潜在路况与受噪声影响的观测分开解释。
+
+**Stage 3　决策。** [工程台账](../results/research/decision_v3/ledgers/)按四区主池和严格正域两区对照。所有 2,493 条 LCCA 路径的第 1–5 年逐点匹配中增长稳定化 IPCW。以费用原表 `word/document.xml` 从 0 起计，名称、寿命和单价分别在第 0、4、5 行，并通过 DuckDB 已审核参考价交叉核对。
+
+| 参考 ID | 工法 | XML 表 / 列 | 原价 | 寿命 |
+|---|---|---|---|---|
+| CREF_013 | 超粘磨耗层 | 1 / 2 | 32元/m2左右 | 3~4年 |
+| CREF_018 | UHPP 高性能排水路面 | 2 / 3 | 2cm的65~70元/m2 | 5~6年 |
+| CREF_019 | HET-P | 2 / 4 | 70-75元/m2 | 6年以上，保守取 [6,6] 并保留上界开放标记 |
+
+普通微表处缺独立严格窗口，PCI 恢复率 0.365 使用超级微表处代理。HET-P 取 0.902，基于 5 个工程簇。两者上下界同时替换后重算 `recovery_ci`。超粘和 UHPP 的 PCI 恢复率按 Novachip 取 0.62。三种新增工法的非 PCI 恢复率、进场费和最短施工长度沿用罩面情景，仍待现场核实。费用与寿命为参考值，排序和恢复估计不构成审批或因果效果。
+
+[500 万元施工段台账](../results/research/decision_v3/ledgers/01_design_section_schedule.csv)采用参考单价上界，费用含进场与配套项目。14 段获得实体短走廊豁免，无其他短段。就地热再生唯一一段长 500 米，包含 1 个过渡单元。
+
+| 工法 | 施工段 | 需求单元 | 过渡单元 | 短走廊豁免段 | 方案费用（元） |
+|---|---:|---:|---:|---:|---:|
+| 微表处 | 30 | 86 | 20 | 2 | 1,711,912.50 |
+| 超粘磨耗层 | 10 | 44 | 11 | 1 | 841,875.00 |
+| HET-P | 20 | 57 | 11 | 11 | 2,229,000.00 |
+| 就地热再生 | 1 | 4 | 1 | 0 | 204,375.00 |
+| 合计 | 61 | 191 | 43 | 14 | 4,987,162.50 |
+
+[补测工单](../results/research/decision_v3/ledgers/04_field_testing_workorder.csv)先列入选单元必测 367 包共 206,530 元，含全部过渡单元与热再生 RAP，再列储备候选 464 包共 196,800 元。合计 403,330 元，低于 50 万元补测预算，按路线与包只收一次进场费。剩余 96,670 元。另有 3 个未入选施工且未获 A 阶段组合分配的候选仅列“待补测”，不计入 831 个有价包。普通路基 15 个无连续抗滑窗口的信号转日常局部处治复核，31 个结构专项另列。61 段均无同向重叠相邻车道候选，另用合成案例核查相邻与仅端点接触。热再生不计抗滑恢复，不享受实体短走廊豁免。冻结 v2 的 24 组原选段和支出未变，按同一工法豁免规则复算，500 万元稳健方案 78 个孤立百米中非豁免 76 个，旧连片方案 74 个中非豁免 72 个。
+
+相同 500 万元、允许过渡且不另设支持度门槛时，严格正域对照入选 127 个需求单元与 24 个过渡单元，共 32 段，支出 4,701,875 元。两种恢复率共同取下界、上界时，四区方案分别入选 236、234 个单元，支出 4,995,287.50、4,988,787.50 元。50、100、150、200、250、500 万元六档在两种连片模式下各形成 6 个不同的方案。旧 v2 没有的预算档不作历史匹配。
+
+**Stage 4　研究台、论文评价与 Agent 兼容。**
+
+- [研究台审计](../results/research/ui_audit_v3/ui_audit_v3_report.md)核对 211,350 个筛查组合、14,090 个 PCI、8,634 个 PQI、16 个主解及路线限额解、12 档历史统计。SMAA-2 三套矩阵逐格最大绝对差为 0。jsdom 与原生 Canvas 完成 33 项渲染及交互检查，axe 通过 27 条，违规 0 条，55 组颜色另验。临时本地服务的 6 份台账下载摘要与发布文件一致，并检查了 5 张导出的 SVG 预览。原生浏览器在本机沙箱中不可用，未验证实机视口、原生模态与读屏器。
+- [论文报告](../results/research/thesis_evaluation_v3/thesis_evaluation_v3_report.md)含九项实验、1,367 条统计记录、六幅图的 SVG 与 300 DPI PNG。314 个标签未检测到重叠，缺字告警为 0，文字最小对比度为 5.19∶1。[等支出凭证](../results/research/thesis_evaluation_v3/strict_equal_spend_certificates.csv)覆盖六档预算、两种过渡模式、三个对照，共 36 份。独立按原单元重组各段，复核同车道连续性、过渡位置、短段豁免、优先承诺、路线限额、支出与目标。相对两种贪心中得分较高者，同预算上限 7 胜 5 平，以上述贪心实际支出为上限 6 胜 6 平，严格等支出 4 胜 8 平，均无负。预算点相关，且目录、约束和预算网格已变，不能把新旧胜场差直接解释为算法净增益。
+- 最终版 E 在独立暂存目录完成两次独立构建，18 份统计、图表和报告逐字节一致。发布清单与暂存结果摘要一致。发布后另一次回放在第二次构建中断，未计作通过。复审阶段仅作只读验证。原空白专家包独立核对 8 份文件，保持整改前题面和排程，两个轨道 60 对与 14 对资料未由专家评分。原包不构成本次方案的盲评结果。论文如需对新版方案作独立验证，需要另行授权、独立制卷及两位工程师评阅。
+- [独立 PCI 的 Agent 验收](../results/research/prediction_v3_2/v4_acceptance/acceptance_summary.csv)发布验收、决策重算后验收与最终登记后验收均为 8/8，外部模型调用 0 次。三轮摘要逐字节相同，逐案回执仅有 7 个会话标识与两类耗时不同。旧缓存保留，载入时在内存应用本轮校准和区间参数。逐单元核对 14,090 个预测的 9 列，含区间、风险、工程角色与 Copula，数值、标识和缺失位置全部一致。历史 Agent V4 结果仍与旧台账绑定，未重做外部模型实验。
+- 对受保护文件做开工前后逐文件 SHA-256 和修改时间比对，331 份均未变。其中 8 份专家文件、51 份 Agent 结果目录文件（28 项正式登记）、60 份 Agent 工作区文件、58 份精简前归档、130 份原始资料和 10 份规范。9 份 F0 清单共 830 项、6 份历史客户端清单共 751 项均无漂移，原备份 150 份全数复核。
+
+**纠正一次合成试验的覆盖缺口。** 首次 E 专项为 32 通过、1 失败，首次联合测试为 410 通过、1 失败，均为 `test_published_portable_release`。扩展四区后，原 72.1 万元合成预算下虽有 18 个可行过渡选项，但没有任何一个进入最优方案。保留原断言，核对几何及预算后，仅将 E 合成迁移试验的最高预算改为 120 万元。纯候选和允许过渡分别支出 1,199,118.75 与 1,199,625 元，后者实际选入 3 个过渡单元。缩小并改名的 72 单元独立合成路网也通过，含 4 个过渡单元。真实路网、两档较低合成预算、合成几何与盲评材料均未改变。与初次 E 双构建逐项比较，18 份输出中只有合成迁移审计变化。
+
+### review-astra 复审与离线复核
+
+复审编号为 `cx_mxnq9fkp_fcafee`。本次只处理以下五项 P1。与复审开始时的逐文件快照相比，`results/research/` 下 199 份文件及其路径均未变化。未重建 A–E，未改写原 Agent V4 评测批次、项目或账本。
+
+| 事项 | 修复与复核 |
+|---|---|
+| 整改前快照 | [归档忽略规则](../archive/.gitignore)将本地快照排除出 Git。150 份原件全部通过校验，连同 `SHA256SUMS` 共保留 151 份。逐文件检查的未跟踪条目由 151 降至 0。 |
+| 证据截止年 | [历史查询](../src/pavement_knowledge/agent_v4/tools_prediction_v3_2.py)按首次可见年份筛选事件，屏蔽晚出的车道、方向及冲突年份。有截止年时不返回可能混入回填的两列原始文本，已按年处理的记录仍见 `historical_metrics`。云罗 `G2518_YUNLUO_DOWN_B_310800_310900` 截至 2022 年的跃迁不含 `MEVT_00027` 或 2024 年首见标记，查至 2024 年可见。 |
+| 离线对账 | [审计脚本](../scripts/agent_v4/evaluation_audit.py)显式指定离线模式。工作台接口只提供前 1,000 行，后续行从同一方案的原台账补齐，再与导出文件严格逐行比较。单元追溯按 C 配置的四个准入区核查。 |
+| 方案与缓存版本 | [工作区](../src/pavement_knowledge/agent_v4/workspace_manager.py)核对 A、B、独立 PCI、C 四份发布清单以及决策配置和工法目录的摘要。组合摘要用作挂载项目的输入版本、缓存键组成部分和方案子目录名。旧会话须新建，旧目录保留在原处，不会被识别为当前方案。 |
+| 核验后发布 | [会话编排](../src/pavement_knowledge/agent_v4/orchestrator.py)先在[独立暂存目录](../src/pavement_knowledge/agent_v4/plan_ledgers.py)核对回执、快照和台账，通过后以同卷重命名发布。待核和被拒方案都不会出现在工作台列表或被解析为最新方案。回归测试覆盖核验前不可见、拒绝后保留前案及成功重试。 |
+
+**隔离运行结果。** 临时的会话、项目、SQLite 和导出目录均位于仓库外。调用 `generalizability()` 与 `optimization()`，阻断外部 HTTP 传输并限制 SQLite 路径。泛化检查 9/9、优化验收 7/7、回执核验探针 5/5 均符合预期，外部 HTTP 请求和 LLM 调用均为 0。泛化检查包括合成路网，未证明真实外部路网精度。另在独立临时目录重跑 PCI 诊断的 Agent 验收，8/8 均通过，所有案例的 `llm_calls` 均为 0，汇总 CSV 与原发布版逐字节一致。
+
+| 预算 | 需求单元 | 过渡单元 | 施工段 | 支出（元） |
+|---|---:|---:|---:|---:|
+| 500 万元 | 191 | 43 | 61 | 4,987,162.50 |
+| 473 万元 | 187 | 42 | 60 | 4,722,662.50 |
+
+500 万元离线求解的选段、单元及工法与本轮 Phase C 完全一致。473 万元方案的六张表依次为 60、95、78、831、1,543、13 行。回复、回执、工作台与台账共进行 9,909 次数值核对，差异 0。500 万元归档方案的第 05 表另有 1,548 行，已逐行核对施工段和验收项目。
+
+**独立诊断与当前代码分别核验。** 原 PCI 诊断清单登记了当时的 Agent 适配器。[原件](../archive/pre_p1_20261215/src/pavement_knowledge/agent_v4/tools_prediction_v3_2.py)按该清单的 `stage2_code_sha256` 核对，SHA-256 为 `cc590824804f8ea844331460c26c17efc364b1e8f0c885c0ed0571a50310381e`。当前实现另按主线清单核对。模拟篡改任一版本均会导致校验失败。复审只更新主线清单中 4 份 Agent 源码、1 份审计脚本和 4 份测试的摘要。原有发布摘要、目录范围和历史输入映射不变。项目接续文档不在现行代码目录清单内，仅列 E 的发布摘要。
+
+**测试顺序问题。** 首次按 Agent V4、独立 PCI、论文评价的顺序运行，203 项通过，1 项失败。Agent 报告测试修改了 Matplotlib 的全局刻度颜色，导致论文热图色条上的 5 个刻度标签沿用了 Agent 颜色。临时 SVG 与发布版逐行对照定位到这 5 处差异。用 [rc_context 隔离测试绘图设置](../tests/agent_v4/test_wave4_evaluation.py)，保留论文图表的逐字节断言和所有发布原件，再按原顺序复测。
+
+**留给 Phase F 的复审事项。** 后续按原复审记录分别复核 planner 的任务规划与参数传递、synthesis 的答案与证据对应、metrics 的统计口径和分母、live-eval 的真实调用与评测隔离。本轮没有改动这四项实现，也没有用离线结果替代真实模型评测。
+
+### 测试与版本登记
+
+复审后的三目录定向联合执行结果为 **204 项通过，0 失败，耗时 136.90 秒**。其中 Agent V4 131 项、独立 PCI 诊断 40 项、论文评价 33 项。下表为五项复审修复前的七目录成绩，两次运行有重叠，数量不相加。
+
+| 测试目录 | 复审前单独运行通过数 | 单独运行耗时（秒） |
+|---|---:|---:|
+| [tests/knowledge_v4_1](../tests/knowledge_v4_1/) | 79 | 9.37 |
+| [tests/prediction_v3_1](../tests/prediction_v3_1/) | 47 | 6.96 |
+| [tests/prediction_v3_2](../tests/prediction_v3_2/) | 40 | 20.95 |
+| [tests/decision_v3](../tests/decision_v3/) | 56 | 7.20 |
+| [tests/research_v3_ui](../tests/research_v3_ui/) | 31 | 12.05 |
+| [tests/thesis_evaluation_v3](../tests/thesis_evaluation_v3/) | 33 | 18.82 |
+| [tests/agent_v4](../tests/agent_v4/) | 125 | 117.49 |
+
+复审前七目录一次性联合执行结果为 **411 项通过，0 失败，耗时 179.55 秒**。主线登记 166 项，独立诊断 170 项，Agent V4 登记 28 项。E 直接核验 376 项，分为 340 份输入、18 份代码与配置、18 份当前输出，另核冻结专家包 8 份。主线与 E 均为 `drift=[]`，全程未调用外部模型。
+
+| 发布目录 | 整改前清单 SHA-256 | 当前清单 SHA-256 |
+|---|---|---|
+| [knowledge_v4_1](../results/research/knowledge_v4_1/manifest.json) | `fb90bae5761ad4d9c5139e8235fff5d2cace9f4321fad7ce2851ae493af49f88` | `ac79be2348c2390f5460f422c28ed2b7438e8639c5dcac33b7d19055e1dc4f6f` |
+| [prediction_v3_1](../results/research/prediction_v3_1/manifest.json) | `8fd5bbfa938ff91a6b592d8d07d7266792b73500f65830e28c6a93ad12f63cf6` | `55267e499de29351c15eb8f4a19b5962df0a224a9aef4ea9ebb2c5fe10a682a7` |
+| [prediction_v3_2](../results/research/prediction_v3_2/manifest.json) | `2296747f4499c1953ce60ab5bd6deb47c1a6d5421d6e80c47f93dc75141a2d78` | `65b3cdc810df30ac29b880b91583e06d1b87d67f16b5dbc384f9bf040bcd10dd` |
+| [decision_v3](../results/research/decision_v3/manifest.json) | `2d52d5ab0873cef4c59f8652b353a7961b73d905d22bccada375967fc660f573` | `4c844f79ffebdbf87724b6e819497c5b60c800d9cf18e407d6f66b0684afde1a` |
+| [ui_audit_v3](../results/research/ui_audit_v3/manifest.json) | `ff7dd9baf4649fcf0d850bb917930d729b7f5881e7c3bc064ac958eae4a4059e` | `8fee16495f30b8b7d248d86d87b161ef612780a0121e648dda3b42e882c2bd69` |
+| [thesis_evaluation_v3](../results/research/thesis_evaluation_v3/manifest.json) | `675fdc1b204cae96cd27f2178d5187eedc33cfb4935530b4702fefc174258d9a` | `a67e4c96e85dbdf4a5754db91d3e1f30ccffea7d7d4ff16f8eea588d4fa5f95c` |
+
+[主线清单](../configs/thesis_evaluation_v3/mainline_sha256.json)的 SHA-256 为 `abc852132e6d43c57af713139de10da5a81f97dc100d2b696837601c2081593d`，与[核验入口](../src/pavement_knowledge/core/manifests.py)中的 `LOCK_SHA256` 一致。另见[完整文件差异清单](remediation_20261215_files.md)。既有历史交付保持原样。研究结果目录沿用仓库的 Git 忽略规则，清单按本地文件内容核对。本轮未提交或推送。
+
+### 实际执行命令与发布方式
+
+在仓库根目录运行。下列 `W` 是本轮临时目录。以 `"$W/…"` 调用的 Python 脚本是本次独立核验和发布用的临时工具，未作为主线运行依赖。复查已登记版本可直接运行[接续速览](../PROJECT_CONTEXT.md)中的两条命令。重算时为每个 `--out` 指定独立空目录。
+
+```sh
+W=/private/tmp/roadkg-remediation.EdOkMe
+roadkg_python() {
+  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl environments/agent/.venv/bin/python -B "$@"
+}
+roadkg_pytest() {
+  roadkg_python -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning "$@"
+}
+
+roadkg_python scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+roadkg_python "$W/snapshot.py" backup
+(cd archive/pre_remediation_20261215 && shasum -a 256 -c SHA256SUMS)
+roadkg_python scripts/knowledge_v4_1/run_knowledge_v4_1_pipeline.py --out "$W/a3"
+roadkg_python "$W/promote.py" a3 knowledge_v4_1
+roadkg_pytest tests/knowledge_v4_1
+roadkg_python scripts/prediction_v3_1/run_pred_v3_1_experiments.py --verify-replay --out "$W/b2"
+roadkg_python "$W/promote.py" b2 prediction_v3_1
+roadkg_python "$W/register_releases.py" knowledge_v4_1 prediction_v3_1
+roadkg_pytest tests/prediction_v3_1
+
+roadkg_python scripts/prediction_v3_2/run_pred_v3_2_experiments.py --out "$W/pci2"
+roadkg_python "$W/promote.py" pci2 prediction_v3_2
+roadkg_python scripts/prediction_v3_2/run_v4_acceptance.py --out "$W/v4final"
+roadkg_python "$W/accept32.py" v4final register
+roadkg_pytest tests/prediction_v3_2
+
+roadkg_python "$W/update_pins.py" C
+roadkg_python scripts/decision_v3/run_decision_v3_pipeline.py --verify-replay --out "$W/c4"
+roadkg_python "$W/promote.py" c4 decision_v3
+roadkg_pytest tests/decision_v3
+roadkg_python scripts/prediction_v3_2/run_v4_acceptance.py --out "$W/v4post"
+roadkg_pytest tests/research_v3_ui > "$W/test-d2.log" 2>&1
+roadkg_python "$W/d_before.py"
+runtime="$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/node"
+PATH="$runtime/bin:$PATH" NODE_PATH="/private/tmp/road_kg_ui_checks/deps/node_modules:$runtime/node_modules" roadkg_python scripts/audit_research_v3_ui.py --before "$W/d-before.json" --ui "$W/test-d2.log" --out "$W/d2"
+roadkg_python "$W/promote.py" d2 ui_audit_v3
+roadkg_python "$W/register_releases.py" decision_v3 ui_audit_v3
+roadkg_python "$W/update_pins.py" E
+
+roadkg_python scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-replay --out "$W/e2"
+roadkg_python "$W/certify_e.py" "$W/e2/results/research/thesis_evaluation_v3"
+roadkg_python "$W/promote.py" e2 thesis_evaluation_v3
+roadkg_python "$W/reseal.py"
+roadkg_python "$W/reseal.py" publish
+roadkg_python scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+roadkg_pytest tests/agent_v4
+
+# 修复合成试验覆盖缺口后重新独立构建、核对并发布
+roadkg_python "$W/reseal_e3.py" preflight
+roadkg_python scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-replay --out "$W/e3"
+roadkg_python "$W/certify_e.py" "$W/e3/results/research/thesis_evaluation_v3"
+roadkg_python "$W/reseal_e3.py" stage
+roadkg_python "$W/promote.py" e3 thesis_evaluation_v3
+roadkg_python "$W/reseal_e3.py"
+roadkg_python "$W/reseal_e3.py" publish
+roadkg_python scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+# 以下额外回放未完成，未计入通过的暂存双构建
+roadkg_python scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-replay
+roadkg_pytest tests/thesis_evaluation_v3
+roadkg_pytest tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v4
+roadkg_python scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+roadkg_python "$W/snapshot.py" check
+roadkg_python "$W/audit_preserved.py"
+```
+
+上述命令按阶段归组，列出形成最终版本的运行。备份命令仅作记录，已有快照时只执行下一行的校验。诊断层在首轮 B 双构建后重算，后续修正仅 PCI 时热再生的 L1 共同观测，重新发布 A 并沿链重算 B、C、D、E。两轮 B 的 27 份输出摘要逐项相同，差异限上游清单与代码证据。诊断层实际依赖的 B 输入摘要未变。早期 E 暂存尝试遇到主线登记更新，完整性检查拒绝发布。上游和登记稳定后从空目录重新构建。首次完整测试暴露合成场景覆盖缺口后，主动中止该中间版的额外回放，保留两次已完成的构建作为对照，对修正后的最终版在独立目录完成双构建。发布后额外回放未完成，复审未重跑该命令。
+
+发布时先核对清单、目录内实际文件集、每个源与目标摘要，逐文件替换清单声明的变化项，保留未变文件。D 的运行前快照取 A、B、C 清单，H1、H2、H3 对照输入，四项研究配置、审核规则、两份锁和 DuckDB，共 14 份。E 将当前统计协议与原盲评协议分开，冻结表单的身份、空白及 8 份摘要由原 E 清单独立约束。构建目录一旦带有 `blind_pack` 就拒绝发布，默认回放只对照现行版本。诊断旧图中的 2 张历史截图登记为历史输入，不充作本轮截图。
+
+额外核对在本地临时服务上进行。先在单独终端执行第一行，另一个终端沿用上述环境和 `W`、`runtime` 变量。服务测试结束后已关闭。
+
+```sh
+roadkg_python scripts/research_v3_workbench.py --host 127.0.0.1 --port 53832
+roadkg_python "$W/live_ui_api.py"
+PATH="$runtime/bin:$PATH" NODE_PATH="/private/tmp/road_kg_ui_checks/deps/node_modules:$runtime/node_modules" UI_SMOKE_PREVIEW="$W/ui-preview" "$runtime/bin/node" tests/research_v3_ui/render_smoke.mjs http://127.0.0.1:53832/research_v2/
+```
+
+只读交叉检查和追溯使用了以下临时脚本。所有对照均取自当前登记版及开工前快照。
+
+```sh
+roadkg_python "$W/verify_greedy.py"
+roadkg_python "$W/validate_calibration.py"
+roadkg_python "$W/score_fallback.py"
+roadkg_python "$W/verify_engineering_sources.py"
+roadkg_python "$W/check_release.py"
+roadkg_python "$W/check_decision_completeness.py"
+roadkg_python "$W/verify_frozen.py" published
+roadkg_python "$W/verify_d.py"
+roadkg_python "$W/compare_acceptance.py"
+roadkg_python scripts/prediction_v3_2/run_v4_acceptance.py --out "$W/v4sealed"
+roadkg_python "$W/compare_sealed_acceptance.py"
+roadkg_python "$W/runtime_parity.py"
+roadkg_python "$W/certify_e.py"
+roadkg_python "$W/verify_links.py"
+```
+
+### 复审后的定向验证命令
+
+以下命令沿用上文的 `roadkg_python`、`roadkg_pytest` 与临时目录 `W`。临时审计只运行 [evaluation_audit.py](../scripts/agent_v4/evaluation_audit.py) 中的本地检查，未启动完整的历史基线或真实模型评测。
+
+```sh
+roadkg_python "$W/final-p1/offline_audit.py"
+roadkg_python "$W/final-p1/reseal.py" publish
+roadkg_python scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+roadkg_pytest tests/agent_v4 tests/prediction_v3_2 tests/thesis_evaluation_v3
+roadkg_python scripts/prediction_v3_2/run_v4_acceptance.py --out "$W/final-p1/v4"
+cmp results/research/prediction_v3_2/v4_acceptance/acceptance_summary.csv "$W/final-p1/v4/results/research/prediction_v3_2/v4_acceptance/acceptance_summary.csv"
+roadkg_pytest --collect-only tests/agent_v4 tests/prediction_v3_2 tests/thesis_evaluation_v3
+(cd archive/pre_remediation_20261215 && shasum -a 256 -c SHA256SUMS)
+git --no-optional-locks status --short --untracked-files=all -- archive/pre_remediation_20261215/
+roadkg_python "$W/final-p1/install_docs.py" publish
+roadkg_python "$W/audit_preserved.py"
+roadkg_python "$W/snapshot.py" check
+roadkg_python "$W/inventory.py"
+roadkg_python "$W/final-p1/links.py" --live
+roadkg_python scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+如需在新的临时目录独立复核本次离线审计，可在仓库根目录沿用同一 Python 环境和函数，执行以下命令。仅用进程内的测试客户端，两个应用工厂都显式使用离线模式。
+
+```sh
+roadkg_python - <<'PY'
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from scripts.agent_v4.evaluation_audit import generalizability, optimization
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    out = root / "out"
+    case7 = generalizability(root / "external", out)
+    cases, probes = optimization(root, out, case7)
+    checks = json.loads((out / "evaluation/generalizability_9_experiments.json").read_text())
+    assert checks["passed"] == checks["total"] == 9
+    assert len(cases) == 7 and all(c["passed"] for c in cases)
+    assert all(p["on_accept"] == p["expected_accept"] for p in probes)
+    print(cases[5]["numeric_comparisons"], cases[5]["numeric_mismatches"])
+PY
+```

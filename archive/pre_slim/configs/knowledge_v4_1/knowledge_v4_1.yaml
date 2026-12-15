@@ -1,0 +1,172 @@
+transform_version: knowledge_v4_1
+rules_path: ontology/rules/verified_standard_rules_v4_1.yaml
+operational_benchmark:
+  release: results/research/agent_h2/3589abc3c4096ac303594ea2
+  database: databases/pavement_knowledge.duckdb
+  statuses: [full_5, pci_fallback]
+  highway_grade: expressway  # H2 scope, not a default for external inputs.
+  evidence_statuses: [inspected_no_distress, inspected_only_patch_trace, inspected_with_distress]
+  distress_flags:
+    untreated_severe_crack_or_pothole:
+      - {code: ASPHALT_POTHOLE}
+      - {suffix: _CRACK, severity: heavy}
+
+layers:
+  L1: [highway_grade, pavement_type, maintenance_stage, structure_category, treatment_application_mode,
+       pci, rqi, rdi, sri, pwi, pbi, pqi]
+  L2: [pssi, composite_system, rut_depth_mm, structural_strength_adequate, base_intact, untreated_severe_crack_or_pothole,
+       untreated_heavy_deformation, elevation_constrained, pothole_maximum_depth_cm,
+       original_asphalt_paving_thickness_cm, original_asphalt_thickness_mm, aggregate_type,
+       distress_within_recycling_depth, recycling_depth_mm, concrete_only_light_cracks, poor_skid_resistance]
+  L3: [bridge_load_check_passed, treatment_thickness_cm, proposed_overlay_thickness_cm,
+       aged_asphalt_penetration_01mm, aged_asphalt_content_pct, ambient_temperature_c,
+       surface_dry, dedicated_hot_patch_equipment, rut_filled_before_sealing, rut_repaired,
+       layer_count, structural_design_verified, rap_max_particle_size_ok, rap_max_particle_size_mm,
+       design_max_particle_size_mm]
+domains:
+  highway_grade: [expressway, class_1, class_2, class_3, class_4]
+  pavement_type: [asphalt, cement]
+  treatment_application_mode: [surface_seal, direct_rut_filling]
+  maintenance_stage: [preventive]
+  structure_category: [bridge, subgrade, tunnel]
+  composite_system: [chip_micro, fiber_micro, chip_slurry]
+  aggregate_type: [acidic_rock, alkaline_crushed_stone, basalt_diabase, pebble_crushed, steel_slag]
+index_fields: [pci, rqi, rdi, sri, pwi, pbi, pqi, pssi]
+boolean_fields: [structural_strength_adequate, base_intact, untreated_severe_crack_or_pothole,
+                 untreated_heavy_deformation, elevation_constrained, distress_within_recycling_depth,
+                 bridge_load_check_passed, surface_dry, dedicated_hot_patch_equipment, rut_filled_before_sealing,
+                 rut_repaired, structural_design_verified, rap_max_particle_size_ok, concrete_only_light_cracks,
+                 poor_skid_resistance]
+signed_fields: [ambient_temperature_c]
+field_defaults: {treatment_application_mode: surface_seal, maintenance_stage: preventive}
+derived_comparisons:
+  rap_max_particle_size_ok: {field: rap_max_particle_size_mm, operator: '<=', other: design_max_particle_size_mm}
+# Source column -> canonical column. PCI here always means PCI_standard.
+column_map: {pci_standard: pci, PCI_standard: pci, RQI: rqi, RDI: rdi, SRI: sri, PWI: pwi, PSSI: pssi}
+weights:
+  equal: 1.0
+  tier: {L1: 0.50, L2: 0.35, L3: 0.15}
+  tier_steep: {L1: 0.60, L2: 0.30, L3: 0.10}
+default_weights: tier
+advisory_discount_lambda: {default: 0.25, grid: [0.15, 0.25, 0.35]}
+
+matrix_boundary_conventions:
+  strict_upper_open: {upper_inclusive: false}
+  inclusive_boundary: {upper_inclusive: true}
+# JTG/T 5310—2026 5.3.2. Ranges apply to the tilde cells only. "<75" stays strict.
+matrix:
+  - pavement_type: asphalt
+    grades: [expressway, class_1]
+    rows:
+      - {pci: [90], rqi: [90], rdi: [80], skid_lt: 75}
+      - {pci: [90], rqi: [85, 90], rdi: [80, 90]}
+      - {pci: [90], rqi: [85, 90], rdi: [90], skid_lt: 75}
+      - {pci: [85, 90], rqi: [85], rdi: [80]}
+  - pavement_type: asphalt
+    grades: [class_2]
+    rows: [{pci: [85], rqi: [85]}]
+  - pavement_type: asphalt
+    grades: [class_3, class_4]
+    rows: [{pci: [80], rqi: [80]}]
+  - pavement_type: cement
+    grades: [expressway, class_1]
+    rows:
+      - {pci: [90], rqi: [90], skid_lt: 75}
+      - {pci: [90], rqi: [80, 90]}
+      - {pci: [85, 90], rqi: [80]}
+  - pavement_type: cement
+    grades: [class_2, class_3, class_4]
+    rows: [{pci: [80], rqi: [80]}]
+
+# Catalog scopes are mandatory applicability checks. Each entry uses its own rule group,
+# or another reviewed group explicitly named by rule_treatment.
+treatment_catalog:
+  TRT_MICRO_SURFACING: {pavement_type: asphalt}
+  TRT_CAP_FOG_SEAL: {pavement_type: asphalt}
+  TRT_HOT_IN_PLACE_RECYCLING: {pavement_type: asphalt, grades: [expressway, class_1, class_2]}
+  TRT_HIGH_TOUGHNESS_ULTRA_THIN: {pavement_type: asphalt}
+  TRT_NOVACHIP: {pavement_type: asphalt}
+  TRT_OGFC_10: {pavement_type: asphalt}
+  TRT_SLURRY_SEAL: {pavement_type: asphalt, grades: [class_2, class_3, class_4]}
+  TRT_CHIP_SEAL: {pavement_type: asphalt, grades: [class_2, class_3, class_4]}
+  TRT_FIBER_SEAL: {pavement_type: asphalt, grades: [class_2, class_3, class_4]}
+  TRT_COMPOSITE_SEAL: {pavement_type: asphalt}
+  TRT_THIN_OVERLAY: {pavement_type: asphalt}
+  TRT_SEAL_OVERLAY: {pavement_type: asphalt}
+  TRT_CONCRETE_CRACK_SEAL: {pavement_type: cement}
+  TRT_CONCRETE_GROOVING: {pavement_type: cement}
+
+# Scenario inputs in yuan. Each price covers the listed measurement AND its engineering review.
+test_packages:
+  PKG_FWD:
+    mobilisation_cost_yuan: 8500
+    unit_cost_yuan: 420
+    fields: [pssi, structural_strength_adequate]
+    method_ref: JTG 5220—2020 J.0.1（T0953）及 JTG 5210—2018 7.4.12，落锤弯沉检测、结构强度评定与复核
+  PKG_LASER_SURFACE:
+    mobilisation_cost_yuan: 6000
+    unit_cost_yuan: 180
+    fields: [rut_depth_mm, untreated_severe_crack_or_pothole, untreated_heavy_deformation]
+    method_ref: JTG 5210—2018 6.3.4、6.3.6，表观损坏和车辙复测，另核处治记录
+  PKG_CORING:
+    mobilisation_cost_yuan: 12000
+    unit_cost_yuan: 900
+    fields: [original_asphalt_thickness_mm, recycling_depth_mm, distress_within_recycling_depth, aggregate_type]
+    method_ref: JTG/T 5521—2019 表4.2.3，取芯与再生设计深度、病害范围及集料核查
+  PKG_RAP_LAB:
+    mobilisation_cost_yuan: 4800
+    unit_cost_yuan: 650
+    fields: [aged_asphalt_penetration_01mm, aged_asphalt_content_pct, rap_max_particle_size_ok]
+    method_ref: JTG/T 5521—2019 表5.8.2，就地热再生三项试验与设计级配核对
+voi_budgets_yuan: [50000, 100000, 150000, 200000, 300000, 500000]
+voi:
+  alternative_target: 2
+  dual_l2_bonus: 1.0
+  default_pass_probability: 0.5  # Neutral scenario for unknown hard predicates, not an empirical estimate.
+  pass_probabilities: {}
+  treatment_weights: {}
+pcst:
+  char_budget: 6000
+  max_case_char_ratio: 0.25
+  edge_cost: 0.15
+  clause_bonus: 4.0
+  seed_limit: 5
+  hops: 2
+  questions: data/benchmark/knowledge_v4_unexposed/questions_v4.jsonl
+  regression_questions: data/benchmark/four_modules_v2/answerer/formal.jsonl
+  regression_reference: results/research/knowledge_v3/pure_increment_vs_budget_ablation.csv
+  # Prizes depend only on candidate kind and direct retrieval, never reference answers.
+  base_prize: 1.0
+  kind_prizes: {derived_assertion: 0.50, rule: 3.0, conflict: 4.0, missingness: 1.0, historical_case: 1.0}
+  exact_fact_bonus: 4.0
+
+# Separate transfer fixture. These IDs and prices never enter the operational run.
+synthetic_validation:
+  columns: [route_id, highway_grade, pavement_type, start_m, end_m, pci, rqi, rdi]
+  units:
+    - [north, expressway, asphalt, 0.0, 41.5, 87, 88, 86]
+    - [north, expressway, asphalt, 41.5, 214.0, 87, 88, 95]
+    - [inland, class_1, asphalt, 530, 603, 86, 88, 82]
+    - [coast, class_2, asphalt, 736, 1033, 86, 85, 81]
+    - [delta, class_3, asphalt, 2050, 2199, 81, 81, 86]
+    - [ridge, class_4, cement, 3, 30, 82, 84, null]
+  expected_regions:
+    - [0, TRT_MICRO_SURFACING, POS_PRETREAT]
+    - [1, TRT_MICRO_SURFACING, BND_ADVISORY]
+    - [2, TRT_MICRO_SURFACING, POS_L1]
+    - [3, TRT_CHIP_SEAL, BND_ADVISORY]
+    - [4, TRT_CHIP_SEAL, POS_L1]
+    - [5, TRT_CONCRETE_GROOVING, POS_L1]
+  catalog_rename: {TRT_THIN_OVERLAY: SYN_OVERLAY}
+  test_packages:
+    SYN_LASER:
+      mobilisation_cost_yuan: 300
+      unit_cost_yuan: 70
+      fields: [rut_depth_mm, untreated_heavy_deformation, untreated_severe_crack_or_pothole]
+      method_ref: synthetic surface inspection
+    SYN_STRENGTH:
+      mobilisation_cost_yuan: 460
+      unit_cost_yuan: 95
+      fields: [pssi, structural_strength_adequate]
+      method_ref: synthetic strength check
+  budgets_yuan: [900, 1700, 3300]

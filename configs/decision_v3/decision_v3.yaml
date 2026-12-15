@@ -1,0 +1,118 @@
+version: decision_v3
+seed: 42
+smaa_samples: 10000
+weight_regimes:
+  W_ordinal: {minimum: 0.05}
+  W_interval:
+    cond: [0.25, 0.50]
+    pred_risk: [0.15, 0.35]
+    traffic: [0.10, 0.30]
+    age: [0.05, 0.20]
+    evid: [0.05, 0.20]
+  W_uniform: Dirichlet
+primary_regime: W_ordinal
+top_k: 50
+contested_limits: [0.10, 0.90]
+pqi_boundary: 70
+design_life_years: {expressway: 15, class_1: 15, class_2: 12, class_3: 10, class_4: 8}
+budget_grid_yuan: [500000, 1000000, 1500000, 2000000, 2500000, 5000000]
+ledger_budget_yuan: 5000000
+ledger_gap_mode: allow_gap_bridging
+voi_budget_yuan: 500000
+mandatory_test_packages:
+  TRT_HOT_IN_PLACE_RECYCLING: [PKG_RAP_LAB]  # JTG/T 5521—2019 表 5.8.2
+safety:
+  primary: mandatory_preempt
+  safety_budget_cap_ratio: 0.35
+  sensitivity_grid: [0.25, 0.35, 0.40, 1.0]
+  ablation: unconstrained_tradeoff
+route_equity_cap_grid: [1.0, 0.50, 0.40]
+gap_modes:
+  pure_candidates: {max_gap_bridge_m: 0}
+  allow_gap_bridging: {max_gap_bridge_m: 200}
+boundary_conventions: {strict_upper_open: candidate, inclusive_boundary: candidate_inclusive}
+anomaly:
+  scenarios: [Scenario-Full, Scenario-Block-Clean]
+  additional_block_ids: []
+  block_width_m: 1000
+  block_template: "{route_id}_KM{block:04d}"
+# A special asset or an unresolved structure cannot be priced as ordinary roadbed.
+# Only physical obstructions on both sides can establish a short, isolated pocket.
+structure:
+  roadbed: [路基, subgrade, roadbed]
+  categories:
+    bridge: [桥梁, bridge]
+    tunnel: [隧道, tunnel]
+    special: [涵洞, culvert, special]
+  reserve_per_m_yuan: {bridge: 55, tunnel: 65, special: 50, boundary: 30}
+  verification:
+    bridge: 桥面铺装及病害复测、荷载验算、伸缩缝与排水衔接
+    tunnel: 净空计算、铺装及防排水复核、通风与交通组织核查
+    special: 核实构造物类型、结构承载与施工窗口
+    boundary: 核对跨界桩号、结构层厚度及原始记录，分段复测
+epistemic:
+  bel_eff_thresholds: [0.0, 0.40, 0.50]
+  strict_pos_regions: [POS_FULL, POS_L1]
+  eligible_regions: [POS_FULL, POS_L1, BND_ADVISORY, POS_PRETREAT]
+mip_rel_gap: 0.00001
+epsilon_fractions: [0.0, 0.8, 1.0]
+# Score in equivalent m². Annualized agency cost is converted with a research shadow price.
+objective: {risk_weight: 0.4, area_weight: 0.4, urgency_weight: 0.2, euac_penalty_m2_per_yuan: 0.001}
+cost_basis: hi
+discount_rate: 0.04
+discount_grid: [0.03, 0.04, 0.05]
+horizon_years: 8
+gamma_green: 0.0
+gamma_green_grid: [0.0, 1.0]
+ipcw_scenario: medium
+ipcw_column: pci_stabilized_ipcw
+# Non-PCI continuation and PCI fallback when a natural trajectory is unavailable.
+annual_loss: {pci: 0.6, rqi: 0.45, rdi: 0.55, sri: 1.0}
+benefit_weights: {pci: 0.35, rqi: 0.30, sri: 0.20, rdi: 0.15}
+pqi_weights:
+  asphalt:
+    expressway: &fast {pci: 0.35, rqi: 0.30, rdi: 0.15, sri: 0.10, pbi: 0.10}
+    class_1: *fast
+    class_2: &ordinary {pci: 0.60, rqi: 0.40}
+    class_3: *ordinary
+    class_4: *ordinary
+  cement:
+    expressway: &cement {pci: 0.50, rqi: 0.30, sri: 0.10, pbi: 0.10}
+    class_1: *cement
+    class_2: *ordinary
+    class_3: *ordinary
+    class_4: *ordinary
+risk: {pci_threshold: 90, skid_target: 90, deficit_span: 20, probability_weight: 0.5, skid_weight: 0.3, condition_weight: 0.2}
+metadata:
+  is_reference_cost_only: true
+  not_causal_lift: true
+  not_administrative_approval: true
+  knowledge_kind: decision_analysis
+  advisory_only: true
+local:
+  phase_a: results/research/knowledge_v4_1
+  phase_b: results/research/prediction_v3_1
+  predictions: data/prediction_v3_1/operational_2025_v3_1.parquet
+  envelope: data/prediction_v3_1/5yr_ipcw_envelope_v2_1.parquet
+  observations: data/prediction_v2/operational_2025_v2.parquet
+  database: databases/pavement_knowledge.duckdb
+  h1: data/operational_inputs/h1
+  h2: data/operational_inputs/h2
+  h3: archive/legacy_results/research/agent_h3/2e799c11c7cdaab49317d590
+  legacy: archive/legacy_results/research/decision_v2
+  pins:
+    phase_a: ac79be2348c2390f5460f422c28ed2b7438e8639c5dcac33b7d19055e1dc4f6f
+    phase_b: 55267e499de29351c15eb8f4a19b5962df0a224a9aef4ea9ebb2c5fe10a682a7
+    h1: 8fc1598d7dced43c31d86ba8f0a290ca02bf2a06809848664b73a9fb9e349c1c
+    h2: 938371ffe8e0216aa1fc08b354861dda351bf739d89214ce4a9980fc62705d9c
+    h3: 9e22e489c6cb901dfedf382093c26ed226a86a1d5091eb320e0fc07fbc63f646
+    legacy: 1f5d10df8fc3c440e2118dc53d973bab99761d5eed420449b85069ebe56fb847
+  standards:
+    design: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md
+    decisions: data/standard/JTG_T 5310-2026 公路养护决策技术规范.md
+    economics: data/standard/JTG_T 5142-01-2021 公路沥青路面预防养护技术规范.md
+    structures: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md
+    quality: data/standard/JTG 5220-2020 公路养护工程质量检验评定标准 第一册 土建工程.md
+    alternatives: data/standard/JTG 5110-2023 公路养护技术标准.md
+    index: data/standard/JTG 5210-2018 公路技术状况评定标准.md
+    regional: data/standard/广东省高速公路养护管理办法.md

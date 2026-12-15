@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>路网养护 · 决策工作室</title><link rel="stylesheet" href="/client.css"><script defer src="/client.js"></script>
+</head><body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+<symbol id="brand" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M2 27 13 5h3L9 27zm28 0L19 5h-2l5 22zM16 9l-1 5h2l-.2-5zm-1.4 9-1.4 9h4.4l-.4-9z"/></symbol>
+</svg>
+<aside id="rail">
+<div class="brand"><i><svg><use href="#brand"/></svg></i>路网养护<span>决策工作室</span></div>
+<button class="new" id="new" data-icon="plus">新建对话</button>
+<div class="sub">工作资料</div>
+<button id="network" data-icon="layers">路网底册</button>
+<button id="make-annual" data-icon="note">编制年度讨论稿</button>
+<a href="/annual" target="_blank" rel="noopener" data-icon="calendar">年度计划草案<span data-icon="external"></span></a>
+<button id="intake" data-icon="plus">新资料预检</button>
+<button id="tools" data-icon="box">本地工具</button>
+<button id="preferences" data-icon="note">汇报偏好<small id="styleLabel"></small></button>
+<div class="sub between">最近对话<button id="clear" title="删除当前对话" aria-label="删除当前对话" data-icon="trash"></button></div>
+<div id="history"></div>
+<button id="privacy"><span class="signal"></span><span><b>DeepSeek</b><small id="quota">正在核对连接配置</small></span><span data-icon="info"></span></button>
+</aside>
+<main>
+<header><button id="menu" title="切换侧栏" data-icon="menu"></button><strong id="header">养护决策</strong><span id="year"></span>
+<div class="grow"></div><button id="export" title="保存本次对话和证据索引" data-icon="download">导出</button><button id="files" data-icon="panel">成果 <b id="count">0</b></button></header>
+<div id="stage" class="start">
+<div id="timeline"><div id="chat"></div></div>
+<section id="welcome">
+<svg class="landscape" viewBox="0 0 360 105" aria-hidden="true">
+<defs><linearGradient id="fade" x2="0" y2="1"><stop stop-color="#b1cfbf"/><stop offset="1" stop-color="#e0eee8"/></linearGradient></defs>
+<circle cx="233" cy="31" r="20" fill="#f4c58a"/>
+<g fill="none" stroke="#b0c6bd" stroke-width="1.2" stroke-linecap="round"><path d="M42 36h28m-14-5h40m145-8h38m-16 5h25M117 13h18"/></g>
+<path d="M18 62Q50 58 77 43Q97 30 110 34L135 42Q176 9 197 27L226 45L248 36Q261 27 282 44L345 66Z" fill="#e3eee9"/>
+<path d="M0 71L55 62L92 47Q114 39 135 49Q162 62 183 48Q202 38 239 50L275 57Q291 52 312 57L360 72Z" fill="url(#fade)"/>
+<path d="M4 73Q67 66 83 58Q117 46 158 62L235 64Q284 47 356 73Z" fill="#88b4a2"/>
+<path d="M51 76Q100 56 170 65L209 66Q273 59 320 76Z" fill="#5f9687"/>
+<path d="M100 99Q132 75 199 71Q227 68 179 59Q249 68 218 75Q181 83 215 100Z" fill="#fff"/>
+<path d="M111 100Q133 79 203 72Q224 68 181 59Q240 69 215 74Q164 85 202 100Z" fill="#285d55"/>
+<path d="M155 101Q148 82 207 73Q232 67 183 59" stroke="white" stroke-width="1.8" fill="none" stroke-dasharray="9 5 6 4 4 3 3 3"/>
+<g fill="none" stroke="#3f796a" stroke-linecap="round"><path d="M64 88Q109 75 135 75M232 80L294 86M77 87V80m16 3v-7m17 5v-6m166 9v-7m-20 5v-7" stroke-width="1.5"/><path d="M259 69V49h20v4m-20-4h-6" stroke-width="2"/></g>
+<rect x="260" y="47" width="26" height="13" rx="2" fill="#246c60"/><path d="M264 54h9m-3-3 3 3-3 3m8-6h5m-5 4h4" stroke="#fff" fill="none" stroke-width="1.35"/>
+<g fill="#367668"><path d="M55 71l6-18 6 18zm10 0 6-24 7 24zm220 0 5-16 5 16zm8 0 7-24 6 24z"/></g>
+</svg>
+<h1>今天想解决什么养护问题？</h1>
+<p id="baseline"></p>
+</section>
+<section id="dock">
+<div id="sync" role="status" hidden></div>
+<div id="draft">
+<div id="focus"></div>
+<textarea aria-label="描述养护需求" id="question" rows="2" maxlength="600" placeholder="说说你的目标，或提出一个需要一起分析的问题…"></textarea>
+<div class="controls">
+<label id="scope" data-icon="pin"><select id="route" aria-label="限定路段"></select></label>
+<button id="review" data-icon="shield" title="查看即将发送的脱敏问题">脱敏预览</button><div class="grow"></div>
+<button id="amend" hidden>补充要求</button><span id="hint">↵ 发送</span><button id="send" aria-label="发送任务" title="发送任务" data-icon="up"></button>
+</div>
+<div id="preview" hidden></div>
+</div>
+<div id="ideas">
+<div class="sub">试着这样问</div>
+<button data-icon="note">铣刨通常适用于哪些病害？与微表处有何区别？</button>
+<button data-icon="pin">云罗 G2518 下行 B 车道 K315+100～K315+200 为什么既要日常复查又是预防候选？</button>
+<button data-icon="chart">哪些路段的安全复核和预防候选有重叠？按占比比较</button>
+<button data-icon="calendar">整理全网 2027 年日常和预防养护年度讨论稿，说明规划期还缺什么</button>
+</div>
+<div id="notice">只发送已脱敏的测试问题和汇总结果。工程原表留在本机。</div>
+</section>
+</div>
+</main>
+<aside id="drawer" hidden><header><button data-icon="back" id="back" title="返回成果列表"></button><strong id="panelTitle">工作成果</strong><div class="grow"></div><button id="close" title="关闭成果" data-icon="close"></button></header><article id="panel"></article></aside>
+<div id="toast" role="status" hidden></div>
+</body></html>

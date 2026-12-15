@@ -1,0 +1,20 @@
+version: 3
+evidence_char_budget: 12000
+chunking:
+  include_section_headers: true
+  table_rows_per_chunk: 1
+# These exact WP1 scopes have no equivalent treatment in the P3 taxonomy.
+supplemental_aliases:
+  贴缝: TRT_CRACK_TAPE
+  开槽灌缝: TRT_GROOVED_CRACK_SEAL
+  桥梁沥青铺装铣刨重铺: TRT_BRIDGE_MILLING_REPAVING
+  桥梁沥青铺装功能性罩面或封层: TRT_BRIDGE_OVERLAY_OR_SEAL
+  坑槽就地热修补: TRT_HOT_PATCH
+fields:
+  ambient_temperature_c: {type: numeric, unit: celsius}
+  surface_dry: {type: boolean}
+  proposed_overlay_thickness_cm: {type: numeric, unit: cm, min: 0}
+  original_asphalt_paving_thickness_cm: {type: numeric, unit: cm, min: 0}
+  bridge_load_check_passed: {type: boolean}
+  pothole_maximum_depth_cm: {type: numeric, unit: cm, min: 0}
+  dedicated_hot_patch_equipment: {type: boolean}

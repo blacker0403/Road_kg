@@ -1,0 +1,41 @@
+# Only for an auditable research scenario. Never import this file into active_rules_v3.
+version: h2-reference-1
+status: pending_engineering_review
+scope: expressway_asphalt
+effective_from: "2026-06-01"
+design_from: "2026-11-01"
+sources:
+  - [JTG/T 5310—2026, "4.1.2、5.3.2 表 5.3.2-1、5.3.3、5.6、附录 B", "PDF 13、19～20、22、32 页", dfa3253bc81fb2755cafe6fa25c0339eed64969a2847746ed9343664fd13cfdd]
+  - [JTG 5110—2023, "4.2～4.5、5.2.2～5.2.4、5.3.1", "PDF 20～22、30～31 页等", e676d296456734d29902763595daee3052dea5b917db255d04f1cda0836b6213]
+  - [JTG 5210—2018, "表 4.0.1、4.0.2 及表注", "PDF 11 页", 0aaf7e221fdd2ddb94e0b105ae0f7e161361dde21042c45220bbb0e3da3f47e4]
+  - [JTG/T 5142-01—2021, "表 4.2.3、说明表 4-1、表 4.4.1～4.4.3、表 5.2.5、6.2", "PDF 16～18、21、24 页等", 023b669df996a869663d5ae38f24a71582bda7cbc43466f3e8afa6aeccdf68bc]
+  - [JTG/T 5410—2026, "表 4.3.3-1 及表注、4.3.4", "交通运输部 PDF 19～20 页", b811603a230628ffd8fec41969ed83fc9eaf875e8aff754a83ad62ff8d3b1d95]
+  - [JTG 5142—2019, "4.1.2、4.3、5.4.1～5.4.4", "交通运输部 PDF 15～16、21 页", 8268079b842bb3074cb904aaef708292dcacea268176b291a1e191aed9f96b41]
+  - [广东省高速公路养护管理办法, "第十四、二十、二十一条", "路段目标和日常管理"]
+# Tables 4.2.3 and 4.4.1, expressway rows only. Check traffic load and method variants separately.
+time_windows:
+  雾封层: [2, 3]
+  微表处: [3, 5]
+  复合封层: [3, 5]
+  薄层罩面: [3, 5]
+  超薄罩面: [3, 5]
+  封层罩面: [4, 6]
+  就地热再生: [4, 6]
+# min (inclusive), max (ambiguous upper end for ~), skid uses strict <.
+rows:
+  - {pci_standard: [90], rqi: [90], rdi: [80], skid_lt: 75}
+  - {pci_standard: [90], rqi: [85, 90], rdi: [80, 90]}
+  - {pci_standard: [90], rqi: [85, 90], rdi: [90], skid_lt: 75}
+  - {pci_standard: [85, 90], rqi: [85], rdi: [80]}
+# Two possible mechanisms and a check able to distinguish them. No inferred cause is a fact.
+checks:
+  ASPHALT_ALLIGATOR_CRACK: [荷载疲劳或结构强度不足, 表层老化或压实不足, "对照轮迹、弯沉和芯样。若下承层完整且裂缝仅在表层，减弱结构性解释"]
+  ASPHALT_BLOCK_CRACK: [基层反射裂缝, 沥青老化或温度疲劳, "比对基层裂缝和芯样裂缝方向。若基层连续完整，减弱反射解释"]
+  ASPHALT_LONG_CRACK: [不均匀沉降, 纵向施工接缝问题, "核查横断高程、接缝及层位。若无差异沉降且沿施工缝，减弱沉降解释"]
+  ASPHALT_TRANS_CRACK: [面层温缩, 基层裂缝反射, "核查裂缝间距、低温记录和芯样。若裂缝自基层贯通，减弱单纯面层温缩解释"]
+  ASPHALT_POTHOLE: [进水与剥落, 既有裂缝或松散扩展, "先查当前通行风险和处治回执，再查坑深、剥落与排水。若无水损证据，复核原裂缝演化"]
+  ASPHALT_RAVELING: [材料老化或黏附不足, 离析或压实不足, "对照材料、密度及取芯。若级配和压实均匀，减弱离析或压实不足解释"]
+  rut: [下承层永久变形, 面层失稳或二次压密, "核查最大车辙深度、横断面和分层变形。若仅面层变形，减弱深层结构解释"]
+  skid: [表面磨耗或污染, 测试有效性问题, "同车道复核检测轨迹、校准和构造深度。若有效复测正常，重查原低值成因"]
+  ride: [局部沉陷, 平整度检测或定位异常, "核对原始纵断面、复测及结构物位置。若复测无异常，先排除定位偏差"]
+  default: [局部表层问题, 下承层或排水问题, "先核病害分类、层位和排水，未确认前不得指定工法"]

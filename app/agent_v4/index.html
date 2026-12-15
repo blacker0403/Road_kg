@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#075c4d">
+  <title>公路养护通用决策智能体 V4</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true">
+    <symbol id="icon-road" viewBox="0 0 24 24"><path d="m2.5 21 6-18h2L7 21zm19 0-6-18h-2L17 21zM11 21l.3-6h1.4l.3 6zm.5-10 .2-5h.6l.2 5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 16V3m-5 5 5-5 5 5"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 3v13m-5-5 5 5 5-5"/></symbol>
+    <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5.5 3 .5-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/><path d="M8 9h8m-8 4h5"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" stroke-width="2.2"/></symbol>
+    <symbol id="icon-menu" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+    <symbol id="icon-filter" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
+    <symbol id="icon-route" viewBox="0 0 24 24"><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="6" r="2.5"/><path d="M7.5 18H16a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8"/></symbol>
+    <symbol id="icon-chart" viewBox="0 0 24 24"><path d="M4 3v17h17M8 14l4-5 4 2 5-6"/></symbol>
+    <symbol id="icon-stack" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></symbol>
+    <symbol id="icon-split" viewBox="0 0 24 24"><path d="M3 6h15m-4-4 4 4-4 4M21 18H6m4 4-4-4 4-4"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/></symbol>
+    <symbol id="icon-book" viewBox="0 0 24 24"><path d="M4 5q4-3 8 0 4-3 8 0v15q-4-3-8 0-4-3-8 0ZM12 5v15"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="icon-spark" viewBox="0 0 24 24"><path d="M10 3c0 6-3 9-8 9 5 0 8 3 8 9 0-6 3-9 8-9-5 0-8-3-8-9ZM19 2v6m-3-3h6"/></symbol>
+    <symbol id="icon-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
+    <symbol id="icon-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></symbol>
+  </svg>
+  <header class="mast">
+    <button id="menu-button" class="icon-only" aria-label="项目与会话" aria-expanded="false"><svg><use href="#icon-menu"/></svg></button>
+    <div class="brand"><span class="mark"><svg><use href="#icon-road"/></svg></span><h1>公路养护通用决策智能体 <b>V4</b></h1></div>
+    <div class="project-badges"><code id="project-badge"></code><span class="pill" id="tier"></span></div>
+    <span class="authority">辅助决策研究版 · 非行政批复/结算价</span>
+    <div class="model"><span class="pill" id="ai-badge">DeepSeek AI 模式</span><span id="quota" aria-label="DeepSeek 交互调用额度">— / —</span></div>
+  </header>
+  <main>
+    <aside id="sidebar" aria-label="项目与会话">
+      <section>
+        <label for="project" class="caption"><svg><use href="#icon-folder"/></svg>当前项目</label>
+        <select id="project" aria-label="切换项目"></select>
+        <button id="import-button" class="wide"><svg><use href="#icon-upload"/></svg>导入地区数据</button>
+      </section>
+      <section>
+        <label for="sessions" class="caption"><svg><use href="#icon-chat"/></svg>会话记录</label>
+        <select id="sessions" aria-label="切换会话"></select>
+        <button id="new-session" class="wide"><svg><use href="#icon-plus"/></svg>新建会话</button>
+      </section>
+      <section class="quick"><h2 class="caption"><svg><use href="#icon-spark"/></svg>快捷任务</h2><div id="quick-tasks"></div></section>
+      <div id="profile"></div>
+    </aside>
+    <button hidden id="scrim" aria-label="收起侧栏"></button>
+    <nav class="views" aria-label="工作视图">
+      <button id="chat-title" data-view="dialogue" aria-controls="dialogue" aria-pressed="true"><svg aria-hidden="true"><use href="#icon-chat"/></svg>决策对话</button>
+      <button data-view="science" aria-controls="science" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#icon-chart"/></svg>研究工作台</button>
+    </nav>
+    <section id="dialogue" aria-labelledby="chat-title">
+      <div id="feed" role="log" aria-label="对话记录" aria-live="polite"></div>
+      <div class="compose">
+        <div id="constraints" aria-label="当前约束"></div>
+        <form id="composer">
+          <textarea id="message" rows="2" aria-label="输入问题" placeholder="输入养护问题，或调整路线、预算与工法…"></textarea>
+          <div><span>Enter 发送 <i></i> Shift + Enter 换行</span><button class="primary" id="send" type="submit" aria-label="发送" disabled><svg><use href="#icon-send"/></svg></button></div>
+        </form>
+        <p class="disclaimer">参考单价≠结算价　·　研究建议≠行政批复</p>
+      </div>
+    </section>
+    <section id="science" hidden aria-label="研究工作台">
+      <nav id="tabs" role="tablist" aria-label="研究视图">
+        <button role="tab" id="tab-forecast" data-tab="forecast" aria-controls="bench" aria-selected="true">路况与预测</button>
+        <button role="tab" id="tab-knowledge" data-tab="knowledge" aria-controls="bench" aria-selected="false">规范与补测</button>
+        <button role="tab" id="tab-optimization" data-tab="optimization" aria-controls="bench" aria-selected="false">排序与优化</button>
+        <button role="tab" id="tab-compare" data-tab="compare" aria-controls="bench" aria-selected="false">多方案对比</button>
+        <button role="tab" id="tab-ledgers" data-tab="ledgers" aria-controls="bench" aria-selected="false">台账与报告</button>
+      </nav>
+      <div id="bench" role="tabpanel" aria-labelledby="tab-forecast" tabindex="0"></div>
+    </section>
+  </main>
+  <template id="landscape">
+    <svg class="landscape" viewBox="0 0 480 155" aria-hidden="true">
+      <defs>
+        <linearGradient id="mist" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#e3f3eb"/><stop offset="1" stop-color="#f8fcf9"/></linearGradient>
+        <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".16" stop-color="white"/><stop offset=".84" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+        <mask id="edges"><rect width="480" height="155" fill="url(#fade)"/></mask>
+        <path id="pine" d="M0 0-3 6h1.5L-5 12h3l-4 6h12l-4-6h3L1.5 6H3Z"/>
+      </defs>
+      <g mask="url(#edges)">
+        <circle cx="334" cy="59" r="37" fill="#fce5b9"/>
+        <path fill="url(#mist)" d="M0 98 68 70 92 75 176 33 210 41 238 56 260 50 324 76 395 44 427 58 480 45V152H0Z"/>
+        <path fill="#cfe7dd" d="m0 77 46-18 30 6 19-4 67 30 47-17 41-7 57 11 66-17 27-5 80 27v69H0Z"/>
+        <path fill="#a1cebe" d="m0 92 48-13 46 7 47-14 39 6 62 26 75-17 35 1 71-21 57 9v76H0Z"/>
+        <path fill="#77ae9a" d="M0 88q47-3 91 11t83 9l79 11 78-17 48 1 55-13 46 6v56H0Z"/>
+        <g fill="none" stroke="#428c79" stroke-width="1.4" stroke-linecap="round"><path d="M249 29q4-2 8 2 2-5 6-5m9-5q3-2 6 2 3-5 7-5M305 73l17-2m19 1 19 1"/></g>
+        <g fill="#448873"><use href="#pine" x="66" y="87"/><use href="#pine" x="80" y="92"/><use href="#pine" x="367" y="86"/><use href="#pine" x="378" y="80"/><use href="#pine" x="400" y="88"/><use href="#pine" x="407" y="76"/></g>
+        <g fill="none" stroke="#478b7c"><path stroke-width="3" d="m124 88 1 31m39-29 2 36m91-39 1 53m58-56 1 48m45-49 1 37"/><path stroke-width="4" d="M64 84q100 14 267 2l103-7"/></g>
+        <path fill="#579782" d="M0 113q88 18 176 8t206 0l98-14v48H0Z"/>
+        <path fill="#e6f1ec" d="M56 81Q128 91 252 83C436 71 359 95 262 104S148 126 183 155h167c-36-15-119-25-38-44 127-30 74-45-53-32Q115 89 56 81Z"/>
+        <path fill="#286c5d" d="M56 81Q136 90 256 81C405 70 367 92 261 101S123 126 169 155h158c-59-17-95-30-23-44 138-27 92-45-45-32Q114 89 56 81Z"/>
+        <g fill="none" stroke="#f3faf5"><path stroke-width="2.7" d="M239 157c-49-23-28-39 44-51 89-15 120-29 27-27"/><path stroke-width="1.2" stroke-dasharray="9 6" d="M199 158q-53-38 72-54m13 55c-53-22-49-36 10-50"/><path stroke-width="2" d="M170 154q-70-42 86-55m64 55c-55-16-88-29-12-41"/></g>
+        <g stroke="#336e62" fill="none" stroke-width="2.5"><path d="m185 94 18-69 19 65m-29-26 21-1m-18-12h15"/><path stroke-width="1" d="m130 89 73-64 73 56m-123 7 50-63 49 59m-81 3 32-62 32 60"/></g>
+        <path fill="#2c755f" d="M0 134q65-32 160 2l-8 19H0ZM323 138q88-37 157-19v36H351Z"/>
+        <g fill="#256551"><use href="#pine" transform="translate(88 104) scale(1.8)"/><use href="#pine" transform="translate(105 111) scale(1.4)"/><use href="#pine" transform="translate(393 96) scale(2)"/><use href="#pine" transform="translate(367 111) scale(1.3)"/></g>
+      </g>
+    </svg>
+  </template>
+  <dialog id="drawer" aria-labelledby="drawer-title">
+    <div class="dialog-head"><h2 id="drawer-title"></h2><button class="icon-only" data-close aria-label="关闭面板"><svg><use href="#icon-close"/></svg></button></div>
+    <div id="drawer-body"></div>
+  </dialog>
+  <dialog id="onboard" aria-labelledby="import-title">
+    <div class="dialog-head"><h2 id="import-title">导入地区数据</h2><button class="icon-only" data-close aria-label="关闭导入"><svg><use href="#icon-close"/></svg></button></div>
+    <form id="upload">
+      <label class="file-box"><svg><use href="#icon-upload"/></svg><strong>选择地区检测表</strong><span>UTF-8 CSV、XLSX 首张工作表或 Parquet</span>
+        <input id="file" type="file" accept=".csv,.xlsx,.parquet" required>
+      </label>
+      <p>请准备路线、单元 ID、年份与标准 PCI。包含方向、车道和起终桩号时可生成单元 ID。</p>
+      <button class="primary">预览字段映射 <svg><use href="#icon-arrow"/></svg></button>
+    </form>
+    <form id="mapping" hidden></form>
+    <div id="import-error" role="alert"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

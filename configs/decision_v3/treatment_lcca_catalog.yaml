@@ -1,0 +1,147 @@
+is_reference_cost_only: true
+not_causal_lift: true
+not_administrative_approval: true
+price_basis: 同基期参考价情景（原表未注明价格年份）
+source: data/raw/养护措施费用.docx
+# Only price and life cells below come from the table. Rates, restoration fractions of
+# the untreated deficit to 100, mobilisation and length limits are research scenarios.
+ancillary_per_m2: {marking: 2.0, cleaning: 1.0}
+pretreatments_per_m2:
+  PRE_MICRO_RUT_FILL: 18.0
+  PRE_DEEP_RUT_REPAIR: 32.0
+  PRE_SEVERE_DISTRESS_REPAIR: 25.0
+# XML table and column indexes are zero-based. Price row 5, service-life row 4.
+treatments:
+  TRT_NOVACHIP:
+    pavement_types: [asphalt]
+    name: Novachip
+    source_ref: CREF_017
+    source_cell: [2, 2, Novachip, 2cm的65-70元/m2, 5~6年]
+    price_lo: 65
+    price_mid: 67.5
+    price_hi: 70
+    setup_yuan: 12000
+    min_length_m: 500
+    life_years: [5, 6]
+    recovery: {pci: 0.62, rqi: 0.72, rdi: 0.35, sri: 0.94}
+    pocket_exempt_allowed: true
+    restores_skid: true
+    quality_table: 5.2.2
+    quality_scope: 加铺沥青混凝土面层类比，须按设计复核适用项目
+  TRT_HIGH_TOUGHNESS_ULTRA_THIN:
+    pavement_types: [asphalt]
+    name: 高韧超薄磨耗层
+    source_ref: CREF_009
+    source_cell: [0, 2, 高韧超薄, 沥青路面加铺：1.0cm的85元/m2, 5年]
+    price_lo: 85
+    price_mid: 85
+    price_hi: 85
+    setup_yuan: 12500
+    min_length_m: 500
+    life_years: [5, 5]
+    recovery: {pci: 0.90, rqi: 0.68, rdi: 0.40, sri: 0.80}
+    pocket_exempt_allowed: true
+    restores_skid: true
+    quality_table: 5.2.2
+    quality_scope: 加铺沥青混凝土面层类比，须按设计复核适用项目
+  TRT_HOT_IN_PLACE_RECYCLING:
+    pavement_types: [asphalt]
+    name: 就地热再生
+    source_ref: CREF_011
+    source_cell: [0, 4, 就地热再生, 50~90元/m2左右，不同施工工艺价格差异性较大, 4~5年]
+    price_lo: 50
+    price_mid: 70
+    price_hi: 90
+    setup_yuan: 30000
+    min_length_m: 500
+    sensitivity_length_m: 800
+    rap_credit_per_m2: 8.0
+    life_years: [4, 5]
+    recovery: {pci: 0.82, rqi: 0.85, rdi: 0.92, sri: 0.0}
+    pocket_exempt_allowed: false
+    restores_skid: false
+    quality_table: 5.5.2
+    quality_scope: 就地热再生
+  TRT_MICRO_SURFACING:
+    pavement_types: [asphalt]
+    name: 微表处
+    source_ref: CREF_012
+    source_cell: [1, 1, 超级微表, 35元/m2, 4~5年]
+    proxy_treatment: TRT_SUPER_MICRO_SURFACING
+    price_proxy: 超级微表价格与寿命代理，须另行询价核实
+    price_lo: 35
+    price_mid: 35
+    price_hi: 35
+    setup_yuan: 6500
+    min_length_m: 300
+    life_years: [4, 5]
+    recovery_source: TRT_SUPER_MICRO_SURFACING 2024 超级微表处代理，普通微表处无严格窗口
+    recovery_ci: [0.152226833501, 0.648851918103]
+    recovery: {pci: 0.365, rqi: 0.32, rdi: 0.22, sri: 0.82}
+    pocket_exempt_allowed: true
+    restores_skid: true
+    quality_table: 5.3.2
+    quality_scope: 微表处，区分同表稀浆封层栏
+  # Additional overlay scenarios inherit the thin-overlay setup, length and non-PCI fractions.
+  TRT_ULTRA_BOND_WEARING:
+    pavement_types: [asphalt]
+    name: 超粘磨耗层
+    source_ref: CREF_013
+    source_cell: [1, 2, 超粘磨耗层, 32元/m2左右, 3~4年]
+    price_lo: 32
+    price_mid: 32
+    price_hi: 32
+    setup_yuan: 12000
+    min_length_m: 500
+    life_years: [3, 4]
+    recovery: {pci: 0.62, rqi: 0.72, rdi: 0.35, sri: 0.94}
+    pocket_exempt_allowed: true
+    restores_skid: true
+    quality_table: 5.2.2
+    quality_scope: 超粘磨耗层按加铺沥青混凝土面层类比，须按设计复核
+  TRT_UHPP:
+    pavement_types: [asphalt]
+    name: UHPP高性能排水路面
+    source_ref: CREF_018
+    source_cell: [2, 3, UHPP高性能排水路面, 2cm的65~70元/m2, 5~6年]
+    price_lo: 65
+    price_mid: 67.5
+    price_hi: 70
+    setup_yuan: 12000
+    min_length_m: 500
+    life_years: [5, 6]
+    recovery: {pci: 0.62, rqi: 0.72, rdi: 0.35, sri: 0.94}
+    pocket_exempt_allowed: true
+    restores_skid: true
+    quality_table: 5.2.2
+    quality_scope: 排水路面按加铺沥青混凝土面层类比，另核排水要求
+  TRT_HET_P:
+    pavement_types: [asphalt]
+    name: HET-P
+    source_ref: CREF_019
+    source_cell: [2, 4, HET-P, 70-75元/m2, 6年以上]
+    price_lo: 70
+    price_mid: 72.5
+    price_hi: 75
+    setup_yuan: 12000
+    min_length_m: 500
+    life_years: [6, 6]
+    life_open_upper_bound: true
+    recovery_source: TRT_HET_P 2024 观测窗口
+    recovery_ci: [0.64430462252, 0.978921220416]
+    recovery: {pci: 0.902, rqi: 0.72, rdi: 0.35, sri: 0.94}
+    pocket_exempt_allowed: true
+    restores_skid: true
+    quality_table: 5.2.2
+    quality_scope: 高弹排水超薄罩面按加铺沥青混凝土面层类比，另核排水要求
+# Unpriced alternatives stay available for L1 comparison. Supply a reviewed
+# treatment row above to admit a new method to the budget calculation.
+unpriced:
+  TRT_CHIP_SEAL: {min_length_m: 300, quality_table: 5.4.2}
+  TRT_SLURRY_SEAL: {min_length_m: 300, quality_table: 5.3.2}
+  TRT_COMPOSITE_SEAL: {min_length_m: 300}
+  TRT_CAP_FOG_SEAL: {min_length_m: 300}
+  TRT_FIBER_SEAL: {min_length_m: 300}
+  TRT_SEAL_OVERLAY: {min_length_m: 500}
+  TRT_THIN_OVERLAY: {min_length_m: 500}
+  TRT_OGFC_10: {min_length_m: 500}

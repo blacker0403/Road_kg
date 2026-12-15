@@ -1,0 +1,38 @@
+panel_path: data/prediction/asphalt_panel_v1.parquet
+panel_manifest_path: data/prediction/panel_manifest_v1.json
+database_path: databases/pavement_knowledge.duckdb
+trajectories_path: results/research/performance_prediction/pred_s4_delivery/segment_trajectories_2020_2025.parquet
+operational_2025_path: results/research/performance_prediction/pred_s4_delivery/operational_2025_features.parquet
+val_predictions_s2_path: results/research/performance_prediction/pred_s2_neural/val_predictions.parquet
+runtime_model_2024_path: results/research/performance_prediction/pred_s4_delivery/runtime_models_2024.pkl
+pred_s4_delivery_config: configs/prediction/pred_s4_delivery_v1.yaml
+pred_s4_manifest_path: results/research/performance_prediction/pred_s4_delivery/manifest.json
+pred_s4_manifest_sha256: 88f6cfc34850c1817aceb78b68f9ece23e44ae108b72f360f656f6b772329579
+cost_references_path: data/processed/cost_references.parquet
+output_dir: results/research/performance_prediction/markov_5yr_planning
+
+random_seed: 42
+bootstrap_resamples: 2000
+planning_band_resamples: 200
+traffic_growth_scenarios: [0.00, 0.03, 0.05]
+
+# Inclusive lower bounds, in descending quality order. Null is the open-ended tail.
+state_spaces:
+  pci_standard: {S0: 100, S1: 96, S2: 92, S3: 90, S4: 85, S5: 80, S6: null}
+  pqi: {Q0: 98, Q1: 96, Q2: 94, Q3: 92, Q4: 90, Q5: null}
+  sri: {R0: 95, R1: 90, R2: 85, R3: 80, R4: null}
+
+covariates:
+  numeric_dynamic: [service_age_years, log1p_service_age, log1p_heavy_vehicle]
+  numeric_static: [surface_thickness_cm, total_thickness_cm, design_deflection_001mm]
+  boolean: [is_main_driving_lane, traffic_is_suspected_outlier]
+  categorical: [structure_category, base_category, wearing_material_family]
+
+cost_equivalent_scenario:
+  indicator: pci_standard
+  watch_state: S3  # [90, 92), a descriptive scenario band
+  assumed_lane_width_m: 3.75
+  lane_width_basis: scenario_assumed_lane_width_not_fact
+  references:
+    CREF_012: {treatment_id: TRT_SUPER_MICRO_SURFACING, yuan_per_m2: 35.0}
+    CREF_013: {treatment_id: TRT_ULTRA_BOND_WEARING, yuan_per_m2: 32.0}
