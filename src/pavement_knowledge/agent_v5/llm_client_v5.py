@@ -14,7 +14,7 @@ import httpx
 from ..agent_v4.data_onboarding import GEOMETRY
 from ..agent_v4.llm_client import (LLMBudgetExceeded, LLMError, LLMUsageLedger, PrivacyError, _decode,
                                    compact_receipt as _v4_receipt, sanitize_message as _v4_sanitize)
-from ..agent_v4.planner import ARCHIVE, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI
+from ..agent_v4.planner import ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI
 from ..agent_v4.registry import parameter_model
 from ..agent_v4.tools_knowledge import L1_KEYS
 from ..config import load_llm_settings
@@ -189,6 +189,26 @@ def compact_tool_contracts(registry, meta, voi_subset=None):
     return {name: _contract(fn) for name, fn in registry.tools.items() if name in available}
 
 
+def scoped_tool_contracts(registry, session, meta, turn):
+    """The model and the visible catalog must see the same query and active plan scopes."""
+    state = session.query_state()
+    scope, voi_subset = {}, None
+    if meta.data_source == "project_parquet":
+        manager = WorkspaceManagerV5(registry.projects_root)
+        scope = project_scope(turn.message, meta, manager)
+        selected, voi_subset = scope_inputs(meta, manager, scope.get("route_ids", state.route_ids),
+                                            scope.get("segment_ids", state.segment_ids))
+    else:
+        selected = meta
+    tools = compact_tool_contracts(registry, selected, voi_subset)
+    if meta.data_source == "project_parquet" and session.query_context and "route_ids" not in scope:
+        active, _ = scope_inputs(meta, manager, session.route_ids, session.segment_ids)
+        tools.pop(SOLVE, None)
+        if SOLVE in (plan_tools := compact_tool_contracts(registry, active)):
+            tools[SOLVE] = plan_tools[SOLVE]
+    return selected, tools
+
+
 def identity_reply(profile):
     caps = RuntimeCapabilities(profile)
     name = "我是公路养护决策助手 V5。"
@@ -217,18 +237,28 @@ def _context(session, meta, turn):
     ))
 
 
-_GUIDANCE = {
-    ARCHIVE: "已有年度预测及多年交通增长情景，含单元降幅排名。scenario 仅表示交通增长。",
-    PREDICT: "依据观测或假设重新推理次年路况，不提供多年交通情景。",
-    SCREEN: "工法适用性与网级初筛。资料不全仍可计算部分证据并列出待测项。",
-    VOI: "在可计量的项目上优化补测组合。检测预算独立于施工预算。",
-    SOLVE: "试排或修改已有方案。仅传明确变更，其余约束继承 engineering_state 中的方案，query_scope 仅供查询。求解后无需后续规划。",
+TOOL_GUIDANCE = {
+    SEARCH: "说明病害、工法或规范主题，检索条文及适用范围。",
+    FACTS: "指定路线或单元，查询历年检测与养护记录。",
+    SCREEN: "给出路线、单元或候选工法，筛查适用性并列出待补测项。",
+    VOI: "给出补测预算，在资料齐全的单元中优化补测组合。补测预算独立于施工预算。",
+    ARCHIVE: "指定目标年与交通增长情景，查归档预测和单元降幅排名。scenario 仅表示交通增长。",
+    PREDICT: "根据指定范围的观测或假设重新预测次年路况，不提供多年交通情景。",
+    SMAA: "按指定范围和权重偏好，用 SMAA 比较养护优先级与排序稳定性。",
+    LCCA: "指定工法与分析范围，比较全寿命周期费用。",
+    SOLVE: "给出施工预算与约束，试排连续施工方案或修改已有方案。",
+    INSPECT: "指定已有方案版本和台账，核对施工区段与费用等明细。",
+    COMPARE: "指定两个已保存的方案版本，比较单元增减与费用变化。",
 }
 _DECIDE = """你是公路养护助手。只返回一个 JSON 对象，含 route_kind 和下列互斥的 action_kind 及对应字段。
-direct_reply 只填 direct_answer，适用于交流与写作。配置以 runtime_capabilities 为准，不编造项目结论或引用。
+direct_reply 填 direct_answer，适用于交流、方法讨论与写作。逐项回答，不编造项目结论或引用。
+询问自身能力、工具用途或操作示例时只解释，不执行。用 capabilities 路由，capability_topics 可多选：
+identity 模型身份，profiles 运行档位，overview 业务能力，tools 当前项目工具清单，usage 使用方法。
+按 runtime_capabilities、tools 和 tool_guidance 针对问题给出简短说明。程序会附配置或有序目录，
+不要重复枚举、猜测数量或声称已经计算。序号追问按 referents.last_catalog 对应工具解释。
 clarify 只填 clarify_question，仅在歧义影响执行时问一个问题。
 execute_tools 只填非空 actions，每项为 {"tool":"工具名","params":{}}。程序自动核验并成稿，无需为回答、解释或核验再规划。
-项目计算以可用 tools 为准，能完成部分工作就先取证，不能用口头猜测代替。独立动作同批执行，试排须明确授权。
+项目计算以可用 tools 为准，能完成部分工作就先取证，不能用口头猜测代替。独立动作同批执行，试排须明确授权。只传明确变更，其余继承 engineering_state 中的方案，query_scope 仅供查询。求解后无需后续规划。
 ! 为必填。仅传必填和用户明确指定的参数，省略空值、默认项和本地绑定的项目、范围与约束。"""
 _DRAFT = """返回中文 JSON。程序将另附已核验的数值、依据和条文。简洁解释结论、局限与下一步，不重复罗列结果。
 区分观测、预测、情景与推断，遵守各回执的 boundaries。缺项保留可做的初筛和补测需求，不推定因果或批准。
@@ -254,6 +284,8 @@ def _response_contract(schema):
                                        "description": "仅当另一个工具的必需输入须从本批结果取得时为 true。"}
         else:
             props[field] = {"type": "string", "minLength": 1}
+            if kind == "direct_reply":
+                props["capability_topics"] = spec["properties"]["capability_topics"]
         variants.append({"properties": props, "required": [field]})
     return {"title": spec["title"], "type": "object", "$defs": spec["$defs"], "required": spec["required"],
             "properties": {"route_kind": {"enum": sorted(tracing.ROUTES)}}, "oneOf": variants,
@@ -280,23 +312,10 @@ class DeepSeekClientV5:
 
     def decide_turn(self, session, meta, turn, registry):
         state = session.query_state()
-        scope, voi_subset = {}, None
-        if meta.data_source == "project_parquet":
-            manager = WorkspaceManagerV5(registry.projects_root)
-            scope = project_scope(turn.message, meta, manager)
-            selected, voi_subset = scope_inputs(meta, manager, scope.get("route_ids", state.route_ids),
-                                                scope.get("segment_ids", state.segment_ids))
-        else:
-            selected = meta
-        tools = compact_tool_contracts(registry, selected, voi_subset)
-        if meta.data_source == "project_parquet" and session.query_context and "route_ids" not in scope:
-            active, _ = scope_inputs(meta, manager, session.route_ids, session.segment_ids)
-            tools.pop(SOLVE, None)
-            if SOLVE in (plan_tools := compact_tool_contracts(registry, active)):
-                tools[SOLVE] = plan_tools[SOLVE]
+        selected, tools = scoped_tool_contracts(registry, session, meta, turn)
         card = _context(session, selected, turn)
         card.update(message=_model_message(turn.message), tools=tools)
-        card["tool_guidance"] = {k: v for k, v in _GUIDANCE.items() if k in card["tools"]}
+        card["tool_guidance"] = {k: TOOL_GUIDANCE[k] for k in tools if k in TOOL_GUIDANCE}
         decision = self._request("decide_turn", _DECIDE, TurnDecisionV5, card, turn)
         ids = [*state.segment_ids, *session.segment_ids, *(m[0] for m in _GENERATED_ID.finditer(turn.message))]
         aliases = {_alias(s): s for s in ids if _GENERATED_ID.fullmatch(s)}

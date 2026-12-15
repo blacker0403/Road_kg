@@ -61,5 +61,5 @@ class RuntimeCapabilities:
             else:
                 effort = spec.get("reasoning_effort")
                 thinking = f"思考强度为 {effort}" if effort else "未设置推理强度"
-                descriptions.append(f"{spec['description']}（{name}）使用 {spec['model']}，{thinking}")
+                descriptions.append(f"{spec['description']}使用 {spec['model']}，{thinking}")
         return f"当前配置为 {self.profile}。" + "。".join(descriptions) + "。"

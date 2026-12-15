@@ -1,6 +1,8 @@
 # 项目接续
 
-## 当前状态速览（2026-12-15）
+## 当前状态速览（2026-12-16）
+
+**Agent V5.1 能力问答**　[8782 工作台](http://127.0.0.1:8782/agent_v5/) 已改为保留通过核验的模型直答，按需补充当前配置和项目工具。支持复合提问、按清单序号追问和跨模式接续。“证据与声明”可查看直答保留、补充、替换或拒绝的原因。新增 23 项测试，联合回归 405 项通过，主线 203 项及 Phase E 核验无漂移。离线和模拟 HTTP 回放各 30 题 53 轮，均为 19 通过、0 失败、11 待人工复核。Chrome 在临时工作台完成 7 轮验证。尚未用真实 DeepSeek 复测本次变更，新增 LangSmith 字段已用模拟客户端核验。[复现与限制](docs/progress.md#agent-v5-1-20261216)
 
 **Agent V5 验收与发布**　已在独立目录与 [8782 工作台](http://127.0.0.1:8782/agent_v5/) 完成交付并完成主线封存（201 个活跃文件，新增 30 个 V5 文件，`LOCK_SHA256 = 8535a5caf4ccfc7e8e966baee7ca9ed37a698d91ed4f731e653a76e2ed565f58`；[封存前快照](archive/pre_agent_v5_20261215/) 校验不变）。日常入口保留 [8781 V4](http://127.0.0.1:8781/agent_v4/)，V4 与 A–E 资产零改动。联合回归（`tests/agent_v4` + `tests/agent_v5` + `tests/thesis_evaluation_v3`）**382/382 通过**，Phase E `--verify-only` 为 `drift=[]`。最终对照评测（[最终验收报告](results/research/agent_v5/eval_final/agent_v5_acceptance_report.md)）Offline 与 Mock HTTP 均为 **19 通过 / 0 失败 / 11 待人工复核**（30 题 53 轮，0 外部调用；独立核验探针 6/6，Mock 实际成稿探针 3/3）。真实 DeepSeek Pro 在线探针（`D01,D06,D08,D13,D14,D15`，共 37/50 笔账本占用）与 LangSmith（30 roots / 233 runs，`privacy ok: True`）完成调优后，又完成 `codex_review` 19 项问题修复与真实 Chrome 端到端验收（0 报错，验证 `plan_v1`→`plan_v2` 多轮调预算及五研究页签）。待办：11 题（15 轮）开放性问答待人工评分，审阅修复后尚未重跑付费在线探针。[完整记录与启停命令](docs/progress.md#agent-v5-release-20261215)
 

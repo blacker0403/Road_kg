@@ -5,11 +5,13 @@ from functools import wraps
 from hashlib import sha256
 import re
 from time import perf_counter
+from typing import get_args
 
 from langsmith.run_trees import RunTree
 
 from ..agent_v4 import tracing
 from .config_v5 import CONFIG
+from .state_v5 import CapabilityTopic, DirectOutcome, DirectReason, FinalSource
 
 current = ContextVar("agent_v5_run", default=None)
 STAGES = {"load_context", "decide_turn", "execute_tools", "synthesize_and_verify", "direct_finalize", "persist_turn"}
@@ -19,7 +21,7 @@ REJECTIONS = {
     "numeric_mismatch", "mixed_plan_versions", "inactive_plan", "plan_label_mismatch", "plan_version",
     "invalid_claim_binding", "claim_value", "evidence_refs", "budget_or_section_arithmetic", "section_arithmetic",
     "budget_arithmetic", "snapshot_mismatch", "ledger_binding", "unsupported_citation", "invalid_response",
-    "unbound_quantity", "invalid_draft", "privacy_blocked", "other",
+    "unbound_quantity", "invalid_draft", "unsupported_capability", "privacy_blocked", "other",
 }
 DIFFS = {"scope_bound", "invalid_parameters", "duplicate_call", "followup_blocked", "capability_guard",
          "clarification_required", "local_fallback", "referent_bound", "plan_guard", "unauthorized_update",
@@ -27,8 +29,11 @@ DIFFS = {"scope_bound", "invalid_parameters", "duplicate_call", "followup_blocke
          "dependency_deferred"}
 ROUTES = {"identity", "capabilities", "plan_mode", "clarify", "discussion", "writing", "chat", "analysis",
           "portfolio", "compare", "delivery", "onboard", "domain", "trace", "forecast", "screening", "facts"}
+TOPICS = get_args(CapabilityTopic)
 _CATEGORIES = {
     "profile": CONFIG["profiles"].keys(), "route_kind": ROUTES,
+    "proposed_route": ROUTES | {"none"}, "direct_answer_outcome": get_args(DirectOutcome),
+    "direct_answer_reason": get_args(DirectReason),
     "stop_reason": {"privacy_blocked", "invalid_parameters", "duplicate_call", "missing_dependency", "export_failed",
                     "direct_reply", "clarify", "sufficient_evidence", "insufficient_evidence", "verification_failed",
                     "solve_failed", "tool_failed", "max_tool_rounds"},
@@ -37,7 +42,7 @@ _CATEGORIES = {
     "draft_status": {"accepted_raw", "accepted_deterministic_repair", "accepted_llm_repair", "partial_degraded",
                      "local_direct", "fallback_after_reject", "failed"},
     "repair_outcome": {"not_needed", "deterministic", "llm", "partial", "fallback"},
-    "final_source": {"model_raw", "model_repaired", "model_partial", "local_direct", "local_fallback"},
+    "final_source": get_args(FinalSource),
 }
 
 
@@ -68,6 +73,8 @@ def turn_metrics(turn):
     labels = {key: value if (value := getattr(turn, key)) in allowed else "other"
               for key, allowed in _CATEGORIES.items()}
     return dict(**labels, proposal_vs_actual_diff=[x for x in turn.proposal_vs_actual_diff if x in DIFFS],
+                capability_topics=[t for t in turn.capability_topics if t in TOPICS],
+                local_fact_topics=[t for t in turn.local_fact_topics if t in TOPICS],
                 draft_rejections=rejection_codes(turn.draft_rejections), repair_attempts=turn.repair_attempts,
                 stage_latencies_ms={k: v for k, v in turn.stage_latencies_ms.items() if k in STAGES},
                 verified=turn.verification.ok and bool(turn.receipts), llm_calls=len(turn.llm_usage),

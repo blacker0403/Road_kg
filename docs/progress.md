@@ -1890,3 +1890,33 @@ export MPLCONFIGDIR=/private/tmp/roadkg-mpl
 # 回退 / 启动原 Agent V4 入口（默认端口 8781）
 .venv/bin/python -B scripts/agent_v4/run_agent_v4_server.py --port 8781
 ```
+
+<a id="agent-v5-1-20261216"></a>
+## 2026-12-16 Agent V5.1 能力问答与直答追踪
+
+**复现与修复**　工作台的两次模型请求均成功，最终答复都来自本地配置说明。旧版只要看到 `capabilities` 路由，就会丢弃模型直答。历史追踪没有保留模型原文，无法反推当时的草稿。用模拟传输注入切题的直答后复现了覆盖行为，最初的 8 个专项用例全部失败。
+
+[能力问答](../src/pavement_knowledge/agent_v5/capabilities_v5.py) 将模型身份、运行模式、业务能力、项目工具和使用方法拆成可组合的主题。原答先独立核验，再按需附上本地资料。工具顺序和可见范围沿用模型请求的注册表与项目过滤逻辑，连续追问按上次展示的工具标识关联，并重新核对当前范围。仅询问用途时不执行计算。空项目可检索规范、讨论方法、整理说明，开展路段分析前需导入资料或切换项目。方案、预算与查询上下文保持独立。已有会话缺少新字段时按默认值读取。
+
+**工作台与 LangSmith**　在“证据与声明”中查看模型提议、最终路由、直答处理方式及原因。根追踪按枚举记录 `proposed_route`、`route_kind`、`direct_answer_outcome`、`direct_answer_reason`、`capability_topics` 和 `local_fact_topics`。新增字段不含问题、答复、工具参数、工程资料或会话原始标识。用模拟追踪客户端验证白名单及拒绝未登记值。没有发送真实模型请求或上报本轮测试对话，线上语义质量及新增字段的远程回读尚未验证。
+
+**回放**　[离线](../results/research/agent_v5/v5_1_20261216_02/offline/report.md) 与[模拟 HTTP](../results/research/agent_v5/v5_1_20261216_02/mock/report.md) 各 30 个冻结场景、53 轮，均为 19 个通过、0 个失败、11 个待人工复核（15 轮）。无关工具调用 0/14、漏调 0/38、参数正确 23/23、多轮状态保持 11/11。第一批模拟逐字核对发现报告导出后来源仍显示模型原稿，已按实际导出结果修正。第二批 77 次模拟请求中有 10 次首轮模型直答，5 次原样保留、2 次补充本地资料、3 次由方案快照、歧义澄清或导出结果替换。无记录原因的替换为 0/10。本地资料覆盖 4/4 个已识别的能力子问题。这些数字仅描述程序行为，开放问答的相关性和替换的必要性仍需独立评估。
+
+**专项验证**　[新增测试](../tests/agent_v5/test_capability_answers_v5_1.py) 23 项通过。独立 Chrome 工作台在临时目录和 8789 端口使用模拟模型、真实本地工具与关闭远程追踪的服务，跑通 7 轮会话。Standard 的身份与业务能力问答切换到 Pro 的[工具清单](../results/research/agent_v5/v5_1_20261216_02/ui_catalog.png)与[序号追问](../results/research/agent_v5/v5_1_20261216_02/ui_followup.png)，再切换 Offline 复核清单并按 500 万元试排。插入工具咨询后降到 400 万元，保留广云范围和禁用工法，刷新后仍为 `plan_v2`。无脚本异常或业务接口失败，浏览器自动请求的 `/favicon.ico` 返回 404。
+
+**主线登记**　[变更前快照](../archive/pre_agent_v5_1_20261216/) 保存 V5 的清单和信任锚。仅更新逐项核对的 10 个 V5 文件并新增 2 项，当前主线 203 项，`LOCK_SHA256 = fb4c29c2776c3619c35cab042fff0a00787bef28ffc5623d4e85f9ead37ed605`。Phase E 核验 376 项、独立诊断 170 项、F0 九份清单 830 项及未暴露题集 74 项，`drift=[]`。历史发布、冻结题库及 V4 实现保持原样。
+
+**复现**　下列命令在仓库根目录执行。再次回放时使用新的批次目录。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v5/test_capability_answers_v5_1.py -v
+.venv/bin/python -B scripts/agent_v5/run_agent_v5_evaluation.py --mode offline --split all --agents v5 --out results/research/agent_v5/v5_1_20261216_02
+.venv/bin/python -B scripts/agent_v5/run_agent_v5_evaluation.py --mode mock --split all --agents v5 --out results/research/agent_v5/v5_1_20261216_02
+.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4 tests/agent_v5 tests/thesis_evaluation_v3 -v
+```
+
+**联合回归与启动**　V4、V5 和 Phase E 共 405 项通过，耗时 192.61 秒。旧进程停止后，使用根环境执行 `.venv/bin/python -B scripts/agent_v5/run_agent_v5_server.py --port 8782`，沿用本地模型和 LangSmith 配置。健康接口返回 `ok`，默认 `pro`、`deepseek-v4-pro`，配置可用。已核对服务返回的 HTML、JavaScript 和 CSS 与本轮登记文件逐字节一致。检查过程没有向日常会话发消息。

@@ -16,13 +16,14 @@ from langsmith import Langsmith, agent_address
 from pavement_knowledge.config import read_local_env
 from pavement_knowledge.agent_v4.capability_gate import CAPABILITIES
 from pavement_knowledge.agent_v4.schemas import ExecutionMode
-from pavement_knowledge.agent_v5.tracing_v5 import CONFIG, DIFFS, REJECTIONS, ROUTES, STAGES, _CATEGORIES, safe_tag
+from pavement_knowledge.agent_v5.tracing_v5 import CONFIG, DIFFS, REJECTIONS, ROUTES, STAGES, TOPICS, _CATEGORIES, safe_tag
 
 ROOT = Path(__file__).resolve().parents[2]
 SELECTS = ["ID", "TRACE_ID", "IS_ROOT", "PARENT_RUN_IDS", "DOTTED_ORDER", "NAME", "RUN_TYPE", "STATUS",
            "START_TIME", "END_TIME", "LATENCY_SECONDS", "PROMPT_TOKENS", "COMPLETION_TOKENS", "TOTAL_TOKENS",
            "TAGS", "INPUTS", "OUTPUTS", "EXTRA", "METADATA", "ERROR"]
 METRICS = ("profile", "route_kind", "stop_reason", "stage_latencies_ms", "llm_calls", "tool_rounds",
+           "proposed_route", "direct_answer_outcome", "direct_answer_reason", "capability_topics", "local_fact_topics",
            "proposal_vs_actual_diff", "evidence_status", "draft_status", "draft_rejections", "repair_attempts",
            "repair_outcome", "final_source", "verified", "intent", "llm_mode", "outcome", "execution_mode",
            "cached", "tool_calls", "receipts", "response_issue", "reasoning_tokens", "needs_followup", "actions")
@@ -54,6 +55,8 @@ def allowed(key, value):
         return isinstance(value, str) and (value == "other" or value in _CATEGORIES[key])
     if key == "proposal_vs_actual_diff":
         return isinstance(value, list) and all(isinstance(v, str) and v in DIFFS for v in value)
+    if key in {"capability_topics", "local_fact_topics"}:
+        return isinstance(value, list) and all(isinstance(v, str) and v in TOPICS for v in value)
     if key == "stage_latencies_ms":
         return isinstance(value, dict) and all(k in STAGES and allowed("latency_ms", v) for k, v in value.items())
     if key in COUNTS:

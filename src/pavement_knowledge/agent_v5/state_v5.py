@@ -18,7 +18,11 @@ from ..agent_v4.session_state import (ConstraintsV4, SessionStateV4, SessionStor
 from ..agent_v4.verifier import resolve_path
 from .config_v5 import CONFIG, EMPTY, WORKSPACE, Profile, local_db_path_v5
 
-FinalSource = Literal["model_raw", "model_repaired", "model_partial", "local_direct", "local_fallback"]
+FinalSource = Literal["model_raw", "model_augmented", "model_repaired", "model_partial", "local_direct", "local_fallback"]
+CapabilityTopic = Literal["identity", "profiles", "overview", "tools", "usage"]
+DirectOutcome = Literal["not_requested", "preserved", "supplemented", "overridden", "rejected"]
+DirectReason = Literal["none", "runtime_facts", "clarification_required", "plan_guard", "verification_failed",
+                       "delivery_guard", "delivery_result"]
 DraftStatus = Literal["accepted_raw", "accepted_deterministic_repair", "accepted_llm_repair",
                       "partial_degraded", "local_direct", "fallback_after_reject", "failed"]
 
@@ -46,6 +50,7 @@ class Referents(Contract):
     last_leading_segment: str | None = None
     leaders: dict[Literal["forecast", "decision"], RankedSegment] = {}
     last_tool: str | None = None
+    last_catalog: list[str] = []
     pending_clarification: str | None = None
     last_route_ids: list[str] = []
 
@@ -71,11 +76,14 @@ class TurnDecisionV5(Contract):
     actions: list[ToolCallV4] = Field(default_factory=list, max_length=8)
     needs_followup: bool = Field(False, strict=True)
     direct_answer: str | None = None
+    capability_topics: list[CapabilityTopic] = Field(default_factory=list, max_length=5)
     clarify_question: str | None = None
     reason: str | None = None
 
     @model_validator(mode="after")
     def one_action(self):
+        if self.capability_topics and self.action_kind != "direct_reply":
+            raise ValueError("Capability topics describe a direct reply only")
         if self.action_kind == "execute_tools":
             if not self.actions or self.direct_answer is not None or self.clarify_question is not None:
                 raise ValueError("A tool decision needs actions only")
@@ -137,6 +145,11 @@ def resolve_claim(claim: GroundedClaimV5, receipts) -> TypedClaimV4:
 class TurnV5(TurnV4):
     profile: Profile = "offline"
     route_kind: str = ""
+    proposed_route: str = "none"
+    direct_answer_outcome: DirectOutcome = "not_requested"
+    direct_answer_reason: DirectReason = "none"
+    capability_topics: list[CapabilityTopic] = []
+    local_fact_topics: list[CapabilityTopic] = []
     stop_reason: str = ""
     evidence_status: str = "not_applicable"
     draft_status: DraftStatus = "local_direct"

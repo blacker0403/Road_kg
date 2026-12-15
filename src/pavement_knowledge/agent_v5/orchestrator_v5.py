@@ -18,6 +18,7 @@ from ..agent_v4.schemas import ProjectMetadata
 from ..agent_v4.session_state import ReplyV4, SessionStateV4, VerificationV4, session_lock, thread_config
 from ..agent_v4.synthesis import render_answer
 from . import tracing_v5 as tracing
+from .capabilities_v5 import capability_facts, supplement, supported_identifiers, verification_view
 from .config_v5 import CONFIG, DB_ROOT, EMPTY, WORKSPACE
 from .llm_client_v5 import (DeepSeekClientV5, LLMBudgetExceeded, LLMError, PrivacyError, interactive_ledger_path,
                             local_message, memory_summary)
@@ -47,6 +48,7 @@ class Request:
     use_model: bool
     original: SessionStateV5 | None = None
     model_direct: bool = False
+    capability_supplement: str | None = None
     solve_failed: bool = False
     tool_failed: bool = False
     invalid_receipt: bool = False
@@ -62,6 +64,8 @@ def _fallback(turn, error):
         turn.diagnostics.append("对话调用额度已用完，已转为本地处理。")
     elif isinstance(error, PrivacyError):
         turn.diagnostics.append("含敏感内容，本轮仅在本地处理。")
+    elif turn.draft_rejections:
+        turn.diagnostics.append("模型回答包含无法核实的内容，已改用本地资料。")
     else:
         turn.diagnostics.append("对话请求未完成，已转为本地处理。")
 
@@ -96,9 +100,11 @@ def _remember(session, turn):
         confidence = "degraded"
     elif turn.evidence_status in {"grounded", "relevant_verified"}:
         confidence = "verified"
-    elif domain in ("capabilities", "plan"):
+    elif domain in ("capabilities", "plan") and turn.final_source == "local_direct":
         confidence = "configured"
     summary = turn.answer
+    if "tools" in turn.capability_topics and refs.last_catalog and len(summary) > 600:
+        summary = "已按当前项目列出工具及用途，清单顺序见 referents.last_catalog。"
     if turn.receipts and turn.verification.ok:
         # Only derived summaries, never observations, source text or the full tool response.
         summary = " ".join(_tool_summary(r) for r in turn.receipts)
@@ -301,7 +307,11 @@ class AgentV5:
             turn.stop_reason = "export_failed"
         turn.answer = turn.answer + "\n" + status if turn.receipts else status
         if not turn.receipts:
-            session.memory.dialogue_window[-1].assistant = memory_summary(turn.answer)
+            last = session.memory.dialogue_window[-1]
+            if turn.direct_answer_outcome == "preserved":
+                turn.direct_answer_outcome, turn.direct_answer_reason = "overridden", "delivery_result"
+                turn.draft_status = turn.final_source = last.source = "local_direct"
+            last.assistant = memory_summary(turn.answer)
         self.graph.update_state(thread_config(turn.session_id), dict(session=session, turn=turn, finalized=True),
                                 as_node="persist_turn")
 
@@ -334,13 +344,14 @@ class AgentV5:
         if turn.stop_reason == "privacy_blocked":
             return clarify("请先在本地整理表格或原文，再提供脱敏后的简短问题。")
         if not turn.tool_rounds and standalone_config(turn.message):
+            turn.capability_topics = turn.local_fact_topics = ["identity"]
             return direct("identity", self.client.identity_reply())
         if reference := prior_leader(session, turn):
             return reference
         if req.use_model:
             try:
                 proposal = self.client.decide_turn(session, req.meta, turn, self.registry)
-                decision = guard_decision(proposal, session, turn)
+                decision, req.capability_supplement = guard_decision(proposal, session, turn, req.meta, self.registry)
                 req.model_direct = decision is proposal and not proposal.actions
                 return decision
             except LLMError as exc:
@@ -348,7 +359,7 @@ class AgentV5:
                     raise
                 req.use_model = False
                 _fallback(turn, exc)
-        return offline_decision(session, req.meta, turn, self.manager)
+        return offline_decision(session, req.meta, turn, self.manager, self.registry)
 
     def decide_turn(self, state: GraphState, runtime: Runtime[Request]):
         session, turn, req = state["session"], state["turn"], runtime.context
@@ -513,21 +524,45 @@ class AgentV5:
         answer = decision.direct_answer or decision.clarify_question
         if req.model_direct:
             turn.llm_mode, turn.draft_status, turn.final_source = "live", "accepted_raw", "model_raw"
+            if decision.direct_answer:
+                turn.direct_answer_outcome = "preserved"
         if turn.route_kind == "delivery" and not delivery_requested(turn.message):
             turn.route_kind = "clarify"
             answer = "你要导出哪个已核验的年度方案？"
+            if req.model_direct:
+                turn.direct_answer_outcome, turn.direct_answer_reason = "overridden", "delivery_guard"
+                turn.draft_status, turn.final_source = "local_direct", "local_direct"
         # Reading an earlier snapshot's mode never makes it active for subsequent calculations.
         pid = session.latest_plan_id
         if turn.route_kind == "plan_mode" and not req.model_direct and (version := PLAN_TOKEN.search(answer)):
             pid = version[0]
-        check = verify_answer(answer, active_plan_id=pid, plan_registry=session.plan_registry,
+        view = verification_view(answer, turn, session.memory) if req.model_direct else answer
+        check = verify_answer(view, active_plan_id=pid, plan_registry=session.plan_registry,
                               model_direct=req.model_direct)
+        if req.model_direct and turn.route_kind == "capabilities" and not supported_identifiers(
+                answer, session, turn, self.registry, req.meta):
+            check = VerificationV4(ok=False, errors=[*check.errors, "unsupported_capability"])
+        # Verify model prose independently. A trusted catalog cannot authorize an engineering number.
+        if check.ok and req.capability_supplement:
+            answer = supplement(answer, req.capability_supplement, turn, session.memory)
+            if answer != decision.direct_answer:
+                turn.final_source = "model_augmented"
+                turn.direct_answer_outcome, turn.direct_answer_reason = "supplemented", "runtime_facts"
+            check = verify_answer(answer, active_plan_id=pid, plan_registry=session.plan_registry)
         if not check.ok:
             turn.draft_rejections = tracing.rejection_codes(check.errors)
             _fallback(turn, None)
+            if req.model_direct and decision.direct_answer:
+                turn.direct_answer_outcome, turn.direct_answer_reason = "rejected", "verification_failed"
             if turn.route_kind == "delivery":
                 turn.route_kind = "clarify"
-            answer = "本轮没有可引用的工程回执，请说明需要核查的资料。"
+            if req.capability_supplement:
+                answer = req.capability_supplement
+            elif turn.route_kind == "capabilities":
+                turn.capability_topics = ["overview"]
+                answer = capability_facts(session, turn, self.registry, req.meta)
+            else:
+                answer = "本轮没有可引用的工程回执，请说明需要核查的资料。"
             check = verify_answer(answer)
         turn.answer, turn.verification = answer, check
         turn.stop_reason = turn.stop_reason or decision.action_kind

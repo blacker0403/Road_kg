@@ -13,7 +13,12 @@ const label = (map, id) => Object.hasOwn(map, id) ? map[id] : id;
 const tiers = {empty:"通用知识", no_fwd:"缺部分弯沉", no_history:"历史不足", pci_only:"仅 PCI", full:"指标齐备"};
 const profiles = {pro:"Pro", standard:"Standard", offline:"Offline"};
 const growthScenarios = {baseline:"基准", low:"低增长", medium:"中增长", high:"高增长"};
-const sources = {model_raw:"模型原稿", model_repaired:"修订稿", model_partial:"局部保留", local_direct:"本地直答", local_fallback:"本地回退"};
+const sources = {model_raw:"模型原稿", model_augmented:"模型回答与本地资料", model_repaired:"修订稿", model_partial:"局部保留", local_direct:"本地直答", local_fallback:"本地回退"};
+const topics = {identity:"模型身份", profiles:"运行模式", overview:"养护能力", tools:"工具清单", usage:"使用方法"};
+const outcomes = {preserved:"保留原答", supplemented:"保留并补充", overridden:"由本地答复替换", rejected:"未通过核验"};
+const directReasons = {runtime_facts:"补充当前配置或工具信息", clarification_required:"需澄清指代",
+  plan_guard:"按已保存的方案核对", verification_failed:"存在未核实的说法", delivery_guard:"尚未确认导出",
+  delivery_result:"按实际导出结果答复"};
 const tools = {query_engineering_facts:"工程事实", search_domain_knowledge:"规范检索", run_deontic_screening:"工法筛查",
   optimize_combinatorial_voi:"补测组合", predict_pavement_performance:"实时预测", query_archived_forecast:"归档预测",
   compute_smaa_ranking:"SMAA-2 排序", analyze_treatment_lcca:"寿命周期费用", solve_sectional_portfolio:"连片优化",
@@ -21,7 +26,8 @@ const tools = {query_engineering_facts:"工程事实", search_domain_knowledge:"
 const modes = {live_inference:"实时推理", archived_query:"归档查询", live_optimization:"实时优化", counterfactual:"反事实情景"};
 const reasons = {unknown_receipt:"引用了不存在的回执", numeric_mismatch:"数值与依据不符", invalid_claim_binding:"声明无法定位",
   execution_mode_mismatch:"执行方式不符", mixed_plan_versions:"混用了方案版本", ood_warning_missing:"缺少外推提示",
-  unsupported_citation:"引用依据不足", invalid_receipt:"回执无效", inactive_plan:"引用了非活动方案"};
+  unsupported_citation:"引用依据不足", unsupported_capability:"模型或工具标识与当前可用范围不符",
+  invalid_receipt:"回执无效", inactive_plan:"引用了非活动方案"};
 let state = {}, projects = [], capabilities, llm, busy = false, revision = 0, timer;
 
 function el(tag, cls, ...children) {
@@ -281,6 +287,16 @@ function renderTurn(t) {
   const checks = el("div", "checks", tag(status, verified ? "verified" : t.receipts.length ? "warn" : "neutral"),
     el("span", "", "草稿 ", el("code", "", t.draft_status)), el("span", "", "证据 ", el("code", "", t.evidence_status)));
   const trace = el("div", "trace", note(`${t.route_kind} · ${t.stop_reason} · 模型请求 ${t.llm_usage.length} 次 · 工具执行 ${t.tool_calls.length} 次`, "fine"));
+  if (t.proposed_route && t.proposed_route !== "none")
+    trace.append(note(`模型提议 ${t.proposed_route} → 最终路由 ${t.route_kind}`, "fine"));
+  if (t.direct_answer_outcome && t.direct_answer_outcome !== "not_requested") {
+    const reason = t.direct_answer_reason === "none" ? "" : " · " + label(directReasons, t.direct_answer_reason);
+    trace.append(note("模型直答 · " + label(outcomes, t.direct_answer_outcome) + reason, "fine"));
+  }
+  if (t.capability_topics?.length)
+    trace.append(note("识别到的提问 · " + t.capability_topics.map(k => label(topics,k)).join("、"), "fine"));
+  if (t.local_fact_topics?.length)
+    trace.append(note("本地提供的资料 · " + t.local_fact_topics.map(k => label(topics,k)).join("、"), "fine"));
   if (t.claims.length) trace.append(table(["回执","字段路径","声明值","执行方式"], t.claims.map(c =>
     [reference(t, c.receipt_id), c.result_path, fmt(c.value) + (c.unit || ""), c.execution_mode])));
   for (const r of t.receipts) trace.append(el("div", "receipt", reference(t,r.receipt_id), label(tools,r.tool_name),

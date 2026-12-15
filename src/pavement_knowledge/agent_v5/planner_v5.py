@@ -13,7 +13,8 @@ from ..agent_v4.registry import parameter_model
 from ..agent_v4.session_state import ConstraintsV4
 from ..agent_v4.synthesis import discussion, guidance
 from ..agent_v4.tools_knowledge import L1_KEYS
-from .config_v5 import CONFIG, ROAD, RuntimeCapabilities
+from .capabilities_v5 import capability_facts, catalog_position, requested_topics
+from .config_v5 import CONFIG, ROAD
 from .llm_client_v5 import compact_tool_contracts
 from .state_v5 import TurnDecisionV5
 from .tracing_v5 import ROUTES
@@ -83,7 +84,8 @@ def ranked_segment(session, turn):
 
 def prior_leader(session, turn):
     """A reference to an existing result must not replace its source ranking."""
-    if (turn.tool_rounds or not _leading_reference(turn.message) or v4.YEARS.search(turn.message)
+    if (turn.tool_rounds or not _leading_reference(turn.message) or catalog_position(turn.message, session.memory) is not None
+            or v4.YEARS.search(turn.message)
             or v4.MONEY.search(turn.message) or "未来" in turn.message):
         return None
     sid = ranked_segment(session, turn)
@@ -127,25 +129,32 @@ def _user_text(message):
     return re.sub(r"[,，](?=[^，,。；;]+?\d\s*[%％])", "；", text)
 
 
-def contextual_decision(session, turn):
+def contextual_decision(session, turn, meta, registry, proposal=None):
     """Resolve local referents, never use a competing offline tool proposal to merge a model plan."""
     text = turn.message
     domain = _mode_domain(text, session.memory)
+    topics = requested_topics(text, session.memory, domain, proposal.capability_topics if proposal else ())
+    if proposal and proposal.actions and proposal.route_kind == "capabilities" and not topics:
+        return clarify("你想了解工具的用途，还是要对具体项目执行分析？")
+    if topics:
+        turn.capability_topics = topics
+        facts = capability_facts(session, turn, registry, meta)
+        if facts is None:
+            return clarify("当前无法对应到可用工具。请核对名称或序号，也可以先查看当前项目的工具清单。")
+        return direct("capabilities", facts)
     if domain == "clarify":
         return clarify("你希望更换对话模型的运行配置，还是调整养护方案的连片施工模式？")
-    if domain == "capabilities":
-        return direct("capabilities", RuntimeCapabilities(turn.profile).describe())
     if domain == "plan" and not any(w in text for w in ("换", "改", "试排", "重排", "调整")):
         return _plan_mode(session.engineering_state, text)
     if domain == "domain" and "模式" in text and not v4.MONEY.search(text):
         return TurnDecisionV5(action_kind="execute_tools", route_kind="domain", actions=[call(SEARCH, query=text)])
 
 
-def offline_decision(session, meta, turn, manager):
+def offline_decision(session, meta, turn, manager, registry):
     state, text = session.query_state(), _user_text(turn.message)
     planner = _local_plan
     if not turn.tool_rounds:
-        if decision := contextual_decision(session, turn):
+        if decision := contextual_decision(session, turn, meta, registry):
             return decision
     if meta.data_source == "project_parquet":
         scope = project_scope(text, meta, manager)
@@ -176,22 +185,28 @@ def offline_decision(session, meta, turn, manager):
     return direct("discussion", discussion(state.model_copy(update={"messages": messages}), turn))
 
 
-def guard_decision(proposal, session, turn):
+def guard_decision(proposal, session, turn, meta, registry):
+    """Return the effective decision and any separate, locally grounded supplement."""
     if turn.tool_rounds:
-        return proposal
-    local = contextual_decision(session, turn)
+        return proposal, None
+    turn.proposed_route = proposal.route_kind if proposal.route_kind in ROUTES else "other"
+    local = contextual_decision(session, turn, meta, registry, proposal)
     if local and local.action_kind != "execute_tools":
         if local.action_kind == proposal.action_kind == "clarify":
-            return proposal
+            return proposal, None
+        if local.route_kind == "capabilities" and proposal.action_kind == "direct_reply":
+            proposal.route_kind = "capabilities"
+            return proposal, local.direct_answer
+        reason = ("clarification_required" if local.action_kind == "clarify" else
+                  "plan_guard" if local.route_kind == "plan_mode" else "capability_guard")
         if local != proposal:
-            turn.proposal_vs_actual_diff.append("clarification_required" if local.action_kind == "clarify"
-                                                else "capability_guard")
-        return local
-    if proposal.route_kind == "capabilities":
-        return direct("capabilities", RuntimeCapabilities(turn.profile).describe())
+            turn.proposal_vs_actual_diff.append(reason)
+        if proposal.direct_answer:
+            turn.direct_answer_outcome, turn.direct_answer_reason = "overridden", reason
+        return local, None
     if proposal.route_kind not in ROUTES:
         proposal.route_kind = "analysis" if proposal.actions else "discussion"
-    return proposal
+    return proposal, None
 
 
 def _clauses(text):

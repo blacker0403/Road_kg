@@ -329,6 +329,13 @@ def _observe(agent, sid, spec, args, barrier=None):
                proposal_vs_actual_diff=getattr(turn, "proposal_vs_actual_diff", []), verifier_probe=probe,
                latency_ms=round(latency, 3), stage_latencies_ms=getattr(turn, "stage_latencies_ms", dict(times)),
                latest_plan_id=turn.latest_plan_id, reused=turn.reused, invalidated=turn.invalidated)
+    if v5:
+        row.update(proposed_route=turn.proposed_route, route_kind=turn.route_kind,
+                   direct_answer_outcome=turn.direct_answer_outcome, direct_answer_reason=turn.direct_answer_reason,
+                   capability_topics=turn.capability_topics, local_fact_topics=turn.local_fact_topics)
+        if args.mode == "mock" and calls and calls[0][1].get("action_kind") == "direct_reply":
+            # Compare against the actual mock response, independently of the runtime's source label.
+            row["mock_direct_retained"] = calls[0][1]["direct_answer"] in turn.answer
     if expected := spec["expect"].get("params"):
         receipt = next((r for r in turn.receipts if r.tool_name == spec["expect"]["tools"][0]), None)
         row["parameters"] = dict(expected=expected, observed={k: receipt.params.get(k) for k in expected} if receipt else None)
@@ -413,6 +420,19 @@ def summarize(cases):
         summary["rates"][name] = baseline.ratio(sum(t["source"] == source for t in drafts), len(drafts))
     summary["rates"]["full_fallback"] = baseline.ratio(sum(t["source"] == "local_fallback" for t in requested),
                                                        len(requested))
+    direct = [t for t in turns if t.get("direct_answer_outcome") not in (None, "not_requested")]
+    summary["direct_answer_outcomes"] = dict(Counter(t["direct_answer_outcome"] for t in direct))
+    summary["rates"]["direct_answer_retained"] = baseline.ratio(
+        sum(t["direct_answer_outcome"] in {"preserved", "supplemented"} for t in direct), len(direct))
+    summary["rates"]["direct_answer_overridden"] = baseline.ratio(
+        sum(t["direct_answer_outcome"] == "overridden" for t in direct), len(direct))
+    observed = [t for t in turns if "mock_direct_retained" in t]
+    summary["rates"]["unexplained_mock_replacement"] = baseline.ratio(sum(
+        not t["mock_direct_retained"] and t["direct_answer_reason"] in {"none", "runtime_facts"}
+        for t in observed), len(observed))
+    topics = [(topic, t) for t in turns for topic in t.get("capability_topics", [])]
+    summary["rates"]["local_fact_coverage"] = baseline.ratio(
+        sum(topic in t["local_fact_topics"] for topic, t in topics), len(topics))
     for check, key in (("verifier_probe", "verifier_probe_accuracy"), ("draft", "mock_draft_accuracy")):
         observed = [t["checks"][check] for t in turns if check in t["checks"]]
         summary["rates"][key] = baseline.ratio(sum(observed), len(observed))
@@ -447,6 +467,9 @@ def _report(report, cases):
               "无关调用按明确无需工具的轮次计，漏调按缺任一必要工具的轮次计，参数按冻结参数检查轮次计。"
               "原稿、修复和部分采纳以发起成稿的轮次为分母，完整回退以发起模型请求的轮次为分母。"
               "独立核验探针按指定的对抗样本计分。模拟草稿仅统计实际发起成稿的探针轮次，本地直接呈现证据的轮次不计入该分母。"
+              "直答保留和替换以模型实际提出的直答为分母，保留含补充，核验拒绝单列。"
+              "模拟传输另逐字检查原答是否消失且没有记录核验拒绝或替换理由。"
+              "本地资料覆盖按识别出的能力子问题计数。回答是否切题、替换是否必要仍需人工复核。"
               "未返回用量的请求不估算 token。端到端耗时含检查点写入，不含场景准备和判分。", ""]
     if report["mode"] == "live-probe":
         lines += [f"探针批次的调用上限为 {report['max_calls']} 次。完成率分母包含已开始但被额度中断的场景。"
