@@ -399,7 +399,7 @@ def main():
                 environment={"python": platform.python_version(),
                              **{pkg: version(pkg) for pkg in ("pandas", "numpy", "scipy", "pyarrow", "duckdb",
                                                               "openpyxl", "PyYAML")}},
-                command="PYTHONHASHSEED=42 environments/agent/.venv/bin/python -B -W error::FutureWarning "
+                command="PYTHONHASHSEED=42 .venv/bin/python -B -W error::FutureWarning "
                         "scripts/decision_v3/run_decision_v3_pipeline.py --out $(mktemp -d /private/tmp/roadkg-c.XXXXXX)"+(" --verify-replay" if repeat else ""))
             write_json(folder/"manifest.json", manifest)
         digest = sha256(directories[0]/"manifest.json")

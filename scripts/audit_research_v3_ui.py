@@ -53,7 +53,7 @@ def main():
         network = ResearchRepository(data_root=args.external)
         external = dict(routes=len(network.meta["routes"]), units=len(network.units),
                         grades=network.meta["highway_grades"], javascript=browser_audit(network))
-    guard = seals(before)
+    guard = seals(before, published=not args.before)
     tests = {k: result(v) for k, v in vars(args).items() if k in {"prior", "ui", "joint", "full"} and v}
     if not wcag["passed"] or not all(aria.values()) or any(tests.get(k, {}).get("failures") for k in ("ui", "joint")):
         raise RuntimeError("UI audit failed")
@@ -91,7 +91,7 @@ def main():
 
 ## 范围与复现
 
-- 服务入口为 [本地工作台](http://127.0.0.1:8780/research_v2/)。在仓库根目录运行 `environments/agent/.venv/bin/python -B scripts/research_v3_workbench.py`。页面、数据与计算全部在本机，未改变原服务。
+- 服务入口为 [本地工作台](http://127.0.0.1:8780/research_v2/)。在仓库根目录运行 `.venv/bin/python -B scripts/research_v3_workbench.py`。页面、数据与计算全部在本机，未改变原服务。
 - 以 `--data-root /外部发布目录` 切换路网，或用 `--config /路径/配置.yaml` 覆盖 [默认配置](../../../configs/research_v3_ui/workbench.yaml)。相对路径从数据根目录解析。外部路网使用独立 A、B、C 清单、同构表、检测包与工法配置。可显式指定 `paths.forecast` 和 `paths.envelope`。新工法通过 `rule_treatment` 绑定已逐字核验的适用规则。缺少自带规范时仅复用项目的规范快照与审核规则。可用 `standards_root` 指定独立审核资料根目录。
 - [专项用例](../../../tests/research_v3_ui/test_research_v3_ui.py)在临时目录生成三条陌生路线，覆盖一级公路与高速公路、变长单元、含斜线标识、自定义工法、检测包和预算，调用真实筛查、SMAA 和 MILP。该测试验证接口与数值衔接，不代表真实外部路网验证。
 - 所有业务请求均为只读。唯一 POST 仅将本次选择用于单个单元的内存推演，保留已有观测并报告假设值。检测成本按一次独立进场计。费用为参考情景，效益不作因果解释，研究方案不代替审批。

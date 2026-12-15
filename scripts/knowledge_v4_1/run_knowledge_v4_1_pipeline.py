@@ -56,7 +56,7 @@ def inputs(cfg):
              ROOT / cfg["rules_path"], Path(__file__).resolve(), release / "manifest.json",
              release / "assessments.jsonl", ROOT / cfg["operational_benchmark"]["database"],
              ROOT / "ontology/rules/verified_standard_rules_v4.yaml", ROOT / "ontology/clause_edge_reviews_v4.jsonl",
-             ROOT / "uv.lock", ROOT / "environments/agent/uv.lock", ROOT / "archive/legacy_configs/knowledge_v4/rule_layers.yaml",
+             ROOT / "uv.lock", ROOT / "pyproject.toml", ROOT / "archive/legacy_configs/knowledge_v4/rule_layers.yaml",
              UNEXPOSED, v3, ROOT / "archive/legacy_src/pavement_knowledge/audits/manifest_guard.py",
              ROOT / "archive/legacy_src/pavement_knowledge/reasoning/rule_engine.py",
              ROOT / "tests/knowledge_v4_1/test_knowledge_v4_1.py"}
@@ -376,7 +376,7 @@ def main():
                          ("duckdb", "numpy", "pandas", "pyarrow", "scipy", "pydantic", "PyYAML")}),
         command="PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 "
                 "OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 "
-                "MPLCONFIGDIR=/private/tmp/roadkg-mpl environments/agent/.venv/bin/python -B "
+                "MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B "
                 "scripts/knowledge_v4_1/run_knowledge_v4_1_pipeline.py --out $(mktemp -d /private/tmp/roadkg-a.XXXXXX)"))
     print(out, "protected inputs unchanged", flush=True)
 

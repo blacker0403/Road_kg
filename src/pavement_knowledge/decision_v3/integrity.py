@@ -7,7 +7,7 @@ from zipfile import ZipFile
 import duckdb
 
 from pavement_knowledge.core.hashing import sha256
-from pavement_knowledge.core.manifests import client_checksums, release_path, relocated
+from pavement_knowledge.core.manifests import client_checksums, published_path, release_path, relocated
 from pavement_knowledge.prediction_v3_1.integrity import hashes, protect
 
 from . import CONFIG, ROOT
@@ -36,11 +36,11 @@ def verify_inputs(cfg, catalog):
         for section in ("code_sha256", "tests_sha256", "inputs_sha256", "outputs_sha256"):
             for name, expected in doc.get(section, {}).items():
                 path = Path(local[key])/name if section == "outputs_sha256" and key != "phase_b" else Path(name)
-                actual = ROOT/path if key in ("phase_a", "phase_b") else release_path(ROOT, path)
+                actual = published_path(ROOT, path) if key in ("phase_a", "phase_b") else release_path(ROOT, path)
                 inputs[str(actual.relative_to(ROOT))] = check_file(actual, expected)
     phase_b = docs["phase_b"]["protected"]
     for name, expected in phase_b["inputs_sha256"].items():
-        actual = ROOT/name
+        actual = published_path(ROOT, name)
         inputs[str(actual.relative_to(ROOT))] = check_file(actual, expected)
     if phase_b["frontend"] != seals["frontend"]:
         raise ValueError("Frontend seal changed")
@@ -56,6 +56,7 @@ def verify_inputs(cfg, catalog):
                       local["phase_a"], local["phase_b"], local["legacy"]):
         inputs.update(hashes(p for p in relocated(ROOT, directory).rglob("*") if p.is_file()
                              and "__pycache__" not in p.parts and p.name != ".DS_Store"))
+    inputs.update(hashes([ROOT/"uv.lock", ROOT/"pyproject.toml"]))
     return dict(core=seals["core"], frontend=seals["frontend"], additional=seals["additional"],
                 client_checksums=client_checksums(ROOT), inputs_sha256=inputs, drift=[])
 

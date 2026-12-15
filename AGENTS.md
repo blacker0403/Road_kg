@@ -16,8 +16,8 @@
 
 ## 3. 运行环境
 
-- 主线使用 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src environments/agent/.venv/bin/python -B`。pytest 加 `-p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning`。完整命令见 [README](README.md)。
-- 根 `.venv`、`.venv-embedding` 与 `environments/` 各自保留。不要混用环境或修改两份锁文件。主线不依赖常驻 Neo4j、Qdrant 或嵌入服务。
+- 主线使用 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B`。pytest 加 `-p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning`。完整命令见 [README](README.md)。
+- 2026-12-15 经授权将主线、Agent、嵌入与重排统一到根目录 `.venv`，使用根目录的 `pyproject.toml` 和 `uv.lock`，按需执行 `uv sync --locked`。两份旧锁及原项目配置保存在 [合并前快照](archive/pre_unification_20261215/)，仅供历史核验。主线不依赖常驻 Neo4j、Qdrant 或嵌入服务。
 - 研究台为 8780，对话工作台为 8781。离线验证只用临时状态和模拟传输，禁用外部模型调用。Agent 服务与 CLI 的默认对话模式会连接外部模型，不能用默认对话代替离线验证。
 - 归档仅用于证据追溯、对照、离线复现及恢复。不要全局注入归档源码。仅显式请求评测 B0/B1 时才允许在隔离子进程载入原版。移动索引、数据库前检查占用，禁止强杀宿主机服务。
 
@@ -81,7 +81,7 @@ Road_kg/
 ├── ontology/                        # 规则 v4 与 v4.1、审核边、工法分类
 ├── results/research/                # 七项目录，D 对应 ui_audit_v3/
 ├── docs/                            # 进度、研究计划、字典、本体与接口说明
-├── environments/agent/              # 主线环境
+├── .venv/, pyproject.toml, uv.lock   # 统一环境及依赖
 └── archive/                         # legacy_*/、pre_slim/、映射与核验记录
 ```
 

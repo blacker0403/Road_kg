@@ -41,3 +41,21 @@ def test_archive_metadata_rechecked_within_one_process(tmp_path, name):
     (tmp_path / name).write_text("{}")
     with pytest.raises(RuntimeError, match="relocation map changed|inventory seal changed"):
         manifests.verify_archived_manifests(tmp_path)
+
+
+def test_unified_and_original_dependency_locks_are_independently_verified(monkeypatch):
+    registered = json.loads((OUT / "manifest.json").read_text())["inputs_sha256"]
+    current = manifests.mainline_lock(ROOT)["active"]
+    assert current["uv.lock"] != registered["uv.lock"]
+    assert manifests.relocated(ROOT, "uv.lock") == ROOT / "uv.lock"
+    paths = [ROOT / "uv.lock", ROOT / "pyproject.toml"]
+    for name in ("uv.lock", "environments/agent/uv.lock"):
+        path = manifests.release_path(ROOT, name)
+        assert path == ROOT / "archive/pre_unification_20261215" / name
+        assert manifests.sha256(path) == registered[name]
+        paths.append(path)
+    original = manifests.sha256
+    for path in paths:
+        monkeypatch.setattr(manifests, "sha256", lambda p: "changed" if p == path else original(p))
+        with pytest.raises(RuntimeError, match=path.name):
+            manifests.verify_mainline(ROOT)

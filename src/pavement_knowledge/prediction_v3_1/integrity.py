@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from pavement_knowledge.core.hashing import sha256
-from pavement_knowledge.core.manifests import release_path, relocated, verify_archived_manifests
+from pavement_knowledge.core.manifests import published_path, release_path, relocated, verify_archived_manifests
 from . import CFG, CONFIG, META, ROOT
 
 RELEASES = ["data/benchmark/knowledge_v3_unexposed/manifest.json", "data/prediction_v2/panel_manifest_v2.json",
@@ -40,7 +40,7 @@ def protect():
         maps = [doc[k] for k in ("inputs_sha256", "code_sha256", "outputs_sha256", "sha256") if k in doc]
         entries = {k: v for part in maps or [doc] for k, v in part.items()}
         for k, v in entries.items():
-            actual = ROOT/k if path == "results/research/knowledge_v4_1/manifest.json" else release_path(ROOT, k)
+            actual = published_path(ROOT, k) if path == "results/research/knowledge_v4_1/manifest.json" else release_path(ROOT, k)
             if not actual.is_file() and "/" not in k:
                 actual = file.parent/k
             if sha256(actual) != v:
@@ -50,7 +50,7 @@ def protect():
         releases[path] = dict(checked=len(entries), sha256=sha256(file), drift=[])
     if len(frontend) != 5:
         raise RuntimeError("Incomplete frontend seal")
-    inputs = [relocated(ROOT, name) for name in ("databases/pavement_knowledge.duckdb", "uv.lock", "environments/agent/uv.lock",
+    inputs = [relocated(ROOT, name) for name in ("databases/pavement_knowledge.duckdb", "uv.lock", "pyproject.toml",
               "configs/prediction_v2/pred_v2.yaml", "configs/prediction_v2/markov_5yr_v2.yaml",
               "configs/prediction/markov_5yr_v1.yaml", "src/pavement_knowledge/audits/manifest_guard.py",
               "results/research/performance_prediction/pred_s4_delivery/segment_trajectories_2020_2025.parquet")]

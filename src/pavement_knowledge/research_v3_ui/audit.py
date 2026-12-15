@@ -14,7 +14,7 @@ import numpy as np
 import uvicorn
 
 from pavement_knowledge.core.hashing import sha256
-from pavement_knowledge.core.manifests import release_path
+from pavement_knowledge.core.manifests import published_path, release_path
 from pavement_knowledge.prediction_v3_1.integrity import protect
 from . import ROOT
 
@@ -96,22 +96,23 @@ def markup_audit():
                 exports=all("export-" + key in parser.elements for key in ("strip", "forecast", "screening", "rank", "plan")))
 
 
-def _drift(records, *, historical):
+def _drift(records, resolve):
     changed = []
     for name, expected in records.items():
         if Path(name).is_absolute() or ".." in Path(name).parts:
             raise ValueError(f"Not a project-relative name: {name}")
-        path = release_path(ROOT, name) if historical else ROOT / name
+        path = resolve(ROOT, name)
         if not path.is_file() or sha256(path) != expected:
             changed.append(name)
     return changed
 
 
-def seals(before, *, historical=False):
-    """Check current A–C manifests directly. Historical resolution is only for old snapshots."""
+def seals(before, *, historical=False, published=False):
+    """User snapshots check live files. Archived snapshots check their own release."""
     guard = protect()
+    resolve = published_path if published else Path.joinpath
     result = dict(core=guard["core"]["manifests"], frontend=guard["frontend"], additional=guard["additional"],
-                  before_sha256=before, drift=_drift(before, historical=historical))
+                  before_sha256=before, drift=_drift(before, release_path if historical else resolve))
     for phase in ("knowledge_v4_1", "prediction_v3_1", "decision_v3"):
         path = ROOT / "results/research" / phase / "manifest.json"
         doc = json.loads(path.read_text())
@@ -120,7 +121,7 @@ def seals(before, *, historical=False):
             records.update(doc.get(key, {}))
         base = Path() if doc.get("phase") == "B" else path.parent.relative_to(ROOT)
         records.update({str(base / k): v for k, v in doc["outputs_sha256"].items()})
-        drift = _drift(records, historical=False)
+        drift = _drift(records, published_path)
         if doc.get("drift") or doc["protected"].get("drift"):
             drift.append(str(path.relative_to(ROOT)))
         result[phase] = dict(sha256=sha256(path), checked=len(records), drift=drift)

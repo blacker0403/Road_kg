@@ -18,17 +18,24 @@
 
 ## 本机运行
 
-在仓库根目录使用现有 Agent 环境。以下命令用于核验和启动只读研究台。
+研究、Agent、预测、嵌入和重排共用根目录 `.venv`。在仓库根目录用 uv 和 Python 3.12 安装。macOS 上 LightGBM 还需要 OpenMP，缺少时先运行 `brew install libomp`。本地 BGE 权重单独存放，日常启动工作台无需加载它们。
+
+```sh
+uv sync --locked
+uv pip check --python .venv/bin/python
+```
+
+下列命令使用同一解释器，不需要激活环境。也可以用 `uv run --locked python` 运行脚本。
 
 ```sh
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src
-environments/agent/.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
-environments/agent/.venv/bin/python -B scripts/agent_v4/cli_chat.py --help
-environments/agent/.venv/bin/python -B scripts/research_v3_workbench.py
+.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+.venv/bin/python -B scripts/agent_v4/cli_chat.py --help
+.venv/bin/python -B scripts/research_v3_workbench.py
 ```
 
 - [研究台](http://127.0.0.1:8780/research_v2/) 的健康检查为 `GET /api/v3_research/health`，路网摘要为 `GET /api/v3_research/network_meta`。用 `--data-root` 指向独立路网发布目录。
-- [Agent V4](http://127.0.0.1:8781/agent_v4/) 的健康检查为 `GET /api/v4/health`。入口为 `scripts/agent_v4/run_agent_v4_server.py`。该脚本和对话 CLI 默认启用 DeepSeek，实际对话可能产生外部调用。离线核验使用 `create_agent_v4_app(mode="offline", db_dir=…, projects_root=…, ledger_path=…)` 和临时目录，见[验证记录](archive/VERIFICATION.md)。
+- [Agent V4](http://127.0.0.1:8781/agent_v4/) 的健康检查为 `GET /api/v4/health`。另开终端在仓库根目录运行 `.venv/bin/python -B scripts/agent_v4/run_agent_v4_server.py`。该脚本和对话 CLI 默认启用 DeepSeek，实际对话可能产生外部调用。离线核验使用 `create_agent_v4_app(mode="offline", db_dir=…, projects_root=…, ledger_path=…)` 和临时目录，见[验证记录](archive/VERIFICATION.md)。
 - 旧版 8000 和 8771 服务以及 H1–H4 流程已归档。历史报告中的相对路径按[迁移表](archive/relocations.json)查找。日常运行无需把旧源码加入 Python 搜索路径。
 
 ## 数据与复现
@@ -40,7 +47,7 @@ environments/agent/.venv/bin/python -B scripts/research_v3_workbench.py
 **回放输出**。A、B、C、D 和独立 PCI 诊断各次运行均需指定独立的新目录或空目录，如 `--out "$(mktemp -d /private/tmp/roadkg-replay.XXXXXX)"`。结果在该目录下沿用 `results/research/` 和 `data/` 的相对布局。D 的 `--before` 按当前工作区核对。F 的 `--rebuild-report --out <独立副本目录>` 读取已复制的评测材料，拒绝写入原发布。见[复审与验收记录](archive/VERIFICATION.md)。
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v4
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v4
 ```
 
 [接续速览](PROJECT_CONTEXT.md) · [交接手册](交接文档.md) · [研究计划](docs/research_plan.md) · [进度与验证](docs/progress.md) · [归档与恢复](archive/ARCHIVE_MANIFEST.md)

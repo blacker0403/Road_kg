@@ -11,6 +11,7 @@ from openpyxl import load_workbook
 from scipy.special import entr
 
 from pavement_knowledge.core.hashing import sha256
+from pavement_knowledge.core.manifests import published_path
 from pavement_knowledge.decision_v3 import LANE, METHOD, OUT, ROOT, UNIT, load_catalog, load_config
 from pavement_knowledge.decision_v3.engineering_ledger_exporter import design_sections, field_orders, quality_items, stake, verify_standards
 from pavement_knowledge.decision_v3.experiments import GREEDY, OPT, REPLAY, budget_grid
@@ -670,7 +671,7 @@ def test_tight_spend_witnesses():
 def test_release_manifest_and_file_bytes():
     release = json.loads((OUT/"manifest.json").read_text())
     assert release["phase"] == "C" and not release["drift"]
-    assert release["code_sha256"] == code_hashes()
+    assert release["code_sha256"] == {p: sha256(published_path(ROOT, p)) for p in code_hashes()}
     assert release["byte_reproducibility"] == {"independent_builds": 2, "verified": True}
     assert release["metadata"] == CFG["metadata"] and release["external_calls"] == 0
     actual = {str(p.relative_to(OUT)): sha256(p) for p in OUT.rglob("*")

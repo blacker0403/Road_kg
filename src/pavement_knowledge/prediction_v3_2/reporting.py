@@ -329,8 +329,8 @@ Novachip 有 26 个带记录的候选工程，其中 13 项、51 个单元窗口
 
 ```sh
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl
-environments/agent/.venv/bin/python -B scripts/prediction_v3_2/run_pred_v3_2_experiments.py --out "$(mktemp -d /private/tmp/roadkg-pci.XXXXXX)"
-environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-slim --tb=short -W error::FutureWarning tests/prediction_v3_2
+.venv/bin/python -B scripts/prediction_v3_2/run_pred_v3_2_experiments.py --out "$(mktemp -d /private/tmp/roadkg-pci.XXXXXX)"
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-slim --tb=short -W error::FutureWarning tests/prediction_v3_2
 ```
 
 回滚只需停止引用这六个隔离目录，继续使用原登记模型和旧归档。研究脚本不切换默认模型。Agent V4 独立预览使用临时会话离线验收，见[八项验收](v4_acceptance/acceptance_summary.csv)。后续建议先获得独立年度、低分段复测、施工验收日期和跨路网工程样本，再判断模型替换资格。

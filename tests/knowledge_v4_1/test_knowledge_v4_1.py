@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from pavement_knowledge.core.hashing import sha256
-from pavement_knowledge.core.manifests import release_path, verify_archived_manifests
+from pavement_knowledge.core.manifests import published_path, release_path, verify_archived_manifests
 from pavement_knowledge.knowledge_v4_1 import OUT, ROOT, RULES, load_config
 from pavement_knowledge.knowledge_v4_1.combinatorial_voi import PackagePlanner, expected_gain
 from pavement_knowledge.knowledge_v4_1.deontic_screening import Screening
@@ -684,7 +684,7 @@ def test_zero_drift_core_unexposed_and_phase_a():
     assert all(sha256(release_path(ROOT, p)) == h for p,h in (locked["inputs_sha256"] | locked["outputs_sha256"]).items())
     doc = json_output("manifest.json")
     assert doc["protected"]["core"] == check and doc["drift"] == [] and doc["cloud_calls"] == 0
-    assert all(sha256(ROOT / p) == h for p,h in doc["inputs_sha256"].items())
+    assert all(sha256(published_path(ROOT, p)) == h for p,h in doc["inputs_sha256"].items())
     assert all(sha256(OUT / p) == h for p,h in doc["outputs_sha256"].items())
 
 

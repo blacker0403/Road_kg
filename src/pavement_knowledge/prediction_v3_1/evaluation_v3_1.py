@@ -434,6 +434,6 @@ ESS 为拟合留存样本的权重有效量。逐年包络是删失假设的敏�
 9 份 F0 清单合计 {sum(v['checked'] for v in core.values())} 个登记项、{len(protected['frontend'])} 个前端文件及
 附加交付清单已核验。先写入 [selection_lock.json](selection_lock.json) 固定方法、参数及无标签预测哈希，
 再以行键核对原始标签和已发布对照。使用 Agent 环境运行
-`PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl environments/agent/.venv/bin/python -B scripts/prediction_v3_1/run_pred_v3_1_experiments.py --verify-replay --out "$(mktemp -d /private/tmp/roadkg-b.XXXXXX)"`，
+`PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B scripts/prediction_v3_1/run_pred_v3_1_experiments.py --verify-replay --out "$(mktemp -d /private/tmp/roadkg-b.XXXXXX)"`，
 独立重建结果后逐文件对比 SHA-256。最终复现状态、代码与数据版本见 [manifest.json](manifest.json)。
 """

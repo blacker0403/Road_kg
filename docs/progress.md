@@ -1719,3 +1719,31 @@ with TemporaryDirectory() as tmp:
     print(cases[5]["numeric_comparisons"], cases[5]["numeric_mismatches"])
 PY
 ```
+
+<a id="unified-env-20261215"></a>
+## 2026-12-15 统一 Python 环境
+
+经项目负责人确认，根环境、Agent 环境和旧嵌入环境合并为根目录 `.venv`。使用 Python 3.12.16、uv 0.13.14，统一安装三者合计 113 个不同的包。版本冲突沿用已验证的 Agent 主线版本，含 PyTorch 2.15.0 和 NumPy 2.5.5。保留 Transformers 4.57.3、SentencePiece 0.2.2 和原根环境的 orjson。根项目默认安装预测依赖，原先的 `--extra prediction` 已不需要。Apple Silicon 实机补装 Homebrew `libomp` 23.1.7 后，LightGBM 4.7.0 可直接导入。
+
+合并前先核验 Phase E。新配置在临时项目锁定并安装后，再从仓库根目录用新锁创建环境。两份旧锁的原字节与配套源码、清单保存在 [pre_unification_20261215](../archive/pre_unification_20261215/)。归档的 19 个文件与提交 `2e726b9` 一致。原根锁的 SHA-256 为 `d37737a8cbc451d1ce50f4c46b37e7f80b44d9dc39183c6f8232389703aa3f84`，原 Agent 锁为 `8f00df4ce5066f721f87b664ee8c25f60124039d754254aa159c22f9aa135c3b`。当前根锁为 `40b7556845d1021c5e2d285d854d424349ebd4ff0193df50f4397a83b9d466c4`。
+
+历史发布按原摘要读取归档文件。新回放记录当前根项目配置与锁。更新主线清单前逐项审阅合并涉及的代码差异，新增 `.python-version`、`pyproject.toml` 和 `uv.lock` 三个主线输入。新增测试分别模拟旧锁、新锁和项目配置被篡改，确认核验会拒绝。历史交付清单、原始数据、模型、账本和盲评材料均未重写。
+
+在仓库根目录执行以下核验。安装与检查使用临时 uv 缓存，依赖就绪后可离线运行。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+uv lock --check --offline
+uv sync --locked --offline
+uv sync --locked --check --offline
+uv pip check --python .venv/bin/python --offline
+.venv/bin/python -B scripts/agent_v4/cli_chat.py --help
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v4
+.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+- 七目录联合测试通过 418 项，耗时 184.92 秒。主线 169 项、独立诊断 170 项、Phase E 376 项、历史 F0 九份清单 830 项及未暴露基准 74 项均通过。Phase E 清单摘要保持 `a67e4c96e85dbdf4a5754db91d3e1f30ccffea7d7d4ff16f8eea588d4fa5f95c`。
+- 用两个本地 BGE 模型对同一组短文本做离线推理，迁移前后 CPU 编码与重排的最大绝对差分别为 1.20×10⁻⁷、5.96×10⁻⁸。新环境用 MPS 成功生成两条 1,024 维归一化向量并完成重排。该检查只覆盖运行兼容性。
+- 研究台健康接口和路网元数据、Agent V4 健康接口均由进程内测试客户端验证为 HTTP 200。Agent 使用临时项目、会话、账本及离线模式，外部模型调用为 0。未启动常驻服务。

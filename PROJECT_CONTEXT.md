@@ -2,6 +2,8 @@
 
 ## 当前状态速览（2026-12-15）
 
+**统一 Python 环境**　根目录执行 `uv sync --locked`。研究、Agent、预测和嵌入重排统一使用 `.venv/bin/python`，macOS 的 LightGBM 需要 `libomp`。七目录联合测试 418 项通过，主线 169 项和历史清单核验均无漂移。两份原锁及合并前的源码和清单见[环境合并前快照](archive/pre_unification_20261215/)。[环境核验记录](docs/progress.md#unified-env-20261215)
+
 论文主线完成 P0、P1 整改。日常入口为 [8780 只读研究台](http://127.0.0.1:8780/research_v2/) 和 [8781 Agent V4](http://127.0.0.1:8781/agent_v4/)。旧版 8000、8771、H1–H4、v1–v3 研究基线已归档。启动前请看 [README](README.md)、[交接文档](交接文档.md) 和[归档清单](archive/ARCHIVE_MANIFEST.md)。
 
 | 阶段 | 主线证据 | 整改前 | 本轮核验 |
@@ -19,8 +21,8 @@
 **结果边界**　回退校准降低了平均偏差，但 Brier 与对数损失较整改前上升。广云回退组 343 个单元的平均风险为 5.20%，实测为 36.44%。仅 PCI 或历史无支持的路线模式用于粗筛和补检。年度回放已解封，结果属探索性研究。工法类比、参考恢复率及费用仍需工程复核。
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl environments/agent/.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl environments/agent/.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4 tests/prediction_v3_2 tests/thesis_evaluation_v3
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4 tests/prediction_v3_2 tests/thesis_evaluation_v3
 ```
 
 本次 E 清单为 `a67e4c96e85dbdf4a5754db91d3e1f30ccffea7d7d4ff16f8eea588d4fa5f95c`。18 份输出已通过双构建逐字节核对，本次复审只读核验。

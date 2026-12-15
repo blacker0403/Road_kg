@@ -25,7 +25,7 @@ MARKOV_SHA256 = "e40a91f24ee2d68e8a4359b4f0a2b121c9db23a9fcea697b0742ff8da4e57b7
 
 
 LOCK = "configs/thesis_evaluation_v3/mainline_sha256.json"
-LOCK_SHA256 = "abc852132e6d43c57af713139de10da5a81f97dc100d2b696837601c2081593d"
+LOCK_SHA256 = "fe11ac2a48979bef1bf55729d6b5130fbd81260ae079b6d65f8ed45f63ab699a"
 
 
 def mainline_lock(root):
@@ -54,11 +54,22 @@ def relocated(root, name):
     return root / path
 
 
+def published_path(root, name):
+    """Read the A–F release version when a file changed during environment consolidation."""
+    path = Path(name)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"Not a project-relative name: {name}")
+    original = Path("archive/pre_unification_20261215") / path
+    return root / original if str(original) in mainline_lock(root)["artifacts"] else root / path
+
+
 def release_path(root, name):
     """Resolve the exact input version used to build a pre-refactor release."""
     path = relocated(root, name)
     original = Path("archive/pre_slim") / name
-    return root / original if str(original) in mainline_lock(root)["artifacts"] else path
+    if str(original) in mainline_lock(root)["artifacts"]:
+        return root / original
+    return published_path(root, path.relative_to(root))
 
 
 def client_checksums(root):
@@ -89,6 +100,7 @@ def verify_mainline(root):
     files = {str(p.relative_to(root)) for folder in lock["directories"]
              for p in (root / folder).rglob("*") if p.is_file()
              and "__pycache__" not in p.parts and p.name != ".DS_Store"}
+    files.update({".python-version", "pyproject.toml", "uv.lock"})
     files -= {LOCK, "src/pavement_knowledge/core/manifests.py"}  # trust anchor
     drift = files.symmetric_difference(lock["active"])
     for section in ("active", "artifacts"):
@@ -102,7 +114,7 @@ def verify_mainline(root):
     count = 0
     for key in ("inputs_sha256", "code_sha256", "stage2_code_sha256", "outputs_sha256"):
         for name, expected in study[key].items():
-            path = root / name
+            path = published_path(root, name)
             # The diagnostic release predates the Agent's historical-evidence fix.
             # Its original adapter and the current one have independent seals.
             if (key == "stage2_code_sha256" and name == "src/pavement_knowledge/agent_v4/tools_prediction_v3_2.py"

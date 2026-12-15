@@ -6,7 +6,7 @@ import platform
 import shutil
 
 from pavement_knowledge.core.hashing import sha256
-from pavement_knowledge.core.manifests import ARCHIVED_SEALS, mainline_lock, relocated, verify_mainline
+from pavement_knowledge.core.manifests import ARCHIVED_SEALS, mainline_lock, published_path, relocated, verify_mainline
 from pavement_knowledge.decision_v3 import load_config
 from pavement_knowledge.prediction_v3_1.integrity import hashes, write_json
 from pavement_knowledge.research_v3_ui.audit import seals
@@ -22,7 +22,7 @@ RELEASE_DIRS = (A, B, C, D, K4, P3, D2, ROOT/"data/raw", ROOT/"data/standard",
                 ROOT/"archive/legacy_src/pavement_knowledge/prediction_v3")
 EXECUTE = ("PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 "
            "OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 "
-           "MPLCONFIGDIR=/private/tmp/roadkg-mpl environments/agent/.venv/bin/python -B "
+           "MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B "
            "scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-replay")
 
 
@@ -33,7 +33,7 @@ def files(folder):
 def _check(base, entries):
     drift = []
     for k, value in entries.items():
-        path = base/k
+        path = published_path(ROOT, k) if base == ROOT else base/k
         if not path.is_file() or sha256(path) != value:
             drift.append(k)
     if drift:
@@ -46,7 +46,7 @@ def protected():
     if sha256(manifest) != protocol()["phase_d_manifest_sha256"]:
         raise RuntimeError("Phase D trust anchor changed")
     doc = json.loads(manifest.read_text())
-    chain = seals(doc["protected"]["before_sha256"])
+    chain = seals(doc["protected"]["before_sha256"], published=True)
     if doc["drift"] or doc["protected"]["drift"] or chain != doc["protected"]:
         raise RuntimeError("Upstream release evidence differs from Phase D")
     count = _check(ROOT, doc["code_sha256"])+_check(D, doc["outputs_sha256"])
@@ -56,7 +56,7 @@ def protected():
 
 def snapshot():
     cfg = load_config()
-    sources = [relocated(ROOT, p) for p in (*ARCHIVED_SEALS, UNEXPOSED, "uv.lock", "environments/agent/uv.lock",
+    sources = [relocated(ROOT, p) for p in (*ARCHIVED_SEALS, UNEXPOSED, "uv.lock", "pyproject.toml",
                "databases/pavement_knowledge.duckdb", "data/processed/routes.parquet",
                "data/prediction_v2/asphalt_panel_v2.parquet", "data/benchmark/knowledge_v4_unexposed/questions_v4.jsonl",
                "data/benchmark/four_modules_v2/answerer/formal.jsonl",

@@ -93,7 +93,7 @@ def main():
     tables.update(summaries)
     inputs = [*INPUTS, OP, ANNUAL, FIVE, DB, PANEL, TRAJECTORIES, CATALOGUE, *AUDIT.glob("*.parquet"),
               *[ROOT/k for k in tables["patch_headers"].source_path], *(ROOT/"data/standard").rglob("*.md"),
-              ROOT/"uv.lock", ROOT/"environments/agent/uv.lock", ROOT/"archive/legacy_docs/prediction_v3_2_codex_prompt.md",
+              ROOT/"uv.lock", ROOT/"pyproject.toml", ROOT/"archive/legacy_docs/prediction_v3_2_codex_prompt.md",
               ROOT/"archive/legacy_docs/antigravity_pci_forecast_prompt.md", AUDIT/"核查报告.md",
               ROOT/"archive/legacy_src/pavement_knowledge/prediction/models/markov_chain.py",
               ROOT/"archive/legacy_src/pavement_knowledge/audits/manifest_guard.py"]
