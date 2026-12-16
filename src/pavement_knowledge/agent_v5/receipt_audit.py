@@ -83,6 +83,11 @@ def _bound_numbers(text, data):
     identifiers = {row["segment_id"] for key in ("decisions", "forecasts", "annual", "rapid_decay", "rankings",
                    "options", "units") if isinstance(data.get(key), list) for row in data[key]
                    if isinstance(row, dict) and row.get("segment_id")}
+    if "catalogue" in data:
+        # Product designations such as OGFC-10 are identifiers, not engineering quantities.
+        from .portfolio_v2.knowledge import concepts
+        identifiers.update(concepts()[r["id"]]["standard_name"] for r in data["catalogue"]["rows"]
+                           if r["id"] in concepts())
     if isinstance(data.get("v3_2_preview"), dict):
         if data["v3_2_preview"].get("segment_id"):
             identifiers.add(data["v3_2_preview"]["segment_id"])

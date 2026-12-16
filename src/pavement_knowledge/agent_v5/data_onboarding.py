@@ -25,8 +25,8 @@ RANK_FIELDS = ["direction_code", "start_m", "end_m", "highway_grade", "pavement_
 GEOMETRY = [*RANK_FIELDS, "lane_code", "structure_category", "area_m2"]
 L1_KEYS = ["highway_grade", "pavement_type", "start_m", "end_m"]
 SCORES = ["pci_standard_t", "rqi_t", "rdi_t", "pbi_t", "sri_t"]
-LOCATION = ["route_id", "direction_code", "start_m", "end_m"]
-TEXT_FIELDS = {"route_id", "segment_id", "direction_code", "lane_code", "route_name", "region_name",
+LOCATION = ["route_id", "start_m", "end_m"]
+TEXT_FIELDS = {"route_id", "segment_id", "direction_code", "lane_code", "route_name", "region_name","traffic_load_class",
                "management_unit", "maintenance_unit", "source_record_id", *REFERENCE_FIELDS}
 MISSING_MARKS = {"-", "—", "－"}
 EMPTY_KEYS = {"", *MISSING_MARKS, "–", "未知", "未提供", "未检测", "缺失", "无数据", "unknown", "null", "nan", "n/a"}
@@ -251,7 +251,8 @@ def _location_ids(df):
     # Preserve existing lane IDs. Chinese or lane-free locations get a stable,
     # queryable key without inventing a lane or exposing a path in chat.
     def segment(route, direction, lane, start, end):
-        if pd.notna(lane) and all(re.fullmatch(r"[\w-]+", v, re.ASCII) for v in (route, direction, lane)):
+        direction = direction if pd.notna(direction) else None
+        if direction and pd.notna(lane) and all(re.fullmatch(r"[\w-]+", v, re.ASCII) for v in (route, direction, lane)):
             return f"{route}/{direction}/{lane}/{start}/{end}"
         location = [route, direction, lane if pd.notna(lane) else None, start, end]
         return "SEG_" + digest(json.dumps(location, ensure_ascii=False))[:16]
@@ -497,8 +498,12 @@ def history_coverage(panel):
 
 def field_presence(units):
     """Use the same completeness criteria for new uploads and existing regional projects."""
-    return pd.DataFrame({k: _valid_field(units[k], k).fillna(False) if k in units else False
-                         for k in GEOMETRY}, index=units.index)
+    from .portfolio_v2.units import UNDIVIDED, directions
+    present = pd.DataFrame({k: _valid_field(units[k], k).fillna(False) if k in units else False
+                            for k in GEOMETRY}, index=units.index)
+    grades = units.reindex(columns=["highway_grade"]).highway_grade
+    present["direction_code"] = (present.direction_code & directions(units).notna()) | grades.isin(UNDIVIDED)
+    return present
 
 
 def input_coverage(units, *, present=None):
@@ -555,7 +560,7 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
     units = panel[panel.as_of_year.eq(years[-1])]
     effective = pricing_geometry(units, params.width_m)
     if purpose == "portfolio":
-        _require_rows(effective, RANK_FIELDS, f"{years[-1]} 年项目库")
+        _require_rows(effective, [k for k in RANK_FIELDS if k != "direction_code"], f"{years[-1]} 年项目库")
     tier, missing = _tier(effective, years)
     markers = sum(i["reason"] == "missing_marker" for i in issues)
     audit = dict(count=len(issues) - markers, excluded_observations=0)

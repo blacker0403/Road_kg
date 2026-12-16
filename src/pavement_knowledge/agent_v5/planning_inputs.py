@@ -26,7 +26,7 @@ MONEY = re.compile(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*(亿元?|万元?|元)")
 YEARS = re.compile(r"(?<!\d)([一二两三四五六七八九]|\d{1,2})\s*年")
 SCORE = re.compile(r"(PCI|RQI|RDI|PBI|SRI|PSSI|车辙深度)\s*(?:[=:：]|为|调到|降至|改为|到)\s*(\d+(?:\.\d+)?)", re.I)
 LIBRARY_STRATEGIES = {"low_carbon": "低碳", "economy": "节约资金", "performance": "改善优先",
-                      "net_benefit": "净收益优先", "quality": "优先达标"}
+                      "net_benefit": "净收益优先", "quality": "优先达标", "service": "交通服务优先"}
 
 
 def call(name, **params):
@@ -353,6 +353,14 @@ def _budgets(text, current):
     return pavement, testing
 
 
+def requested_model(text):
+    compact = "".join(text.upper().split())
+    for key, names in {"markov":("马尔可夫","MARKOV"), "modified_s":("修正S","MODIFIED_S"),
+                       "exponential":("负指数","EXPONENTIAL"), "piecewise":("分阶段折线","分段折线","PIECEWISE")}.items():
+        if any(name in compact for name in names):
+            return key
+
+
 def library_parameters(text):
     """Only one explicit preview budget. A chat request cannot rewrite annual limits or settings."""
     text = text.upper()
@@ -362,6 +370,8 @@ def library_parameters(text):
     if any(y not in ("一", "1", "五", "5") for y in YEARS.findall(text)):
         raise ValueError("请选择年度或五年项目库。")
     params = {"library_years": years}
+    if model := requested_model(text):
+        params["decay_model"] = model
     for key, word in LIBRARY_STRATEGIES.items():
         if word in text:
             params["strategy"] = key
@@ -549,6 +559,8 @@ def offline_plan(state, meta, turn, manager):
             changes = {("pci_standard_t" if k == "pci" else k+"_t"): v for k, v in overrides.items()}
             options = {"overrides": changes} if changes else {}
             options.update(focus)
+            if meta.data_source == "project_parquet" and not changes and (model := requested_model(text)):
+                options["decay_model"] = model
             if meta.data_source == "project_parquet" and v32_scenario != "medium":
                 options["traffic_scenario"] = v32_scenario
             actions.append(call(PREDICT, **options))

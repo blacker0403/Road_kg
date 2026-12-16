@@ -14,7 +14,7 @@ import pandas as pd
 from pydantic import Field
 
 from .regional_library import build
-from .schemas import Contract, Strategy
+from .schemas import Contract, DecayModel, Strategy
 from .workspace_manager import records
 
 
@@ -24,6 +24,7 @@ class Preview(Contract):
     route_id: str | None = None
     metric: Literal["PQI", "MQI"] | None = None
     strategy: Strategy | None = None
+    decay_model: DecayModel | None = None
     investment_yuan: float | None = Field(None, gt=0, strict=True)
 
 
@@ -78,7 +79,7 @@ class Libraries:
         meta = self.manager.get_project(project)
         base = _directory(self.manager, meta)
         keys = ("id", "created_at", "horizon", "origin", "metric", "demand_count", "scheduled_sections",
-                "route_id", "parameter_version", "spend_yuan", "strategy")
+                "route_id", "parameter_version", "spend_yuan", "strategy", "decay_model")
         items = [_summary(folder, meta) for folder in base.glob("lib_*")
                  if re.fullmatch(r"lib_[a-f0-9]{32}", folder.name)]
         return [{k: s.get(k) for k in keys} for s in sorted(items, key=lambda s: s["created_at"], reverse=True)]
@@ -87,7 +88,8 @@ class Libraries:
         meta = self.manager.get_project(project)
         _version(meta, request.expected_version)
         summary, rows = build(self.manager, meta, request.horizon, request.route_id, metric=request.metric,
-                              strategy=request.strategy, investment_yuan=request.investment_yuan)
+                              strategy=request.strategy, investment_yuan=request.investment_yuan,
+                              decay_model=request.decay_model)
         _version(self.manager.get_project(project), request.expected_version)
         key = "draft_" + uuid4().hex
         summary["id"] = key
@@ -136,11 +138,24 @@ COLUMNS = dict(priority_rank="初筛优先级", year="列示年份", demand_year
                route_id="路线编码", route_name="路线名称", direction_code="方向", lane_code="车道",
                start_m="起点桩号（米）", end_m="终点桩号（米）", length_m="评定长度（米）", area_m2="面积（平方米）",
                area_estimated="项目宽度估算", area_source="面积依据", structure_category="结构类别", trigger="触发条件", pci="触发时 PCI",
+               decision_unit="决策单元粒度", estimate_level="计量口径", distresses="记录病害",
+               comparison_year="比选年", technical_count="技术备选类别数", comparable_count="同年可计价工法类别数",
+               comparison_basis="比选依据年",comparison_category="比选时需求类别",pqi_source="PQI 起点来源",
+               base_intact="基层完好", structural_strength_adequate="结构强度充足",
+               traffic_load_class="交通荷载等级",preparation_review="表 4.4.3 需预处理病害",
+               investigation_ids="附录 B 条件核对行", linked_ids="病害条件关联工法编号",
+               unpriced_ids="可补录的其他类工法编号", distress_quantities="病害数量及单位",
+               option_names="可计价备选工法", option_costs="对应估价（元）", comparison_gap="尚缺可计价方案数",
+               technical_ids="技术备选编号", verification_ids="待补证工法编号",
                score="触发时目标指标", method="候选或拟用工法", estimate_year="估价适用年", estimate_yuan="不含进场费估价（元）",
                section="施工段", setup_yuan="本行计入进场费（元）", allocated_yuan="拟安排金额（元）",
                pv_yuan="费用现值（元）", carbon_t="施工三阶段排放（吨 CO₂e）", construction_kg_m2="碳因子（kg CO₂e/㎡）",
                carbon_source="碳因子出处", unit_price="工法单价（元/㎡）", life_years="参考寿命下限（年）",
+               price_source="工法单价出处", price_proxy="工法单价说明", life_source="采用年限出处",
+               recovery_source="恢复比例出处",
                improvement="改善量（分·公里·年）", user_saving_pv_yuan="通行节约扣干扰后现值（元）",
+               traffic_year="交通年份", flow="日均交通量", heavy="日均重车量", service="交通服务改善（分·车公里）",
+               heavy_service="其中重车服务改善（分·车公里）",
                net_benefit_yuan="净收益现值（元）", user_source="用户成本出处",
                before="当年无新增养护", after="当年实施后", pending="待核事项", gaps="工法待核字段",
                pretreatment="预处理", segment_id="单元编号", source_locator="原表位置")
@@ -148,7 +163,10 @@ COLUMNS = dict(priority_rank="初筛优先级", year="列示年份", demand_year
 
 def csv_cell(value):
     if isinstance(value, (list, tuple)) or hasattr(value, "tolist"):
-        value = "、".join(map(str, value))
+        if len(value) and isinstance(value[0],dict):
+            value = "、".join(f"{v['name']} {v['quantity']:g} {v['unit']}" for v in value)
+        else:
+            value = "、".join(map(str, value))
     if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
         return "'" + value
     return value
@@ -158,13 +176,13 @@ def export(summary, frame):
     stream = io.StringIO(newline="")
     writer = csv.writer(stream)
     fields = {"need_path": "无新增养护需求", "pci_path": "PCI 基线", "baseline_path": "目标指标基线",
-              "plan_path": "目标指标方案情景"}
+              "plan_path": "目标指标方案情景", "pci_plan_path": "PCI 方案情景"}
     paths = {(k, j): f"{y['year']} {title}" for j, y in enumerate(summary["years"]) for k, title in fields.items()}
-    writer.writerow(["项目", "起报年", "规划年数", "指标", "偏好", "折现率", *COLUMNS.values(), *paths.values()])
+    writer.writerow(["项目", "起报年", "规划年数", "指标", "偏好", "折现率", "衰减模型", *COLUMNS.values(), *paths.values()])
     values = {title: frame[k].str[j] for (k, j), title in paths.items() if k in frame}
     data = frame.reindex(columns=list(COLUMNS)).assign(**values).astype(object)
     prefix = [csv_cell(summary["project_id"]), summary["origin"], summary["horizon"], summary["metric"],
-              summary["strategy"], summary["parameters"]["planning"]["discount_rate"]]
+              summary["strategy"], summary["parameters"]["planning"]["discount_rate"], summary.get("support",{}).get("model_name","马尔可夫链")]
     for row in data.where(data.notna(), None).itertuples(index=False, name=None):
         writer.writerow([*prefix, *map(csv_cell, row)])
     return stream.getvalue().encode("utf-8-sig")

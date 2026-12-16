@@ -1,5 +1,6 @@
 // All text, including imported column names, model prose and evidence, stays in text nodes.
 import {planningUI} from "./planning_ui.js";
+import {countermeasuresUI, decayModels} from "./countermeasures_ui.js";
 import {projectName, projectUI} from "./project_ui.js";
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -248,12 +249,16 @@ const management = projectUI({$,el,button,note,number,api,query,drawer,projects:
     state.meta.management_version=selected.management_version;
     renderProject();
   }});
-const planning = planningUI({$,el,tag,button,select,input,table,note,panel,disclosure,details,metrics,number,api,query,projectName,
+const methods = countermeasuresUI({$,el,tag,note,panel,disclosure,details,button,table,select,number,wan,extent,
+  view,drawer,openTab,grid,chart,scale:(...args)=>scale(...args),svgNode,txt:(...args)=>txt(...args),loading,legend,
+  revision:()=>revision,state:()=>state,importedValue,comparePriorYear,edit:(s,i)=>planning.edit(s,null,null,i)});
+const planning = planningUI({$,el,tag,button,select,input,table,note,panel,disclosure,details,metrics,number,api,query,projectName,methods,
   projectURL,drawer,wan,extent,importedValue,currentRoutes,toast,openTab,routeName,loading,
   state:()=>state,projects:()=>projects,revision:()=>revision,update(s,meta) {
     s.meta = meta;
     projects = projects.map(m=>m.project_id===meta.project_id ? meta : m);
     s.libraryPage=s.libraryChoice=s.edits=s.solveResult=s.voi=null;
+    s.book=s.decayModel=s.methodA=s.methodB=s.trialSegment=null;
     s.voiBudget=meta.parameters.voi_budget_yuan==null ? null : meta.parameters.voi_budget_yuan/10000;
     s.useParameterBudget=true;
     if (!s.latest) s.constraints.budget_yuan=meta.parameters.budget_yuan;
@@ -304,7 +309,7 @@ async function chooseProject(id, fresh = false, sid = null) {
 
 function drawer(title, ...body) {
   $("drawer-title").textContent = title;
-  $("drawer-body").replaceChildren(...body);
+  $("drawer-body").replaceChildren(...body.filter(item=>item!=null && item!==false));
   if (!$("drawer").open) $("drawer").showModal();
   $("drawer").scrollTop = 0;
 }
@@ -410,7 +415,7 @@ function renderTurn(t) {
   if (preview && planningEnabled) {
     article.append(button("按当前参数查看年度计划和方案比较",()=>{
       const d=preview.result;
-      state.libraryChoice={horizon:d.horizon,route_id:d.route_id,metric:d.metric,strategy:d.strategy,investment_yuan:d.investment_yuan};
+      state.libraryChoice={horizon:d.horizon,route_id:d.route_id,metric:d.metric,strategy:d.strategy,decay_model:d.decay_model,investment_yuan:d.investment_yuan};
       if (d.parameter_version!==state.meta.parameter_version) toast("项目参数有更新，正在按当前设置重新预览。");
       state.libraryPage=null;state.previewFromChat=true;return openTab("library");
     },"link","stack"));
@@ -434,7 +439,7 @@ function renderTurn(t) {
 }
 function regionalResult(t) {
   if (!regionalEnabled || state.meta.data_source !== "project_parquet") return;
-  return t.receipts.find(r=>r.result.indicators || r.result.model_source==="regional_markov")?.result;
+  return t.receipts.find(r=>r.result.indicators || ["regional_markov","regional_curves"].includes(r.result.model_source))?.result;
 }
 // A one-route selector cannot represent a multi-route result. Present its
 // computed receipt as-is, also preserving a shorter planning horizon.
@@ -466,6 +471,7 @@ function syncContext(t) {
     state.area = {as_of_year:regional.as_of_year,route_id:scope.route_id || scope.route_ids?.[0],
       segment_id:scope.segment_id || scope.segment_ids?.[0],region:scope.region,direction_code:scope.direction_code};
     state.areaScenario = regional.envelope?.[0]?.scenario || "medium";
+    if (regional.decay_model) state.decayModel=regional.decay_model;
     state.currentReview = false;
   }
   const forecast = t.receipts.find(r => r.result.v3_2_preview || r.result.rapid_decay?.length) ||
@@ -662,7 +668,8 @@ function stripChart(s, units, index) {
 function annual(data) {
   const a = data.annual?.[0];
   if (!a) return note(data.notice || "暂无年度预测。");
-  const rows = data.model_source === "regional_markov" ? [] : data.envelope || [];
+  const regional = ["regional_markov","regional_curves"].includes(data.model_source);
+  const rows = regional ? [] : data.envelope || [];
   return el("div", "", badges(data), metrics([[`${a.as_of_year} 实测 PCI`, number(a.pci_standard_t,2)],
     [`${a.target_year} 中位数`, number(a.pci_standard_q50,2)], ["共形区间", `${number(a.pci_standard_conformal_lo,2)} – ${number(a.pci_standard_conformal_hi,2)}`],
     [`低于 ${a.tau_crit} 的概率`, percent(a.pci_standard_prob_lt_threshold_cdf)]]),
@@ -671,7 +678,7 @@ function annual(data) {
     rows.length ? disclosure(`五年规划情景 · ${label(growthScenarios,rows[0].scenario)}（年交通增长率 ${percent(rows[0].traffic_growth)}）`, table(["年份","PCI 期望值","敏感性范围","预警概率"], rows.map(r =>
       [r.target_year,number(r.pci_stabilized_ipcw,2),`${number(r.pci_min,2)} – ${number(r.pci_max,2)}`,percent(r.risk_stabilized_ipcw)])),
       note("不同删失处理方法形成敏感性范围。每年的期望值与年度预测中位数独立计算。","fine")) :
-    note(data.model_source === "regional_markov" ? "次年中位数由年度模型独立估计，与规划情景的期望值口径不同。" : data.notice || "仅有次年预测。","fine"),
+    note(regional ? "次年中位数由年度模型独立估计，与规划衰减模型的口径不同。" : data.notice || "仅有次年预测。","fine"),
     details("年度分位数和预测口径",a));
 }
 function trajectory(data, observation) {
@@ -712,6 +719,7 @@ function diagnostic(s, d) {
   const iv = d.intervention, applied = iv?.applied_rho != null, nat = d.natural_path;
   const end = nat.at(-1);
   const update = (key, value) => { s[key] = value; openTab("forecast",false); };
+  const supported = d.treatment_catalog.filter(c=>c.evidence_tier!=="insufficient_empirical_evidence").length;
   const tests = [["","无养护"], ...d.treatment_catalog.map(c=>[c.treatment_id,`${c.name} · ${c.n_projects} 项工程`])];
   const settings = el("div","v32-controls",
     select("v32-scenario","交通增长情景",Object.entries(growthScenarios),d.scenario,v=>update("scenario",v)),
@@ -728,6 +736,8 @@ function diagnostic(s, d) {
       `${number(selected.y_mean,2)} (${number(selected.y_q05,1)} – ${number(selected.y_q95,1)})`, percent(selected.y_risk)];
   });
   return panel("chart","潜在 PCI 与养护情景",badges(d),settings,
+    el("div","flex",note(`本诊断收录 ${d.treatment_catalog.length} 项工法，其中 ${supported} 项有足够的历史工程记录绘制养护曲线。地区项目另按工法参数试算。`,"fine"),
+      button("查看养护对策库",()=>openTab("methods"),"link","book")),
     metrics([[`${d.as_of_year} 实测`,number(d.y0,2)],["潜态初值",number(d.x0_mean,2)],
       [`${end.target_year} 无养护潜态`,number(end.x_mean,2)],["无养护潜态风险",percent(end.x_risk)]]),
     plot,el("label","v32-toggle",toggle,"显示预计检测范围（P05–P95）"),
@@ -781,10 +791,14 @@ function clauses(s) {
 }
 function forecastViews(s) {
   const scenario = s.scenario || "medium";
-  return Promise.all([view("forecast",{route_id:s.route, segment_id:s.segment, scenario}),
+  const regional = s.meta.data_source==="project_parquet";
+  const params={segment_id:s.segment,scenario,decay_model:s.decayModel};
+  return Promise.all([view("forecast",{route_id:s.route,...params}),
     s.meta.project_id === ROAD ? view("forecast_v3_2",{segment_id:s.segment, scenario,
       treatment_id:s.treatment, treatment_year:s.treatment ? s.year || 2027 : null, timing:s.timing || "pre_inspection"})
-      .catch(e=>({notice:e.message})) : null]);
+      .catch(e=>({notice:e.message})) : null,
+    regional ? view("interventions",{...params,year:s.interventionYear}) : null,
+    regional ? methods.book(s) : null]);
 }
 
 async function corridorTab(s, version) {
@@ -801,9 +815,9 @@ async function corridorTab(s, version) {
   const {corridors,units,notice} = s.strip;
   const picked = units.find(u=>u.segment_id===s.segment);
   const dirs = [...new Set(corridors.map(c=>c.direction))];
-  s.direction = picked?.direction ?? (dirs.includes(s.direction) ? s.direction : dirs[0]);
+  s.direction = picked ? picked.direction : dirs.includes(s.direction) ? s.direction : dirs[0];
   const lanes = corridors.filter(c=>c.direction===s.direction).map(c=>c.lane);
-  s.lane = picked?.lane ?? (lanes.includes(s.lane) ? s.lane : lanes[0]);
+  s.lane = picked ? picked.lane : lanes.includes(s.lane) ? s.lane : lanes[0];
   const shown = units.filter(u=>u.direction===s.direction && u.lane===s.lane);
   const u = picked || shown.find(u=>u.treatment_id) || shown[Math.floor(shown.length/2)];
   const change = (k,v) => { s[k] = v || null; s.segment = null; openTab(s.tab,false); };
@@ -822,7 +836,19 @@ async function corridorTab(s, version) {
     return b;
   };
   function changeUnit(sid) { s.segment = sid; openTab(s.tab,false); }
-  if (forecast) top.append(stripChart(s,shown,i), note(`${shown.length} 个单元 · ${notice || "点击图中单元切换，空白区间未覆盖。"}`,"caption-line"));
+  if (forecast) {
+    const strip=stripChart(s,shown,i);
+    const caption=note(`${shown.length} 个单元 · ${notice || "点击图中单元切换，空白区间未覆盖。"}`,"caption-line");
+    if (s.meta.data_source==="project_parquet") {
+      const overview=disclosure("查看路线分布 · "+number(shown.length)+" 个评定单元",strip,caption);
+      overview.open=!!s.exposeStrip;
+      overview.ontoggle=()=>{if(overview.isConnected)s.exposeStrip=overview.open;};
+      const picker=select("assessment-unit","评定单元",shown.map(x=>[x.segment_id,extent(x)+" · PCI "+number(x.pci_standard_t,2)]),s.segment,changeUnit);
+      controls.append(picker);
+      controls.classList.add("unit-filters");
+      top.append(overview);
+    } else top.append(strip,caption);
+  }
   top.append(el("div","unit-band",el("div","",el("b","",extent(u)),el("small","",
     [`PCI ${number(u.pci_standard_t,2)}`,u.treatment_name,u.safety_recheck && "安全复核"].filter(Boolean).join(" · "))),
     move("上一单元",-1),move("下一单元",1),button("单元详情",()=>inspect(u.segment_id),"","arrow")));
@@ -838,11 +864,12 @@ async function corridorTab(s, version) {
     if (version === revision) waiting.replaceWith(panel("book","工法筛查与补测依据",matrix(unit.rules)));
     return;
   }
-  const [data, preview] = await forecastViews(s);
+  const [data, preview, trial, book] = await forecastViews(s);
   if (version !== revision) return;
   const output = [panel("chart","次年路况预测",annual(data))];
   if (data.annual_observations) output.unshift(panel("chart","历年实测与五年 PCI 预测",projectionView(data,s)));
   if (preview) output.unshift(diagnostic(s,preview));
+  if (trial) output.unshift(methods.compare(s,trial,book));
   waiting.replaceWith(...output);
 }
 
@@ -1084,6 +1111,14 @@ function projectionView(data, s) {
   const rows = data.envelope, hist = data.annual_observations, support = data.history_support;
   const latest = hist.at(-1), last = rows.at(-1);
   const block = el("div","region-plot");
+  if (data.model_name) block.append(el("div","tagline",tag(data.model_name,"mode"),tag("起报 "+data.as_of_year+" 年")));
+  if (support.calibration?.length) block.append(disclosure("模型参数和拟合样本 · JTG 5421—2018 附录 C",
+    note("按同路面、同等级的相邻年实测配对估计。缺少同级配对时合并同路面等级。回升按零损耗处理。系数来自项目数据。","fine"),
+    data.decay_model==="piecewise" && note("项目分段点为 100、90、80、70、30。下表为各段年损耗分值，空段沿用该组均值。","fine"),
+    data.decay_model==="modified_s" && note("本次修正 S 曲线采用 100 分上限与 30 分下限。低于下限的实测值原样保留。","fine"),
+    table(["路面","技术等级","配对","回升","拟合参数"],support.calibration.map(x=>[
+      importedValue("pavement_type",x.pavement_type),importedValue("highway_grade",x.highway_grade)+(x.pooled_grades?" · 合并等级":""),
+      number(x.pairs),number(x.increase_pairs),x.rates ? x.rates.map(v=>number(v,3)).join(" / ") : "a₁ = "+number(x.a1,6)]))));
   const years = support.series_years || support.observed_years;
   const filled = data.annual_interpolations || [];
   const audit = table(["年份","实测单元","实测 PCI 均值","插值单元","插值 PCI 均值",...(latest.source_locator ? ["原表位置"] : [])],
@@ -1149,7 +1184,7 @@ function conditionView(data,s) {
   if (!data.unit_count) return note("该范围在所选年份没有检测记录。可切换年份或放宽路线、政区和方向。","diagnostic");
   const stats = [["检测单元",number(data.unit_count)],["覆盖路线",number(data.route_count)]];
   for (const k of ["PQI","PCI","RQI"]) if (data.indicators[k]) stats.push([k+" 均值",number(data.indicators[k].mean,2)]);
-  const block = el("div","region-summary",metrics(stats),planning.rates(data.quality_rates));
+  const block = el("div","region-summary",metrics(stats),planning.rates(data.quality_rates),methods.damage(s,data));
   const gradeRows = Object.entries(data.grades);
   if (gradeRows.length) block.append(table(["原表分级","优","良","中","次","差","次差占比"],gradeRows.map(([code,g])=>
     [code,...["优","良","中","次","差"].map(k=>number(g.original_counts[k] || 0)),percent(g.poor_share)])));
@@ -1285,19 +1320,27 @@ async function comparePriorYear(s, through) {
   const wait=loading("按上一年截断项目记录，重新计算下一年情景…");
   drawer("回看上一年预测 · 全项目",wait);
   try {
-    const d=await api(projectURL("hindcast",{through}));
+    const d=await api(projectURL("hindcast",{through,decay_model:s.decayModel,compare_models:true}));
     if (s!==state || !wait.isConnected || !$("drawer").open) return;
-    const body=el("div","stack",note("仅用截至 "+d.origin+" 年的检测记录建模，与 "+through+" 年实测对照。全项目统计，未按当前路线筛选。"));
+    const body=el("div","stack",note(d.model_name+" · 仅用截至 "+d.origin+" 年的检测记录建模，与 "+through+" 年实测对照。全项目统计，未按当前路线筛选。"));
     if (d.reason) body.append(note(d.reason,"diagnostic"));
     if (d.rows.length) {
       const row=d.rows[0], diff=row.mae-row.unchanged_mae;
       body.append(metrics([["上一年实测",number(d.origin_units)],["可预测",number(d.projected_units)],
         ["有实测对照",number(d.matched_units)],["实测回升",number(row.increased_percent,1)+"%"]]),
         note("相对直接沿用上一年 PCI，模型的平均绝对误差"+(Math.abs(diff)<.005?"基本相同":(diff>0?"高 ":"低 ")+number(Math.abs(diff),2)+" 分")+"。",diff>.005?"diagnostic":"notice"),
-        table(["范围","配对数","预测均值","实测均值","平均偏差","平均绝对误差","沿用上年误差","回升占比"],d.rows.map(x=>
-          [x.group,number(x.count),number(x.predicted,2),number(x.observed,2),number(x.bias,2),number(x.mae,2),number(x.unchanged_mae,2),number(x.increased_percent,1)+"%"])),
-        note("平均偏差按预测减实测计算，负值说明情景偏低。两列误差均取绝对值后平均，单位为 PCI 分。仅用实测作对照，不用插值作验证标签。","fine"));
+        table(["范围","配对数","预测均值","实测均值","平均偏差","平均绝对误差","RMSE","R²","沿用上年误差","回升占比"],d.rows.map(x=>
+          [x.group,number(x.count),number(x.predicted,2),number(x.observed,2),number(x.bias,2),number(x.mae,2),number(x.rmse,2),number(x.r2,3),number(x.unchanged_mae,2),number(x.increased_percent,1)+"%"])),
+        note("平均偏差按预测减实测计算。RMSE 是均方根误差，误差单位为 PCI 分。R² 为负时，预测的平方误差大于用本期实测均值作常数预测的误差。回看只用实测作对照。","fine"));
     }
+    if (d.comparison?.length) {
+      body.append(el("h4","minor-title","同一批单元的模型对比"),
+        note("仅比较各可用模型都有预测及次年实测的 "+number(d.comparison[0].count)+" 个单元。误差单位为 PCI 分，结果不自动改变项目模型。","fine"),
+        table(["模型","预测均值","平均偏差","平均绝对误差","RMSE","R²"],d.comparison.map(r=>[
+          r.model===d.decay_model ? tag(r.name+" · 当前","verified") : r.name,
+          number(r.predicted,2),number(r.bias,2),number(r.mae,2),number(r.rmse,2),number(r.r2,3)])));
+    }
+    if (d.missing_models?.length) body.append(note("缺少可用训练配对的模型　"+d.missing_models.join("、"),"fine"));
     body.append(note(d.note,"fine"));
     wait.replaceWith(body);
   } catch(e) { wait.replaceWith(note(e.message,"error")); }
@@ -1343,10 +1386,16 @@ async function regionTab(s, version) {
   const summary = panel("database","实测路况",controls);
   summary.querySelector(".head").append(action);
   if (area.segment_id) summary.append(el("div","flex",tag("单元 "+area.segment_id),button("清除单元限定",()=>refresh("segment_id",null),"link")));
-  const plot = panel("chart","五年 PCI 衰退预测",loading("正在用本项目相邻年记录估计转移概率…"));
+  const plot = panel("chart","五年 PCI 衰退预测",loading("正在按起报年份拟合本项目的衰减模型…"));
+  plot.querySelector(".head").append(select("area-model","衰减模型",decayModels,
+    s.decayModel || s.meta.parameters.planning.decay_model,v=>{s.decayModel=v;openTab("region",false,"regional-forecast");}));
   plot.id = "regional-forecast";
   const sources = materialLibrary(s,library);
   summary.append(el("div","flex area-links",
+    latest && area.segment_id && data.unit_count>0 && button("查看该单元养护前后曲线",()=>{
+      s.route=data.lowest[0].route_id;s.segment=area.segment_id;s.strip=null;
+      return openTab("forecast");
+    },"link","chart"),
     data.unit_count>0 && button("查看五年预测",()=>plot.scrollIntoView({block:"start"}),"link","chart"),
     planningEnabled && s.meta.years.length>1 && button("核对线性插值",()=>interpolationView(s,area),"link","filter"),
     planningEnabled && s.meta.years.length>2 && button("回看上一年预测",()=>comparePriorYear(s,area.as_of_year),"link","chart"),
@@ -1366,7 +1415,7 @@ async function regionTab(s, version) {
     return;
   }
   try {
-    const d = await view("projection",{...area,scenario:s.areaScenario || "medium"});
+    const d = await view("projection",{...area,scenario:s.areaScenario || "medium",decay_model:s.decayModel});
     if (version !== revision) return;
     plot.lastChild.replaceWith(projectionView(d,s));
     if (d.history_support.traffic_scenarios) plot.querySelector(".head").append(
@@ -1378,7 +1427,7 @@ async function regionTab(s, version) {
 
 async function openTab(tab, reset = true, anchor = null) {
   const s = state, version = ++revision;
-  const render = {region:regionTab, library:planning.tab, forecast:corridorTab, knowledge:corridorTab, optimization:optimizationTab, compare:compareTab, ledgers:ledgersTab};
+  const render = {region:regionTab, library:planning.tab, methods:methods.tab, forecast:corridorTab, knowledge:corridorTab, optimization:optimizationTab, compare:compareTab, ledgers:ledgersTab};
   if (!Object.hasOwn(render,tab)) return;
   s.tab = tab;
   showView("science");
@@ -1390,7 +1439,7 @@ async function openTab(tab, reset = true, anchor = null) {
   });
   $("tab-"+tab).scrollIntoView({block:"nearest",inline:"nearest"});
   const scroll = reset ? 0 : $("bench").scrollTop;
-  if (!s.meta.unit_count) {
+  if (!s.meta.unit_count && tab!=="methods") {
     $("bench").replaceChildren(...(tab==="knowledge" ? clauses(s) : []),
       el("div","empty",icon("database"),el("h3","","当前项目没有工程观测"),
         note("可先讨论养护原理、查阅规范，或导入本地检测表。","fine"),button("导入地区数据",showImport,"link","upload")));
@@ -1496,13 +1545,13 @@ function mappingCheck(rows, year, profile) {
     }
     targets.set(target,row);
   }
-  const fromLocation = !fields.has("segment_id") && ["route_id","direction_code","start_m","end_m"].every(k=>fields.has(k));
+  const fromLocation = !fields.has("segment_id") && ["route_id","start_m","end_m"].every(k=>fields.has(k));
   const needsYear = !fields.has("as_of_year") && !dated.size;
   if (!fields.has("route_id")) errors.push("请匹配路线编码。");
   // An entire middle sheet can lack a PCI column. Confirmation checks the
   // selected years, locations and original endpoint scores together.
   if (!fields.has("pci_standard_t") && profile.sheet_names.length < 2) errors.push("请匹配标准 PCI。");
-  if (!fields.has("segment_id") && !fromLocation) errors.push("请匹配单元编号，或补齐行车方向、起点桩号和终点桩号。");
+  if (!fields.has("segment_id") && !fromLocation) errors.push("请匹配单元编号，或补齐起点桩号和终点桩号。");
   if (needsYear && !year) errors.push("请填写检测年份或匹配年份列。");
   if (dated.size && fields.has("as_of_year")) errors.push("请在检测年份列和分年指标之间选择一种。");
   for (const key of dated) if (targets.has(key)) errors.push(`${targets.get(key).label} 同时有分年和未分年的列，请核对年份。`);
@@ -1666,8 +1715,8 @@ function renderMapping(data, p, book) {
     const checked = mappingCheck(rows,$("import-year").value,info);
     const width=book.parameters ? book.parameters.width_m : 3.75;
     preset.textContent=(book.parameters ? "已设置" : "设置或沿用参数")+" · "+(width==null ? "不估宽" : number(width,3)+" 米");
-    requirements.textContent="必填路线、检测年份、标准 PCI 和单元编号（或方向与起终点）。同一单元只缺中间一年时，自动用前后两年实测线性插值。端点缺失、连续缺年或无效数值不补。"+
-      (book.purpose==="portfolio" ? "最新年还须具备方向、起终点、技术等级和路面类型。缺车道时按方向和桩号区间排序，缺结构类别时标为未知。车道、结构类别或面积待核的单元暂不计价、不安排施工。":
+    requirements.textContent="必填路线、检测年份、标准 PCI 和单元编号（或起终点）。同一单元只缺中间一年时，自动用前后两年实测线性插值。端点缺失、连续缺年或无效数值不补。"+
+      (book.purpose==="portfolio" ? "最新年需有起终点、技术等级和路面类型。高速、一级须分方向，有车道时按车道划分。保留原表区间，结构未知或宽度估算的单元可作网级试算。":
       "缺少计价字段仍可做路况分析与需求储备，未满足条件的单元不安排资金。");
     const count = rows.filter(r=>r.key && !r.reference).length;
     const reference = rows.filter(r=>r.reference).length;

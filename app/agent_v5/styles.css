@@ -222,3 +222,49 @@ button.danger:hover:not(:disabled) { background: #842616; border-color: #842616;
   .compose { padding-bottom: max(8px, env(safe-area-inset-bottom)) }
   .disclaimer { font-size: 10px; margin-top: 7px }
 }
+
+/* A single comparison surface for the live unit, the evidence drawer and a saved library. */
+.grid.filters.unit-filters { grid-template-columns: 1.15fr .8fr .8fr minmax(0,1.65fr) }
+.grid.filters.unit-filters :is(select,label) { width: 100%; min-width: 0; text-overflow: ellipsis }
+.method-controls { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); margin-block: 12px }
+.method-controls :is(input,select),.head label #area-model { width: 100%; max-width: 100%; min-width: 0 }
+.method-controls :is(input,select) { text-overflow: ellipsis }
+.method-info,.method-sources,.requirements,.scenario-fields { display: grid; gap: 11px; grid-template-columns: minmax(0,1fr); min-width: 0 }
+.method-info { margin: 13px 0; overflow-wrap: anywhere }
+.method-info > :is(.scroll,.minor-title,.fine),.scenario-chart > .scroll { margin-block: 0 }
+.method-info .minor-title { font-size: 14px; color: var(--ink) }
+.method-info .scroll:has(th:nth-child(2):last-child) td { white-space: normal; min-width: 110px; line-height: 1.65 }
+.method-info .scroll:has(th:nth-child(2):last-child) td:first-child { width: 25%; color: var(--muted) }
+.method-info .excerpt { font-size: 14px; color: var(--ink); line-height: 1.85 }
+.method-info summary,.investigations summary,.method-sources summary,.quality-targets summary { color: var(--brand); font-weight: 550; line-height: 1.7 }
+.method-sources { margin-block: 14px }
+.method-sources > details,.investigations > details,.requirements .requirement-row { border-top: 1px solid var(--line); padding-top: 10px }
+.method-info details[open] > summary,.method-sources details[open] > summary { margin-bottom: 8px }
+.investigations { margin-block: 10px; display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) }
+.investigations ol { margin-block: 6px; padding-left: 25px; font-size: 13px }
+.rule-path { border-inline-start: 2px solid #9bcdbb; padding-left: 13px; margin: 13px 0; font-size: 13px }
+.book-list > .scroll { max-height: min(57dvh,650px) }
+.book-list td:first-child button { white-space: normal; text-align: left; min-width: 140px }
+.scenario-chart { margin-block: 13px; font-variant-numeric: tabular-nums }
+.curve-options { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 7px }
+.curve-options label { display: flex; align-items: center; gap: 8px }
+.curve-options select { width: auto; min-width: 156px }
+.scenario-chart .legend { justify-content: center; gap: 6px 18px; color: var(--ink); font-size: 12px }
+.scenario-chart .chart { max-width: 860px; margin: 0 auto 8px }
+.scenario-chart td:not(:first-child),.scenario-chart th:not(:first-child) { text-align: right }
+#drawer:has(.method-info,.scenario-chart) { width: min(760px,98vw) }
+.requirements .grid,.scenario-fields .grid { margin-block: 9px }
+.comparison-strip { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 15px; font-size: 14px }
+.comparison-strip .metrics { margin: 8px 0 10px }
+.comparison-strip .metrics strong { color: var(--brand); font-size: 17px }
+.quality-targets { margin-block: 14px }
+#drawer-body .method-info .fine { font-size: 12px }
+#drawer-body .scenario-chart .scroll { max-height: none }
+@media (max-width:720px) {
+  .method-controls,.grid.filters.unit-filters { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px }
+  .method-controls label:only-child,.method-controls label:nth-child(3):last-child { grid-column: 1 / -1 }
+  .comparison-strip .metrics strong { font-size: 15px }
+  .scenario-chart .legend { font-size: 11px; gap: 5px 9px }
+  #bench .scenario-chart .chart text,#drawer-body .scenario-chart .chart text { font-size: 16px }
+}
+.rule-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 13px; }

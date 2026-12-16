@@ -13,6 +13,8 @@ from pavement_knowledge.prediction_v3_1.panel_adapter import PanelForecastAdapte
 from .data_onboarding import KEY, SCORES
 from .history_interpolation import ALIGN, interpolate
 from .import_fields import REFERENCE_FIELDS
+from .portfolio_v2 import decay
+from .quality_targets import standards
 from .workspace_manager import WorkspaceManager, records, select_rows
 
 _fit_lock = Lock()
@@ -26,6 +28,13 @@ def observations(manager, meta, origin, *, fill_gaps=False):
     if fill_gaps:
         df, _ = interpolate(df)
     df = df.loc[df.pci_standard_t.notna()].copy()
+    traffic = ["natural_traffic_veh_per_day", "heavy_vehicle_veh_per_day"]
+    if any(k in df for k in traffic):
+        year = df.reindex(columns=["traffic_year"]).traffic_year
+        use = year.le(df.as_of_year) & year.ge(1900)
+        if all(k in df for k in traffic):
+            use &= ~df[traffic[1]].gt(df[traffic[0]])
+        df.loc[~use.fillna(False), df.columns.intersection(traffic)] = np.nan
     for field in ("highway_grade", "pavement_type"):
         if field not in df:
             df[field] = "unknown"
@@ -100,14 +109,16 @@ def _within_band(paths, fit):
     return paths
 
 
-@lru_cache(maxsize=2)
-def _project_paths(root, project_id, data_version, origin):
+@lru_cache(maxsize=4)
+def _project_paths(root, project_id, data_version, origin, decay_model="markov"):
     # Projects are immutable after confirmation. A replacement has a new version.
     manager = WorkspaceManager(root)
     meta = manager.get_project(project_id)
     if meta.data_version != data_version:
         raise ValueError("项目版本已变化，请重新选择项目。")
-    raw = observations(manager, meta, origin, fill_gaps=True)
+    if decay_model not in decay.NAMES:
+        raise ValueError("请选择已支持的衰变模型。")
+    raw = observations(manager, meta, origin, fill_gaps=decay_model == "markov")
     if "interpolated_pci" not in raw:
         raw["interpolated_pci"] = False
     if not raw.as_of_year.eq(origin).any():
@@ -125,7 +136,8 @@ def _project_paths(root, project_id, data_version, origin):
         pd.MultiIndex.from_frame(estimated))
     observed_pairs = int((roster.target_pci_standard_t1.notna() & ~touches_fill).sum())
     interpolated_pairs = int((roster.retained & touches_fill).sum())
-    stats = dict(eligible_pairs=len(paired), candidate_origins=len(roster),
+    stats = dict(decay_model=decay_model, model_name=decay.NAMES[decay_model],
+                 eligible_pairs=len(paired), candidate_origins=len(roster),
                  observed_pairs=observed_pairs, interpolated_pairs=interpolated_pairs,
                  interpolated_pci=len(estimated), measured_pairs=len(paired)-interpolated_pairs,
                  surface_changes=int(roster.target_pci_standard_t1.notna().sum()) - len(paired),
@@ -137,6 +149,22 @@ def _project_paths(root, project_id, data_version, origin):
     past = past.merge(paired[KEY].assign(paired=True), how="left", on=KEY, validate="1:1")
     if current.empty or not stats["training_pairs"]:
         return past, None, trained_routes, stats
+    measured = roster
+    if decay_model == "markov":
+        # Gaps in subindices may be interpolated even on a row with measured PCI.
+        # Fit them from the source panel before any such interpolation.
+        measured_rows = observations(manager, meta, origin)
+        measured = annual_pairs(PanelForecastAdapter().adapt(
+            measured_rows[measured_rows.columns.intersection(keep)]).reset_index(drop=True))
+    stats["component_fits"] = decay.component_fits(decay_model, measured, current)
+    if decay_model != "markov":
+        standards()
+        paths, fits = decay.forecast(decay_model, roster, current)
+        stats.update(traffic_scenarios=False, calibration=fits,
+                     lowest_band=dict(boundary=min(PCI.lower_bounds), training_pairs=0, annual_loss=None))
+        if decay_model != "exponential":
+            stats.update(pci_model_floor=decay.LEVELS[-1], pci_model_ceiling=decay.LEVELS[0])
+        return past, paths, trained_routes, stats
     # A numeric growth scenario requires measured heavy traffic. Categorical traffic
     # or an entirely absent series does not represent zero observed vehicles.
     traffic = "heavy_vehicle_veh_per_day"
@@ -157,7 +185,7 @@ def _project_paths(root, project_id, data_version, origin):
 
 
 def regional_projection(manager, meta, origin, *, route_ids=None, segment_ids=None, scenario="medium",
-                        horizon=None, limit=20, region=None, direction_code=None):
+                        horizon=None, limit=20, region=None, direction_code=None, decay_model=None):
     if meta.data_source != "project_parquet":
         raise ValueError("请先选择已导入的地区项目。")
     horizon = CFG["markov"]["horizons"] if horizon is None else horizon
@@ -168,8 +196,9 @@ def regional_projection(manager, meta, origin, *, route_ids=None, segment_ids=No
     if origin not in meta.years:
         raise ValueError("项目在该起报年没有实测记录。")
     # Concurrent views of a cold project must share the same fitted panel.
+    kind = decay_model or meta.parameters.planning.decay_model
     with _fit_lock:
-        past, paths, trained_routes, support = _project_paths(manager.projects_root, meta.project_id, meta.data_version, origin)
+        past, paths, trained_routes, support = _project_paths(manager.projects_root, meta.project_id, meta.data_version, origin, kind)
     selected = select_rows(past, route_ids, segment_ids)
     if region:
         selected = selected[selected.region_name.eq(region)]
@@ -195,7 +224,8 @@ def regional_projection(manager, meta, origin, *, route_ids=None, segment_ids=No
     stats = support | dict(routes_without_training=len(no_support), scope_pairs=scope_pairs,
                            current_all_years=int(current.segment_id.isin(complete.index[complete]).sum()),
                            current_with_history=int(current.segment_id.isin(measured.loc[measured.as_of_year < origin, "segment_id"]).sum()))
-    data = dict(**META, as_of_year=origin, unit_count=len(current), annual_observations=records(history),
+    data = dict(**META, decay_model=kind, model_name=decay.NAMES[kind],
+                as_of_year=origin, unit_count=len(current), annual_observations=records(history),
                 annual_interpolations=records(filled),
                 scope=dict(route_ids=route_ids, segment_ids=segment_ids, region=region, direction_code=direction_code),
                 history_support=stats, horizon_years=horizon, envelope=[], rapid_decay=[])
@@ -212,7 +242,8 @@ def regional_projection(manager, meta, origin, *, route_ids=None, segment_ids=No
     stats["low_origins"] = int(current.pci_standard_t.between(0, band["boundary"], inclusive="neither").sum())
     stats["projected_units"] = int(scoped.segment_id.nunique())
     if scoped.empty:
-        data["projection_note"] = "当前单元处于最低分档，项目内没有该档可训练的相邻年配对。保留实测记录，暂不估计多年降幅。"
+        data["projection_note"] = ("本项目缺少同路面类型的实测训练配对，保留实测记录。" if kind != "markov" else
+                                   "当前单元处于最低分档，项目内没有该档可训练的相邻年配对。保留实测记录，暂不估计多年降幅。")
         return data
     data["projection_baseline"] = float(scoped.loc[scoped.horizon.eq(1), "pci_standard_t"].mean())
     groups = scoped.groupby(["target_year", "horizon", "scenario", "traffic_growth"])
@@ -231,21 +262,44 @@ def regional_projection(manager, meta, origin, *, route_ids=None, segment_ids=No
             note += "最低分档训练样本未观察到下降，水平线不能证明实际路况不再衰退。"
         elif band["annual_loss"] is not None:
             note += "最低分档按本项目同档的年损失比例估算，回升按零损失计。实测回升较多时可能低估路况，该档不区分交通增长。"
-    if not stats["traffic_scenarios"]:
+    if kind != "markov":
+        note = (decay.NAMES[kind] + "按本项目同路面、同等级相邻年实测标定，无同等级配对时合并同路面等级。"
+                "回升按零损失计，未模拟交通增长。水泥路面为同公式的项目试算。")
+        if kind != "exponential":
+            note += f"起报不高于 {stats['pci_model_floor']:g} 分的单元保留原值。"
+        if kind == "modified_s":
+            note += "满分起点在模型上界保持不变。"
+        if stats["projected_units"] < len(current):
+            note += "缺少同路面训练配对的单元未计入预测均值。"
+    elif not stats["traffic_scenarios"]:
         note += "缺少可用的重车流量序列，按基准情景计算。"
     if no_support:
         note += f"有 {len(no_support)} 条路线缺少可训练的相邻年配对，使用项目整体转移规律，需现场复核。"
-    data.update(model_source="regional_markov", model="regional_markov_interpolation_v1", trained_through=origin,
+    data.update(model_source="regional_markov" if kind == "markov" else "regional_curves",
+                model="regional_markov_interpolation_v1" if kind == "markov" else f"regional_{kind}_v2", trained_through=origin,
                 envelope=records(summary), rapid_decay=records(last), projection_note=note)
     return data
 
 
-def hindcast(manager, meta, through):
+def _score_hindcast(part, prediction):
+    observed, predicted, initial = part.actual, part[prediction], part.pci_standard_t
+    mse = float(np.square(predicted-observed).mean())
+    variance = float(np.square(observed-observed.mean()).mean())
+    return dict(count=len(part), observed=float(observed.mean()), rmse=mse**.5,
+                r2=1-mse/variance if variance else None, predicted=float(predicted.mean()),
+                bias=float((predicted-observed).mean()), mae=float((predicted-observed).abs().mean()),
+                unchanged_mae=float((initial-observed).abs().mean()),
+                increased_percent=float(100*(observed>initial).mean()))
+
+
+def hindcast(manager, meta, through, decay_model=None, *, compare_models=False):
     """Compare last year's frozen-in-time scenario with matched, observed outcomes only."""
     if meta.data_source != "project_parquet" or through not in meta.years:
         raise ValueError("请选择地区项目中的实测年份。")
     origin = through - 1
+    kind = decay_model or meta.parameters.planning.decay_model
     result = dict(origin=origin, target_year=through, rows=[], knowledge_kind="model_prediction",
+                  decay_model=kind, model_name=decay.NAMES[kind],
                   scope="全项目", note="全项目同口径实测配对，按单元等权。以已导入的年度为截断，资料当时是否已可用未知。"
                                     "实测变化可能包含养护、检测和样本差异，不能由此验证无新增养护的因果效果或五年精度。")
     if origin not in meta.years or min(meta.years) >= origin:
@@ -257,28 +311,37 @@ def hindcast(manager, meta, through):
     base = raw.loc[raw.as_of_year.eq(origin), [*keys, "pci_standard_t"]]
     if base.empty:
         return result | {"reason": "上一年没有有效实测 PCI，不能把插值当作预测起点。"}
-    with _fit_lock:
-        _, paths, _, stats = _project_paths(manager.projects_root, meta.project_id, meta.data_version, origin)
-    if paths is None:
-        return result | {"reason": "上一年及以前缺少训练配对，不能利用所选年实测补足训练。"}
-    scenario = "medium" if stats["traffic_scenarios"] else "baseline"
-    forecast = paths.loc[paths.scenario.eq(scenario) & paths.horizon.eq(1),
-                         ["segment_id", "route_id", "pci_stabilized_ipcw"]]
     measured = raw.loc[raw.as_of_year.eq(through), [*keys, "pci_standard_t"]].rename(columns={"pci_standard_t":"actual"})
-    matched = base.merge(measured, on=keys, validate="1:1").merge(forecast, on=["segment_id", "route_id"], validate="1:1")
-    limit = stats["lowest_band"]["boundary"]
-    result.update(origin_units=len(base), projected_units=len(forecast), matched_units=len(matched),
-                  training_pairs=stats["training_pairs"], scenario=scenario)
+    observed = base.merge(measured, on=keys, validate="1:1")
+    common, models = observed, []
+    for model in ([kind] + [m for m in decay.NAMES if m != kind] if compare_models else [kind]):
+        with _fit_lock:
+            _, paths, _, stats = _project_paths(manager.projects_root, meta.project_id, meta.data_version, origin, model)
+        if paths is None:
+            continue
+        scenario = "medium" if stats["traffic_scenarios"] else "baseline"
+        forecast = paths.loc[paths.scenario.eq(scenario) & paths.horizon.eq(1),
+                             ["segment_id", "route_id", "pci_stabilized_ipcw"]].dropna().rename(
+                                 columns={"pci_stabilized_ipcw":model})
+        common = common.merge(forecast, on=["segment_id","route_id"], validate="1:1")
+        models.append(model)
+        if model == kind:
+            matched = common
+            limit = stats["lowest_band"]["boundary"]
+            result.update(origin_units=len(base), projected_units=len(forecast), matched_units=len(matched),
+                          training_pairs=stats["training_pairs"], scenario=scenario)
+    if compare_models:
+        result["comparison"] = [dict(model=m, name=name, **_score_hindcast(common,m))
+                                for m,name in [*decay.NAMES.items(), ("pci_standard_t","沿用上一年")]
+                                if m in common and not common.empty and models]
+        result["missing_models"] = [name for m,name in decay.NAMES.items() if m not in models]
+    if kind not in models:
+        return result | {"reason": "上一年及以前缺少训练配对，不能利用所选年实测补足训练。"}
     if matched.empty:
         return result | {"reason": "没有同时具备上年预测和本年同口径实测的单元。"}
     low = matched.pci_standard_t.between(0., limit, inclusive="neither")
     for label, part in (("全部匹配单元", matched), (f"起报 0 < PCI < {limit:g}", matched[low])):
         if not len(part):
             continue
-        observed, predicted, initial = part.actual, part.pci_stabilized_ipcw, part.pci_standard_t
-        result["rows"].append(dict(group=label, count=len(part), observed=float(observed.mean()),
-                                   predicted=float(predicted.mean()), bias=float((predicted-observed).mean()),
-                                   mae=float((predicted-observed).abs().mean()),
-                                   unchanged_mae=float((initial-observed).abs().mean()),
-                                   increased_percent=float(100*(observed>initial).mean())))
+        result["rows"].append(dict(group=label, **_score_hindcast(part,kind)))
     return result

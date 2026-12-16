@@ -1,6 +1,11 @@
 """Run the standalone Agent V5 workbench."""
 import argparse
+import os
 from pathlib import Path
+
+if __name__ == "__main__":
+    # Match the study's Accelerate setting before NumPy loads. Near ties can change section joins.
+    os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
 
 import uvicorn
 

@@ -26,7 +26,17 @@ def validate_methods(parameters, overrides):
     from .quality_targets import thresholds
     known = (set(load_catalog()["treatments"]) | set(overrides.get("treatment_overrides", {}))
              | set(overrides.get("cost_overrides", {})))
-    if not (parameters.rates.keys() | parameters.planning.method_limits.keys() | parameters.planning.impacts.keys()) <= known:
+    from .tools_knowledge import _engine
+    from .portfolio_v2.knowledge import rule_groups
+    scenarios = parameters.planning.scenarios.keys()
+    if scenarios and not scenarios <= rule_groups(_engine()).keys():
+        raise ValueError("只能为已有审核规则的工法补录规划参数。")
+    if parameters.rates.keys() & scenarios:
+        raise ValueError("同一工法请只保留一套项目报价。")
+    if not parameters.planning.effects.keys() <= known - scenarios:
+        raise ValueError("请在已计价工法下调整年限或效果，新增工法应在补录时一并填写。")
+    if (not parameters.rates.keys() <= known or
+            not (parameters.planning.method_limits.keys() | parameters.planning.impacts.keys()) <= known | scenarios):
         raise ValueError("项目单价包含当前目录没有的工法，请重新选择。")
     thresholds(parameters.planning)
 
@@ -89,7 +99,7 @@ def catalogue(meta=None):
         _, base = settings(meta.model_copy(update={"parameters": None}))
     else:
         base = load_catalog()
-    return {tid: {"name": spec.get("name", tid), **{k: spec[k] for k in TreatmentRate.model_fields}}
+    return {tid: {"name": spec.get("name", tid), **{k: spec.get(k) for k in TreatmentRate.model_fields}}
             for tid, spec in base["treatments"].items()}
 
 

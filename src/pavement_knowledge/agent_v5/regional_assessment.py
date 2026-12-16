@@ -3,7 +3,8 @@ from datetime import date
 
 import pandas as pd
 
-from .data_onboarding import GEOMETRY, field_presence, input_coverage
+from .portfolio_v2.distress import FIELDS, statistics
+from .data_onboarding import GEOMETRY, RANK_FIELDS, field_presence, input_coverage
 from .import_fields import LABELS, label
 from .project_parameters import pricing_geometry
 from .quality_targets import observed_rates
@@ -76,11 +77,12 @@ def _readiness(frame, width):
     optional = {name: len(frame) - int(frame[key].count()) if key in frame else len(frame)
                 for key, name in SCORES.items() if key != "pci_standard_t"}
     return dict(**input_coverage(frame, present=present), missing=missing, optional_missing=optional,
+                network_estimate=int(present[[*RANK_FIELDS, "area_m2"]].all(axis=1).sum()),
                 estimated_area_count=int(frame.area_estimated.sum()), default_width_m=width)
 
 
 def assessment(manager, meta, *, route_id=None, segment_id=None, as_of_year=None, region=None, direction_code=None,
-               source_detail=False, current_review=False, readiness=False):
+               source_detail=False, current_review=False, readiness=False, distress_key=None, offset=0, limit=5):
     """Count every in-scope observation. Do not extrapolate a facts preview."""
     if meta.data_source != "project_parquet":
         raise ValueError("请先选择已导入的地区项目。")
@@ -92,6 +94,8 @@ def assessment(manager, meta, *, route_id=None, segment_id=None, as_of_year=None
     review_year = max(year, date.today().year) if current_review else year
     fields = {"route_id", "segment_id", "source_sheet", "source_locator", "start_m", "end_m", "lane_code",
               "direction_code", "region_name", "pci_grade", "pqi_grade", "mqi_t", "segment_length_m", *SCORES}
+    if not readiness:
+        fields.update(FIELDS)
     if readiness:
         fields.update(GEOMETRY)
         fields.add("width_m")
@@ -118,6 +122,9 @@ def assessment(manager, meta, *, route_id=None, segment_id=None, as_of_year=None
     if readiness:
         width = meta.parameters.width_m if meta.parameters and year == max(meta.years) else None
         return dict(**result, readiness=_readiness(frame, width))
+    result["distresses"] = statistics(frame, key=distress_key, offset=offset, limit=limit)
+    if distress_key:
+        return result
     result.update(review_year=review_year, indicators={}, grades={}, directions=[], materials=[], lowest=[])
     if frame.empty:
         return result

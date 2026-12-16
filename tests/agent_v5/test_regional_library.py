@@ -97,9 +97,10 @@ def test_length_grading_and_custom_target_are_separate_from_repair_thresholds():
             row = target(GROUP[grade],LibraryPolicy(metric=metric))
             assert (row["cutoff"],row["target_percent"]) == (cutoff,goal)
     row = target("高速公路",LibraryPolicy(cutoff=80))
-    assert row["target_percent"] is None and row["standard_target"] == 88
-    assert target("高速公路",LibraryPolicy(cutoff=80,target_percent=72))["target_percent"] == 72
-    assert len(defaults()["references"]) == 8
+    assert row["target_percent"] == row["standard_target"] == 88 and row["floor_adjusted"]
+    assert target("高速公路",LibraryPolicy(cutoff=80,target_percent=72))["cutoff"] == 90
+    assert target("高速公路",LibraryPolicy(cutoff=80,target_percent=72))["target_percent"] == 88
+    assert all(any(key in locator for locator in defaults()["references"]) for key in ("5110","5210","5310","5421","5142-01"))
     rows = thresholds(LibraryPolicy())[("asphalt","class_2")]
     case = dict(pci=83,rqi=90,pavement_type="asphalt")
     assert _triage(case,rows,{"pci":75})[0] == "养护调查"
@@ -344,25 +345,31 @@ def test_portfolio_requires_latest_ranking_fields_only(tmp_path):
     no_width = ingest(tmp_path,panel(),"no_width",parameters={"width_m":None})
     assert no_width.input_coverage["ranking"] == 7 and no_width.input_coverage["pricing"] == 0
     frame.loc[1,"方向"] = None
-    with pytest.raises(ValueError,match="2025 年项目库.*方向.*R3"):
-        ingest(tmp_path,frame,"reject")
-    assert not (tmp_path/"projects/reject").exists()
+    undivided = ingest(tmp_path,frame,"undivided")
+    assert undivided.input_coverage["ranking"] == 2
+    frame.loc[frame.单元编号.eq("A0"),"技术等级"] = "一级公路"
+    assert ingest(tmp_path,frame,"divided").input_coverage["ranking"] == 1
     ok = ingest(tmp_path,frame,"assessment",purpose="assessment")
     assert ok.input_coverage["pricing"] == 0
 
 
 @pytest.mark.parametrize("horizon", [1, 5])
-def test_segment_library_orders_pending_needs_without_spending(tmp_path,horizon):
+def test_segment_library_orders_pending_needs_and_estimates_qualified_windows(tmp_path,horizon):
     df = panel(n=3).drop(columns=["车道","结构类别","单元编号"])
     df.loc[df.起点桩号.gt(0), "PCI"] = 65
     meta = ingest(tmp_path,df)
     manager = WorkspaceManager(tmp_path/"projects")
     summary, rows = build(manager,meta,horizon)
-    assert summary["counts"] == {"待核":3} and summary["spend_yuan"] == summary["scheduled_sections"] == 0
+    assert summary["counts"] == {"待核":2,"拟安排":1} and summary["spend_yuan"] > 0
+    assert summary["comparison"]["estimated_funded"] == 1 and rows[-1]["comparable_count"] >= 2
     assert [r["priority_rank"] for r in rows] == [1,1,3]
     assert [r["pci"] for r in rows] == [65,65,92]
     assert all(r["lane_code"] is None and r["structure_category"] is None for r in rows)
-    assert all({"检测车道","结构类别"} <= set(r["pending"]) for r in rows)
+    assert all("结构类别" in r["pending"] and "检测车道" not in r["pending"] for r in rows)
+    assert all(r["estimate_yuan"] is r["allocated_yuan"] is r["section"] is None for r in rows[:2])
+    strict = update(manager,meta,allow_network_estimates=False)
+    summary, rows = build(manager,strict,horizon)
+    assert summary["counts"] == {"待核":3} and summary["spend_yuan"] == summary["scheduled_sections"] == 0
     assert all(r["estimate_yuan"] is r["allocated_yuan"] is r["section"] is None for r in rows)
 
 

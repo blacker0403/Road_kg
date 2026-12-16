@@ -254,7 +254,7 @@ def structural_disclosure(frame):
 @tool
 def predict_pavement_performance(project_id, route_id=None, segment_id=None, *, route_ids=None, segment_ids=None,
                                  as_of_year=None, overrides=None, limit=20, horizon_years=1, traffic_scenario="medium",
-                                 region=None, direction_code=None, projects_root=None):
+                                 region=None, direction_code=None, decay_model=None, projects_root=None):
     if type(horizon_years) is not int or not 1 <= horizon_years <= CFG["markov"]["horizons"]:
         raise ValueError("本项目规划期支持一至五年。")
     manager = WorkspaceManager(projects_root)
@@ -263,20 +263,22 @@ def predict_pavement_performance(project_id, route_id=None, segment_id=None, *, 
     projection = {}
     if project_id == ROAD and (region or direction_code):
         raise ValueError("默认路网按路线和单元进行实时预测。")
-    if project_id != ROAD and horizon_years > 1 and not overrides:
+    if decay_model and (project_id == ROAD or overrides):
+        raise ValueError("衰变模型选择适用于已导入的地区项目，不与独立养护诊断或改值混用。")
+    if project_id != ROAD and (horizon_years > 1 or decay_model) and not overrides:
         meta = manager.get_project(project_id)
         origin = as_of_year or max(meta.years)
         projection = regional_projection(manager, meta, origin, route_ids=routes, segment_ids=segments,
                                          scenario=traffic_scenario, horizon=horizon_years, limit=limit,
-                                         region=region, direction_code=direction_code)
+                                         region=region, direction_code=direction_code, decay_model=decay_model)
         if projection["envelope"]:
             stats = projection["history_support"]
             return output(projection, f"本项目有 {stats['measured_pairs']} 对相邻年实测、"
                           f"{stats['interpolated_pairs']} 对含插值的年度转移，"
                           f"完成 {stats['projected_units']} 个单元的 {horizon_years} 年 PCI 规划预测。",
-                          mode="live_inference", source="regional_markov", units="单元等权 PCI 期望值（分）",
+                          mode="live_inference", source=projection["model_source"], units="单元等权 PCI 期望值（分）",
                           refs=[meta.source_sha256 or meta.data_version, *[r["segment_id"] for r in projection["rapid_decay"]]],
-                          dependencies=["PanelForecastAdapter", "markov_5yr_v2_1", projection["model"]],
+                          dependencies=["PanelForecastAdapter", projection["model"]],
                           uncertainty={"sensitivity": projection["projection_note"]})
         projection.update(model_source="regional_history", knowledge_kind="observed_summary", forecasts=[])
         return output(projection, "保留历年实测汇总，当前范围缺少多年预测所需的配对。",

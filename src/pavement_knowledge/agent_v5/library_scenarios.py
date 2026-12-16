@@ -3,7 +3,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .quality_targets import GROUP, lengths, numeric, rate, target
+from .quality_targets import mean_weights, numeric, pqi_origin, rate
+from .portfolio_v2.decay import component_paths
+from .portfolio_v2.units import DIVIDED, assessment_lengths, decision_groups, directions
 from .regional_forecast import _fit_lock, _project_paths
 from .workspace_manager import json_value
 
@@ -20,11 +22,22 @@ class Scenario:
     support: dict
     multiplier: float
     pqi: np.ndarray
+    mean_m: np.ndarray | None = None
+    conflicts: set | None = None
+    pqi_sources: np.ndarray | None = None
+
+    def mean_lengths(self):
+        if self.mean_m is not None:
+            return self.mean_m
+        return np.broadcast_to(self.length[:, None], self.scores[:, 1:].shape)
+
+    def retention(self, t, spec):
+        years = np.arange(len(self.years)) - t
+        return np.where(years < 0, 0., np.maximum(0., 1. - years / spec["life_years"][0]))
 
     def effect(self, idx, t, spec):
         """One application, recovery of a fraction of the gap to 100, no unpaid renewal."""
-        years = np.arange(len(self.years)) - t
-        retain = np.where(years < 0, 0., np.maximum(0., 1. - years / spec["life_years"][0]))
+        retain = self.retention(t, spec)
         gain = 0.
         for k, factor in spec["recovery"].items():
             weight = self.weights[k][idx]
@@ -47,22 +60,26 @@ class Scenario:
                 natural = self.scores[mask, t+1]
                 final = adjusted[mask, t]
                 reference = rule["standard_cutoff"]
-                scenario = rate(final, size, rule["cutoff"])
+                weights = self.mean_lengths()[mask, t]
+                scenario = rate(final, size, rule["cutoff"], weights)
                 value, goal = scenario["percent"], rule["target_percent"]
+                prior = rate(natural, size, rule["cutoff"], weights)
+                mean = rule.get("target_mean")
                 yield dict(**rule, year=year, **scenario,
-                           baseline_percent=rate(natural, size, rule["cutoff"])["percent"],
+                           baseline_percent=prior["percent"], baseline_mean=prior["mean"],
+                           mean_gap=max(0., mean-scenario["mean"]) if mean is not None and scenario["mean"] is not None else None,
                            standard_percent=rate(final, size, reference)["percent"] if reference else None,
                            gap_pp=max(0., goal-value) if goal is not None and value is not None else None)
 
 
-def _pci_paths(manager, meta, df, horizon):
+def _pci_paths(manager, meta, df, horizon, decay_model, traffic_scenario="medium"):
     origin = max(meta.years)
     with _fit_lock:
-        _, paths, _, support = _project_paths(manager.projects_root, meta.project_id, meta.data_version, origin)
+        _, paths, _, support = _project_paths(manager.projects_root, meta.project_id, meta.data_version, origin, decay_model)
     pci = np.full((len(df), horizon+1), np.nan)
     pci[:, 0] = numeric(df, "pci_standard_t")
     if paths is not None:
-        scenario = "medium" if support["traffic_scenarios"] else "baseline"
+        scenario = traffic_scenario if support["traffic_scenarios"] else "baseline"
         selected = paths[paths.scenario.eq(scenario) & paths.horizon.le(horizon)]
         wide = selected.pivot(index="segment_id", columns="horizon", values="pci_stabilized_ipcw")
         pci[:, 1:] = wide.reindex(index=df.segment_id, columns=range(1, horizon+1)).to_numpy()
@@ -73,18 +90,17 @@ def _pci_paths(manager, meta, df, horizon):
     return pci, dict(**support, projected_units=supported, static_comparison=static)
 
 
-def scenario(manager, meta, df, horizon, cfg, policy):
+def scenario(manager, meta, df, horizon, cfg, policy, traffic_scenario="medium"):
     """Anchor PQI in the reported score. Use weighted changes, never substitute a PCI level."""
-    pci, support = _pci_paths(manager, meta, df, horizon)
-    comp = dict(pci=pci)
+    pci, support = _pci_paths(manager, meta, df, horizon, policy.decay_model, traffic_scenario)
     years = np.arange(horizon + 1) * (not support["static_comparison"])
-    for k in ("rqi", "rdi", "sri"):
-        comp[k] = np.clip(numeric(df, k+"_t")[:, None] - cfg["annual_loss"][k]*years, 0., 100.)
+    comp = dict(pci=pci, **component_paths(df,years,support.get("component_fits",[]),cfg["annual_loss"]))
     grade = df.reindex(columns=["pavement_type", "highway_grade"])
     types = grade.itertuples(index=False, name=None)
     profiles = [cfg["pqi_weights"].get(p, {}).get(g, {}) for p, g in types]
     weights = {k: np.array([p.get(k, 0.) for p in profiles]) for k in comp}
-    pqi = numeric(df, "pqi_t")
+    pqi, sources = pqi_origin(df,profiles)
+    support["derived_pqi_units"] = int(sum(s.startswith("按表") for s in sources))
     delta = np.zeros_like(pci)
     for k, path in comp.items():
         delta += np.nan_to_num(path-path[:, :1]) * weights[k][:, None]
@@ -102,8 +118,23 @@ def scenario(manager, meta, df, horizon, cfg, policy):
             scores[:] = np.nan
     scores[:, 1:][~np.isfinite(pci[:, 1:])] = np.nan
     scores[weights["pci"] == 0., 1:] = np.nan
+    # An undivided measurement can be displayed as recorded, but cannot
+    # establish either direction's compliance on a divided road.
+    undirected = (grade.highway_grade.isin(DIVIDED) & directions(df).isna()).to_numpy(bool)
+    support["direction_review_units"] = int(undirected.sum())
+    if undirected.any():
+        scores = scores.copy()
+        scores[undirected] = np.nan
     support["score_units"] = int(np.isfinite(scores[:, 1]).sum())
-    groups = grade.highway_grade.map(GROUP).fillna("技术等级待核").to_numpy()
-    targets = {g: target(g, policy) for g in sorted(set(groups))}
+    length, conflicts = assessment_lengths(df)
+    support["overlap_units"] = len(conflicts)
+    groups, targets = decision_groups(df, policy, scores[:,0], length)
+    mean_m = None
+    if policy.metric == "MQI":
+        mean_m = np.zeros_like(scores[:,1:])
+        for group in targets:
+            mask = groups == group
+            for t in range(horizon):
+                mean_m[mask,t] = mean_weights("MQI", scores[mask,t+1], length[mask], df.route_id[mask])
     return Scenario(list(range(max(meta.years)+1, max(meta.years)+1+horizon)), comp, weights, scores,
-                    lengths(df), groups, targets, json_value(support), mult, pavement)
+                    length, groups, targets, json_value(support), mult, pavement, mean_m, conflicts, sources)

@@ -23,7 +23,7 @@ from .decision_inputs import settings
 from .delivery import STYLE
 from .planning_inputs import (ARCHIVE, COMPARE, INSPECT, LCCA, LIBRARY, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
                               _mounted_aliases, treatment_names)
-from .schemas import Contract, ToolReceipt
+from .schemas import Contract, DecayModel, ToolReceipt
 from .engineering_state import session_lock
 from .import_fields import LABELS
 from .workbench import Workbench
@@ -85,7 +85,7 @@ def _public_turn(turn):
         hint = "compare"
     elif tools & {SOLVE, SMAA, LCCA}:
         hint = "optimization"
-    elif any(r.params.get("assessment") or r.result.get("model_source") == "regional_markov" for r in turn.receipts):
+    elif any(r.params.get("assessment") or r.result.get("model_source") in ("regional_markov", "regional_curves") for r in turn.receipts):
         hint = "region"
     elif tools & {SCREEN, VOI, SEARCH} and tools.isdisjoint({ARCHIVE, PREDICT}):
         hint = "knowledge"
@@ -350,18 +350,43 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
                           as_of_year=as_of_year, region=region, direction_code=direction_code,
                           source_detail=True, current_review=current_review)
 
+    @app.get(PROJECT + "/countermeasures")
+    def countermeasures(project_id: str):
+        from .portfolio_v2.knowledge import countermeasure_book
+        return countermeasure_book(manager.get_project(project_id))
+
+    @app.get(PROJECT + "/distress")
+    def distress_locations(project_id: str, key: str, as_of_year: int,
+                           route_id: str | None = None, region: str | None = None,
+                           segment_id: str | None = None, direction_code: str | None = None,
+                           offset: int = Query(0,ge=0), limit: int = Query(30,ge=1,le=100)):
+        return assessment(manager, manager.get_project(project_id), as_of_year=as_of_year, route_id=route_id,
+                          direction_code=direction_code, region=region, segment_id=segment_id,
+                          distress_key=key, offset=offset, limit=limit)
+
+    @app.get(PROJECT + "/interventions")
+    def interventions(project_id: str, segment_id: str, year: int | None = None,
+                      decay_model: DecayModel | None = None,
+                      scenario: Literal["baseline", "low", "medium", "high"] = "medium"):
+        from .portfolio_v2.preview import compare
+        meta = manager.get_project(project_id)
+        if meta.data_source != "project_parquet":
+            raise ValueError("请在已导入的地区项目中选择评定单元。")
+        return compare(manager, meta, segment_id, year=year, decay_model=decay_model, traffic_scenario=scenario)
+
     @app.get(PROJECT + "/projection")
-    def projection(project_id: str, route_id: str | None = None, segment_id: str | None = None,
+    def projection(project_id: str, decay_model: DecayModel | None = None, route_id: str | None = None, segment_id: str | None = None,
                    as_of_year: int | None = None, region: str | None = None, direction_code: str | None = None,
                    scenario: Literal["baseline", "low", "medium", "high"] = "medium"):
         meta = manager.get_project(project_id)
         return regional_projection(manager, meta, as_of_year or max(meta.years, default=None),
                                    route_ids=[route_id] if route_id else None, segment_ids=[segment_id] if segment_id else None,
-                                   region=region, direction_code=direction_code, scenario=scenario)
+                                   region=region, direction_code=direction_code, scenario=scenario, decay_model=decay_model)
 
     @app.get(PROJECT + "/hindcast")
-    def prior_year_check(project_id: str, through: int):
-        return hindcast(manager, manager.get_project(project_id), through)
+    def prior_year_check(project_id: str, through: int, decay_model: DecayModel | None = None,
+                         compare_models: bool = False):
+        return hindcast(manager, manager.get_project(project_id), through, decay_model, compare_models=compare_models)
 
     @app.get(API + "/sessions")
     def sessions(project_id: str | None = None):
@@ -416,13 +441,13 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
         return research.unit(manager.get_project(project_id), segment_id, plan_id)
 
     @app.get(PROJECT + "/forecast")
-    def forecast(project_id: str, route_id: str | None = None, segment_id: str | None = None,
+    def forecast(project_id: str, decay_model: DecayModel | None = None, route_id: str | None = None, segment_id: str | None = None,
                  mode: Literal["auto", "archived", "archived_query", "live", "live_inference"] = "auto",
                  target_year: int | None = Query(None, gt=0),
                  scenario: Literal["baseline", "low", "medium", "high"] = "medium"):
         if project_id == ROAD and mode in ("live", "live_inference") and not WORKSPACE["forecast_bundle"].is_file():
             raise ValueError("当前缺少冻结模型，可改用本项目的归档预测。")
-        return research.forecast(manager.get_project(project_id), route_id, segment_id, mode, target_year, scenario)
+        return research.forecast(manager.get_project(project_id), route_id, segment_id, mode, target_year, scenario, decay_model)
 
     @app.get(PROJECT + "/forecast_v3_2")
     def forecast_v3_2(

@@ -25,6 +25,7 @@ from .config_v5 import CONFIG, DB_ROOT, EMPTY, WORKSPACE
 from .llm_client_v5 import (TOOL_GUIDANCE, DeepSeekClientV5, LLMBudgetExceeded, LLMError, PrivacyError, interactive_ledger_path,
                             UnavailableTool, local_message, memory_summary, scoped_tool_contracts)
 from .evidence_selector import clause_body, select_evidence
+from .portfolio_v2.lookup import findings as catalogue_findings, topic as catalogue_topic
 from .planner_v5 import (bind_actions, clarify, delivery_requested, direct, guard_decision, offline_decision,
                          plan_only, preview_actions, prior_leader, solver_arguments, split_dependencies, standalone_config)
 from .repair_v5 import repair_draft
@@ -154,6 +155,8 @@ def _local_findings(session, turn, meta):
                 note += "受影响的单元数见回执中的资料时点统计。"
                 r = r.model_copy(update={"uncertainty": r.uncertainty | {"causal_availability": note}})
             supported.append(r)
+        elif r.result.get("catalogue"):
+            lines.extend(f"[{r.receipt_id}] {note}" for note in catalogue_findings(r.result))
         elif r.result["evidence_status"] == "relevant_verified":
             for card in r.result["cards"][:3]:
                 text, number = card["text"].strip(), card.get("clause_number") or ""
@@ -394,6 +397,10 @@ class AgentV5:
             return offline_decision(session, req.meta, turn, self.manager, self.registry)
         if reference := prior_leader(session, turn):
             return reference
+        if not turn.tool_rounds and catalogue_topic(turn.message):
+            req.use_model = False
+            return TurnDecisionV5(action_kind="execute_tools", route_kind="domain",
+                                  actions=[call(SEARCH,query=turn.message)])
         if not turn.tool_rounds and req.meta.data_source == "project_parquet":
             # Full-scope statistics and project-only multi-year paths have an exact
             # local computation. Do not ask a chat model to guess a missing road.
@@ -779,7 +786,7 @@ class AgentV5:
         archive_lookup = (len(turn.receipts) == 1 and turn.receipts[0].tool_name == ARCHIVE
                           and turn.receipts[0].result.get("envelope") and not turn.receipts[0].result.get("v3_2_preview"))
         project_analysis = any(r.params.get("assessment") or r.params.get("readiness") or r.tool_name == LIBRARY
-                               or r.result.get("model_source") == "regional_markov"
+                               or r.result.get("model_source") in ("regional_markov", "regional_curves")
                                for r in turn.receipts)
         if (check.ok and req.use_model and not turn.execution_issues and not archive_lookup and not project_analysis
                 and len(searches) < len(turn.receipts)

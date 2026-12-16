@@ -297,7 +297,7 @@ def _condition(d, value, message):
         full = check["pricing"] == d["unit_count"]
         status = ("排序与计价的基础字段齐全。" if full else
                   "部分单元可以进入排序与计价，尚不能覆盖全部单元。" if check["pricing"] else
-                  "可先做养护需求排序，计价和施工安排待核。" if check["ranking"] else
+                  "可先做需求排序和网级估算，施工条件待核。" if check["ranking"] else
                   "目前缺少排序基础字段，可先查看已有路况。")
         lines = [f"{year} 年{scope}共检查 {value('unit_count')} 个检测单元。{status}",
                  f"按同一行同时满足全部要求统计，具备初筛基础字段的有 {value('readiness.l1')} 条，"
@@ -308,7 +308,7 @@ def _condition(d, value, message):
                 f"{info['label']}（缺 {value('readiness.missing.' + key + '.count')} 条）"
                 for key, info in missing.items()) + "。原表位置示例见证据与声明。")
             if {"lane_code", "structure_category"} & missing.keys():
-                lines.append("缺车道时按路线、方向和桩号区间分析，缺结构类别时保留未知。相关单元补齐后才能计价和安排施工。")
+                lines.append("缺车道时按路线、方向和桩号区间分析，缺结构类别时保留未知。有工程量和可比工法时仍可做网级投资试算，施工前须核实。")
             if "area_m2" in missing:
                 lines.append("检测面积也可用有效的起终点桩号和对应路面宽度计算。")
         if check["estimated_area_count"]:
@@ -396,6 +396,9 @@ def _finding_body(r, state, value, message):
         scope = d["route_id"] or "全项目"
         text = (f"{scope}以 {value('origin')} 年为起点，预览未来 {value('horizon')} 年的 {d['metric']} 目标方案。"
                 f"首次触发需求 {value('demand_count')} 条，其中待核 {value('pending_count')} 条。")
+        if "comparison" in d:
+            text += (f"采用{d['support']['model_name']}。同一年度有至少两项可比工法的需求 {value('comparison.paired_units')} 条，"
+                     f"比选缺口 {value('comparison.shortfall_units')} 条。")
         if d["investment_yuan"] is not None:
             text += f"本次试算总额 {value('investment_yuan', '元'):,.2f} 元，未改动项目设置。"
         text += d["solver_status"] + "。"
@@ -452,12 +455,12 @@ def _finding_body(r, state, value, message):
             return "实测路况", (f"{value('as_of_year')} 年有 {value('unit_count')} 个检测单元，"
                                f"实测 PCI 均值为 {value(f'annual_observations.{last}.pci_mean', '分'):.2f} 分。"
                                + d["projection_note"])
-        if d.get("model_source") == "regional_markov":
+        if d.get("model_source") in ("regional_markov", "regional_curves"):
             points = [f"{value(f'envelope.{i}.target_year')} 年 {value(f'envelope.{i}.pci_stabilized_ipcw','分'):.2f}"
                       for i in range(len(d["envelope"]))]
             support = d["history_support"]
             answer = (f"{value('as_of_year')} 年实测 {value('unit_count')} 个单元，"
-                      f"其中 {value('history_support.projected_units')} 个可作多年预测，"
+                      f"其中 {value('history_support.projected_units')} 个可用{d['model_name']}预测，"
                       f"本项目有 {value('history_support.measured_pairs')} 对相邻年实测，"
                       f"{value('history_support.interpolated_pairs')} 对年度转移含插值。"
                       f"无新增养护情景下，各年 PCI 期望均值为 {'、'.join(points)} 分。")

@@ -12,7 +12,7 @@ from pavement_knowledge.prediction_v3_1 import CFG
 
 from . import EMPTY, WORKSPACE
 from .capability_gate import CAPABILITIES, CapabilityGate, CapabilityViolationError
-from .schemas import Strategy, ToolReceipt
+from .schemas import DecayModel, Strategy, ToolReceipt
 from .workspace_manager import WorkspaceManager
 from .engineering_state import Constraints
 
@@ -33,7 +33,7 @@ _PARAMETERS = {
     "ledger_id": Annotated[str, Field(pattern="^0?[1-6]$")] | Annotated[int, Field(ge=1, le=6)],
     "direction_code": str, "rapid_decay_threshold": NonNegativeFloat,
     "library_years": Literal[1, 5], "metric": Literal["PQI", "MQI"], "strategy": Strategy,
-    "investment_yuan": PositiveFloat,
+    "investment_yuan": PositiveFloat, "decay_model": DecayModel,
     "target_year": _TARGET,
     "target_years": Annotated[list[_TARGET], Field(min_length=1)],
     "scenarios": Annotated[list[Literal[*CFG["markov"]["growth"]]], Field(min_length=1)],
@@ -86,13 +86,16 @@ def tool(fn):
             raise ValueError(f"Unexpected execution mode for {name}")
         scope = {k: v for k, v in params.items() if k in ("route_id", "segment_id", "route_ids",
                  "segment_ids", "as_of_year", "boundary", "scenario", "target_year", "target_years",
-                 "horizon_years", "traffic_scenario", "region", "direction_code") and v is not None}
+                 "horizon_years", "traffic_scenario", "decay_model", "region", "direction_code") and v is not None}
         if params.get("scenarios"):
             scope.pop("scenario", None)
             scope["scenarios"] = params["scenarios"]
+        if values["result"].get("catalogue"):
+            scope["parameter_version"] = values["result"]["parameter_version"]
         if meta:
             scope["completeness_tier"] = meta.completeness_tier
-            if meta.parameters and (params.get("readiness") or params.get("assessment") or name in {
+            if meta.parameters and (params.get("decay_model") or params.get("horizon_years", 1) > 1
+                                    or params.get("readiness") or params.get("assessment") or name in {
                     "preview_maintenance_library",
                     "compute_smaa_ranking", "analyze_treatment_lcca", "solve_sectional_portfolio"}):
                 if WorkspaceManager(manager_root).get_project(meta.project_id).parameter_version != meta.parameter_version:

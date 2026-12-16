@@ -1,8 +1,12 @@
 """V5 console with local onboarding, resumable conversations and verified exports."""
 import argparse
 from contextlib import closing
+import os
 from pathlib import Path
 import sys
+
+if __name__ == "__main__":
+    os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
 
 from pavement_knowledge.agent_v5.data_onboarding import propose_schema_mapping
 from pavement_knowledge.agent_v5 import CONFIG, EMPTY

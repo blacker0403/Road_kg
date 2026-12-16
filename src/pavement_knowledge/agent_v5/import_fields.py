@@ -46,6 +46,7 @@ GROUPS = {
         "iri_m_per_km": "国际平整度指数（IRI，米/千米）",
     },
     "交通与养护": {
+        "traffic_load_class": "交通荷载等级",
         "natural_traffic_veh_per_day": "日均交通量（辆/日）", "heavy_vehicle_veh_per_day": "重车交通量（辆/日）",
         "traffic_year": "交通量年份", "service_age_years": "服役年限（年）", "maintenance_stage": "养护阶段",
         "maintenance_records": "养护记录", "distress_items": "病害明细", "safety_recheck": "安全复核",
@@ -99,6 +100,7 @@ ALIASES = {
     "natural_traffic_veh_per_day": "交通量 日均交通量 AADT traffic",
     "service_age_years": "服役年限 路龄 使用年限 age",
     "traffic_year": "交通年份", "heavy_vehicle_veh_per_day": "重车交通量",
+    "traffic_load_class": "交通荷载级别 交通荷载分级",
     "safety_recheck": "安全复核", "distress_items": "病害 病害明细 distress",
     "maintenance_records": "养护记录 养护历史 maintenance", "rut_depth_mm": "车辙深度 RD 路面车辙深度",
     "dr_pct": "DR 路面破损率 破损率", "iri_m_per_km": "IRI 国际平整度指数",

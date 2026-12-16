@@ -28,7 +28,7 @@ BRIDGE = "allow_gap_bridging"
 
 @tool
 def preview_maintenance_library(project_id, library_years=5, route_id=None, metric=None, strategy=None,
-                                investment_yuan=None, *, projects_root=None):
+                                investment_yuan=None, decay_model=None, *, projects_root=None):
     """An advisory computation. Publishing a project library requires the separate workbench action."""
     from .regional_library import build
     if library_years not in (1, 5) or type(library_years) is not int or metric not in (None, "PQI", "MQI"):
@@ -39,15 +39,17 @@ def preview_maintenance_library(project_id, library_years=5, route_id=None, metr
     if strategy is not None and strategy not in STRATEGIES:
         raise ValueError("未识别的规划目标。")
     data, _ = build(manager, meta, library_years, route_id, metric=metric, strategy=strategy,
-                    investment_yuan=investment_yuan)
+                    investment_yuan=investment_yuan, decay_model=decay_model)
     data.pop("parameters")
+    for key in ("method_evidence", "distress_index", "investigation_options"):
+        data.pop(key, None)
     data["pending_count"] = data["counts"].get("待核", 0)
     return output(data, f"{library_years} 年库预览，首触发需求 {data['demand_count']} 条，"
                   f"拟安排 {data['scheduled_sections']} 个施工段。", mode="live_optimization",
                   source="project_parquet", units="金额为元，按评定单元长度分级核算。仅预览，未保存。",
                   refs=[meta.source_sha256 or meta.data_version, *data["references"]],
-                  dependencies=["regional_forecast", "verified_standard_rules_v4_1", "regional_library_v1",
-                                "multiobjective_milp", "discounted_program_cost", "construction_carbon"],
+                  dependencies=["regional_forecast", "verified_standard_rules_v4_1", data["model"],
+                                data.get("algorithm", "multiobjective_milp"), "discounted_program_cost", "construction_carbon"],
                   uncertainty=PRICE_NOTE)
 
 

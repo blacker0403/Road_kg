@@ -82,7 +82,7 @@ def settings(meta, *, weight_regime="W_ordinal", custom_weight_order=None, weigh
             rates[tid] = base | spec | {"source_ref": f"{meta.project_id}/{tid}", "price_proxy": "项目情景价"}
     if params := getattr(meta, "parameters", None):
         for tid, rate in params.rates.items():
-            rates[tid] = rates[tid] | rate.model_dump() | {"source_ref": f"{meta.project_id}/{tid}",
+            rates[tid] = rates[tid] | rate.model_dump(exclude={"source"}) | {"source_ref": rate.source or f"{meta.project_id}/{tid}",
                                                             "price_proxy": "项目设定单价"}
     if "pci_threshold" in meta.overrides.get("threshold_overrides", {}):
         cfg["risk"]["pci_threshold"] = meta.overrides["threshold_overrides"]["pci_threshold"]
@@ -177,6 +177,11 @@ def _external_adapter(manager, meta, cfg, routes, segments, require_area):
     if require_area:
         located &= ~gaps.lane_code
     u = u.loc[located.to_numpy()].copy()
+    # This is a topology key for an undivided assessment, never an inferred up/down measurement.
+    if "direction_code" not in u:
+        u["direction_code"] = "原表不分方向"
+    elif u.direction_code.isna().any():
+        u["direction_code"] = u.direction_code.fillna("原表不分方向")
     for key in ("lane_code", "structure_category"):
         if key not in u:
             u[key] = None

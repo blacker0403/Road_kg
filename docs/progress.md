@@ -1,8 +1,8 @@
 # 项目进度
 
-## 阶段总览与快速索引（截至 2026-12-16）
+## 阶段总览与快速索引（截至 2026-12-17）
 
-> **阅读提示**　按时间正序追加。最新记录见 [V5.2 路段级养护排序](#agent-v5-segment-20261216)，此前为 [V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)，此前为 [V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -25,6 +25,7 @@
 | **Phase F 地区规划** | 2026-12-16 | Agent V5.2 项目参数、插值审计与多期优化 | 单年空缺按原实测补值，逐年预测轨迹用于年度或五年规划，核验分年预算、路率、成本与碳排放 | [方法](agent_v5_five_year_planning.md) · [验收](#agent-v5-planning-20261216) |
 | **Phase F 项目管理** | 2026-12-16 | Agent V5.2 地区项目命名、重复导入与回收站 | 保留内部编号，改名或恢复时核对版本，已删除项目名称可复用 | [操作与验收](#agent-v5-projects-20261216) |
 | **Phase F 路段排序** | 2026-12-16 | 允许车道、结构类别和面积待核 | 需求初筛、SMAA-2 与施工计价分开核验 | [操作与验收](#agent-v5-segment-20261216) |
+| **Phase F 养护对策与多目标规划** | 2026-12-17 | Agent V5.2 · 地区项目库 v2 | 工法证据、四种衰减、分方向目标及同年双方案试排 | [操作和数学口径](agent_v5_portfolio_v2.md) · [验收](#agent-v5-portfolio-v2-20261217) |
 
 ---
 
@@ -2181,3 +2182,36 @@ node --check app/agent_v5/planning_ui.js
 uv run --no-sync --frozen --offline --no-env-file python -B -m pytest -p no:cacheprovider --tb=short -W error::FutureWarning -q -o addopts='' -ra --basetemp="$wd/full" tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5
 uv run --no-sync --frozen --offline --no-env-file python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
 ```
+
+<a id="agent-v5-portfolio-v2-20261217"></a>
+## 2026-12-17　Agent V5.2 地区养护对策与四模型比选
+
+**现场复核**　旧版地区项目库能给出需求初筛优先级。因完整计价字段为零，32,724 条需求全部待核。地区预测只接无新增养护路径，独立 PCI 诊断的工法范围另受历史样本约束。旧预览的参数、完整记录及 CSV 在本机留存，未覆盖任何原表和已保存项目库。
+
+**本次实现**　[地区对策库与模型](../src/pavement_knowledge/agent_v5/portfolio_v2/)将病害、位置、数量与关联资料、经审核的工法规则和规范原文、报价与效果参数接到同一单元及年度。接入 39 个工法条目，20 项有审核路径、7 项有默认情景。按 JTG 5210、JTG 5110、JTG/T 5310、JTG 5421 和 JTG/T 5142-01 核对单元、质量目标、阈值、参考年限、衰减形式和效益计算。项目方案补录不改变规则审核状态。核对操作、模型、各参数口径和规范链接见[工作台说明](agent_v5_portfolio_v2.md)。
+
+**工程与模型核验**　用独立临时副本分别生成、保存和重开四种模型的全项目五年预览。逐条对比 CSV、同年技术类别、单元互斥、工法来源和曲线，逐段复核方向、连续性、最短施工长度、进场费及逐年和期内预算。实际单元试算中，马尔可夫优先达标有 12,735 个单元满足两类同年可计价，拟安排 12,708 个、2,796 段、约 40.73 亿元。储备 14 个，待核 20,002 个。全部拟安排采用网级估算，27 个需另核病害预处理工程量和价格。35 个分组年度路率仍有缺口。2024→2025 年地区共同样本 13,119 对，四模型 MAE 8.496～8.887 分，R² 均为负。该回看不涉及替换论文的冻结样本。
+
+**回归与运行**　首次联合回归发现 2 项图谱检索测试失败。已修正将抗滑等专项问题误分到通用工法简介的逻辑，保留原始测试。离线核对 39 个工法和 10 个具有关联的病害问答。Chrome 使用离线工作台和独立项目副本，验证对策证据、病害定位、模型回看、曲线及分项切换、补录、旧版隔离、保存、筛选、换页和窄屏显示。正式服务与单线程实验初次核对发现 Mac 数值计算顺序会影响两个施工段的归并。工作台、CLI 与复现脚本的启动入口已统一默认 Accelerate 设置，默认环境下重跑与单线程汇总逐字节一致。8782 正常重载后核对 live/pro 配置、7 份静态资源、工法库、已保存副本的单元曲线和共同样本。重载前后项目文件、暂存、会话列表、已有项目库及交互账本一致。未发外部模型请求。
+
+**数据缺口**　优先核实封层罩面当地单价和效果资料、修复需求的分层调查、地方规划要求及交通量年份。缺带年份的日均车流及用户费用，低碳方案未找到满足共同改善下限的组合。未对这些目标补造参数。网级启发式搜索未证明全局最优。未代用户保存正式方案。
+
+**复现命令**　运行时将 `PROJECT_ID` 设置为本机地区项目编号，`OUT` 使用本次独立的临时目录。没有向版本库写入项目原始数据、项目标识、会话或本机导出文件。
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+uv run --locked --no-sync python -B scripts/agent_v5/verify_portfolio_v2.py "$PROJECT_ID" --model markov --check-models
+for model in exponential piecewise modified_s
+do
+  uv run --locked --no-sync python -B scripts/agent_v5/verify_portfolio_v2.py "$PROJECT_ID" --model "$model"
+done
+for file in app/agent_v5/*.js
+do
+  node --check "$file"
+done
+uv run --locked --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$OUT/full3" --tb=short -W error::FutureWarning tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5
+uv run --locked --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+**验收结果**　最终七目录联合回归 728 项全部通过（203.01 秒），4 个前端脚本语法检查通过。Phase E 核验 376 项，主线 217 项，9 份 F0 清单 830 项及 74 项未暴露材料均无漂移。[上一版清单和校验代码](../archive/pre_agent_v5_portfolio_v2_20261217/SHA256SUMS)逐件核对通过。新清单摘要为 `51e4837253b5a9553a20f1a594d6be5707607f3b64c1510e6b88f9bfcac4d159`。原始资料和冻结研究结果保持不变。

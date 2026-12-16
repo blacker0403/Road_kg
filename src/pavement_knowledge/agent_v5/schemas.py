@@ -62,6 +62,7 @@ class TreatmentRate(Contract):
     price_mid: float = Field(gt=0, strict=True)
     price_hi: float = Field(gt=0, strict=True)
     setup_yuan: float = Field(ge=0, strict=True)
+    source: str | None = Field(None, max_length=160, pattern=r"\S")
 
     @model_validator(mode="after")
     def ordered(self):
@@ -73,7 +74,27 @@ class TreatmentRate(Contract):
 Score = Annotated[float, Field(ge=0, le=100, strict=True)]
 Allowance = Annotated[float, Field(ge=0, strict=True)]
 Indicator = Literal["pci", "rqi", "rdi", "sri", "pwi"]
-Strategy = Literal["quality", "performance", "economy", "low_carbon", "net_benefit"]
+Strategy = Literal["quality", "performance", "economy", "low_carbon", "net_benefit", "service"]
+DecayModel = Literal["markov", "modified_s", "exponential", "piecewise"]
+Recovery = dict[Literal["pci", "rqi", "rdi", "sri"], Annotated[float, Field(ge=0, le=1, strict=True)]]
+
+
+class ProjectEffect(Contract):
+    """Overrides can be limited to measured components, preserving all other sources."""
+    source: str = Field(max_length=160, pattern=r"\S")
+    life_years: int | None = Field(None, gt=0, strict=True)
+    min_length_m: Allowance | None = None
+    recovery: Recovery = {}
+
+
+class ProjectTreatment(Contract):
+    """A named local scenario for an existing reviewed method, never a new rule."""
+    price_yuan_m2: float = Field(gt=0, strict=True)
+    setup_yuan: Allowance
+    min_length_m: Allowance
+    life_years: int = Field(gt=0, strict=True)
+    recovery: Recovery = Field(min_length=4)
+    source: str = Field(min_length=1, max_length=160, pattern=r"\S")
 
 
 class ImpactInputs(Contract):
@@ -83,7 +104,28 @@ class ImpactInputs(Contract):
     source: str = Field(default="项目设置", max_length=160)
 
 
+class PlanRequirement(Contract):
+    """An explicit planning/document floor at the standard grade and metric scope."""
+    source: str = Field(min_length=1, max_length=160, pattern=r"\S")
+    metric: Literal["PQI", "MQI"]
+    target_percent: Score | None = None
+    mean: Score | None = None
+    grade: Literal["expressway", "class_1", "class_2", "class_3", "class_4"] | None = None
+    road_class: Literal["national", "provincial", "rural"] | None = None
+
+    @model_validator(mode="after")
+    def has_floor(self):
+        if self.target_percent is None and self.mean is None:
+            raise ValueError("请填写规划文件的比例或均值。")
+        return self
+
+
 class LibraryPolicy(Contract):
+    planning_requirements: list[PlanRequirement] = []
+    planning_region: Literal["east", "central", "west"] | None = None
+    road_class: Literal["auto", "national", "provincial", "rural"] = "auto"
+    maintain_current: bool = True
+    decay_model: DecayModel = "markov"
     metric: Literal["PQI", "MQI"] = "PQI"
     strategy: Strategy = "quality"
     discount_rate: float = Field(.04, ge=0, le=1, strict=True)
@@ -102,6 +144,9 @@ class LibraryPolicy(Contract):
     preventive: dict[str, dict[str, list[Score] | Score]] = {}
     method_limits: dict[str, dict[Indicator, Score]] = {}
     cost_basis: Literal["lo", "mid", "hi"] = "hi"
+    allow_network_estimates: bool = True
+    scenarios: dict[str, ProjectTreatment] = {}
+    effects: dict[str, ProjectEffect] = {}
 
 
 class ProjectParameters(Contract):

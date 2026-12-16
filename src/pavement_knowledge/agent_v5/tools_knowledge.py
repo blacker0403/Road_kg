@@ -30,6 +30,14 @@ LISTS = ["l2_missing", "min_verification_set", "obstacles", "advisory_deviations
 @tool
 def search_domain_knowledge(query, project_id=EMPTY, top_k=5, char_budget=CONFIG["pcst"]["char_budget"],
                             *, projects_root=None):
+    from .portfolio_v2.lookup import lookup, topic
+    if subject := topic(query):
+        meta = WorkspaceManager(projects_root).get_project(project_id)
+        packet = lookup(meta, subject, top_k, char_budget)
+        if packet:
+            return output(packet, "已核对养护对策库、原表和关联条文。",
+                          mode="live_inference",source="local_corpus",units="元/㎡、年，项目试算参数与规范原文分列",
+                          refs=packet["verified_anchors"],dependencies=["approved_clause_graph","check_span","countermeasures_v2"])
     packed = search(query, top_k, char_budget, include_cases=project_id == ROAD)
     return output(packed, f"打包 {len(packed['cards'])} 条证据，逐字核验 {len(packed['verified_anchors'])} 处。",
                   mode="live_inference", source="local_corpus", units="原文字符，限已核验的条款与规则",

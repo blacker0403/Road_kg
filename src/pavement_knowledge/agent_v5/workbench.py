@@ -84,7 +84,7 @@ class Workbench:
         return dict(project_id=meta.project_id, plan_id=pid, route_id=route, corridors=corridors,
                     execution_mode=READ, is_counterfactual=False, units=units, unit_count=len(units), notice=notice)
 
-    def forecast(self, meta, route_id=None, segment_id=None, mode="auto", target_year=None, scenario="medium"):
+    def forecast(self, meta, route_id=None, segment_id=None, mode="auto", target_year=None, scenario="medium", decay_model=None):
         project = meta.project_id
         archived = mode in ("archived", READ) or (mode == "auto" and project == ROAD)
         if archived and project != ROAD:
@@ -107,7 +107,7 @@ class Workbench:
                 selection = dict(route_ids=[route_id] if route_id else None,
                                  segment_ids=[segment_id] if segment_id else None)
                 if meta.data_source == "project_parquet" and mode == "auto" and len(meta.years) > 1:
-                    projection = regional_projection(self.manager, meta, max(meta.years), scenario=scenario, **selection)
+                    projection = regional_projection(self.manager, meta, max(meta.years), scenario=scenario, decay_model=decay_model, **selection)
                     if target_year is not None:
                         projection["envelope"] = [r for r in projection["envelope"] if r["target_year"] == target_year]
                 frame, source = forecast_frame(project, self.manager, **selection)
