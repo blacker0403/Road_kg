@@ -119,14 +119,22 @@
   <dialog id="onboard" aria-labelledby="import-title">
     <div class="dialog-head"><h2 id="import-title">导入地区数据</h2><button class="icon-only" data-close aria-label="关闭导入"><svg><use href="#icon-close"/></svg></button></div>
     <form id="upload">
-      <label class="file-box"><svg><use href="#icon-upload"/></svg><strong>选择地区检测表</strong><span>UTF-8 CSV、XLSX 首张工作表或 Parquet</span>
+      <label class="file-box"><svg><use href="#icon-upload"/></svg><strong>选择地区检测表</strong><span>支持 UTF-8 CSV、Excel（.xlsx）和 Parquet</span>
         <input id="file" type="file" accept=".csv,.xlsx,.parquet" required>
       </label>
-      <p>请准备路线、单元 ID、年份与标准 PCI。包含方向、车道和起终桩号时可生成单元 ID。</p>
-      <button class="primary">预览字段映射 <svg><use href="#icon-arrow"/></svg></button>
+      <p>请准备路线编码和标准 PCI。没有单元编号时，可用方向和起终点桩号生成。下一步可选择一张工作表、填写检测年份并用中文匹配字段。</p>
+      <button class="primary">预览字段匹配 <svg><use href="#icon-arrow"/></svg></button>
     </form>
     <form id="mapping" hidden></form>
     <div id="import-error" role="alert"></div>
+  </dialog>
+  <dialog id="field-picker" aria-labelledby="picker-title">
+    <div class="dialog-head"><h2 id="picker-title"></h2><button class="icon-only" data-close aria-label="关闭字段选择"><svg><use href="#icon-close"/></svg></button></div>
+    <div class="picker-tools">
+      <input id="field-search" type="search" autofocus autocomplete="off" aria-label="搜索标准字段" placeholder="输入中文或缩写，如起点、损坏、PCI">
+      <button id="skip-field" type="button">跳过此列</button>
+    </div>
+    <div id="field-results"></div>
   </dialog>
   <div id="toast" role="status" hidden></div>
 </body>

@@ -116,11 +116,11 @@ def test_coverage_in_infeasible_and_ranked_answers(agent, tmp_path, network):
 
 def test_no_silent_backdating_or_masked_key_conflicts(tmp_path, network):
     invalid = network.assign(as_of_year=2027, pci_standard_t=None)
-    with pytest.raises(ValueError, match="latest"):
+    with pytest.raises(ValueError, match="最新检测年份"):
         ingest(tmp_path, pd.concat([network, invalid]))
-    with pytest.raises(ValueError, match="duplicate"):
+    with pytest.raises(ValueError, match="单元编号与年份重复"):
         ingest(tmp_path, pd.concat([network, network.iloc[:1].assign(pci_standard_t=None)]))
-    with pytest.raises(ValueError, match="Future traffic"):
+    with pytest.raises(ValueError, match="交通量年份不能晚于检测年份"):
         ingest(tmp_path, network.assign(traffic_year=2027))
     assert not (tmp_path/"projects/mixed").exists()
 

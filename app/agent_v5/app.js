@@ -176,7 +176,9 @@ function renderProject() {
     ["检测年份", [...new Set([m.years[0], m.years.at(-1)])].join(" – ")]] : [["资料范围", "规范与工法"]];
   $("project-stats").replaceChildren(el("div", "caption", icon("database"), "项目概况"),
     ...stats.map(([k,v]) => el("div", "row", k, el("b", "", v))));
-  if (m.import_issues?.count) $("project-stats").append(note(
+  if (m.import_issues?.missing_markers) $("project-stats").append(note(
+    `${number(m.import_issues.missing_markers)} 个指标标为缺测，已保留原始标记。`,"fine"));
+  if (m.import_issues?.count || m.import_issues?.excluded_observations) $("project-stats").append(note(
     `导入时发现 ${m.import_issues.count} 项异常，排除 ${m.import_issues.excluded_observations} 条观测。详见项目内 import_issues.jsonl。`,"diagnostic"));
 }
 function constraints() {
@@ -418,6 +420,15 @@ async function send(message) {
 }
 
 function unitLink(id) { return button(id, () => inspect(id), "link"); }
+function importedValue(key, value) {
+  if (value == null) return "—";
+  if (["start_m","end_m","segment_length_m"].includes(key)) return number(value,3) + " 米";
+  if (key === "highway_grade") return label({expressway:"高速公路",class_1:"一级公路",class_2:"二级公路",class_3:"三级公路",class_4:"四级公路"},value);
+  if (key === "pavement_type") return label({asphalt:"沥青路面",cement:"水泥混凝土路面"},value);
+  if (key === "structure_category") return label({subgrade:"路基",bridge:"桥梁",tunnel:"隧道"},value);
+  if (typeof value === "boolean") return value ? "是" : "否";
+  return value;
+}
 const regions = {POS_FULL:"条件满足", POS_L1:"可备选", NEG:"硬条件不符", BND_L1_MISSING:"待补资料", BND_ADVISORY:"建议偏离", POS_PRETREAT:"需预处治"};
 function matrix(rules) {
   if (!rules.decisions.length) return note(rules.notice || "暂无可用的筛查记录。");
@@ -441,7 +452,10 @@ async function inspect(id) {
       s.route = row.route_id;
       s.segment = id;
       return openTab("forecast");
-    }, "link","pin"), panel("database","工程事实", badges(f), details("单元与来源", f.units),
+    }, "link","pin"), panel("database","工程事实", badges(f),
+      Object.keys(s.catalog.import_labels || {}).length > 0 && disclosure("导入字段与原表资料",
+        table(["中文字段","检测值或原表记录"],Object.entries(s.catalog.import_labels).map(([key,name])=>[name,importedValue(key,row[key])]))),
+      details("单元与来源", f.units),
       ...Object.entries({historical_metrics:"历年检测", distress_items:"病害明细", structures:"结构", traffic:"交通",
         maintenance_records:"养护标注", conflicts:"冲突记录"}).map(([key,title]) => details(`${title} · ${f[key].length} 条`, f[key]))),
       panel("book","规范适用性",matrix(u.rules)), panel("chart","预测与排序", annual(u.forecast), details("SMAA-2 排序", u.smaa)),
@@ -958,74 +972,244 @@ function showImport() {
   $("upload").reset();
   $("upload").hidden = false;
   $("mapping").hidden = true;
+  $("import-title").textContent = "导入地区数据";
   $("import-error").textContent = "";
   if (!$("onboard").open) $("onboard").showModal();
 }
+async function importAction(form, progress, fn) {
+  const submit = form.querySelector(".primary"), previous = [...submit.childNodes];
+  form.inert = true;
+  submit.textContent = progress;
+  $("import-error").textContent = "";
+  try { await fn(); }
+  catch (err) {
+    $("import-error").textContent = err.message;
+    $("import-error").scrollIntoView({block:"nearest"});
+  } finally {
+    form.inert = false;
+    submit.replaceChildren(...previous);
+  }
+}
 function importStep(form, fn) {
-  form.onsubmit = async e => {
+  form.onsubmit = e => {
     e.preventDefault();
-    const submit = form.querySelector(".primary");
-    submit.disabled = true;
-    $("import-error").textContent = "";
-    try { await fn(); }
-    catch (err) {
-      $("import-error").textContent = err.message;
-      $("import-error").scrollIntoView({block:"nearest"});
-    } finally { submit.disabled = false; }
+    importAction(form, form.id === "upload" ? "正在读取表头和样例…" : "正在创建项目…", fn);
   };
+}
+const searchKey = text => text.normalize("NFKC").toLowerCase().replace(/[\s_（）()]/g,"");
+function fieldMatches(opt, text) {
+  return [opt.label,opt.key,...opt.aliases].some(word=>searchKey(word).includes(searchKey(text)));
+}
+function pickField(col, current, catalog, choose) {
+  const picker = $("field-picker"), search = $("field-search"), list = $("field-results");
+  $("picker-title").textContent = `为「${col}」选择标准字段`;
+  const done = key => { picker.close(); choose(key); };
+  $("skip-field").onclick = () => done("");
+  search.value = "";
+  search.oninput = () => {
+    list.replaceChildren();
+    let group;
+    for (const opt of catalog) {
+      if (!fieldMatches(opt,search.value)) continue;
+      if (opt.group !== group) {
+        group = opt.group;
+        list.append(el("h4","",group));
+      }
+      const item = button(opt.label,()=>done(opt.key));
+      item.setAttribute("aria-pressed",String(current === opt.key));
+      if (current === opt.key) item.append(icon("check"));
+      list.append(item);
+    }
+    if (!list.childElementCount) list.append(note("没有匹配的字段。请尝试其他名称或缩写。","fine"));
+    list.scrollTop = 0;
+  };
+  search.onkeydown = e => {
+    if (e.isComposing) return;
+    const first = list.querySelector("button");
+    if (e.key === "ArrowDown") { e.preventDefault(); first?.focus(); }
+    if (e.key === "Enter" && search.value.trim() && list.querySelectorAll("button").length === 1) {
+      e.preventDefault();
+      first.click();
+    }
+  };
+  search.oninput();
+  picker.showModal();
+}
+function mappingCheck(rows, year) {
+  const targets = new Map(), errors = [], duplicates = new Set();
+  const fields = new Set(), dated = new Set();
+  for (const row of rows) {
+    if (!row.key) continue;
+    fields.add(row.key);
+    if (row.year) dated.add(row.key);
+    const target = row.key + (row.year ? "@" + row.year : "");
+    if (targets.has(target)) {
+      const other = targets.get(target);
+      duplicates.add(other.col);
+      duplicates.add(row.col);
+      errors.push(`「${other.col}」和「${row.col}」都匹配了${row.label}，请只保留一列。`);
+    }
+    targets.set(target,row);
+  }
+  const fromLocation = !fields.has("segment_id") && ["route_id","direction_code","start_m","end_m"].every(k=>fields.has(k));
+  const needsYear = !fields.has("as_of_year") && !dated.size;
+  if (!fields.has("route_id")) errors.push("请匹配路线编码。");
+  if (!fields.has("pci_standard_t")) errors.push("请匹配标准 PCI。");
+  if (!fields.has("segment_id") && !fromLocation) errors.push("请匹配单元编号，或补齐行车方向、起点桩号和终点桩号。");
+  if (needsYear && !year) errors.push("请填写检测年份或匹配年份列。");
+  if (dated.size && fields.has("as_of_year")) errors.push("请在检测年份列和分年指标之间选择一种。");
+  for (const key of dated) if (targets.has(key)) errors.push(`${targets.get(key).label} 同时有分年和未分年的列，请核对年份。`);
+  return {fields,fromLocation,needsYear,errors,duplicates};
+}
+function renderMapping(data, p, projectName, savedOverrides = "") {
+  const form = $("mapping"), info = p.profile, catalog = data.field_options;
+  const byKey = new Map(catalog.map(opt=>[opt.key,opt]));
+  const multi = info.sheet_names.length > 1;
+  const defaultName = (p.file_path.replace(/\.[^.]+$/,"") + (multi ? "_" + info.sheet_name : ""))
+    .replace(/[^\p{L}\p{N}_-]/gu,"_").slice(0,96);
+  const id = Object.assign(el("input"),{name:"project",required:true,maxLength:96,value:projectName ?? defaultName});
+  const overrides = Object.assign(el("textarea"),{rows:4,placeholder:"{}",value:savedOverrides});
+  const sheet = select("import-sheet","工作表",info.sheet_names.map(n=>[n,n]),info.sheet_name, name=>{
+    const control = $("import-sheet");
+    importAction(form,"正在读取工作表…",async()=>{
+      control.value = info.sheet_name;
+      const next = await api(query("/projects/preview_sheet"),{staging_token:data.staging_token,sheet_name:name});
+      renderMapping(data,next,id.value === defaultName ? null : id.value,overrides.value);
+    });
+  });
+  sheet.hidden = !info.sheet_name;
+  const year = input("import-year",info.suggested_year ? "检测年份（取自表名）" : "整表检测年份",info.suggested_year,
+    {id:"import-year",min:1900,max:2099,step:1,placeholder:"填写四位年份"});
+  const grade = select("grade","默认公路等级",[["","不设置"],["expressway","高速公路"],["class_1","一级公路"],
+    ["class_2","二级公路"],["class_3","三级公路"],["class_4","四级公路"]]);
+  const search = Object.assign(el("input"),{type:"search",placeholder:"查找原始列或中文字段",autocomplete:"off"});
+  search.setAttribute("aria-label","筛选匹配表");
+  const filter = el("select");
+  filter.setAttribute("aria-label","按匹配状态筛选");
+  const summary = el("strong"), feedback = el("div","map-feedback"), empty = note("未找到对应的列。","fine");
+  feedback.setAttribute("role","status");
+  const create = el("button","primary","确认匹配并创建项目");
+  const rows = info.columns.map(col=>{
+    const [key,year] = (Object.hasOwn(p.mapping,col) ? p.mapping[col] : "").split("@");
+    const unit = el("select");
+    unit.setAttribute("aria-label",col + " 单位");
+    const row = {col,key,year,unit};
+    row.pick = button("",()=>pickField(col,row.key,catalog,key=>{
+      row.key = key;
+      if (!byKey.get(key)?.dated) row.year = "";
+      updateField(row);
+      refresh();
+    }),"field-choice");
+    row.pick.setAttribute("aria-haspopup","dialog");
+    row.date = Object.assign(el("input"),{type:"number",min:1900,max:2099,step:1,placeholder:"随表",value:year || ""});
+    row.date.setAttribute("aria-label",col + " 指标年份");
+    row.date.oninput = () => { row.year = row.date.value; refresh(); };
+    const example = el("span","map-example",info.samples[col] ?? "—");
+    example.title = example.textContent;
+    row.cells = [el("b","",col),example,number(info.missingness[col]),row.pick,el("div","",unit,row.date)];
+    updateField(row);
+    return row;
+  });
+  function updateField(row) {
+    const {col,key,pick,unit,date} = row;
+    const opt = byKey.get(key);
+    row.label = opt?.label || "跳过此列";
+    row.reference = Boolean(opt?.reference);
+    pick.textContent = row.label;
+    pick.classList.toggle("skip",!key);
+    pick.classList.toggle("reference",row.reference);
+    pick.setAttribute("aria-label",col + " 对应字段，" + row.label + (row.reference ? "，仅查阅" : ""));
+    unit.hidden = !["start_m","end_m","segment_length_m"].includes(key);
+    if (!unit.hidden) {
+      const units = [["m","米"],["km","千米"]];
+      if (key !== "segment_length_m") units.push(["K+m","K+米"]);
+      options(unit,units,unit.value || p.unit_hints[col]);
+    }
+    date.hidden = !byKey.get(key)?.dated;
+    date.value = row.year || "";
+  }
+  const grid = table(["原始列","样例值","缺失数","中文标准字段","单位 / 年份"],rows.map(r=>r.cells));
+  grid.querySelectorAll("tbody tr").forEach((tr,i)=>rows[i].tr=tr);
+  function filterRows() {
+    let visible = 0;
+    for (const row of rows) {
+      const visibleStatus = !filter.value || filter.value === (row.reference ? "reference" : row.key ? "matched" : "skipped");
+      const hit = searchKey(row.col).includes(searchKey(search.value)) || row.key && fieldMatches(byKey.get(row.key),search.value);
+      row.tr.hidden = !(visibleStatus && hit);
+      if (!row.tr.hidden) visible++;
+    }
+    empty.hidden = visible !== 0;
+  }
+  function refresh() {
+    const checked = mappingCheck(rows,$("import-year").value);
+    const count = rows.filter(r=>r.key && !r.reference).length;
+    const reference = rows.filter(r=>r.reference).length;
+    const skipped = rows.length - count - reference;
+    summary.textContent = `已匹配 ${count} 列，${reference ? "仅查阅 " + reference + " 列，" : ""}跳过 ${skipped} 列`;
+    options(filter,[["","全部列"],["matched","已匹配"],["reference","仅查阅"],["skipped","已跳过"]],filter.value);
+    grade.hidden = checked.fields.has("highway_grade");
+    year.hidden = !checked.needsYear;
+    $("import-year").disabled = year.hidden;
+    for (const row of rows) row.tr.classList.toggle("conflict",checked.duplicates.has(row.col));
+    const notes = [];
+    if (checked.fromLocation) notes.push(checked.fields.has("lane_code") ?
+      "单元编号按路线、方向、车道和起终点生成。" : "按路线、方向和起终点生成单元编号，车道留空。");
+    const scales = new Set(rows.filter(r=>!r.unit.hidden).map(r=>r.unit.selectedOptions[0].text));
+    if (checked.fields.has("pci_standard_t")) notes.push("请确认 PCI 为标准值。");
+    if (scales.size) notes.push(`里程按${[...scales].join("、")}读取。`);
+    if (rows.some(r=>r.year) && rows.some(r=>!r.date.hidden && !r.year)) notes.push("未标年份的指标只计入最新一年。");
+    if (info.duplicate_rows) notes.push(`原表有 ${number(info.duplicate_rows)} 行重复记录。`);
+    if (info.conflicting_rows) notes.push(`初次匹配发现 ${number(info.conflicting_rows)} 行主键冲突。`);
+    feedback.textContent = (checked.errors.length ? checked.errors : notes).join("");
+    feedback.classList.toggle("warn",checked.errors.length > 0);
+    create.disabled = checked.errors.length > 0;
+    filterRows();
+  }
+  search.oninput = filter.onchange = () => { filterRows(); grid.scrollTop = 0; };
+  for (const row of rows) row.unit.onchange = refresh;
+  search.onkeydown = e => { if (e.key === "Enter") e.preventDefault(); };
+  year.querySelector("input").oninput = refresh;
+  form.replaceChildren(el("div","map-file",el("h3","",p.file_path),`${number(info.row_count)} 行，${info.columns.length} 列`),
+    el("div","map-settings",sheet,el("label","","新项目编号",id),year,grade),feedback,
+    el("div","map-tools",summary,search,filter),grid,empty,
+    disclosure("本地单价、寿命与其他项目参数",el("label","","项目参数 JSON",overrides)),
+    el("div","options",button("重新选表",showImport),create));
+  $("upload").hidden = true;
+  $("import-title").textContent = "匹配地区数据字段";
+  form.hidden = false;
+  $("onboard").scrollTop = 0;
+  refresh();
+  importStep(form,async()=>{
+    let meta;
+    try { meta = JSON.parse(overrides.value || "{}"); }
+    catch { throw new Error("项目参数格式有误，请检查 JSON 的引号、逗号和括号。"); }
+    if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw new Error("项目参数须为 JSON 对象。");
+    if (info.sheet_name) meta.sheet_name = info.sheet_name;
+    if (!year.hidden) meta.as_of_year = $("import-year").valueAsNumber;
+    if (!grade.hidden && $("grade").value) meta.highway_grade = $("grade").value;
+    const columns = Object.create(null);
+    meta.unit_hints = Object.create(null);
+    for (const row of rows) {
+      if (row.key) columns[row.col] = row.key + (row.year ? "@" + row.year : "");
+      if (!row.unit.hidden) meta.unit_hints[row.col] = row.unit.value;
+    }
+    if (!/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u.test(id.value.trim())) throw new Error("项目编号可用中文、字母、数字、下划线和短横线，不能以点开头。");
+    const result = await api(query(`/projects/${enc(id.value.trim())}/confirm_mapping`),
+      {staging_token:data.staging_token,mapping:columns,metadata_overrides:meta});
+    $("onboard").close();
+    projects = (await api(query("/projects"))).projects;
+    await chooseProject(result.project_id);
+    toast(`已导入 ${result.project_id}，共 ${number(result.unit_count)} 个单元。`);
+  });
 }
 importStep($("upload"),async()=>{
   const file = $("file").files[0];
   if (!file) return;
   const payload = new FormData();
   payload.append("file",file);
-  const data = await api(query("/projects/upload"), payload);
-  const p = data.proposal, info = p.profile;
-  const mapping = $("mapping");
-  const fields = info.columns.map(col=>{
-    const field = Object.assign(el("input"),{value:p.mapping[col] || "",placeholder:"跳过此列"});
-    field.setAttribute("list","canonical");
-    field.setAttribute("aria-label",col + " 对应字段");
-    const unit = el("select");
-    unit.setAttribute("aria-label",col + " 桩号单位");
-    options(unit,["m","km","K+m"].map(n=>[n,n]),p.unit_hints[col]);
-    field.oninput = () => unit.hidden = !["start_m","end_m"].includes(field.value);
-    field.oninput();
-    return [col,info.missingness[col],field,unit];
-  });
-  const id = Object.assign(el("input"),{name:"project",required:true,maxLength:96,
-    value:file.name.replace(/\.[^.]+$/,"").replace(/[^\p{L}\p{N}_-]/gu,"_").slice(0,96)});
-  const overrides = Object.assign(el("textarea"),{rows:4,placeholder:"{}"});
-  const choices = Object.assign(el("datalist"),{id:"canonical"});
-  choices.append(...data.canonical_fields.map(k=>new Option(k,k)));
-  const warnings = [...p.ambiguities, ...p.missing_fields.map(name=>"待映射 " + name)];
-  mapping.replaceChildren(el("h3","",`${p.file_path} · ${info.row_count} 行 · ${info.columns.length} 列`),
-    note(`重复 ${info.duplicate_rows} 行，主键冲突 ${info.conflicting_rows} 行。请核对标准 PCI 口径与桩号单位。`,"fine"),
-    note(warnings.join(" · ") || "请核对字段映射。未映射的列不会导入。",warnings.length ? "diagnostic" : "fine"),
-    el("div","grid",el("label","","新项目 ID",id),select("grade","缺少等级列时使用",[["","不设置"],
-      ["expressway","高速公路"],["class_1","一级公路"],["class_2","二级公路"],["class_3","三级公路"],["class_4","四级公路"]])),
-    choices,table(["原始列","缺失","标准字段","单位"],fields),
-    disclosure("本地单价、寿命与其他项目参数",el("label","","项目参数 JSON",overrides)),
-    el("div","options",button("重新选表",showImport),el("button","primary","确认映射并创建独立项目")));
-  $("upload").hidden = true;
-  mapping.hidden = false;
-  importStep(mapping,async()=>{
-    const meta = JSON.parse(overrides.value || "{}");
-    if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw new Error("项目参数须为 JSON 对象。");
-    if ($("grade").value) meta.highway_grade = $("grade").value;
-    const columns = Object.create(null);
-    meta.unit_hints = Object.create(null);
-    for (const [col,,field,unit] of fields) {
-      if (field.value.trim()) columns[col] = field.value.trim();
-      if (!unit.hidden) meta.unit_hints[col] = unit.value;
-    }
-    const result = await api(query(`/projects/${enc(id.value.trim())}/confirm_mapping`),
-      {staging_token:data.staging_token,mapping:columns,metadata_overrides:meta});
-    $("onboard").close();
-    projects = (await api(query("/projects"))).projects;
-    await chooseProject(result.project_id);
-    toast(`已导入 ${result.project_id}，共 ${result.unit_count} 个单元。`);
-  });
+  const data = await api(query("/projects/upload"),payload);
+  if (!data.field_options) throw new Error("服务仍在使用旧版字段表，请重启 V5.2 工作台后重试。");
+  renderMapping(data,data.proposal);
 });
 $("profile").onchange = updateMode;
 $("project").onchange = e => chooseProject(e.target.value);

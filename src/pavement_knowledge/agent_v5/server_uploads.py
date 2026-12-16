@@ -16,14 +16,22 @@ from pavement_knowledge.knowledge_v4_1 import load_config
 
 from . import ROOT
 from .capability_gate import _number
-from .data_onboarding import ALIASES, DOMAINS, confirm_and_ingest, propose_schema_mapping
+from .data_onboarding import DOMAINS, confirm_and_ingest, propose_schema_mapping
 from .decision_inputs import settings
+from .import_fields import field_options, label
 from .schemas import Contract
-from .tools_knowledge import FACT_NAMES, screening_engine
+from .tools_knowledge import screening_engine
 
 
-class Confirmation(Contract):
+class StagedFile(Contract):
     staging_token: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class SheetPreview(StagedFile):
+    sheet_name: str
+
+
+class Confirmation(StagedFile):
     mapping: dict[str, str]
     metadata_overrides: dict[str, JsonValue] = {}
 
@@ -76,8 +84,9 @@ def stage(manager, name, content=None):
         with _input(path) as local:
             proposal = propose_schema_mapping(local)
         proposal.file_path = filename
-        extra = set().union(*load_config()["layers"].values()).difference(FACT_NAMES.values())
-        return dict(staging_token=token, proposal=proposal, canonical_fields=sorted(set(ALIASES) | extra))
+        options = field_options()
+        return dict(staging_token=token, proposal=proposal, field_options=options,
+                    canonical_fields=sorted(opt["key"] for opt in options))
     except (OSError, BadZipFile, ValueError) as exc:
         rmtree(folder)
         raise ValueError(f"无法读取 {filename}，请核对格式、编码和表头。") from exc
@@ -94,7 +103,7 @@ def _check_overrides(project_id, overrides):
         if key in overrides:
             value = str(overrides[key]).strip().lower()
             if DOMAINS.get(value, value) not in load_config()["domains"][key]:
-                raise ValueError(f"无法识别项目默认值 {key}。")
+                raise ValueError(f"无法识别「{label(key)}」的项目默认值。")
     if not (overrides.get("treatment_overrides") or overrides.get("cost_overrides")):
         return
     preview = SimpleNamespace(project_id=project_id, overrides=overrides)
@@ -107,17 +116,30 @@ def _check_overrides(project_id, overrides):
         raise ValueError("请核对工法编号、对应规则、单价上下限和寿命区间。") from exc
 
 
-def confirm(manager, project_id, body):
+def staged_file(manager, body):
     folder = _staging(manager) / body.staging_token
     if not folder.is_dir() or folder.is_symlink():
         raise KeyError("暂存文件不存在或已导入。")
     files = list(folder.iterdir())
     if len(files) != 1 or files[0].is_symlink() or not files[0].is_file():
         raise ValueError("暂存文件无效。")
+    return files[0]
+
+
+def preview_sheet(manager, body):
+    path = staged_file(manager, body)
+    with _input(path) as local:
+        proposal = propose_schema_mapping(local, body.sheet_name)
+    proposal.file_path = path.name
+    return proposal
+
+
+def confirm(manager, project_id, body):
+    path = staged_file(manager, body)
     if project_id.casefold() == "_staging":
         raise ValueError("请选择其他项目编号。")
     _check_overrides(project_id, body.metadata_overrides)
-    with _input(files[0]) as local:
+    with _input(path) as local:
         meta = confirm_and_ingest(project_id, local, body.mapping, body.metadata_overrides, manager.projects_root)
-    rmtree(folder)
+    rmtree(path.parent)
     return meta

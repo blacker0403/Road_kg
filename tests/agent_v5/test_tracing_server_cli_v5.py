@@ -622,3 +622,23 @@ console.log(JSON.stringify({state,urls}));
     diagnostic = client.get(root+"/forecast_v3_2", params=scope).raise_for_status().json()
     assert diagnostic["scenario"] == "high" and not diagnostic.get("intervention")
     assert client.get(root+"/forecast", params={"scenario": "Scenario-Full"}).status_code == 422
+
+
+def test_chinese_field_search_and_live_mapping_feedback():
+    from pavement_knowledge.agent_v5.import_fields import field_options
+
+    ui = _workbench_js("const optionsList = " + json.dumps(field_options()) + ";\n" + """
+const match = word => optionsList.filter(opt=>fieldMatches(opt,word)).map(opt=>opt.key);
+const rows = ["route_id","direction_code","start_m","end_m","pci_standard_t"]
+  .map(key=>({key,col:key,label:optionsList.find(opt=>opt.key===key).label}));
+const checked = mappingCheck(rows,"2025");
+const duplicate = mappingCheck([...rows,{...rows[0],col:"重复列"}],"2025");
+const years = mappingCheck(rows.map(r=>r.key==="pci_standard_t" ? {...r,year:"2024"} : r),"");
+console.log(JSON.stringify({start:match("路段起点"), pci:match("ｐＣＩ"), alias:match("实际编码"),
+  checked:checked.errors, generated:checked.fromLocation, missing:mappingCheck(rows,"").errors,
+  repeated:[...duplicate.duplicates], warning:duplicate.errors, wide:years.errors, needsYear:years.needsYear}));
+""")
+    assert ui["start"] == ["start_m"] and "pci_standard_t" in ui["pci"] and ui["alias"] == ["route_id"]
+    assert ui["checked"] == ui["wide"] == [] and ui["generated"] and not ui["needsYear"]
+    assert "检测年份" in ui["missing"][0] and "只保留一列" in ui["warning"][0]
+    assert ui["repeated"] == ["route_id", "重复列"]

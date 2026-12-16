@@ -8,6 +8,7 @@ from pavement_knowledge.knowledge_v4_1 import load_config
 
 from . import EMPTY
 from .data_onboarding import RANK_FIELDS
+from .import_fields import label
 from .planning_inputs import (ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
                       treatment_names)
 from .schemas import TypedClaim
@@ -27,8 +28,9 @@ TESTS = dict(PKG_FWD="弯沉与结构强度复核", PKG_CORING="取芯与病害�
 def guidance(meta):
     parts = [f"项目 {meta.project_id} 的完整度为 {meta.completeness_tier}。"]
     if meta.project_id == EMPTY:
-        parts.append("可直接讨论工法和规范。导入 CSV、XLSX 或 Parquet 时，先核对路线编号、单元 ID、检测年份和标准 PCI，"
-                     "确认映射、桩号单位与重复记录。")
+        parts.append("可直接讨论工法和规范。导入 CSV、XLSX 或 Parquet 时，请用中文匹配路线编码、检测年份和标准 PCI。"
+                     "没有单元编号时，可用路线、方向和起终点桩号生成，有车道时一并区分。"
+                     "Excel 可选择工作表，核对表名中的年份和桩号单位后再导入。")
     else:
         parts.append(f"已登记 {len(meta.route_ids)} 条路线。可先查工程事实和 L1 工法证据。")
     if meta.completeness_tier == "pci_only":
@@ -36,7 +38,7 @@ def guidance(meta):
     elif meta.completeness_tier in ("no_fwd", "no_history"):
         parts.append("先做 L1 比选，按 VoI 安排弯沉与取芯复核。历史不足时标明迁移预测的外推风险。")
     if meta.missing_fields:
-        parts.append("待补字段包括 " + "、".join(meta.missing_fields) + "。")
+        parts.append("待补字段包括" + "、".join(map(label, meta.missing_fields)) + "。")
     return "".join(parts)
 
 

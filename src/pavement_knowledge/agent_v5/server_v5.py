@@ -20,6 +20,7 @@ from .planning_inputs import (ARCHIVE, COMPARE, INSPECT, LCCA, PREDICT, SCREEN, 
                               _mounted_aliases, treatment_names)
 from .schemas import Contract, ToolReceipt
 from .engineering_state import session_lock
+from .import_fields import LABELS
 from .workbench import Workbench
 from .workbench_plans import PlanViews
 from . import llm_client_v5
@@ -208,6 +209,10 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             raise ValueError("请上传非空文件，文件名不可包含路径。")
         return await run_in_threadpool(server_uploads.stage, manager, name, content)
 
+    @app.post(API + "/projects/preview_sheet")
+    def preview_sheet(body: server_uploads.SheetPreview):
+        return server_uploads.preview_sheet(manager, body)
+
     @app.post(PROJECT + "/confirm_mapping")
     def confirm_mapping(project_id: str, body: server_uploads.Confirmation):
         with lock:
@@ -312,8 +317,13 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
         priced = catalog["treatments"]
         methods = treatment_names() | {tid: spec.get("name", tid) for tid, spec in priced.items()}
         routes = {r: f"{name} · {code}" for r, code, name in _mounted_aliases(mounted_database())} if project_id == ROAD else {}
+        if meta.data_source == "project_parquet" and "route_name" in meta.columns:
+            pairs = manager.units(project_id, columns=["route_id", "route_name"]).dropna().drop_duplicates()
+            unique = pairs[~pairs.route_id.duplicated(keep=False)]
+            routes = {r: f"{name} · {r}" for r, name in unique.itertuples(index=False, name=None) if name}
         return dict(**PlanViews(manager, meta).listing(), treatments=methods,
-                    priced_treatments=list(priced), route_names=routes)
+                    priced_treatments=list(priced), route_names=routes,
+                    import_labels={k: LABELS[k] for k in meta.columns if k in LABELS})
 
     @app.get(PROJECT + "/plans/compare")
     def compare(project_id: str, plan_a: str, plan_b: str):

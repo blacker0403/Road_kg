@@ -6,7 +6,8 @@ import re
 from unicodedata import normalize
 
 from . import CONFIG, domain_search
-from .data_onboarding import ALIASES, SCORES
+from .data_onboarding import SCORES
+from .import_fields import ALIASES
 
 _STANDARD = re.compile(r"\b(?:JTG|GB|DB\d*)\s*(?:/\s*T)?\s*[A-Z]?\s*\d{3,5}(?:-\d{1,4})*", re.I | re.ASCII)
 _CLAUSE = re.compile(r"(?<![\d.])(?:表\s*|第\s*)?\d+\.\d+(?:\.\d+)+(?![\d.])|(?:第|表)\s*\d+\.\d+(?![\d.])")

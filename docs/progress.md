@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-16）
 
-> **阅读提示**　按时间正序追加。最新记录见 [Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)，上一版见 [V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [V5.2 地区数据中文匹配](#agent-v5-import-20261216)，此前为 [Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -20,6 +20,7 @@
 | **Phase E 论文评价和独立盲评** | 2026-12-14 | `thesis_evaluation_v3` | 九项实验，四层合成迁移，六图双格式，60 对规范题、14 对排程题待独立评阅 | [Phase E 报告](../results/research/thesis_evaluation_v3/thesis_evaluation_v3_report.md) · [验收](#2026-12-14-phase-e--thesis-evaluation-v3) |
 | **主线 P0 与 P1 整改** | 2026-12-15 | 六份重建清单、原始快照、Agent 离线复核 | 14,090 单元分流，61 个施工段，复审前联合 411 项通过，复审后定向 204 项通过，零漂移 | [执行与验收](#remediation-20261215) · [逐文件差异](remediation_20261215_files.md) |
 | **Phase F 独立运行** | 2026-12-16 | Agent V5.2 · `agent_v5` · 8782 | 移除旧版代码，独立 PCI 8 项通过，离线和模拟各 19 通过、0 失败、11 待评 | [迁移与离线核验](#agent-v5-standalone-20261216) |
+| **Phase F 地区导入** | 2026-12-16 | Agent V5.2 中文字段匹配 | 5 张年度表分别导入，缺测与零值分开保留，支持查看原表分级 | [操作和回归](#agent-v5-import-20261216) |
 
 ---
 
@@ -2014,4 +2015,33 @@ uv run --no-sync --frozen --offline --no-env-file python -B scripts/prediction_v
 uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --mode offline --split all --agents v5 --out results/research/agent_v5/standalone_20261216
 uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --mode mock --split all --agents v5 --out results/research/agent_v5/standalone_20261216
 uv run --no-sync --frozen --offline --no-env-file python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+<a id="agent-v5-import-20261216"></a>
+## 2026-12-16 · Phase F · 地区数据中文匹配
+
+在 [V5.2 工作台](http://127.0.0.1:8782/agent_v5/) 选择「导入地区数据」和「预览字段匹配」。同一份 Excel 可切换工作表。切换后重新读取该表的表头、样例、缺失数和年度，每次确认创建一个独立项目。CSV 和 Parquet 仍可用。预览不创建项目。
+
+- 在「中文标准字段」列点开任一单元格，可搜索中文名称、别名或缩写。统计栏可筛选已匹配、仅查阅和已跳过的列。重复选用同一字段会同时标出冲突列，改配或跳过其中一列即可。
+- 年份列或分年指标优先。两者都缺时，工作表名中唯一的四位年份会预填到「检测年份」，可手动修改。表名有多个年份时需自行填写。起终点和路段长度可逐列选择米或千米，桩号也支持 K+米。无单位时会根据起终差与路段长度建议单位，确认前仍需核对。
+- 没有单元编号时，按路线、方向、起终点和已有车道生成稳定编号。车道未知时保留为空，同一路段同年冲突仍需区分。路段级数据可做工程查询和初筛，缺车道的单元不进入车道级排序或计价。
+- 标准 PCI、修补折减值、分级字段分别处理。检测指标中的横线保留原值和来源，按缺测统计，实测零值仍参与计算。原表分级、收费属性、修补和病害数量等标为「仅查阅」，可在「研究工作台 → 单元详情 → 导入字段与原表资料」查看。修补痕迹不作为已施工记录。
+- [中文字段字典](../src/pavement_knowledge/agent_v5/import_fields.py)、[导入逻辑](../src/pavement_knowledge/agent_v5/data_onboarding.py) 与 [浏览器界面](../app/agent_v5/app.js) 共用稳定字段编号。切表使用同一暂存令牌。确认时按所选工作表重新读取并保留源文件名、工作表、行号和单位选择。
+
+### 验证范围
+
+七个测试目录联合回归 **638 项通过**，耗时 192.38 秒，其中包括新增的 12 项[地区表导入](../tests/agent_v5/test_regional_import.py)和[前端匹配状态测试](../tests/agent_v5/test_tracing_server_cli_v5.py)。
+
+在本地隔离目录对工作簿的 5 张年度表逐张预览、导入和回读，核对单元数、年份、技术等级、路面类别和米制长度。首表的列均已匹配或保留为仅查阅，部分早期工作表仍有跳过的列。可在确认前筛选「已跳过」逐列核对。首表经 Chrome 完成中文查找、键盘选取、跳过与改配、冲突提示、切表、确认、路线选择器与单元详情检查，桌面和 390 像素窄屏无横向溢出。原始工作簿导入前后 SHA-256 相同，未将原表、截图、私有项目和账本加入版本库。验证未向外部模型发送请求。
+
+[更新前的主线清单与核验代码](../archive/pre_agent_v5_import_20261216/SHA256SUMS) 保留在独立目录。既有 144 项受控资产的摘要保持原值。新主线 186 项，登记清单 SHA-256 为 `44dbaee130f9a445e7067afdfcd616cb25cfabe82f1dd722232090ae551aa65f`。Phase E 核验 376 项、9 份 F0 清单 830 项、未暴露项 74 项，均无漂移。登记切换时旧进程因内存中的清单摘要过期而暂时返回 500。按用户确认正常停止旧进程，以当前 macOS 登录会话独立启动 8782 的 live / Pro 服务，复测健康状态、项目数、4 个静态文件及切表接口通过。未变更模型配置，无需启动下一个研究阶段。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+node --check app/agent_v5/app.js
+(cd archive/pre_agent_v5_import_20261216 && shasum -a 256 -c SHA256SUMS)
+uv run --locked --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$(mktemp -d /private/tmp/roadkg-import.XXXXXX)/full" --tb=short -W error::FutureWarning -q tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5 -o addopts='' -ra
+uv run --locked --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
 ```

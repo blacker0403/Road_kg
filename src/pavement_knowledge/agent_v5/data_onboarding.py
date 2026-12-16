@@ -3,15 +3,16 @@ import json
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
-import unicodedata
 from uuid import uuid4
 
 import numpy as np
 import pandas as pd
 
+from pavement_knowledge.core.hashing import digest
 from pavement_knowledge.knowledge_v4_1 import load_config
 
 from . import EMPTY, ROAD, ROOT
+from .import_fields import DISTANCES, INDICATORS, REFERENCE_FIELDS, YEAR, field_options, label, normalized
 from .schemas import ProjectMetadata, SchemaMappingProposal
 from .workspace_manager import WorkspaceManager, json_value
 
@@ -21,98 +22,134 @@ RANK_FIELDS = ["direction_code", "lane_code", "start_m", "end_m", "highway_grade
 GEOMETRY = [*RANK_FIELDS, "structure_category", "area_m2"]
 L1_KEYS = ["highway_grade", "pavement_type", "start_m", "end_m"]
 SCORES = ["pci_standard_t", "rqi_t", "rdi_t", "pbi_t", "sri_t"]
-ALIASES = {
-    "route_id": "路线 路线编号 路线编码 路线ID 道路编号 route road_id",
-    "segment_id": "单元 单元ID 路段ID 路段编号 单元编号 区间ID segment unit_id",
-    "direction_code": "方向 行车方向 路线方向 direction",
-    "lane_code": "车道 车道号 车道编码 lane",
-    "start_m": "起点 起点桩号 起始桩号 起点里程 起桩 起点米 start start_stake from",
-    "end_m": "终点 终点桩号 结束桩号 终点里程 止桩 终点米 end end_stake to",
-    "as_of_year": "年份 年度 基准年 检测年份 评定年份 检测年 year evaluation_year",
-    "highway_grade": "公路等级 道路等级 技术等级 grade",
-    "pavement_type": "路面类型 路面材质 路面种类 surface",
-    "pci_standard_t": "PCI 标准PCI PCI标准 PCI标准值 PCI_standard 路面损坏状况指数",
-    "rqi_t": "RQI 行驶质量指数", "rdi_t": "RDI 车辙深度指数", "sri_t": "SRI 抗滑性能指数",
-    "pwi_t": "PWI 路面磨耗指数",
-    "pbi_t": "PBI 路面跳车指数", "pqi_t": "PQI", "pssi": "PSSI_t 结构强度指数",
-    "structure_category": "构造物 结构类别 构造物类型 结构类型 structure",
-    "area_m2": "面积 检测面积 路面面积 inspected_area_m2 area",
-    "width_m": "宽度 车道宽度 车道宽 路面宽度 width",
-    "natural_traffic_veh_per_day": "交通量 日均交通量 AADT traffic",
-    "service_age_years": "服役年限 路龄 使用年限 age",
-    "traffic_year": "交通年份", "heavy_vehicle_veh_per_day": "重车交通量",
-    "safety_recheck": "安全复核", "distress_items": "病害 病害明细 distress",
-    "maintenance_records": "养护记录 养护历史 maintenance", "rut_depth_mm": "车辙深度",
-    "source_record_id": "来源记录ID", "tau_crit": "预警阈值",
-}
-YEAR = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)")
+LOCATION = ["route_id", "direction_code", "start_m", "end_m"]
+TEXT_FIELDS = {"route_id", "segment_id", "direction_code", "lane_code", "route_name", "region_name",
+               "management_unit", "maintenance_unit", "source_record_id", *REFERENCE_FIELDS}
+MISSING_MARKS = {"-", "—", "－"}
 STAKE = re.compile(r"[Kk]?\s*(\d+)\s*\+\s*(\d+(?:\.\d+)?)")
 DOMAINS = {"高速公路": "expressway", "高速": "expressway", "一级": "class_1", "二级": "class_2",
-           "三级": "class_3", "四级": "class_4", "沥青": "asphalt", "沥青路面": "asphalt",
+           "三级": "class_3", "四级": "class_4", "水泥路面": "cement",
+           **{f"{name}级公路": f"class_{i}" for i, name in enumerate("一二三四", 1)},
+           "沥青": "asphalt", "沥青路面": "asphalt",
            "水泥混凝土": "cement", "水泥": "cement", "水泥混凝土路面": "cement",
            "路基": "subgrade", "roadbed": "subgrade", "桥梁": "bridge", "隧道": "tunnel"}
 
 
-def _read(file_path):
+def _read(file_path, sheet_name=None):
     path = Path(file_path).resolve()
     if any(path.is_relative_to(ROOT / d) for d in ("data", "results/research", "databases", "archive")):
         raise ValueError("Choose an external input, not a repository data or state file")
     opts = dict(dtype=object, keep_default_na=False, na_values=[""])
-    sheet = None
+    sheet, sheets = None, []
+    if sheet_name is not None and path.suffix.lower() != ".xlsx":
+        raise ValueError("只有 Excel 文件可以指定工作表。")
     if path.suffix.lower() == ".csv":
         df = pd.read_csv(path, encoding="utf-8-sig", **opts)
     elif path.suffix.lower() == ".xlsx":
         with pd.ExcelFile(path) as book:
-            sheet = book.sheet_names[0]
+            sheets = book.sheet_names
+            if not sheets or (sheet_name is not None and sheet_name not in sheets):
+                raise ValueError("找不到所选工作表，请重新选择。")
+            sheet = sheets[0] if sheet_name is None else sheet_name
             df = pd.read_excel(book, sheet_name=sheet, **opts)
     elif path.suffix.lower() == ".parquet":
         df = pd.read_parquet(path)
     else:
         raise ValueError("Expected .csv, .xlsx or .parquet")
     df.columns = df.columns.astype(str)
-    return df, sheet
+    return df, sheet, sheets
 
 
-def _key(s):
-    return re.sub(r"[\W_]", "", unicodedata.normalize("NFKC", s).lower())
+def _sheet_year(sheet):
+    years = set(YEAR.findall(sheet or ""))
+    return int(years.pop()) if len(years) == 1 else None
+
+
+def _distance_hints(df, mapping):
+    cols = {field: col for col, field in mapping.items() if field in DISTANCES}
+    hints, undecided = {}, []
+    for col, field in mapping.items():
+        if field not in DISTANCES:
+            continue
+        name = normalized(col)
+        if field != "segment_length_m" and df[col].dropna().astype(str).str.strip().str.fullmatch(STAKE).any():
+            hints[col] = "K+m"
+        elif name.endswith(("km", "千米", "公里")):
+            hints[col] = "km"
+        elif name.endswith(("m", "米")):
+            hints[col] = "m"
+        else:
+            undecided.append(col)
+    # An unlabelled length that equals a short fractional stake span supports a km
+    # suggestion. Never infer a scale from one absolute chainage alone.
+    unit = "m"
+    if undecided and DISTANCES <= cols.keys():
+        start, end, length = (pd.to_numeric(df[cols[k]], errors="coerce")
+                              for k in ("start_m", "end_m", "segment_length_m"))
+        span = end - start
+        valid = span.gt(0) & length.gt(0)
+        if valid.any() and np.allclose(span[valid], length[valid], atol=1e-6):
+            declared = set(hints.values())
+            if declared == {"km"} or (not declared and length[valid].median() < 10
+                                      and (start[valid] % 1 != 0).any()):
+                unit = "km"
+    hints.update(dict.fromkeys(undecided, unit))
+    return hints, undecided
+
+
+def _field_names():
+    return {normalized(alias): opt["key"] for opt in field_options()
+            for alias in (opt["key"], opt["label"], *opt["aliases"])}
+
+
+def _accepts_unit(field, unit):
+    if field in DISTANCES:
+        return unit in {"公里", "千米", "km", "米", "m"}
+    if field in INDICATORS:
+        return unit == "分"
+    return any(field.endswith(suffix) and unit in units for suffix, units in (
+        ("_m", {"米", "m"}), ("_mm", {"毫米", "mm"}), ("_m2", {"平方米", "m2"}),
+        ("_veh_per_day", {"辆日"})))
 
 
 def _proposal(df):
-    cfg = load_config()
-    fields = set(ALIASES).union(*cfg["layers"].values()) - {"pci", "rqi", "sri", "rdi", "pbi", "pqi", "pwi"}
-    names = {_key(alias): k for k in fields for alias in [k, *ALIASES.get(k, "").split()]}
-    mapping, hints, flags = {}, {}, []
+    names = _field_names()
+    mapping, flags = {}, []
     for col in df:
-        name = _key(col)
+        name = normalized(col)
         year = YEAR.search(name)
         if year:
             name = name.replace(year[0], "").strip("年")
         field = names.get(name)
         if not field:
-            field = names.get(re.sub(r"(?:公里|千米|米|km|mm|m2|m|平方米|辆日|分)$", "", name))
+            base = re.sub(r"(?:公里|千米|平方米|毫米|米|km|mm|m2|m|辆日|分)$", "", name)
+            field = names.get(base)
+            if field and not _accepts_unit(field, name[len(base):]):
+                continue
         if not field:
             continue
-        if field in ("start_m", "end_m"):
-            unit = "km" if name.endswith(("km", "千米", "公里")) else "m"
-            if df[col].dropna().astype(str).str.fullmatch(STAKE).any():
-                unit = "K+m" if unit == "m" else unit
-            elif not name.endswith(("m", "米", "公里")):
-                flags.append(f"{col}: confirm stake unit (assumed m)")
-            hints[col] = unit
+        if field == "natural_traffic_veh_per_day" and name == "交通量":
+            values = df[col].dropna().astype(str).str.strip()
+            if len(values) and values.str.endswith("交通").all():
+                field = "traffic_class"
         if name == "pci":
-            flags.append(f"{col}: confirm standard PCI, not repaired PCI")
-        if year and field in (*SCORES, "pqi_t", "pwi_t", "pssi"):
+            flags.append(f"请确认「{col}」为标准 PCI，修补折减值应跳过。")
+        if year and field in INDICATORS:
             field += "@" + year[0]
         if field in mapping.values():
-            flags.append(f"{field}: multiple source columns")
+            flags.append(f"多列匹配到「{label(field)}」，请只保留一列。")
         mapping[col] = field
+    hints, undecided = _distance_hints(df, mapping)
+    if undecided:
+        scale = "千米" if hints[undecided[0]] == "km" else "米"
+        flags.append(f"「{'、'.join(undecided)}」未标单位，建议按{scale}读取，请核对。")
     if any("@" in k for k in mapping.values()):
-        for k in set(mapping.values()) & set([*SCORES, "pqi_t", "pwi_t", "pssi"]):
-            flags.append(f"{k}: undated observation assigned only to the latest year")
+        for k in sorted(set(mapping.values()) & INDICATORS):
+            flags.append(f"未注明年份的「{label(k)}」只计入最新一年。")
     return mapping, hints, flags
 
 
-def _profile(df, mapping, hints, sheet):
+def _profile(df, mapping, hints, sheet, sheets):
     inverse = {v: k for k, v in mapping.items()}
     keys = [inverse[k] for k in KEY if k in inverse]
     # Profile nested values by content without flattening the stored Parquet columns.
@@ -124,27 +161,35 @@ def _profile(df, mapping, hints, sheet):
     if len(keys) == len(KEY) and len(df):
         conflicts = int(comparable.drop_duplicates().duplicated(keys, keep=False).sum())
     years = [c for c in df if YEAR.search(c) or mapping.get(c) == "as_of_year"]
-    return dict(row_count=len(df), columns=df.columns.tolist(), sheet_name=sheet, year_columns=years,
-                unit_hints=hints, missingness=df.isna().sum().to_dict(),
+    samples, missing = {}, {}
+    for col, values in comparable.items():
+        available = values.dropna()
+        if mapping.get(col, "").partition("@")[0] in INDICATORS or mapping.get(col) in REFERENCE_FIELDS:
+            available = available[~available.isin(MISSING_MARKS)]
+        missing[col] = len(values) - len(available)
+        samples[col] = str(available.iloc[0])[:48] if len(available) else None
+    return dict(row_count=len(df), columns=df.columns.tolist(), sheet_name=sheet, sheet_names=sheets,
+                suggested_year=_sheet_year(sheet), year_columns=years, samples=samples,
+                unit_hints=hints, missingness=missing,
                 duplicate_rows=int(comparable.duplicated().sum()), conflicting_rows=conflicts)
 
 
-def profile_dataset(file_path):
-    df, sheet = _read(file_path)
-    mapping, hints, _ = _proposal(df)
-    return _profile(df, mapping, hints, sheet)
+def profile_dataset(file_path, sheet_name=None):
+    return propose_schema_mapping(file_path, sheet_name).profile
 
 
-def propose_schema_mapping(file_path):
-    df, sheet = _read(file_path)
+def propose_schema_mapping(file_path, sheet_name=None):
+    df, sheet, sheets = _read(file_path, sheet_name)
     mapping, hints, flags = _proposal(df)
     fields = {v.split("@")[0] for v in mapping.values()}
-    if any("@" in v for v in mapping.values()):
+    if any("@" in v for v in mapping.values()) or _sheet_year(sheet):
         fields.add("as_of_year")
+    if set(LOCATION) <= fields:
+        fields.add("segment_id")
     return SchemaMappingProposal(file_path=str(file_path), mapping=mapping, unit_hints=hints,
                                  ambiguities=flags, unmapped_columns=[c for c in df if c not in mapping],
                                  missing_fields=sorted(set(CORE)-fields),
-                                 profile=_profile(df, mapping, hints, sheet))
+                                 profile=_profile(df, mapping, hints, sheet, sheets))
 
 
 def _stake(value, unit):
@@ -161,13 +206,13 @@ def _long_form(df):
     if not dated:
         return df
     if "as_of_year" in df:
-        raise ValueError("Choose either a year column or year-specific indicators")
+        raise ValueError("检测年份列和自带年份的指标列只能选择一种。")
     base = df.drop(columns=list(dated))
     if set(base).intersection(k for k, _ in dated.values()):
-        raise ValueError("Ambiguous dated and undated columns for the same observation")
+        raise ValueError("同一指标不能同时匹配带年份和不带年份的列。")
     years = sorted({y for _, y in dated.values()})
     # Undated measurements must not become historical training features.
-    stable = [*GEOMETRY, "route_id", "segment_id", "width_m", "source_record_id", "source_row",
+    stable = [*GEOMETRY, "route_id", "segment_id", "segment_length_m", "width_m", "source_record_id", "source_row",
               "source_file", "source_sheet", "source_locator"]
     identity = base[base.columns.intersection(stable)]
     return pd.concat([(base if year == years[-1] else identity).assign(
@@ -175,16 +220,37 @@ def _long_form(df):
         for year in years], ignore_index=True)
 
 
+def _location_ids(df):
+    # Preserve existing lane IDs. Chinese or lane-free locations get a stable,
+    # queryable key without inventing a lane or exposing a path in chat.
+    def segment(route, direction, lane, start, end):
+        if pd.notna(lane) and all(re.fullmatch(r"[\w-]+", v, re.ASCII) for v in (route, direction, lane)):
+            return f"{route}/{direction}/{lane}/{start}/{end}"
+        location = [route, direction, lane if pd.notna(lane) else None, start, end]
+        return "SEG_" + digest(json.dumps(location, ensure_ascii=False))[:16]
+
+    cols = ["route_id", "direction_code", "lane_code", "start_m", "end_m"]
+    return [segment(*row) for row in df.reindex(columns=cols).itertuples(index=False, name=None)]
+
+
 def _normalize(raw, mapping, overrides, sheet, path):
     if not set(mapping) <= set(raw) and set(mapping.values()) <= set(raw):
         mapping = {src: dest for dest, src in mapping.items()}
-    if set(mapping)-set(raw) or len(set(mapping.values())) != len(mapping):
-        raise ValueError("Missing source column or ambiguous canonical mapping")
+    if set(mapping) - set(raw):
+        raise ValueError("所选工作表中找不到原始列，请重新匹配。")
     cfg = load_config()
-    known = set(ALIASES).union(*cfg["layers"].values())
-    unknown = {k.split("@")[0] for k in mapping.values()} - known
-    if unknown:
-        raise ValueError(f"Unknown canonical fields: {sorted(unknown)}")
+    names = _field_names()
+    known = set(names.values())
+    resolved = {}
+    for src, target in mapping.items():
+        key, sep, year = target.partition("@")
+        field = names.get(normalized(key))
+        if not field or (sep and (field not in INDICATORS or not YEAR.fullmatch(year))):
+            raise ValueError(f"「{src}」的目标字段或指标年份无效，请重新选择。")
+        resolved[src] = field + sep + year
+    mapping = resolved
+    if len(set(mapping.values())) != len(mapping):
+        raise ValueError("多个原始列匹配到同一标准字段，请只保留一列。")
     df = raw[list(mapping)].rename(columns=mapping).copy()
     df["source_row"] = np.arange(len(df)) + (1 if path.suffix.lower() == ".parquet" else 2)
     df["source_file"], df["source_sheet"] = path.name, sheet
@@ -195,6 +261,12 @@ def _normalize(raw, mapping, overrides, sheet, path):
     else:
         df["source_record_id"] = df.source_locator
     df = _long_form(df)
+    if "as_of_year" not in df:
+        year = overrides.get("as_of_year", _sheet_year(sheet))
+        if not YEAR.fullmatch(str(year)):
+            raise ValueError("请选择检测年份列，或为整张表填写四位检测年份。")
+        df["as_of_year"] = int(year)
+        overrides["as_of_year"] = int(year)
     for k in ["highway_grade", "pavement_type", "structure_category", "width_m"]:
         if k not in df and k in overrides:
             df[k] = overrides[k]
@@ -204,24 +276,26 @@ def _normalize(raw, mapping, overrides, sheet, path):
     def isolate(field, mask, reason):
         if not mask.any():
             return
-        for idx in df.index[mask]:
-            row = original.loc[idx]
-            value = row[field]
-            issues.append(dict(source_locator=row.source_locator, source_record_id=str(row.source_record_id),
-                               source_row=int(row.source_row), as_of_year=str(row.get("as_of_year", "")),
-                               segment_id=str(row.get("segment_id", "")), field=field, reason=reason,
+        cols = ["source_locator", "source_record_id", "source_row", "as_of_year", field]
+        rows = original.loc[mask, cols]
+        for idx, loc, rid, row, year, value in rows.itertuples(name=None):
+            issues.append(dict(source_locator=loc, source_record_id=str(rid), source_row=int(row),
+                               as_of_year=str(year), segment_id=str(original.at[idx, "segment_id"])
+                               if "segment_id" in original else "", field=field, reason=reason,
                                original_value=None if pd.isna(value) else str(value),
                                action="exclude_observation" if field == "pci_standard_t" else "set_missing"))
         df.loc[mask, field] = np.nan
 
-    for src, field in mapping.items():
-        if field in ("start_m", "end_m"):
-            unit = overrides.get("unit_hints", {}).get(src, overrides.get("stake_unit"))
-            if unit is None:
-                unit = "km" if _key(src).endswith(("km", "公里", "千米")) else "m"
-            if unit not in ("km", "m", "K+m"):
-                raise ValueError(f"Unknown stake unit: {unit}")
-            df[field] = df[field].map(lambda v: _stake(v, unit))
+    hints, _ = _distance_hints(raw, mapping)
+    for src, suggested in hints.items():
+        field = mapping[src]
+        unit = overrides.get("unit_hints", {}).get(src, overrides.get("stake_unit", suggested))
+        if unit not in ("km", "m", "K+m") or (field == "segment_length_m" and unit == "K+m"):
+            raise ValueError(f"请为「{src}」选择有效的单位。")
+        df[field] = df[field].map(lambda v: _stake(v, unit))
+        hints[src] = unit
+    if hints:
+        overrides["unit_hints"] = hints
     for col in sorted(set(cfg["domains"]) & set(df)):
         df[col] = df[col].map(lambda v: DOMAINS.get(str(v).strip().lower(), str(v).strip().lower())
                               if pd.notna(v) else None)
@@ -238,23 +312,26 @@ def _normalize(raw, mapping, overrides, sheet, path):
             df["invalid_safety_input"] = invalid | df.get("invalid_safety_input", False)
         isolate(col, invalid, "invalid_boolean")
         df[col] = values
-    numbers = known - set(cfg["domains"]) - booleans - {"route_id", "segment_id", "direction_code",
-              "lane_code", "distress_items", "maintenance_records", "source_record_id"}
-    scores = set(SCORES) | set(cfg["index_fields"]) | {"pssi", "pqi_t", "pwi_t"}
+    numbers = known - set(cfg["domains"]) - booleans - TEXT_FIELDS - {"distress_items", "maintenance_records"}
+    scores = INDICATORS | {"dr_pct"}
     nonnegative = (set().union(*cfg["layers"].values())
                    - set(cfg["signed_fields"])) | {"natural_traffic_veh_per_day", "heavy_vehicle_veh_per_day",
-                                                   "service_age_years"}
+                                                   "service_age_years", "iri_m_per_km"}
     for col in sorted(numbers & set(df)):
         values = pd.to_numeric(df[col], errors="coerce").astype(float)
         df[col] = values
         invalid = original[col].notna() & ~np.isfinite(values)
         if col in ("as_of_year", "traffic_year"):
             if invalid.any() or (values.dropna() % 1 != 0).any():
-                raise ValueError(f"Expected integer year: {col}")
+                raise ValueError(f"「{label(col)}」应填写整数年份。")
             continue
+        if col in INDICATORS:
+            marker = original[col].isin(MISSING_MARKS)
+            isolate(col, marker, "missing_marker")
+            invalid &= ~marker
         if col in scores:
             invalid |= values.notna() & ~values.between(0, 100)
-        elif col in {"area_m2", "width_m", "tau_crit"}:
+        elif col in {"area_m2", "width_m", "tau_crit", "segment_length_m"}:
             invalid |= values.le(0) | ((col == "tau_crit") & values.gt(100))
         elif col in nonnegative:
             invalid |= values.lt(0)
@@ -269,28 +346,30 @@ def _normalize(raw, mapping, overrides, sheet, path):
         if "width_m" in df:
             area = df.width_m * length
             df["area_m2"] = df.area_m2.fillna(area) if "area_m2" in df else area
-        location = ["route_id", "direction_code", "lane_code", "start_m", "end_m"]
-        if "segment_id" not in df and set(location) <= set(df) and not df[location].isna().any().any():
-            df["segment_id"] = df[location].astype(str).agg("/".join, axis=1)
-    if set(CORE)-set(df) or df[KEY].isna().any().any():
-        raise ValueError(f"Required nonmissing columns: {CORE}")
-    df["as_of_year"] = df.as_of_year.astype(int)
-    for c in {"route_id", "segment_id", "source_record_id", "direction_code", "lane_code"} & set(df):
+    for c in TEXT_FIELDS & set(df):
         df[c] = df[c].map(lambda v: str(v).strip() if pd.notna(v) else None)
         if c in ("direction_code", "lane_code"):
             isolate(c, df[c].eq(""), "empty_location")
-        elif df[c].eq("").any():
-            raise ValueError(f"Empty identifier: {c}")
+        elif c in KEY and df[c].eq("").any():
+            raise ValueError(f"「{label(c)}」不能为空。")
+    if "segment_id" not in df:
+        if not set(LOCATION) <= set(df) or df[LOCATION].isna().any().any():
+            raise ValueError("请匹配单元编号，或提供完整的路线编码、行车方向、起点桩号和终点桩号。")
+        df["segment_id"] = _location_ids(df)
+    for col in CORE:
+        if col not in df or (col in KEY and df[col].isna().any()):
+            raise ValueError(f"请匹配「{label(col)}」并检查空值。")
+    df["as_of_year"] = df.as_of_year.astype(int)
     if df.duplicated(["segment_id", "as_of_year"]).any() or df.groupby("segment_id").route_id.nunique().gt(1).any():
-        raise ValueError("Conflicting or duplicate segment/year keys; provide network-unique segment IDs")
+        raise ValueError("单元编号与年份重复或跨路线冲突，请核对车道，或指定全网唯一的单元编号。")
     spatial = [c for c in ("direction_code", "lane_code", "start_m", "end_m") if c in df]
     if spatial and df.groupby("segment_id")[spatial].nunique().gt(1).any().any():
-        raise ValueError("Segment location changes across observation years")
+        raise ValueError("同一单元在不同年份的位置不一致，请核对方向、车道和桩号。")
     if "traffic_year" in df and df.traffic_year.gt(df.as_of_year).any():
-        raise ValueError("Future traffic data")
+        raise ValueError("交通量年份不能晚于检测年份。")
     valid = df.pci_standard_t.notna()
     if len(df) and not (valid & df.as_of_year.eq(df.as_of_year.max())).any():
-        raise ValueError("No valid PCI in the latest observation year")
+        raise ValueError("最新检测年份没有有效的标准 PCI，请检查所选列和分值。")
     return df.loc[valid].copy(), mapping, issues
 
 
@@ -317,20 +396,26 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
     manager = WorkspaceManager(projects_root)
     root = manager.project_dir(project_id)
     if project_id in (EMPTY, ROAD) or root.exists():
-        raise ValueError("Choose a new, non-reserved project_id")
+        raise ValueError("该项目编号已存在或被保留，请换一个新编号。")
+    overrides = dict(metadata_overrides or {})
     if isinstance(mapping, SchemaMappingProposal):
+        if mapping.profile["sheet_name"]:
+            overrides.setdefault("sheet_name", mapping.profile["sheet_name"])
         mapping = mapping.mapping
-    overrides = metadata_overrides or {}
-    raw, sheet = _read(file_path)
+    raw, sheet, _ = _read(file_path, overrides.get("sheet_name"))
     panel, mapping, issues = _normalize(raw, mapping, overrides, sheet, Path(file_path))
     years = sorted(panel.as_of_year.unique().tolist())
     units = panel[panel.as_of_year.eq(years[-1])] if years else panel
     tier, missing = _tier(units, years)
+    markers = sum(i["reason"] == "missing_marker" for i in issues)
+    audit = dict(count=len(issues) - markers, excluded_observations=sum(
+        i["action"] == "exclude_observation" for i in issues))
+    if markers:
+        audit["missing_markers"] = markers
     meta = ProjectMetadata(project_id=project_id, data_source="project_parquet", data_version=uuid4().hex,
                            years=years, route_ids=sorted(panel.route_id.unique()), unit_count=len(units),
                            input_coverage=input_coverage(units),
-                           import_issues=dict(count=len(issues), excluded_observations=sum(
-                               i["action"] == "exclude_observation" for i in issues)),
+                           import_issues=audit,
                            completeness_tier=tier, missing_fields=missing, columns=list(units),
                            overrides=overrides, mapping=mapping, source_file=Path(file_path).name)
     root.parent.mkdir(parents=True, exist_ok=True)

@@ -102,7 +102,7 @@ def test_column_audit_stakes_ambiguity_and_conflicts(tmp_path, isolated):
     assert p.profile["duplicate_rows"] == 1 and p.profile["conflicting_rows"] == 2
     assert p.profile["missingness"]["备注"] == 3 and p.profile["year_columns"] == ["年份"]
     assert p.unit_hints["起点桩号(km)"] == "km" and "修补PCI" not in p.mapping and p.ambiguities
-    with pytest.raises(ValueError, match="duplicate"):
+    with pytest.raises(ValueError, match="单元编号与年份重复"):
         confirm_and_ingest("conflict", path, p, projects_root=tmp_path)
     path.write_text("\n".join(path.read_text().splitlines()[:2]))
     meta = confirm_and_ingest("local", path, p, projects_root=tmp_path)
