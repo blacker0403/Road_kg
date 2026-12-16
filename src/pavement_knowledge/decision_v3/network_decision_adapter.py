@@ -39,14 +39,16 @@ def _join(units, values):
     return pd.concat([a, b.drop(columns=same)], axis=1).reset_index()
 
 
-def _topology(frame, cfg):
+def _topology(frame, cfg, *, allow_unlaned=False):
     u = frame.sort_values(LOCATION).reset_index(drop=True)
-    if u[LOCATION + [UNIT, "highway_grade"]].isna().any().any():
+    required = [k for k in LOCATION if not (allow_unlaned and k == "lane")]
+    if u[required + [UNIT, "highway_grade"]].isna().any().any():
         raise ValueError("Missing direction, lane, grade, ID or geometry")
     # Preserve intervening lanes even when they have no candidate in this plan.
     u["lane_position"] = u.groupby(["route_id", "direction"]).lane.rank(method="dense")
     lengths = u.end_m - u.start_m
-    same_lane = u[LANE].eq(u[LANE].shift()).all(axis=1)
+    # A direction-level observation has no lane neighbours or construction continuity.
+    same_lane = u.lane.notna() & u.lane.shift().notna() & u[LANE].eq(u[LANE].shift()).all(axis=1)
     gap = u.start_m - u.end_m.shift()
     if (not np.isfinite(lengths).all() or (lengths <= 0).any()
             or (same_lane & gap.lt(-1e-7)).any()):
@@ -62,7 +64,7 @@ def _topology(frame, cfg):
     if "obstruction_category" in u:
         asset = asset.fillna(u.obstruction_category.map(categories))
     blocked = asset.notna() | u.get("physical_obstruction", False)
-    review = ~u.structure.isin(spec["roadbed"]) | u.get("structure_review", False) | blocked
+    review = u.lane.isna() | ~u.structure.isin(spec["roadbed"]) | u.get("structure_review", False) | blocked
     u["special_kind"] = asset.fillna("boundary").where(review, "")
     u["is_special"] = review
     # Missing spatial support or a quarantined neighbour never creates a physical exemption.
@@ -128,7 +130,8 @@ class DecisionPool:
 class DecisionNetworkAdapter:
     """External inputs use stable, network-unique segment IDs and metre coordinates."""
 
-    def __init__(self, network, evidence, forecasts, envelope=None, *, config=None, anomaly_blocks=()):
+    def __init__(self, network, evidence, forecasts, envelope=None, *, config=None, anomaly_blocks=(),
+                 allow_unlaned=False):
         self.cfg = config or load_config()
         e = _frame(evidence)
         if e.duplicated([UNIT, METHOD]).any() or e[METHOD].isna().any():
@@ -177,7 +180,7 @@ class DecisionNetworkAdapter:
             raise ValueError("Missing spatial block")
         self.anomaly_blocks = set(anomaly_blocks) | set(self.cfg["anomaly"]["additional_block_ids"])
         self.anomaly_blocks.update(u.loc[u.quarantined, "spatial_block_id"])
-        self.network = _topology(u, self.cfg)
+        self.network = _topology(u, self.cfg, allow_unlaned=allow_unlaned)
         self.evidence = e.loc[e[UNIT].isin(u[UNIT])].reset_index(drop=True)
 
     @classmethod

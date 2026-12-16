@@ -12,12 +12,13 @@ from pavement_knowledge.agent_v5.data_onboarding import propose_schema_mapping
 from pavement_knowledge.agent_v5.decision_inputs import decision_pool, settings
 from pavement_knowledge.agent_v5.planning_inputs import INSPECT, LCCA, PREDICT, SCREEN, SMAA, SOLVE, VOI
 from pavement_knowledge.agent_v5.registry import parameter_model
+from pavement_knowledge.agent_v5.regional_ranking import batched_ranks
 from pavement_knowledge.agent_v5.tools_prediction import _external_panel, forecast_frame
 from pavement_knowledge.agent_v5.llm_client_v5 import compact_tool_contracts
 from pavement_knowledge.agent_v5.server_v5 import API as API5, create_agent_v5_app
 from pavement_knowledge.agent_v5.workbench import Workbench
 from pavement_knowledge.agent_v5.workspace_v5 import confirm_and_ingest
-from pavement_knowledge.decision_v3.smaa_full_archive import FACTORS, sample_weights
+from pavement_knowledge.decision_v3.smaa_full_archive import FACTORS, run_smaa, sample_weights
 from pavement_knowledge.prediction_v3_1.panel_adapter import PanelForecastAdapter
 from scripts.agent_v5.evaluation_support import prepare_project
 
@@ -42,6 +43,7 @@ def call(agent, name, project="mixed", **params):
 
 @pytest.mark.parametrize(("column", "gap", "ranked"), [
     ("width_m", "area_m2", 8), ("structure_category", "structure_category", 8),
+    ("lane_code", "lane_code", 8),
     ("start_m", "start_m", 7), ("direction_code", "direction_code", 7),
     ("highway_grade", "highway_grade", 7),
 ])
@@ -64,6 +66,36 @@ def test_one_gap_never_disables_unrelated_units(agent, tmp_path, network, column
     for section in sections:
         ids = json.loads(section["segment_ids"])
         assert "BS03" not in ids and not {"BS02", "BS04"} <= set(ids)
+
+
+def test_direction_level_ranking_without_lane_or_structure(agent, tmp_path, network):
+    meta = ingest(tmp_path, network.drop(columns=["lane_code", "structure_category", "segment_id"]))
+    assert meta.input_coverage == {"l1":8, "ranking":8, "pricing":0}
+    tools = compact_tool_contracts(agent.registry, meta)
+    assert SMAA in tools and not {LCCA, SOLVE}.intersection(tools)
+    pool = decision_pool(agent.manager, meta, settings(meta)[0], require_area=False, gap_mode="allow_gap_bridging")
+    assert pool.units.lane.isna().all() and pool.units.structure.isna().all()
+    assert pool.units.is_special.all() and pool.units.corridor_id.is_unique
+    assert pool.units[["predecessor_id", "successor_id", "lane_position"]].isna().all().all()
+    ranked = call(agent, SMAA).result
+    assert len(ranked["rankings"]) == 8 and set(ranked["input_gaps"]) == {"lane_code", "structure_category"}
+    view = Workbench(agent.manager).smaa(meta)
+    assert view["candidate_pool_size"] == 8
+    assert all(r["lane"] is None and r["structure"] is None and r["direction"] for r in view["rankings"])
+    assert call(agent, LCCA).result["priced_unit_count"] == 0
+
+
+@pytest.mark.parametrize("regime", ["W_ordinal", "W_uniform", "W_interval"])
+def test_batched_ranking_preserves_draws_and_tied_candidates(agent, tmp_path, network, regime):
+    meta = ingest(tmp_path, network.drop(columns=["lane_code"]))
+    cfg = settings(meta, weight_regime=regime)[0] | {"smaa_samples":137, "top_k":3}
+    units = decision_pool(agent.manager, meta, cfg, require_area=False).candidates
+    units.loc[1, units.columns != "segment_id"] = units.loc[0, units.columns != "segment_id"]
+    original = run_smaa(units, cfg)
+    ranks, draws = batched_ranks(units, cfg, batch_cells=73)
+    pd.testing.assert_frame_equal(ranks, original.primary(cfg), check_like=True, rtol=1e-12, atol=1e-12)
+    for sid in ranks.index:
+        np.testing.assert_array_equal(draws.distribution(sid), original.matrices[regime].loc[sid])
 
 
 def test_row_audit_keeps_source_and_valid_data(agent, tmp_path, network):

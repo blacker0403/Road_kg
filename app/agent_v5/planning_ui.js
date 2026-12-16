@@ -231,7 +231,7 @@ export function planningUI(ui) {
     if (!rows.length) return null;
     return el("div","quality-rates",table(["原表指标","优良路率 ≥80","优等路率 ≥90","优良 / 有效评定公里","长度覆盖率"],rows.map(([k,x])=>[
       k,pct(x.good.percent),pct(x.excellent.percent),number(x.good.passed_m/1000,3)+" / "+number(x.good.evaluated_m/1000,3),pct(x.good.coverage_percent)])),
-      note("按评定单元长度计，方向和车道分别计量。单元公里合计不等于路线净里程。","fine"));
+      note("按原表评定单元长度计，未提供车道时按方向和桩号区间分析。单元公里合计不等于路线净里程。","fine"));
   }
 
   function tradeoffs(summary,rerun) {
@@ -301,7 +301,7 @@ export function planningUI(ui) {
       tip.replaceChildren(el("div","tagline",tag(year+" 年","mode"),tag(text),
         tag("折现率 "+pct(100*plan.discount_rate)),tag(plan.carbon_cap_t==null?"未限碳":"排放上限 "+number(plan.carbon_cap_t,3)+" 吨")));
       if (override.lastChild.value) tip.append(note("本次总额 "+wan(yuan(override.lastChild))+"，只影响这次预览。"+(five?"仍遵守已设置的逐年上限。":""),"fine"));
-      if (s.meta.input_coverage.pricing<s.meta.unit_count) tip.append(note("计价基础字段齐全 "+number(s.meta.input_coverage.pricing)+" / "+number(s.meta.unit_count)+" 个单元。其余需求保留在待核清单。","fine"));
+      if (s.meta.input_coverage.pricing<s.meta.unit_count) tip.append(note("具备排序基础字段 "+number(s.meta.input_coverage.ranking)+" 个单元，计价基础字段齐全 "+number(s.meta.input_coverage.pricing)+" / "+number(s.meta.unit_count)+" 个单元。待核需求仍显示初筛优先级。","fine"));
     }
     function list() {
       const entries=saved.libraries.map(x=>[x.id,new Date(x.created_at).toLocaleString("zh-CN")+" · "+
@@ -371,7 +371,7 @@ export function planningUI(ui) {
       const plan=panel("chart","逐年计划与目标缺口",funds,
         note("¹ 已设总额时，未单设上限的年份共用该总额。年末储备含计划以后年度实施的项目，逐年结转。金额只计入实施年。","fine"),
         !d.selected_available && note("当前只列无新增养护基线，未获得可执行的预算情景。","diagnostic"),
-        targetsTable(d),note("按方向和车道的评定长度计。覆盖率只针对已知长度，缺测不计为达标。","fine"));
+        targetsTable(d),note("按原表评定长度计。覆盖率只针对已知长度，缺测不计为达标。","fine"));
       if (d.assessments.some(x=>x.gap_pp>0)) plan.append(note("部分年份仍有缺口。可对照上表检查预算、未定价工法和待核项，再调整项目阈值并预览新版本。","diagnostic"));
       const rows=el("div");
       const years=select("library-year","当年施工及在库项目",[["","全部年份"],...d.years.map(y=>[y.year,y.year+" 年"])],filters.year || "");
@@ -392,7 +392,9 @@ export function planningUI(ui) {
       const showRow=r=>drawer("项目明细 · "+r.route_id+" "+extent(r),
         el("div","tagline",tag(rowStatus(r)),tag(r.category),tag(r.area_source || (r.area_estimated?"按项目宽度估算":"原表工程量或待补"))),
         note(r.trigger),table(["项目","本版值"],[["需求年 / 依据年",r.demand_year+" / "+r.basis_year],["原表",r.source_locator],
-          ["单元",r.segment_id],["方向 / 车道",[r.direction_code||"待核",r.lane_code||"待核"].join(" / ")],
+          ["单元",r.segment_id],["方向 / 车道",[r.direction_code||"待核",r.lane_code||"未提供（路段级）"].join(" / ")],
+          ["结构类别",({subgrade:"路基",bridge:"桥梁",tunnel:"隧道"})[r.structure_category] || r.structure_category || "未知"],
+          ["触发时 PCI",number(r.pci,2)],
           ["面积",number(r.area_m2,2)+" ㎡"],["估价工法",r.method],["估价适用年",r.estimate_year],["单元变动费",wan(r.estimate_yuan)],
           ["本行承担进场费",wan(r.setup_yuan)],["当年无新增养护 / 实施后",number(r.before,2)+" / "+number(r.after,2)],
           ["费用现值",wan(r.pv_yuan)],["吨 CO₂e",number(r.carbon_t,4)],["碳因子出处",r.carbon_source],
@@ -401,9 +403,10 @@ export function planningUI(ui) {
           d.years.map((y,i)=>[y.year,number(r.pci_path[i],2),r.need_path[i],number(r.baseline_path[i],2),number(r.plan_path[i],2)])),
         r.pending?.length>0 && note("待核 · "+r.pending.join("、"),"diagnostic"),details("工法证据与原始定位",r));
       rows.append(el("div","library-actions",years,status,el("span","fine",number(page.count)+" 条 · 第 "+(page.offset/50+1)+" 页"),previous,next));
-      if (page.rows.length) rows.append(table(["年份","状态","路线 / 桩号","方向 · 车道","需求类别","工法","面积 ㎡","拟支出","待核事项"],
-        page.rows.map(r=>[r.year,tag(rowStatus(r),r.status==="待核"?"warn":r.status==="拟安排"?"verified":"neutral"),
-          button(r.route_id+" "+extent(r),()=>showRow(r),"link"),[r.direction_code,r.lane_code||"待核"].filter(Boolean).join(" · "),
+      if (d.priority_rule) rows.append(note(d.priority_rule,"fine"));
+      if (page.rows.length) rows.append(table(["初筛优先级","年份","状态","路线 / 桩号","方向 · 车道","需求类别","工法","面积 ㎡","拟支出","待核事项"],
+        page.rows.map(r=>[r.priority_rank??"—",r.year,tag(rowStatus(r),r.status==="待核"?"warn":r.status==="拟安排"?"verified":"neutral"),
+          button(r.route_id+" "+extent(r),()=>showRow(r),"link"),[r.direction_code,r.lane_code||"路段级"].filter(Boolean).join(" · "),
           r.category,r.method,number(r.area_m2,1)+(r.area_estimated?" *":""),r.scheduled_year?"—":wan(r.allocated_yuan),r.pending?.join("、")||"—"])));
       else rows.append(note("此范围没有项目记录。","fine"));
       const unitPanel=panel("route","项目明细",rows,note("列示拟实施年或首次需求年。筛选年度时，拟安排只计当年施工，以后年度的计划列入储备。点击路线与桩号查看逐年走势和原表位置。* 表示按项目宽度估算。","fine"));

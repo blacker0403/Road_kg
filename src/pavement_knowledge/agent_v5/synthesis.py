@@ -297,15 +297,18 @@ def _condition(d, value, message):
         full = check["pricing"] == d["unit_count"]
         status = ("排序与计价的基础字段齐全。" if full else
                   "部分单元可以进入排序与计价，尚不能覆盖全部单元。" if check["pricing"] else
-                  "目前无法生成可排序、可计价的完整项目库。")
+                  "可先做养护需求排序，计价和施工安排待核。" if check["ranking"] else
+                  "目前缺少排序基础字段，可先查看已有路况。")
         lines = [f"{year} 年{scope}共检查 {value('unit_count')} 个检测单元。{status}",
                  f"按同一行同时满足全部要求统计，具备初筛基础字段的有 {value('readiness.l1')} 条，"
                  f"具备排序基础字段的有 {value('readiness.ranking')} 条，"
                  f"同时具备计价基础字段的有 {value('readiness.pricing')} 条。"]
         if missing := check["missing"]:
-            lines.append("请补齐" + "、".join(
+            lines.append("待核字段包括" + "、".join(
                 f"{info['label']}（缺 {value('readiness.missing.' + key + '.count')} 条）"
                 for key, info in missing.items()) + "。原表位置示例见证据与声明。")
+            if {"lane_code", "structure_category"} & missing.keys():
+                lines.append("缺车道时按路线、方向和桩号区间分析，缺结构类别时保留未知。相关单元补齐后才能计价和安排施工。")
             if "area_m2" in missing:
                 lines.append("检测面积也可用有效的起终点桩号和对应路面宽度计算。")
         if check["estimated_area_count"]:

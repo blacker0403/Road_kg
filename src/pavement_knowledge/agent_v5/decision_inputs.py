@@ -15,6 +15,7 @@ from pavement_knowledge.decision_v3.smaa_full_archive import FACTORS, run_smaa
 from . import MOUNT, ROAD, mounted_database
 from .data_onboarding import GEOMETRY, RANK_FIELDS, field_presence
 from .project_parameters import pricing_geometry
+from .regional_ranking import batched_ranks
 from .tools_knowledge import complete_network, decision_row, screening_engine
 from .tools_prediction import forecast_frame
 from .workspace_manager import select_rows
@@ -172,14 +173,26 @@ def _external_adapter(manager, meta, cfg, routes, segments, require_area):
         raise MissingInputs([k for k in fields if scope[k].any()], _coverage(scope))
     # Build topology with all locatable neighbours. An unknown structure is
     # special review only, and missing area rules out pricing and gap bridging.
-    u = u.loc[~gaps[RANK_FIELDS].any(axis=1).to_numpy()].copy()
-    if "structure_category" not in u:
-        u["structure_category"] = None
+    located = ~gaps[RANK_FIELDS].any(axis=1)
+    if require_area:
+        located &= ~gaps.lane_code
+    u = u.loc[located.to_numpy()].copy()
+    for key in ("lane_code", "structure_category"):
+        if key not in u:
+            u[key] = None
     engine = screening_engine(meta)
     units = complete_network(u, engine, "strict_upper_open")
-    evidence = pd.DataFrame([decision_row(unit, d) for unit in units for d in engine.screen_unit(unit)])
-    for field in ("l2_missing", "pretreatment_codes"):
-        evidence[field] = evidence[field].map(json.dumps)
+    if require_area:
+        evidence = pd.DataFrame([decision_row(unit, d) for unit in units for d in engine.screen_unit(unit)])
+        for field in ("l2_missing", "pretreatment_codes"):
+            evidence[field] = evidence[field].map(json.dumps)
+    else:
+        # Ranking consumes only admissibility and belief, not full construction receipts.
+        evidence = pd.DataFrame.from_records(
+            ((unit.segment_id, unit.candidate, unit.candidate_inclusive, unit.candidate_state,
+              d.treatment_id, d.region, d.Bel_eff) for unit in units for d in engine.screen_unit(unit)),
+            columns=["segment_id", "candidate", "candidate_inclusive", "candidate_state",
+                     "treatment_id", "region", "Bel_eff"])
     forecast, _ = forecast_frame(meta.project_id, manager, route_ids=routes)
     if "pqi_t" not in u:
         u["pqi_t"] = u.segment_id.map(forecast.set_index("segment_id").pqi_t)
@@ -195,7 +208,7 @@ def _external_adapter(manager, meta, cfg, routes, segments, require_area):
         pending = u.invalid_safety_input
         u["structure_review"] = pending
         u["verification_reason"] = np.where(pending, "安全复核标记无效，待核实", "")
-    return DecisionNetworkAdapter(u, evidence, forecast, config=cfg), scope
+    return DecisionNetworkAdapter(u, evidence, forecast, config=cfg, allow_unlaned=not require_area), scope
 
 
 def decision_pool(manager, meta, cfg, *, route_ids=None, segment_ids=None, allowed_treatments=None,
@@ -214,7 +227,7 @@ def decision_pool(manager, meta, cfg, *, route_ids=None, segment_ids=None, allow
             u.loc[outside, ["candidate", "candidate_inclusive"]] = False
             u.loc[outside, "candidate_state"] = "outside_scope"
         pool = adapter.select(boundary, scenario, gap_mode)
-        if solver_cache.get() is not None:
+        if solver_cache.get() is not None and require_area:
             # Mixed nested audit details stay in screening receipts, outside the numerical cache.
             pool.evidence = pool.evidence[["segment_id", "treatment_id", "region", "Bel_eff",
                                            "l2_missing", "pretreatment_codes", "requires_pretreatment"]]
@@ -235,5 +248,13 @@ def decision_pool(manager, meta, cfg, *, route_ids=None, segment_ids=None, allow
     return ProjectPool(units, evidence, pending, _coverage(gaps))
 
 
+def interactive_ranks(units, cfg):
+    # The full archive retains several dense draw matrices and an n-by-n table.
+    if len(units) * max(cfg["smaa_samples"], len(units)) <= 5_000_000:
+        archive = run_smaa(units, cfg)
+        return archive.primary(cfg), archive.matrices[cfg["primary_regime"]]
+    return batched_ranks(units, cfg)
+
+
 def live_ranks(pool, cfg):
-    return run_smaa(pool.candidates, cfg).primary(cfg)
+    return interactive_ranks(pool.candidates, cfg)[0]

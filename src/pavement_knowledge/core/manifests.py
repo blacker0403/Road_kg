@@ -25,7 +25,7 @@ MARKOV_SHA256 = "e40a91f24ee2d68e8a4359b4f0a2b121c9db23a9fcea697b0742ff8da4e57b7
 
 
 LOCK = "configs/thesis_evaluation_v3/mainline_sha256.json"
-LOCK_SHA256 = "a1db4b59237f46dc49017ae417f8bd878d44f5ce953bcd9951760218e878fc97"
+LOCK_SHA256 = "f8b3b07a2573958eaa34ffdf5c3a9c5377128bf8d29bae67e50d5e02c519c3c2"
 
 
 def mainline_lock(root):
@@ -62,7 +62,8 @@ def published_path(root, name):
     pins = mainline_lock(root)["artifacts"]
     migration = Path("archive/pre_agent_v5_standalone_20261216")
     for original in (Path("archive/pre_unification_20261215") / path,
-                     migration / (str(path) + ".snapshot"), migration / path):
+                     migration / (str(path) + ".snapshot"), migration / path,
+                     Path("archive/pre_agent_v5_segment_20261216") / (str(path) + ".snapshot")):
         if str(original) in pins:
             return root / original
     return root / path

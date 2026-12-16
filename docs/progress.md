@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-16）
 
-> **阅读提示**　按时间正序追加。最新记录见 [V5.2 项目命名与回收站](#agent-v5-projects-20261216)，此前为 [V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [V5.2 路段级养护排序](#agent-v5-segment-20261216)，此前为 [V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -24,6 +24,7 @@
 | **Phase F 地区分析** | 2026-12-16 | Agent V5.2 多年路况与本地资料 | 5 张年度表合并复核，按范围查询全量实测和五年 PCI 情景，按资料来源定位复核单元 | [操作、模型边界与核验](#agent-v5-regional-20261216) |
 | **Phase F 地区规划** | 2026-12-16 | Agent V5.2 项目参数、插值审计与多期优化 | 单年空缺按原实测补值，逐年预测轨迹用于年度或五年规划，核验分年预算、路率、成本与碳排放 | [方法](agent_v5_five_year_planning.md) · [验收](#agent-v5-planning-20261216) |
 | **Phase F 项目管理** | 2026-12-16 | Agent V5.2 地区项目命名、重复导入与回收站 | 保留内部编号，改名或恢复时核对版本，已删除项目名称可复用 | [操作与验收](#agent-v5-projects-20261216) |
+| **Phase F 路段排序** | 2026-12-16 | 允许车道、结构类别和面积待核 | 需求初筛、SMAA-2 与施工计价分开核验 | [操作与验收](#agent-v5-segment-20261216) |
 
 ---
 
@@ -2153,5 +2154,30 @@ node --check app/agent_v5/planning_ui.js
 (cd archive/pre_agent_v5_projects_20261216 && shasum -a 256 -c SHA256SUMS)
 uv run --no-sync --frozen --offline --no-env-file python -B -m pytest -p no:cacheprovider --tb=short -W error::FutureWarning -q -o addopts='' -ra --basetemp="$workdir/full" tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5
 uv run --no-sync --frozen --offline --no-env-file python -B -m pytest -p no:cacheprovider --tb=short -W error::FutureWarning -q -o addopts='' -ra --basetemp="$workdir/related" tests/agent_v5/test_project_management.py tests/agent_v5/test_regional_import.py tests/agent_v5/test_regional_library.py tests/agent_v5/test_regional_workflow.py tests/agent_v5/test_tracing_server_cli_v5.py tests/agent_v5/test_isolation_and_security_v5.py
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+<a id="agent-v5-segment-20261216"></a>
+
+## 2026-12-16　Phase F 地区项目按路段排序与逐单元计价
+
+**导入与实施条件**　「项目库排序与计价」按最新年度检查方向、起终点、技术等级和路面类型。无车道时保留方向和桩号区间，结构未知时保留空值。缺车道、结构或可算面积的单元仍可参与需求排序，不能生成计价选项、连接施工段或分配预算。原有重复主键、位置冲突与 PCI 校验继续生效。操作见[项目库说明](agent_v5_five_year_planning.md)。
+
+**排序与复核**　年度与五年明细和 CSV 展示初筛优先级，先按首次需求年，同年先列安全专项复核，再按触发时 PCI 升序，同分并列。单独的 SMAA-2 只比较符合预防养护矩阵的候选。共享适配器默认仍要求车道，只有地区排序显式允许缺车道，每个无车道单元独立，不生成相邻施工关系。大候选池分批生成相同随机序列，保留每次全部候选的名次，按需计算各名次概率。三种权重设置均与原算法逐项对照。
+
+**离线核验**　临时目录内以五张年度表执行上传、逐表匹配、重建应用、复用暂存、确认、年度及五年预览、保存与导出。合并 115,688 行，最新年 32,724 条可初筛，计价基础字段齐全 0 条，支出 0 元。按默认条件 14,501 个预防候选完成 10,000 次抽样，接口首查约 52 秒。原始工作簿摘要未变化。合成混合数据验证其他单元仍可计价和施工。没有向外部模型发送数据，未代用户创建正式项目。
+
+**验收与运行**　七目录 701 项通过（195.08 秒）。[原清单与原适配器快照](../archive/pre_agent_v5_segment_20261216/SHA256SUMS)逐件校验通过。主线 205 项，Phase E 376 项、F0 九份 830 项及未暴露基准 74 项无漂移。更新清单后旧进程因仍加载旧摘要，健康检查短暂返回 500。在无活动连接时由原 launchd 服务正常重启，约 3.8 秒恢复，沿用 live / Pro。暂存、项目文件、会话列表和调用账本摘要不变，六个前端文件与工作区一致。未操作用户的浏览器。后续计价需在新版本中补齐相应单元的车道、结构及工程量依据。
+
+### 复现
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+wd="$(mktemp -d /private/tmp/roadkg-lanes.XXXXXX)"
+node --check app/agent_v5/app.js
+node --check app/agent_v5/planning_ui.js
+(cd archive/pre_agent_v5_segment_20261216 && shasum -a 256 -c SHA256SUMS)
+uv run --no-sync --frozen --offline --no-env-file python -B -m pytest -p no:cacheprovider --tb=short -W error::FutureWarning -q -o addopts='' -ra --basetemp="$wd/full" tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5
 uv run --no-sync --frozen --offline --no-env-file python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
 ```

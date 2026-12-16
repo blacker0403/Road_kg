@@ -132,7 +132,7 @@ class Libraries:
             return _page(summary, rows)
 
 
-COLUMNS = dict(year="列示年份", demand_year="首次需求年", basis_year="触发依据年", status="状态", category="需求类型",
+COLUMNS = dict(priority_rank="初筛优先级", year="列示年份", demand_year="首次需求年", basis_year="触发依据年", status="状态", category="需求类型",
                route_id="路线编码", route_name="路线名称", direction_code="方向", lane_code="车道",
                start_m="起点桩号（米）", end_m="终点桩号（米）", length_m="评定长度（米）", area_m2="面积（平方米）",
                area_estimated="项目宽度估算", area_source="面积依据", structure_category="结构类别", trigger="触发条件", pci="触发时 PCI",

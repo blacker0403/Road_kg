@@ -18,6 +18,24 @@ from .tools_knowledge import complete_network, screening_engine
 from .workspace_manager import json_value, select_rows
 
 
+PRIORITY_RULE = "初筛优先级按首次需求年从早到晚，同年安全专项复核优先，再按触发时 PCI 从低到高，同分并列。仅用于需求复核，不决定资金安排。"
+
+
+def _prioritize(demands):
+    """Rank triggered demand independently of construction and pricing eligibility."""
+    def priority(row):
+        return (row["demand_year"], row["category"] != "安全专项复核", row["pci"])
+
+    ordered = sorted(demands, key=lambda r: (*priority(r), r["route_id"], r["start_m"] or 0, r["segment_id"]))
+    previous = None
+    for index, row in enumerate(ordered, 1):
+        key = priority(row)
+        if key != previous:
+            rank, previous = index, key
+        row["priority_rank"] = rank
+    return ordered
+
+
 def _triage(facts, rows, repair):
     low = [f"{k.upper()} {facts[k]:.2f} < {lim:g}" for k, lim in repair.items()
            if k in facts and facts[k] < lim and (k != "rdi" or facts.get("pavement_type") == "asphalt")]
@@ -277,7 +295,7 @@ def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None
     schedule = _schedule(paths, catalog, rows, demands, offers, params)
     notes = [
         "无新增养护情景不预测实测回升。历史回升较多时，基线路况可能偏低、需求可能偏高。请在地区资料与分析中回看上一年预测。",
-        "按方向、车道的评定单元长度计算。无效分数和缺少长度的单元不计入相应分母，覆盖不足时只代表可评价范围。",
+        "按原表评定单元长度计算。未提供车道时按路线、方向和桩号区间分析。无效分数和缺少长度的单元不计入相应分母。",
         "优良分界为 80 分。默认按技术等级考核，高速公路采用 90 分优等线。自定义值仅用于项目情景。",
         "预防阈值按路面和等级选择。修复复核线默认取中等级区间中点 75 分，属于建模选值。安全、专项及未定价修复需求另列待核。",
         "以实测 PQI 为起点，按项目 PCI 轨迹和分项权重推演变化。RQI、RDI、SRI 采用研究情景年损耗，其他分项及缺测分项不计变化。",
@@ -306,7 +324,7 @@ def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None
     elif paths.support["projected_units"] < len(df):
         constraints.append("未获预测支持的单元只列现有需求，不计未来目标，不跨年复制。")
     notes = constraints + notes
-    ordered = sorted(demands.values(), key=lambda r: (r["year"], r["status"], r["route_id"], r["start_m"] or 0))
+    ordered = _prioritize(demands.values())
     return json_value(dict(project_id=meta.project_id, data_version=meta.data_version,
                            parameter_version=meta.parameter_version, parameters=params.model_dump(),
                            created_at=datetime.now(timezone.utc).isoformat(), knowledge_kind="decision_analysis",
@@ -316,4 +334,4 @@ def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None
                            observed=observed_rates(df, mqi_same_unit=params.planning.mqi_same_unit),
                            support=paths.support, demand_count=len(ordered), categories=dict(Counter(
                                r["category"] for r in ordered)), counts=dict(Counter(r["status"] for r in ordered)),
-                           limitations=constraints, notes=notes, references=standards(), **schedule)), ordered
+                           priority_rule=PRIORITY_RULE, limitations=constraints, notes=notes, references=standards(), **schedule)), ordered

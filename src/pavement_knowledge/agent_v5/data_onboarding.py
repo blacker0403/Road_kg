@@ -21,8 +21,8 @@ from .workspace_manager import WorkspaceManager, json_value
 
 KEY = ["route_id", "segment_id", "as_of_year"]
 CORE = [*KEY, "pci_standard_t"]
-RANK_FIELDS = ["direction_code", "lane_code", "start_m", "end_m", "highway_grade", "pavement_type"]
-GEOMETRY = [*RANK_FIELDS, "structure_category", "area_m2"]
+RANK_FIELDS = ["direction_code", "start_m", "end_m", "highway_grade", "pavement_type"]
+GEOMETRY = [*RANK_FIELDS, "lane_code", "structure_category", "area_m2"]
 L1_KEYS = ["highway_grade", "pavement_type", "start_m", "end_m"]
 SCORES = ["pci_standard_t", "rqi_t", "rdi_t", "pbi_t", "sri_t"]
 LOCATION = ["route_id", "direction_code", "start_m", "end_m"]
@@ -555,7 +555,7 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
     units = panel[panel.as_of_year.eq(years[-1])]
     effective = pricing_geometry(units, params.width_m)
     if purpose == "portfolio":
-        _require_rows(effective, GEOMETRY, f"{years[-1]} 年项目库")
+        _require_rows(effective, RANK_FIELDS, f"{years[-1]} 年项目库")
     tier, missing = _tier(effective, years)
     markers = sum(i["reason"] == "missing_marker" for i in issues)
     audit = dict(count=len(issues) - markers, excluded_observations=0)

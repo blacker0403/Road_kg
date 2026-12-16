@@ -3,17 +3,17 @@ from functools import lru_cache
 
 import pandas as pd
 
-from pavement_knowledge.decision_v3.smaa_full_archive import run_smaa
 from pavement_knowledge.knowledge_v4_1 import load_config
 from pavement_knowledge.prediction_v3_1 import META
 
 from . import MOUNT, ROAD
 from .capability_gate import CapabilityGate, CapabilityViolationError
 from .data_onboarding import SCORES
-from .decision_inputs import MissingInputs, NoCurrentObservations, _mounted_flags, decision_pool, safety_flags, settings
+from .decision_inputs import MissingInputs, NoCurrentObservations, _mounted_flags, decision_pool, interactive_ranks, safety_flags, settings
 from .plan_ledgers import read_ledger
 from .planning_inputs import PREDICT
 from .regional_forecast import regional_projection
+from .regional_ranking import RankDraws
 from .tools_knowledge import (optimize_combinatorial_voi, query_engineering_facts,
                               run_deontic_screening)
 from .tools_prediction import ForecastUnavailable, _display, forecast_frame, query_archived_forecast, structural_disclosure
@@ -180,8 +180,12 @@ class Workbench:
                                  require_area=False)
             if pool.candidates.empty:
                 return None
-            archive = run_smaa(pool.candidates, cfg)
-            ranks, matrix, mode = archive.primary(cfg), archive.matrices[regime], "live_optimization"
+            ranks, matrix = interactive_ranks(pool.candidates, cfg)
+            if project != ROAD:
+                location = pool.candidates.set_index("segment_id")[["route_id", "direction", "lane", "start_m",
+                                                                     "end_m", "structure"]]
+                ranks = ranks.join(location, validate="1:1")
+            mode = "live_optimization"
         return ranks, matrix, cfg, mode
 
     def smaa(self, meta, route_id=None, weight_regime="W_ordinal", top_k=50, segment_id=None):
@@ -198,8 +202,12 @@ class Workbench:
             return _missing(meta, "当前筛查范围没有候选单元。", rankings=[], contested_units=[])
         ranks, matrix, cfg, mode = pool
         # Derive the requested K from the same draws, including contested units beyond the displayed K.
-        view = ranks[["expected_rank", "expected_mri", "rank_entropy_nats"]].copy()
-        view["p_top_k"] = matrix.iloc[:, :top_k].sum(axis=1).clip(0, 1)
+        fields = ["expected_rank", "expected_mri", "rank_entropy_nats"]
+        if meta.project_id != ROAD:
+            fields += ["route_id", "direction", "lane", "start_m", "end_m", "structure"]
+        view = ranks[fields].copy()
+        view["p_top_k"] = (matrix.probability(top_k) if isinstance(matrix, RankDraws)
+                           else matrix.iloc[:, :top_k].sum(axis=1).clip(0, 1))
         low, high = cfg["contested_limits"]
         view["stability"] = "CONTESTED"
         view.loc[view.p_top_k.le(low), "stability"] = "DEFER"
@@ -208,7 +216,9 @@ class Workbench:
         shown = view[view.index == segment_id] if segment_id else view.nsmallest(top_k, "expected_rank")
         rows = records(shown.reset_index())
         for row in rows:
-            row["rank_acceptability"] = matrix.loc[row["segment_id"]].tolist()
+            sid = row["segment_id"]
+            row["rank_acceptability"] = (matrix.distribution(sid) if isinstance(matrix, RankDraws)
+                                         else matrix.loc[sid]).tolist()
         return dict(project_id=meta.project_id, execution_mode=mode, is_counterfactual=mode != READ and
                     weight_regime != "W_ordinal", rankings=rows, weight_regime=weight_regime, top_k=top_k,
                     samples=cfg["smaa_samples"], seed=cfg["seed"], candidate_pool_size=len(ranks),

@@ -74,7 +74,7 @@ def test_chinese_xlsx_preview_switch_confirm_and_read_back(tmp_path):
         body["mapping"]["实际编码"] = "路线编码"
         meta = client.post(url, json=body).raise_for_status().json()
         assert meta["years"] == [2024] and meta["unit_count"] == 1 and meta["mapping"]["实际编码"] == "route_id"
-        assert meta["input_coverage"] == {"l1": 1, "ranking": 0, "pricing": 0}
+        assert meta["input_coverage"] == {"l1": 1, "ranking": 1, "pricing": 0}
         assert "lane_code" not in meta["columns"] and "lane_code" in meta["missing_fields"]
         assert client.post(PROJECTS+"/preview_sheet", json=token | {"sheet_name":sheet}).status_code == 404
         unit = client.get(PROJECTS+"/地区项目/strip_map").raise_for_status().json()["units"][0]
@@ -98,7 +98,7 @@ def test_missing_lanes_markers_zero_and_location_identity(tmp_path):
     units = manager.units("region")
     assert units.highway_grade.tolist() == ["class_1", "class_2"]
     assert units.pavement_type.tolist() == ["asphalt", "cement"]
-    assert units.lane_code.isna().tolist() == [True, False] and meta.input_coverage["ranking"] == 1
+    assert units.lane_code.isna().tolist() == [True, False] and meta.input_coverage["ranking"] == 2
     assert units.rdi_t[0] == 0 and pd.isna(units.rdi_t[1]) and units.pbi_t[1] == 0 and pd.isna(units.pbi_t[0])
     assert units.segment_length_m.tolist() == [875, 875] and units.segment_id.nunique() == 2
     assert meta.import_issues == {"count": 0, "excluded_observations": 0, "missing_markers": 2}

@@ -975,7 +975,8 @@ function ranking(s) {
       const indices = Array.from({length:Math.min(10,r.candidate_pool_size)},(_,i)=>i);
       target.replaceChildren(badges(r),note(`${r.candidate_pool_size} 个候选 · ${number(r.samples)} 次抽样 · 种子 ${r.seed}`,"fine"),
         table(["单元","期望名次","期望 MRI","进入前 K 概率","稳定性"],r.rankings.map(row=>[
-          unitLink(row.segment_id),number(row.expected_rank,2),number(row.expected_mri,2),percent(row.p_top_k),
+          row.route_id ? button([row.route_id,row.direction,row.lane||"路段级",extent(row)].join(" · "),()=>inspect(row.segment_id),"link") :
+            unitLink(row.segment_id),number(row.expected_rank,2),number(row.expected_mri,2),percent(row.p_top_k),
           label({STABLE:"稳定",CONTESTED:"有争议",DEFER:"暂缓"},row.stability)])),
         disclosure("逐名次可接受概率",table(["单元",...indices.map(i=>`第 ${i+1} 名`)],
           r.rankings.map(row=>[unitLink(row.segment_id),...indices.map(i=>percent(row.rank_acceptability[i]))]))),
@@ -1666,7 +1667,7 @@ function renderMapping(data, p, book) {
     const width=book.parameters ? book.parameters.width_m : 3.75;
     preset.textContent=(book.parameters ? "已设置" : "设置或沿用参数")+" · "+(width==null ? "不估宽" : number(width,3)+" 米");
     requirements.textContent="必填路线、检测年份、标准 PCI 和单元编号（或方向与起终点）。同一单元只缺中间一年时，自动用前后两年实测线性插值。端点缺失、连续缺年或无效数值不补。"+
-      (book.purpose==="portfolio" ? "最新年还须逐行具备方向、车道、起终点、技术等级、路面类型、结构类别和可计算面积。确认时核查最新年，任一缺项整批暂停。":
+      (book.purpose==="portfolio" ? "最新年还须具备方向、起终点、技术等级和路面类型。缺车道时按方向和桩号区间排序，缺结构类别时标为未知。车道、结构类别或面积待核的单元暂不计价、不安排施工。":
       "缺少计价字段仍可做路况分析与需求储备，未满足条件的单元不安排资金。");
     const count = rows.filter(r=>r.key && !r.reference).length;
     const reference = rows.filter(r=>r.reference).length;
@@ -1690,7 +1691,9 @@ function renderMapping(data, p, book) {
     const mayFill=rows.filter(r=>r.key==="pci_standard_t" && info.required_checks?.[r.col]?.gaps);
     if (mayFill.length) notes.unshift("有 PCI 空缺，确认时检查前后年，无法插值的记录须补齐。");
     if (book.purpose==="portfolio") {
-      const required=["direction_code","lane_code","start_m","end_m","highway_grade","pavement_type","structure_category"];
+      const required=["direction_code","start_m","end_m","highway_grade","pavement_type"];
+      const pending=["lane_code","structure_category"].filter(k=>!checked.fields.has(k) || rows.some(r=>r.key===k && info.required_checks?.[r.col]?.count));
+      if (pending.length) notes.unshift(pending.map(k=>byKey.get(k).label).join("、")+"待核，仍可导入并参与需求排序。");
       const missing=required.filter(k=>!checked.fields.has(k) && !(k==="highway_grade" && $("grade").value));
       if (missing.length) notes.unshift("本表未匹配"+missing.map(k=>byKey.get(k).label).join("、")+"，若含最新年，须补全这些字段。");
     }

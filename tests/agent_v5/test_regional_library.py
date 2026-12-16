@@ -332,20 +332,38 @@ def test_project_parameters_geometry_stale_version_and_immutable_copies(tmp_path
     assert csv_cell("  =2+3") == "'  =2+3" and csv_cell(["+危险"]) == "'+危险"
 
 
-def test_strict_import_checks_only_latest_and_estimates_are_optional(tmp_path):
+def test_portfolio_requires_latest_ranking_fields_only(tmp_path):
     frame = panel(n=2,years=[2024,2025])
     frame.loc[frame.检测年份.eq(2024),["结构类别","车道"]] = None
     meta = ingest(tmp_path,frame)
     assert meta.input_coverage["pricing"] == meta.estimated_area_count == 2
     frame.loc[1,"车道"] = "未提供"
     frame.loc[3,"结构类别"] = None
-    with pytest.raises(ValueError,match="2025 年项目库.*车道.*R3.*结构类别.*R5"):
+    partial = ingest(tmp_path,frame,"partial")
+    assert partial.input_coverage == {"l1":2,"ranking":2,"pricing":0}
+    no_width = ingest(tmp_path,panel(),"no_width",parameters={"width_m":None})
+    assert no_width.input_coverage["ranking"] == 7 and no_width.input_coverage["pricing"] == 0
+    frame.loc[1,"方向"] = None
+    with pytest.raises(ValueError,match="2025 年项目库.*方向.*R3"):
         ingest(tmp_path,frame,"reject")
     assert not (tmp_path/"projects/reject").exists()
-    with pytest.raises(ValueError,match="检测面积"):
-        ingest(tmp_path,panel(),"no_width",parameters={"width_m":None})
     ok = ingest(tmp_path,frame,"assessment",purpose="assessment")
     assert ok.input_coverage["pricing"] == 0
+
+
+@pytest.mark.parametrize("horizon", [1, 5])
+def test_segment_library_orders_pending_needs_without_spending(tmp_path,horizon):
+    df = panel(n=3).drop(columns=["车道","结构类别","单元编号"])
+    df.loc[df.起点桩号.gt(0), "PCI"] = 65
+    meta = ingest(tmp_path,df)
+    manager = WorkspaceManager(tmp_path/"projects")
+    summary, rows = build(manager,meta,horizon)
+    assert summary["counts"] == {"待核":3} and summary["spend_yuan"] == summary["scheduled_sections"] == 0
+    assert [r["priority_rank"] for r in rows] == [1,1,3]
+    assert [r["pci"] for r in rows] == [65,65,92]
+    assert all(r["lane_code"] is None and r["structure_category"] is None for r in rows)
+    assert all({"检测车道","结构类别"} <= set(r["pending"]) for r in rows)
+    assert all(r["estimate_yuan"] is r["allocated_yuan"] is r["section"] is None for r in rows)
 
 
 def test_library_preview_preserves_annual_versioned_trial():
