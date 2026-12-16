@@ -113,6 +113,8 @@ def _alias(sid):
 
 def local_message(message, meta, manager):
     """Only an exact, registered unit may occupy the path-shaped slot in a local question."""
+    if meta.source_file and meta.data_source == "project_parquet":
+        message = message.replace(meta.source_file, "当前项目")
     if "/" not in message or meta.data_source != "project_parquet":
         return sanitize_message(message)
     index = manager.segment_routes(meta.project_id)
@@ -272,11 +274,11 @@ def _context(session, meta, turn):
 
 TOOL_GUIDANCE = {
     SEARCH: "说明病害、工法或规范主题，检索条文及适用范围。",
-    FACTS: "指定路线或单元，查询历年检测与养护记录。",
+    FACTS: "查询历年检测与养护记录。导入项目评价路况或地区养护需求时用 assessment=true 统计指定年份和范围的全部单元，未指定路段时取当前范围。",
     SCREEN: "给出路线、单元或候选工法，筛查适用性并列出待补测项。",
     VOI: "给出补测预算，在资料齐全的单元中优化补测组合。补测预算独立于施工预算。",
     ARCHIVE: "指定目标年与交通增长情景，查归档预测和单元降幅排名。scenario 仅表示交通增长。",
-    PREDICT: "根据指定范围的观测或假设重新预测次年路况，不提供多年交通情景。",
+    PREDICT: "按观测或假设预测次年路况。导入项目有相邻年记录时，可用 horizon_years 指定二至五年 PCI 规划预测。",
     SMAA: "按指定范围和权重偏好，用 SMAA 比较养护优先级与排序稳定性。",
     LCCA: "指定工法与分析范围，比较全寿命周期费用。",
     SOLVE: "给出施工预算与约束，试排连续施工方案或修改已有方案。",

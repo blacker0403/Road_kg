@@ -1,4 +1,5 @@
 """A3 annual forecasts and scenario envelopes. Observations are never overwritten."""
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,7 @@ from .capability_gate import _number
 from .data_onboarding import KEY, SCORES
 from .forecast_inputs import mounted_annual, structural_availability, with_history
 from .model_bundle import CACHE, CUTOFF, ORIGIN, load_frozen_bundle, mounted_priors
+from .regional_forecast import annual_pairs, observations, regional_projection
 from .registry import output, tool
 from .tools_prediction_v3_2 import available_v3_2, load_v3_2_unit_forecast
 from .workspace_manager import WorkspaceManager, records, select_rows
@@ -121,39 +123,35 @@ def _has_forward_fold(history, cutoff):
     return any(not split_history(history, year)[0].empty for year in interval.as_of_year.unique())
 
 
-def _external_panel(manager, meta, origin):
-    df = manager.units(meta.project_id, history=True)
-    df = df[df.as_of_year <= origin].copy()
+@lru_cache(maxsize=1)
+def _prepared_project(root, project_id, data_version, origin):
+    """Keep local fitting independent of the unit selected in the chart."""
+    manager = WorkspaceManager(root)
+    meta = manager.get_project(project_id)
+    if meta.data_version != data_version:
+        raise ValueError("项目版本已变化，请重新选择项目。")
+    df = observations(manager, meta, origin)
     if origin < CUTOFF and df.as_of_year.nunique() < 3:
         raise ForecastUnavailable(f"trained_through={CUTOFF} > as_of_year={origin}; need local annual history")
     if not df.as_of_year.eq(origin).any():
         raise ForecastUnavailable(f"No observations for as_of_year={origin}")
-    for field in ("highway_grade", "pavement_type"):
-        if field not in df:
-            df[field] = "unknown"
-    if "start_m" in df:
-        df["start_stake_m"] = df.start_m
-    if "pssi" in df:
-        df["pssi_t"] = df.pssi
-    thresholds = meta.overrides.get("threshold_overrides", {})
-    if "tau_crit" in thresholds:
-        df["tau_crit"] = thresholds["tau_crit"]
-    elif thresholds:
-        tau = df.highway_grade.map(thresholds).fillna(thresholds.get("default", np.nan))
-        df["tau_crit"] = tau.fillna(df["tau_crit"]) if "tau_crit" in df else tau
     df = with_history(df)
     if df.as_of_year.nunique() >= 3:
-        # Only exact consecutive observations within a unit can be annual outcomes.
-        targets = df[KEY+[c for c in SCORES if c in df]].rename(
-            columns={i+"_t": "target_"+i+"_t1" for i in SUBINDICES})
-        targets["as_of_year"] -= 1
-        paired = df.merge(targets, on=KEY, validate="1:1")
+        pairs = annual_pairs(df)
+        paired = pairs.loc[pairs.retained].drop(columns="retained")
         if paired.as_of_year.nunique() >= 2:
             cutoff = int(paired.as_of_year.max()) + 1
             history = PanelForecastAdapter().adapt(paired, cutoff=cutoff)
             if _has_forward_fold(history, cutoff):
                 bundle, *_ = fit_forecaster(history, cutoff=cutoff)
-                return df, bundle, "local_fit"
+                return df, bundle
+    return df, None
+
+
+def _external_panel(manager, meta, origin):
+    df, bundle = _prepared_project(manager.projects_root, meta.project_id, meta.data_version, origin)
+    if bundle is not None:
+        return df, bundle, "local_fit"
     if origin < CUTOFF:
         raise ForecastUnavailable(f"trained_through={CUTOFF} > as_of_year={origin}; no local forward CQR fold")
     if not Path(CACHE).is_file():
@@ -255,7 +253,30 @@ def structural_disclosure(frame):
 
 @tool
 def predict_pavement_performance(project_id, route_id=None, segment_id=None, *, route_ids=None, segment_ids=None,
-                                 as_of_year=None, overrides=None, limit=20, projects_root=None):
+                                 as_of_year=None, overrides=None, limit=20, horizon_years=1, traffic_scenario="medium",
+                                 region=None, direction_code=None, projects_root=None):
+    if type(horizon_years) is not int or not 1 <= horizon_years <= CFG["markov"]["horizons"]:
+        raise ValueError("本项目规划期支持一至五年。")
+    manager = WorkspaceManager(projects_root)
+    routes = [route_id] if route_id else route_ids
+    segments = [segment_id] if segment_id else segment_ids
+    projection = {}
+    if project_id == ROAD and (region or direction_code):
+        raise ValueError("默认路网按路线和单元进行实时预测。")
+    if project_id != ROAD and horizon_years > 1 and not overrides:
+        meta = manager.get_project(project_id)
+        origin = as_of_year or max(meta.years)
+        projection = regional_projection(manager, meta, origin, route_ids=routes, segment_ids=segments,
+                                         scenario=traffic_scenario, horizon=horizon_years, limit=limit,
+                                         region=region, direction_code=direction_code)
+        if projection["envelope"]:
+            stats = projection["history_support"]
+            return output(projection, f"本项目有 {stats['eligible_pairs']} 对可用相邻年观测，"
+                          f"完成 {projection['unit_count']} 个单元的 {horizon_years} 年 PCI 规划预测。",
+                          mode="live_inference", source="regional_markov", units="单元等权 PCI 期望值（分）",
+                          refs=[meta.source_sha256 or meta.data_version, *[r["segment_id"] for r in projection["rapid_decay"]]],
+                          dependencies=["PanelForecastAdapter", "markov_5yr_v2_1"],
+                          uncertainty={"sensitivity": projection["projection_note"]})
     if overrides and "v3_2_intervention" in overrides:
         if project_id != ROAD or set(overrides) != {"v3_2_intervention"}:
             raise ValueError("v3_2_intervention 情景仅支持默认路网单单元对比。")
@@ -295,16 +316,34 @@ def predict_pavement_performance(project_id, route_id=None, segment_id=None, *, 
             counterfactual=True,
             missing=["pqi"] if preview["input_mode"] == "pci_fallback" else [],
         )
-    frame, source = forecast_frame(project_id, WorkspaceManager(projects_root), as_of_year=as_of_year,
-                                   route_ids=[route_id] if route_id else route_ids,
-                                   segment_ids=[segment_id] if segment_id else segment_ids, overrides=overrides)
+    if region or direction_code:
+        meta = manager.get_project(project_id)
+        fields = [c for c in (*KEY, "region_name", "direction_code") if c in meta.columns]
+        frame = select_rows(manager.units(project_id, history=True, columns=fields,
+                                          filters=[("as_of_year", "=", as_of_year or max(meta.years))]), routes, segments)
+        for key, value in (("region_name", region), ("direction_code", direction_code)):
+            if value:
+                frame = frame[frame[key].eq(value)] if key in frame else frame.iloc[:0]
+        segments = frame.segment_id.tolist()
+        if not segments:
+            raise ForecastUnavailable("所选政区或方向在起报年没有实测记录。")
+    try:
+        frame, source = forecast_frame(project_id, manager, as_of_year=as_of_year, route_ids=routes,
+                                       segment_ids=segments, overrides=overrides)
+    except ForecastUnavailable:
+        if not projection:
+            raise
+        projection.update(model_source="regional_history", knowledge_kind="observed_summary", forecasts=[])
+        return output(projection, "当前范围保留历年实测汇总，暂无可用的多年或次年模型。",
+                      mode="live_inference", source="project_parquet", units="实测单元等权 PCI 均值（分）",
+                      refs=[meta.source_sha256 or meta.data_version], missing=["annual_model", "annual_pairs"])
     warnings = frame.ood_warning_level.value_counts().to_dict()
     uncertainty = {"ood": warnings, "calibration": frame.calibration.unique().tolist(), **structural_disclosure(frame)}
     caveat = uncertainty.get("causal_availability", "")
     shown = frame.head(limit)
     decay = frame[["segment_id", "target_year"]].assign(drop_points=frame.pci_standard_t - frame.pci_standard_q50)
     rapid = decay[decay.drop_points.gt(0)].nlargest(limit, "drop_points")
-    return output(dict(**META, forecasts=_display(shown), unit_count=len(frame), model_source=source,
+    return output(dict(META | projection, forecasts=_display(shown), unit_count=len(frame), model_source=source,
                        trained_through=int(frame.trained_through.max()), ood_warnings=warnings, rapid_decay=records(rapid)),
                   f"{len(frame)} 个单元完成次年预测，PCI 单指标 {int(frame.input_mode.eq('pci_fallback').sum())} 个。{caveat}",
                   mode="live_inference", source=source, units="次年指标分值与共形区间，风险为概率",

@@ -30,6 +30,42 @@ def call(name, **params):
     return ToolCall(tool=name, params=params)
 
 
+def condition_request(text):
+    """A measurement query, distinct from a conceptual discussion or forecast."""
+    if any(w in text for w in ("计算方法", "怎么计算", "如何计算", "如何导入", "怎么导入", "评价方法", "评价标准")):
+        return False
+    if any(w in text for w in ("养护需求", "路网现状", "路况评价")):
+        return True
+    return (any(w in text for w in ("路况", "技术状况", "路面状况", "检测结果", "PCI", "PQI", "RQI", "RDI", "PBI", "PWI", "PSSI", "SRI"))
+            and any(w in text for w in ("评价", "评估", "怎么样", "如何", "概况", "现状", "均值", "平均", "统计", "分布", "优良率")))
+
+
+def regional_focus(text, meta, manager):
+    """Bind only places and directions present in this project's dictionary."""
+    routes, choices = manager.imported_names(meta)
+    focus = {}
+    text = text.upper()
+    tokens = set(re.findall(r"[A-Z0-9_-]+", text))
+    for field, key in (("region_name", "region"), ("direction_code", "direction_code")):
+        names = [n for n in choices.get(field, ()) if (n.upper() in tokens if n.isascii() else n.upper() in text)]
+        if key == "region" and not names:
+            # A city name inside a route's end points is not a regional filter.
+            places = text
+            for _, _, route in routes:
+                if route.upper() in places:
+                    places = places.replace(route.upper(), " ")
+            names = [n for n in choices.get(field, ()) if len(n) >= 3 and n.endswith(("市", "盟"))
+                     and n[:-1] in places]
+        if key == "direction_code" and not names:
+            names = [code if code in choices.get(field, ()) else n for n, code in (("上行", "UP"), ("下行", "DOWN"), ("全幅", "全幅")) if n in text]
+        hits = [n for n in names if not any(n != larger and n in larger for larger in names)]
+        if len(hits) == 1:
+            focus[key] = hits[0]
+        elif len(hits) > 1:
+            raise ValueError("请分别选择需要分析的政区或方向。")
+    return focus
+
+
 def is_identity_question(message):
     # Only standalone questions about this assistant can bypass planning.
     question = "".join(message.lower().split()).removeprefix("请问").strip("，,。？?!！")
@@ -117,6 +153,15 @@ def project_scope(text, meta, manager):
     tokens = set(token.findall(text))
     routes = [r for r in meta.route_ids if r.upper() in tokens or not r.isascii() and r.upper() in text]
     aliases = _mounted_aliases(mounted_database()) if meta.project_id == ROAD else []
+    if meta.data_source == "project_parquet" and "route_name" in meta.columns:
+        aliases, _ = manager.imported_names(meta)
+        named = {r for r, _, name in aliases if len(name) >= 2 and name.upper() in text}
+        if named and routes and named.isdisjoint(routes):
+            raise ValueError("路线编码和路段名称不一致，请核对。")
+        if named and not routes:
+            if len(named) > 1:
+                raise ValueError("请指定唯一的路线编码。")
+            routes = sorted(named)
     if meta.project_id == ROAD and not routes:
         routes = [r for r, code, _ in aliases if code.upper() in tokens]
         named = [r for r, _, name in aliases if name in text]
@@ -129,7 +174,8 @@ def project_scope(text, meta, manager):
         if len(routes) > 1 and len({code for r, code, _ in aliases if r in routes and code in tokens}) < 2:
             raise ValueError("该名称对应多个管理区段，请指定完整路线编号。")
     scope = {}
-    if routes or "全网" in text or "全部路线" in text:
+    if (routes or "全网" in text or "全部路线" in text or "全项目" in text or
+            meta.data_source == "project_parquet" and "当前项目" in text):
         scope.update(route_ids=routes, segment_ids=[])
     ids = []
     if tokens:
@@ -145,8 +191,12 @@ def project_scope(text, meta, manager):
     _check_routes(text, tokens, meta, aliases, ids)
     if match := re.search(r"(?:截至|基准年|基线年|起报年|AS_OF_YEAR)\s*[为=:：]?\s*((?:19|20)\d\d)", text):
         scope["as_of_year"] = int(match[1])
-    elif match := re.search(r"((?:19|20)\d\d)\s*年?\s*(?:基线|基准|起报)", text):
+    elif match := re.search(r"((?:19|20)\d\d)\s*年?\s*(?:为)?(?:基线|基准|起报)", text):
         scope["as_of_year"] = int(match[1])
+    elif meta.data_source == "project_parquet" and condition_request(text):
+        years = set(re.findall(r"(?<![A-Z0-9_+])((?:19|20)\d\d)(?![0-9_+])", text))
+        if len(years) == 1 and "预测" not in text:
+            scope["as_of_year"] = int(years.pop())
     return scope
 
 
@@ -292,7 +342,8 @@ def offline_plan(state, meta, turn, manager):
         if partial or failed:
             return PlanStep(actions=[call(k) for k in (SCREEN, PREDICT) if k not in completed])
         return PlanStep(intent=turn.intent)
-    if has("导入", "接入数据", "需要哪些字段", "数据完整", "ONBOARD", "缺哪些列"):
+    evaluate = meta.data_source == "project_parquet" and condition_request(text)
+    if has("导入", "接入数据", "需要哪些字段", "数据完整", "ONBOARD", "缺哪些列") and not evaluate:
         return PlanStep(intent="onboard")
     if has("比较", "对比", "取消原因", "取消了", "两个方案", "两版", "COMPARE") and (
             state.previous_plan_id and has("方案", "版本", "取消", "两版", "上版", "上次") or "PLAN_V" in text):
@@ -400,12 +451,15 @@ def offline_plan(state, meta, turn, manager):
     if has("台账", "LEDGER") and not wants_report(text):
         m = re.search(r"(?:台账|LEDGER)\s*0?([1-6])", text)
         actions.append(call(INSPECT, ledger_id=m[1].zfill(2) if m else "01"))
-    if demand or evidence_ask or trace and not (lead and (rank or forecast)):
+    focus = regional_focus(text, meta, manager) if meta.data_source == "project_parquet" and (evaluate or forecast) else {}
+    if evaluate and not (lead and (rank or forecast)):
+        actions.append(call(FACTS, assessment=True, **focus))
+    elif demand or evidence_ask or trace and not (lead and (rank or forecast)):
         actions.append(call(FACTS))
     overrides = {k.lower(): float(v) for k, v in SCORE.findall(text)} if assume else {}
     if "车辙深度" in overrides:
         overrides["rut_depth_mm"] = overrides.pop("车辙深度")
-    if (demand or has("筛查", "适用", "初筛", "SCREEN") or (overrides and not forecast)
+    if ((demand and not evaluate) or has("筛查", "适用", "初筛", "SCREEN") or (overrides and not forecast)
             or missing and not only):
         actions.append(call(SCREEN, **({"overrides": overrides} if overrides and not forecast else {})))
     if forecast:
@@ -430,7 +484,11 @@ def offline_plan(state, meta, turn, manager):
             actions.append(call(ARCHIVE, scenario=v32_scenario, target_year=ORIGIN+horizon))
         else:
             changes = {("pci_standard_t" if k == "pci" else k+"_t"): v for k, v in overrides.items()}
-            actions.append(call(PREDICT, **({"overrides": changes} if changes else {})))
+            options = {"overrides": changes} if changes else {}
+            options.update(focus)
+            if meta.data_source == "project_parquet" and v32_scenario != "medium":
+                options["traffic_scenario"] = v32_scenario
+            actions.append(call(PREDICT, **options))
     if rank:
         top = re.search(r"(?:TOP|前)\s*(\d+)", text)
         actions.append(call(SMAA, **({"top_k": int(top[1])} if top else {})))

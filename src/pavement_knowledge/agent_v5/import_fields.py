@@ -14,6 +14,16 @@ REFERENCE_FIELDS = {
     "transverse_crack_m": "横缝长度（米）", "longitudinal_crack_m": "纵缝长度（米）",
     "crack_rate": "裂缝率", "patch_rate": "修补率", "traffic_class": "交通量等级",
     "pb": "原表 PB", "pb_l": "原表 PB_L", "pb_m": "原表 PB_M", "pb_h": "原表 PB_H",
+    # These headers lack units or a coordinate reference system. Preserve the
+    # source value without assigning it an area, length or engineering meaning.
+    "raw_wr": "原表 WR", "raw_crack": "裂缝（原表）", "raw_patch": "块修（原表）",
+    "raw_cracking_slab": "龟裂或破碎板（原表）", "raw_raveling": "松散或露骨（原表）",
+    "raw_pothole": "坑槽（原表）", "raw_transverse": "横缝（原表）", "raw_longitudinal": "纵缝（原表）",
+    **{f"raw_{axis}{point}": f"原表 {axis.upper()}{point}" for point in ("qd", "zd") for axis in "xyz"},
+    "raw_iri_count": "IRI 有效数据个数", "raw_area": "区域（原表）", "raw_deduction": "扣分类型",
+    "raw_section": "分段（原表）", "raw_landform": "地貌", "raw_province": "省份",
+    "raw_project": "原表项目名称", "raw_project_id": "原表项目名称 ID", "raw_batch": "检测批次",
+    "raw_entry_id": "录入 ID", "reported_toll_type": "年报收费路段性质",
 }
 
 # Only the labels are presented to the user. Project files keep the stable keys.
@@ -95,6 +105,10 @@ ALIASES = {
     "raveling_or_exposure_m2": "松散/露骨(m2) 松散/露骨(平方米)",
     "pothole_area_m2": "坑槽(m2) 坑槽(平方米)", "transverse_crack_m": "横缝(m) 横缝(米)",
     "longitudinal_crack_m": "纵缝(m) 纵缝(米)",
+    "raw_wr": "WR", "raw_crack": "裂缝", "raw_patch": "块修", "raw_cracking_slab": "龟裂破碎板",
+    "raw_raveling": "松散露骨", "raw_pothole": "坑槽", "raw_transverse": "横缝", "raw_longitudinal": "纵缝",
+    "raw_area": "区域", "raw_section": "分段", "raw_project": "项目名称", "raw_project_id": "项目名称ID",
+    **{f"raw_{axis}{point}": f"{axis.upper()}{point}" for point in ("qd", "zd") for axis in "xyz"},
     "source_record_id": "来源记录ID", "tau_crit": "预警阈值",
 }
 YEAR = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)")

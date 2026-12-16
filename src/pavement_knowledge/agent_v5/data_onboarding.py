@@ -8,12 +8,12 @@ from uuid import uuid4
 import numpy as np
 import pandas as pd
 
-from pavement_knowledge.core.hashing import digest
+from pavement_knowledge.core.hashing import digest, sha256
 from pavement_knowledge.knowledge_v4_1 import load_config
 
 from . import EMPTY, ROAD, ROOT
 from .import_fields import DISTANCES, INDICATORS, REFERENCE_FIELDS, YEAR, field_options, label, normalized
-from .schemas import ProjectMetadata, SchemaMappingProposal
+from .schemas import ProjectMetadata, SchemaMappingProposal, SheetMapping
 from .workspace_manager import WorkspaceManager, json_value
 
 KEY = ["route_id", "segment_id", "as_of_year"]
@@ -35,23 +35,30 @@ DOMAINS = {"高速公路": "expressway", "高速": "expressway", "一级": "clas
            "路基": "subgrade", "roadbed": "subgrade", "桥梁": "bridge", "隧道": "tunnel"}
 
 
-def _read(file_path, sheet_name=None):
+def _input_path(file_path):
     path = Path(file_path).resolve()
     if any(path.is_relative_to(ROOT / d) for d in ("data", "results/research", "databases", "archive")):
         raise ValueError("Choose an external input, not a repository data or state file")
-    opts = dict(dtype=object, keep_default_na=False, na_values=[""])
+    return path
+
+
+_READ_OPTIONS = dict(dtype=object, keep_default_na=False, na_values=[""])
+
+
+def _read(file_path, sheet_name=None):
+    path = _input_path(file_path)
     sheet, sheets = None, []
     if sheet_name is not None and path.suffix.lower() != ".xlsx":
         raise ValueError("只有 Excel 文件可以指定工作表。")
     if path.suffix.lower() == ".csv":
-        df = pd.read_csv(path, encoding="utf-8-sig", **opts)
+        df = pd.read_csv(path, encoding="utf-8-sig", **_READ_OPTIONS)
     elif path.suffix.lower() == ".xlsx":
         with pd.ExcelFile(path) as book:
             sheets = book.sheet_names
             if not sheets or (sheet_name is not None and sheet_name not in sheets):
                 raise ValueError("找不到所选工作表，请重新选择。")
             sheet = sheets[0] if sheet_name is None else sheet_name
-            df = pd.read_excel(book, sheet_name=sheet, **opts)
+            df = pd.read_excel(book, sheet_name=sheet, **_READ_OPTIONS)
     elif path.suffix.lower() == ".parquet":
         df = pd.read_parquet(path)
     else:
@@ -121,6 +128,8 @@ def _proposal(df):
         if year:
             name = name.replace(year[0], "").strip("年")
         field = names.get(name)
+        if re.fullmatch(r"收费路段性质\d{2}年报", name):
+            field = "reported_toll_type"
         if not field:
             base = re.sub(r"(?:公里|千米|平方米|毫米|米|km|mm|m2|m|辆日|分)$", "", name)
             field = names.get(base)
@@ -360,17 +369,69 @@ def _normalize(raw, mapping, overrides, sheet, path):
         if col not in df or (col in KEY and df[col].isna().any()):
             raise ValueError(f"请匹配「{label(col)}」并检查空值。")
     df["as_of_year"] = df.as_of_year.astype(int)
-    if df.duplicated(["segment_id", "as_of_year"]).any() or df.groupby("segment_id").route_id.nunique().gt(1).any():
-        raise ValueError("单元编号与年份重复或跨路线冲突，请核对车道，或指定全网唯一的单元编号。")
-    spatial = [c for c in ("direction_code", "lane_code", "start_m", "end_m") if c in df]
-    if spatial and df.groupby("segment_id")[spatial].nunique().gt(1).any().any():
-        raise ValueError("同一单元在不同年份的位置不一致，请核对方向、车道和桩号。")
+    _check_identity(df)
     if "traffic_year" in df and df.traffic_year.gt(df.as_of_year).any():
         raise ValueError("交通量年份不能晚于检测年份。")
     valid = df.pci_standard_t.notna()
     if len(df) and not (valid & df.as_of_year.eq(df.as_of_year.max())).any():
         raise ValueError("最新检测年份没有有效的标准 PCI，请检查所选列和分值。")
     return df.loc[valid].copy(), mapping, issues
+
+
+def _check_identity(df):
+    conflict = df.duplicated(["segment_id", "as_of_year"], keep=False)
+    if conflict.any() or df.groupby("segment_id").route_id.nunique().gt(1).any():
+        examples = "、".join(df.loc[conflict, "source_locator"].head(2))
+        raise ValueError(f"单元编号与年份重复或跨路线冲突，请核对车道，或指定全网唯一的单元编号。{examples}")
+    spatial = [c for c in ("direction_code", "lane_code", "start_m", "end_m") if c in df]
+    # A stable source ID can coexist with an unlocated historical measurement.
+    # Leave missing coordinates missing and reject contradictory known values.
+    if spatial and df.groupby("segment_id")[spatial].nunique().gt(1).any().any():
+        raise ValueError("同一单元在不同年份的位置不一致，请核对方向、车道和桩号。")
+
+
+def _combine_sheets(path, selections, overrides):
+    """Normalise each source independently. Only publish a checked annual panel."""
+    names = [s.sheet_name for s in selections]
+    if path.suffix.lower() != ".xlsx" or len(names) != len(set(names)):
+        raise ValueError("请选择同一个 Excel 中不重复的工作表。")
+    frames, confirmed, issues = [], [], []
+    with pd.ExcelFile(path) as book:
+        for spec in selections:
+            name = spec.sheet_name
+            if name not in book.sheet_names:
+                raise ValueError(f"找不到工作表「{name}」。")
+            options = overrides | spec.model_dump(exclude={"mapping"}, exclude_none=True)
+            raw = pd.read_excel(book, sheet_name=name, **_READ_OPTIONS)
+            raw.columns = raw.columns.astype(str)
+            try:
+                frame, mapping, audit = _normalize(raw, spec.mapping, options, name, path)
+                if frame.empty:
+                    raise ValueError("没有检测记录，请取消勾选这张表。")
+            except ValueError as exc:
+                raise ValueError(f"工作表「{name}」需要调整。{exc}") from exc
+            frames.append(frame)
+            issues.extend(audit)
+            confirmed.append(SheetMapping(sheet_name=name, mapping=mapping, unit_hints=options["unit_hints"],
+                                          as_of_year=options.get("as_of_year"), highway_grade=spec.highway_grade))
+    panel = pd.concat(frames, ignore_index=True)
+    _check_identity(panel)
+    return panel, confirmed, issues
+
+
+def history_coverage(panel):
+    """Report exact matches, never treating gaps as one-year transitions."""
+    years = panel.groupby("as_of_year", sort=True).size()
+    current = panel.loc[panel.as_of_year.eq(years.index[-1])]
+    counts = panel.groupby("segment_id").size().reindex(current.segment_id)
+    previous = panel[["segment_id", "as_of_year"]].copy()
+    previous["as_of_year"] += 1
+    pairs = previous.merge(panel[["segment_id", "as_of_year"]]).groupby("as_of_year").size()
+    return dict(observations=len(panel), current_routes=sorted(current.route_id.unique()),
+                annual=[dict(year=int(y), observations=int(n), previous_pairs=int(pairs.get(y, 0)))
+                        for y, n in years.items()],
+                current_history={str(k): int(v) for k, v in counts.value_counts().sort_index().items()},
+                consecutive_pairs=int(pairs.sum()))
 
 
 def input_coverage(units):
@@ -392,7 +453,7 @@ def _tier(units, years):
     return ("no_fwd" if missing else "full"), missing
 
 
-def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, projects_root=None):
+def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, projects_root=None, *, sheets=()):
     manager = WorkspaceManager(projects_root)
     root = manager.project_dir(project_id)
     if project_id in (EMPTY, ROAD) or root.exists():
@@ -402,8 +463,15 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
         if mapping.profile["sheet_name"]:
             overrides.setdefault("sheet_name", mapping.profile["sheet_name"])
         mapping = mapping.mapping
-    raw, sheet, _ = _read(file_path, overrides.get("sheet_name"))
-    panel, mapping, issues = _normalize(raw, mapping, overrides, sheet, Path(file_path))
+    path = _input_path(file_path)
+    confirmed = []
+    if sheets:
+        if mapping or {"as_of_year", "sheet_name", "unit_hints", "stake_unit"} & overrides.keys():
+            raise ValueError("合并时请逐表设置字段、年份和里程单位。")
+        panel, confirmed, issues = _combine_sheets(path, [SheetMapping.model_validate(s) for s in sheets], overrides)
+    else:
+        raw, sheet, _ = _read(file_path, overrides.get("sheet_name"))
+        panel, mapping, issues = _normalize(raw, mapping, overrides, sheet, path)
     years = sorted(panel.as_of_year.unique().tolist())
     units = panel[panel.as_of_year.eq(years[-1])] if years else panel
     tier, missing = _tier(units, years)
@@ -417,7 +485,8 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
                            input_coverage=input_coverage(units),
                            import_issues=audit,
                            completeness_tier=tier, missing_fields=missing, columns=list(units),
-                           overrides=overrides, mapping=mapping, source_file=Path(file_path).name)
+                           overrides=overrides, mapping=mapping, source_file=path.name, source_sha256=sha256(path),
+                           sheets=confirmed, history_coverage=history_coverage(panel) if years else {})
     root.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=root.parent) as tmp:
         out = Path(tmp)

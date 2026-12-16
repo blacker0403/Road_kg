@@ -46,6 +46,18 @@ def select_rows(frame, route_ids=None, segment_ids=None):
     return frame
 
 
+@lru_cache(maxsize=8)
+def _imported_names(root, project_id, version, fields):
+    """Use the same immutable project dictionary in chat and the workbench."""
+    manager = WorkspaceManager(root)
+    frame = manager.units(project_id, history=True, columns=["route_id", *fields])
+    routes = ()
+    if "route_name" in fields:
+        names = frame[["route_id", "route_name"]].dropna().drop_duplicates()
+        routes = tuple((r, r, n) for r, n in names.itertuples(index=False, name=None) if n)
+    return routes, {c: tuple(sorted(v for v in frame[c].dropna().unique() if v)) for c in fields if c != "route_name"}
+
+
 def json_value(value):
     """Arrow lists can contain arrays, structs and nulls at any depth."""
     if isinstance(value, (list, tuple, np.ndarray)):
@@ -116,7 +128,7 @@ class WorkspaceManager:
             raise ValueError("Project binding mismatch")
         return meta
 
-    def units(self, project_id, *, history=False, columns=None):
+    def units(self, project_id, *, history=False, columns=None, filters=None):
         if project_id in (EMPTY, ROAD):
             raise ValueError("Local parquet is only available for imported projects")
         root = self.project_dir(project_id)
@@ -124,7 +136,7 @@ class WorkspaceManager:
         path = panel if history and panel.exists() else root / "units.parquet"
         if path.is_symlink():
             raise ValueError("Project files must be local")
-        return pd.read_parquet(path, columns=columns)
+        return pd.read_parquet(path, columns=columns, filters=filters)
 
     def segment_routes(self, project_id):
         if project_id == ROAD:
@@ -133,6 +145,10 @@ class WorkspaceManager:
             return {}
         frame = self.units(project_id, history=True, columns=["segment_id", "route_id"])
         return dict(zip(frame.segment_id, frame.route_id))
+
+    def imported_names(self, meta):
+        fields = tuple(k for k in ("route_name", "region_name", "direction_code") if k in meta.columns)
+        return _imported_names(self.projects_root, meta.project_id, meta.data_version, fields) if fields else ((), {})
 
     def plans_dir(self, project_id):
         folder = self.project_dir(project_id) / "plans"

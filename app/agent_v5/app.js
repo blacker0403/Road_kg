@@ -30,7 +30,7 @@ const reasons = {unknown_receipt:"引用了不存在的回执", numeric_mismatch
   execution_mode_mismatch:"执行方式不符", mixed_plan_versions:"混用了方案版本", ood_warning_missing:"缺少外推提示",
   unsupported_citation:"引用依据不足", unsupported_capability:"模型或工具标识与当前可用范围不符", unbound_quantity:"原答中有数字缺少依据",
   invalid_receipt:"回执无效", inactive_plan:"引用了非活动方案"};
-let state = {}, projects = [], capabilities, llm, busy = false, revision = 0, timer;
+let state = {}, projects = [], capabilities, llm, busy = false, revision = 0, timer, regionalEnabled = false;
 
 function el(tag, cls, ...children) {
   const node = document.createElement(tag);
@@ -65,7 +65,7 @@ const disclosure = (title, ...content) => el("details", "", el("summary", "", ti
 const details = (title, data) => disclosure(title, el("pre", "", JSON.stringify(data, null, 2)));
 const panel = (symbol, title, ...children) => el("section", "panel", el("div", "head", el("h3", "", icon(symbol), title)), ...children);
 const metrics = entries => el("div", "metrics", entries.map(([key, value]) => el("div", "", key, el("strong", "", fmt(value)))));
-const badges = r => el("div", "tagline", tag(label(modes, r.execution_mode), "mode"),
+const badges = r => el("div", "tagline", tag(r.result?.indicators ? "原表统计" : label(modes, r.execution_mode), "mode"),
   r.source_execution_mode && tag("原始" + label(modes, r.source_execution_mode)), r.cached_reuse && tag("缓存复用"),
   r.is_counterfactual && tag("反事实", "warn"));
 function table(headers, rows) {
@@ -126,6 +126,7 @@ async function health() {
   const response = await api(query("/health"));
   llm = response.llm;
   capabilities = response.capabilities;
+  regionalEnabled = response.regional_workbench === true;
   const chosen = $("profile").value || llm.default_profile;
   options($("profile"), Object.entries(capabilities.profiles).map(([key, spec]) =>
     [key, spec.model ? `${profiles[key]} (${spec.model})` : profiles[key]]), chosen);
@@ -133,7 +134,7 @@ async function health() {
 }
 function setBusy(locked) {
   busy = locked;
-  for (const id of ["profile", "sessions", "project", "new-session", "import-button"]) $(id).disabled = busy;
+  for (const id of ["profile", "sessions", "project", "new-session", "import-button", "region-button"]) $(id).disabled = busy;
   $("send").disabled = busy || !state.sid || !$("message").value.trim();
   all("[data-task], [data-view=science], #solve button[type=submit]").forEach(b => b.disabled = busy || !state.sid);
 }
@@ -152,18 +153,24 @@ function tasks(meta) {
     ["route","讨论车辙成因","如何区分车辙的成因和基层变形？"], ["upload","准备项目资料","导入检测数据需要哪些字段？"]];
   if (!meta.unit_count) return general;
   const road = meta.project_id === ROAD;
-  const rows = [["route","养护需求初筛",`请分析${road ? "广云高速" : meta.route_ids[0]}的养护需求并做工法初筛。`],
-    ["chart",road ? "五年衰减预测" : "次年路况预测", road ? "未来五年衰减最快的路段有哪些？" : "请预测次年路面性能，并说明外推风险。"],
-    general[0]];
+  const year = meta.years.at(-1);
+  const rows = road ? [["route","养护需求初筛","请分析广云高速的养护需求并做工法初筛。"],
+    ["chart","五年衰减预测","未来五年衰减最快的路段有哪些？"], general[0]] : [
+    ["route","评价项目路况",`评价一下全项目 ${year} 年的路况怎么样。`],
+    meta.history_coverage?.consecutive_pairs ? ["chart","五年衰退预测",`以 ${year} 年为起报年，预测全项目未来五年 PCI 衰退趋势。`] :
+      ["chart","次年路况预测","请预测次年路面性能，并说明外推风险。"],
+    ["book","结合地区资料分析",`结合地区资料，分析全项目 ${year} 年的养护需求。`], general[0]];
   if (meta.completeness_tier !== "pci_only") {
-    rows.push(["stack","候选单元排序","只做本项目的 SMAA 排序，给出前 5 名。"]);
+    if (meta.input_coverage?.ranking !== 0) rows.push(["stack","候选单元排序","只做本项目的 SMAA 排序，给出前 5 名。"]);
     if (road) rows.push(["filter","500 万元连片试排","请按 500 万元预算试排连片投资组合。"]);
-    rows.push(["book","年度报告与台账","生成年度养护建议报告和六张台账。"]);
+    if (meta.input_coverage?.pricing !== 0) rows.push(["book","年度报告与台账","生成年度养护建议报告和六张台账。"]);
   }
   return rows;
 }
 function renderProject() {
   const m = state.meta;
+  const regional = regionalEnabled && m.data_source === "project_parquet";
+  $("region-button").hidden = $("tab-region").hidden = !regional;
   $("project-badge").textContent = m.project_id === ROAD ? "默认路网" : m.project_id === "empty" ? "空项目" : m.project_id;
   $("tier").textContent = label(tiers, m.completeness_tier);
   options($("project"), projects.map(p => [p.project_id, p.project_id === ROAD ? "默认路网" : p.project_id === "empty" ? "空项目" : p.project_id]), m.project_id);
@@ -172,8 +179,10 @@ function renderProject() {
     b.dataset.task = title;
     return b;
   }));
-  const stats = m.unit_count ? [["路线", m.route_ids.length + " 条"], ["登记单元", number(m.unit_count) + " 个"],
+  const stats = m.unit_count ? [[regional ? "当年路线" : "路线", currentRoutes(m).length + " 条"], [regional ? "当年单元" : "登记单元", number(m.unit_count) + " 个"],
     ["检测年份", [...new Set([m.years[0], m.years.at(-1)])].join(" – ")]] : [["资料范围", "规范与工法"]];
+  if (m.years.length > 1 && m.history_coverage?.observations) stats.push(["历年检测",number(m.history_coverage.observations)+" 条"],
+    ["相邻年同单元",number(m.history_coverage.consecutive_pairs)+" 对"]);
   $("project-stats").replaceChildren(el("div", "caption", icon("database"), "项目概况"),
     ...stats.map(([k,v]) => el("div", "row", k, el("b", "", v))));
   if (m.import_issues?.missing_markers) $("project-stats").append(note(
@@ -183,9 +192,14 @@ function renderProject() {
 }
 function constraints() {
   const c = state.constraints;
+  const analysis = state.turns.length && regionalResult(state.turns.at(-1));
+  const scope = analysis?.scope;
+  const roads = scope ? (scope.route_ids || (scope.route_id ? [scope.route_id] : [])) : c.route_ids;
+  const count = scope ? scope.segment_ids?.length || (scope.segment_id ? 1 : 0) : c.segment_ids.length;
   const entries = !state.meta.unit_count ? ["通用知识"] : [
-    c.route_ids.length ? c.route_ids.map(routeName).join("、") : "全网",
-    c.segment_ids.length ? `${c.segment_ids.length} 个单元` : null,
+    roads.length ? roads.map(routeName).join("、") : scope?.region ? null : state.meta.project_id === ROAD ? "全网" : "全项目",
+    count ? `${count} 个单元` : null,
+    analysis && [analysis.as_of_year+" 年",scope.region,scope.direction_code].filter(Boolean).join(" · ") || null,
     c.budget_yuan ? "预算 " + wan(c.budget_yuan) : null,
     c.excluded_treatments.length ? "禁用 " + c.excluded_treatments.map(methodName).join("、") : null,
     c.allowed_treatments ? "允许 " + c.allowed_treatments.map(methodName).join("、") : null, state.latest];
@@ -201,13 +215,15 @@ function welcome() {
   });
   return el("div", "welcome", $("landscape").content.cloneNode(true),
     el("h2", "", m.unit_count ? "从哪段路开始分析？" : "今天想讨论哪类养护问题？"),
-    note(m.unit_count ? `已接入 ${m.route_ids.length} 条路线、${number(m.unit_count)} 个单元。可先查路况，再比较养护方案。` :
+    note(m.unit_count ? `${m.years.at(-1)} 年覆盖 ${currentRoutes(m).length} 条路线、${number(m.unit_count)} 个单元。` +
+      (m.history_coverage?.consecutive_pairs ? `已合并 ${m.years.length} 年检测数据，可查看五年规划情景。` : "可先查路况，再比较养护方案。") :
       "可以直接讨论工法、查阅规范，也可以导入本地检测表。", "intro"),
     el("div", "starters", starters));
 }
 const routeName = id => label(state.catalog.route_names, id);
 const methodName = id => label(state.catalog.treatments, id);
-const routes = () => state.meta.route_ids.map(id => [id, routeName(id)]);
+const currentRoutes = meta => meta.history_coverage?.current_routes || meta.route_ids;
+const routes = (history = false) => (history ? state.meta.route_ids : currentRoutes(state.meta)).map(id => [id, routeName(id)]);
 const plans = () => [...(state.catalog.archived_available ? [["archived", "归档方案"]] : []),
   ...state.catalog.plans.map(p => [p.plan_id, `${p.plan_id} · ${wan(p.budget_yuan)}`])];
 async function chooseProject(id, fresh = false, sid = null) {
@@ -235,8 +251,9 @@ async function chooseProject(id, fresh = false, sid = null) {
     s.constraints = history.constraints;
     s.latest = history.latest_plan_id;
     s.plan = s.latest || (catalog.archived_available ? "archived" : catalog.latest_plan_id);
-    s.route = s.constraints.route_ids[0] || s.meta.route_ids[0];
+    s.route = s.constraints.route_ids[0] || currentRoutes(s.meta)[0];
     s.segment = s.constraints.segment_ids[0];
+    if (!$("tab-region").hidden) s.tab = "region";
     const last = s.turns.at(-1);
     if (last && last.latest_plan_id === s.latest) syncContext(last);
     else if (s.latest) s.tab = "optimization";
@@ -271,10 +288,15 @@ function reference(t, id) {
 }
 function prose(t) {
   const body = el("div", "prose");
+  const stats = t.receipts.find(r=>r.result.indicators);
+  const textBlocks = stats ? t.answer.replaceAll("["+stats.receipt_id+"] archived_query","["+stats.receipt_id+"] · 原表统计")
+    .split(/(?<=。)(?=按原表|分方向看|路面综合状况|结合|可在地区资料|未找到适用)|\n\n+/) : t.answer.split(/\n\n+/);
   // Only local emphasis and references resolving to this very turn are interactive.
-  for (const text of t.answer.split(/\n\n+/)) {
+  for (const text of textBlocks) {
     const p = el("p");
-    for (const part of text.split(/(\[E\d+\]|\*\*[^*\n]+\*\*)/g)) {
+    const localized = text.replace(/(\[E\d+\]) (archived_query|live_inference|live_optimization|counterfactual)\b/g,
+      (_,ref,mode)=>ref+" · "+label(modes,mode));
+    for (const part of localized.split(/(\[E\d+\]|\*\*[^*\n]+\*\*)/g)) {
       if (/^\[E\d+\]$/.test(part)) p.append(reference(t, part.slice(1,-1)));
       else if (part.startsWith("**") && part.endsWith("**")) p.append(el("strong", "", part.slice(2,-2)));
       else p.append(document.createTextNode(part));
@@ -287,12 +309,13 @@ function renderTurn(t) {
   const verified = t.receipts.length > 0 && t.verification.ok;
   const status = !t.receipts.length ? "无工程回执" : verified ? "工程回执已核验" : "工程回执未通过";
   const local = t.final_source === "local_fallback" || t.final_source === "model_partial";
-  const source = tag(`${label(sources,t.final_source)} · ${t.final_source}`, local ? "warn" : "source");
+  const source = tag(label(sources,t.final_source), local ? "warn" : "source");
   const origin = el("div", "byline", el("span","avatar",icon("road")), "养护助手", source,
     el("small", "", `${profiles[t.profile]} · ${number(t.latency_ms/1000,2)} 秒`));
   const checks = el("div", "checks", tag(status, verified ? "verified" : t.receipts.length ? "warn" : "neutral"),
-    el("span", "", "草稿 ", el("code", "", t.draft_status)), el("span", "", "证据 ", el("code", "", t.evidence_status)));
+    verified && !t.llm_usage.length && el("span","","本地计算 · 未请求外部模型"));
   const trace = el("div", "trace", note(`${t.route_kind} · ${t.stop_reason} · 模型请求 ${t.llm_usage.length} 次 · 工具执行 ${t.tool_calls.length} 次`, "fine"));
+  trace.append(note(`来源 ${t.final_source} · 草稿 ${t.draft_status} · 证据 ${t.evidence_status}`,"fine"));
   if (t.proposed_route && t.proposed_route !== "none")
     trace.append(note(`模型提议 ${t.proposed_route} → 最终路由 ${t.route_kind}`, "fine"));
   if (t.direct_answer_outcome && t.direct_answer_outcome !== "not_requested") {
@@ -322,12 +345,22 @@ function renderTurn(t) {
       batch.map(k => label(tools,k)).join(" + ")).join(" → "), "fine"), checks);
   if (t.draft_rejections.length || t.repair_outcome !== "not_needed") {
     const codes = t.draft_rejections.map(code => `${label(reasons,code)} (${code})`);
-    article.append(note([`修复结果 ${t.repair_outcome} · 模型修复 ${t.repair_attempts} 次`, ...codes].join(" · "), "diagnostic"));
+    trace.append(note([`修复结果 ${t.repair_outcome} · 模型修复 ${t.repair_attempts} 次`, ...codes].join(" · "), "diagnostic"));
   }
   for (const text of new Set([...t.verification.errors, ...t.verification.warnings, ...t.diagnostics]))
     article.append(note(text, "fine"));
   article.append(timeline);
-  if (t.active_tab_hint && (t.receipts.length || t.delivery)) {
+  const regional = regionalResult(t);
+  if (regional) {
+    const title = regional.indicators ? "查看分级与地区资料" : regional.horizon_years===5 ? "查看五年预测曲线" : "查看预测曲线";
+    article.append(button(title, () => {
+      if (showReceiptPlot(regional)) return drawer("本轮范围的 PCI 衰退预测",projectionView(regional,state));
+      syncContext(t);
+      return openTab("region",true,regional.indicators ? null : "regional-forecast");
+    },"link","arrow"));
+  } else if (t.stop_reason === "privacy_blocked" && !$("tab-region").hidden) {
+    article.append(button("评价已导入项目",()=>send(tasks(state.meta)[0][2]),"link","chart"));
+  } else if (t.active_tab_hint && (t.receipts.length || t.delivery)) {
     article.append(button(t.delivery ? "预览报告与台账" : "在研究工作台查看", () => {
       if (t.latest_plan_id) state.plan = t.latest_plan_id;
       syncContext(t);
@@ -336,6 +369,16 @@ function renderTurn(t) {
   }
   return [el("div", "user", t.message), article];
 }
+function regionalResult(t) {
+  if (!regionalEnabled || state.meta.data_source !== "project_parquet") return;
+  return t.receipts.find(r=>r.result.indicators || r.result.model_source==="regional_markov")?.result;
+}
+// A one-route selector cannot represent a multi-route result. Present its
+// computed receipt as-is, also preserving a shorter planning horizon.
+function showReceiptPlot(result) {
+  return result.envelope?.length && (result.scope.route_ids?.length>1 || result.scope.segment_ids?.length>1 ||
+    result.horizon_years !== 5);
+}
 function renderFeed() {
   const feed = $("feed");
   feed.replaceChildren(...(state.turns.length ? state.turns.flatMap(renderTurn) : [welcome()]));
@@ -343,6 +386,15 @@ function renderFeed() {
 }
 function syncContext(t) {
   state.tab = t.active_tab_hint || state.tab;
+  const regional = regionalResult(t);
+  if (regional && !showReceiptPlot(regional)) {
+    const scope = regional.scope;
+    state.tab = "region";
+    state.area = {as_of_year:regional.as_of_year,route_id:scope.route_id || scope.route_ids?.[0],
+      segment_id:scope.segment_id || scope.segment_ids?.[0],region:scope.region,direction_code:scope.direction_code};
+    state.areaScenario = regional.envelope?.[0]?.scenario || "medium";
+    state.currentReview = false;
+  }
   const forecast = t.receipts.find(r => r.result.v3_2_preview || r.result.rapid_decay?.length) ||
     t.receipts.find(r => r.result.annual?.length || r.result.forecasts?.length || r.result.envelope?.length);
   const preview = forecast?.result.v3_2_preview;
@@ -532,7 +584,7 @@ function stripChart(s, units, index) {
 function annual(data) {
   const a = data.annual?.[0];
   if (!a) return note(data.notice || "暂无年度预测。");
-  const rows = data.envelope || [];
+  const rows = data.model_source === "regional_markov" ? [] : data.envelope || [];
   return el("div", "", badges(data), metrics([[`${a.as_of_year} 实测 PCI`, number(a.pci_standard_t,2)],
     [`${a.target_year} 中位数`, number(a.pci_standard_q50,2)], ["共形区间", `${number(a.pci_standard_conformal_lo,2)} – ${number(a.pci_standard_conformal_hi,2)}`],
     [`低于 ${a.tau_crit} 的概率`, percent(a.pci_standard_prob_lt_threshold_cdf)]]),
@@ -540,7 +592,8 @@ function annual(data) {
     a.ood_warning_level && a.ood_warning_level !== "NORMAL" && note(`外推风险 · ${a.ood_warning_level}，需结合本地检测复核。`,"diagnostic"),
     rows.length ? disclosure(`五年规划情景 · ${label(growthScenarios,rows[0].scenario)}（年交通增长率 ${percent(rows[0].traffic_growth)}）`, table(["年份","PCI 期望值","敏感性范围","预警概率"], rows.map(r =>
       [r.target_year,number(r.pci_stabilized_ipcw,2),`${number(r.pci_min,2)} – ${number(r.pci_max,2)}`,percent(r.risk_stabilized_ipcw)])),
-      note("不同删失处理方法形成敏感性范围。每年的期望值与年度预测中位数独立计算。","fine")) : note(data.notice || "仅有次年预测。","fine"),
+      note("不同删失处理方法形成敏感性范围。每年的期望值与年度预测中位数独立计算。","fine")) :
+    note(data.model_source === "regional_markov" ? "次年中位数由年度模型独立估计，与规划情景的期望值口径不同。" : data.notice || "仅有次年预测。","fine"),
     details("年度分位数和预测口径",a));
 }
 function trajectory(data, observation) {
@@ -658,6 +711,10 @@ function forecastViews(s) {
 
 async function corridorTab(s, version) {
   const forecast = s.tab === "forecast";
+  if (!currentRoutes(s.meta).includes(s.route)) {
+    s.route = currentRoutes(s.meta)[0];
+    s.segment = null;
+  }
   if (!s.strip || s.strip.route_id !== s.route || s.strip.plan_id !== s.plan) {
     const strip = await view("strip_map",{route_id:s.route, plan_id:s.plan});
     if (version !== revision) return;
@@ -691,6 +748,10 @@ async function corridorTab(s, version) {
   top.append(el("div","unit-band",el("div","",el("b","",extent(u)),el("small","",
     [`PCI ${number(u.pci_standard_t,2)}`,u.treatment_name,u.safety_recheck && "安全复核"].filter(Boolean).join(" · "))),
     move("上一单元",-1),move("下一单元",1),button("单元详情",()=>inspect(u.segment_id),"","arrow")));
+  if (!$("tab-region").hidden) top.append(button("评价这个单元并查看地区资料",()=>{
+    s.area = {route_id:s.route,segment_id:s.segment,as_of_year:s.meta.years.at(-1)};
+    return openTab("region");
+  },"link","pin"));
   const waiting = loading(forecast ? "正在读取预测分布与情景轨迹…" : "正在复核规范与待测字段…");
   $("bench").append(waiting);
   if (!forecast) {
@@ -702,6 +763,7 @@ async function corridorTab(s, version) {
   const [data, preview] = await forecastViews(s);
   if (version !== revision) return;
   const output = [panel("chart","次年路况预测",annual(data))];
+  if (data.annual_observations) output.unshift(panel("chart","历年实测与五年 PCI 预测",projectionView(data,s)));
   if (preview) output.unshift(diagnostic(s,preview));
   waiting.replaceWith(...output);
 }
@@ -935,9 +997,251 @@ async function ledgersTab(s, version) {
   await showLedger(s.ledger || "01");
 }
 
-async function openTab(tab, reset = true) {
+function projectionView(data, s) {
+  const rows = data.envelope, hist = data.annual_observations, support = data.history_support;
+  const latest = hist.at(-1), last = rows.at(-1);
+  const block = el("div","region-plot");
+  const years = support.observed_years;
+  const audit = table(["检测年份","有效单元","实测 PCI 均值",...(latest.source_locator ? ["原表位置"] : [])],
+    years.map(y=>{
+      const point = hist.find(h=>h.year===y);
+      return [y,point ? number(point.unit_count) : "未检测",number(point?.pci_mean,2),
+        ...(latest.source_locator ? [point?.source_locator] : [])];
+    }));
+  if (last) {
+    block.append(metrics([[`${latest.year} 实测均值`,number(latest.pci_mean,2)],[`${last.target_year} 预测均值`,number(last.pci_stabilized_ipcw,2)],
+      ["预计下降",number(last.drop_points,2)+" 分"],["起报单元",number(data.unit_count)]]));
+    const lo = Math.max(0,Math.floor(Math.min(...hist.map(h=>h.pci_mean),...rows.map(r=>r.pci_min))/5)*5-5);
+    const hi = Math.min(100,Math.ceil(Math.max(...hist.map(h=>h.pci_mean),...rows.map(r=>r.pci_max))/5)*5+5);
+    const svg = chart(196,"历年 PCI 实测均值与无新增养护情景预测");
+    const x = scale(years[0],last.target_year,70,592), y = scale(lo,hi,157,14);
+    grid(svg,lo,hi,y);
+    const edge = k=>rows.map(r=>`${x(r.target_year)},${y(r[k])}`);
+    const start = `${x(latest.year)},${y(latest.pci_mean)}`;
+    svg.append(svgNode("polygon",{points:[start,...edge("pci_min"),...edge("pci_max").reverse()].join(" "),fill:"#cce4ee"}),
+      svgNode("polyline",{points:[start,...edge("pci_stabilized_ipcw")].join(" "),fill:"none",stroke:blue,"stroke-width":2.6}));
+    const points = [...hist.map(h=>[h.year,h.pci_mean,teal]),...rows.map(r=>[r.target_year,r.pci_stabilized_ipcw,blue])];
+    const step = Math.max(1,Math.ceil((last.target_year-years[0])/10));
+    for (let yr=last.target_year;yr>=years[0];yr-=step) svg.append(txt(x(yr),181,yr));
+    for (const [yr,pci,color] of points) {
+      const point = svgNode("circle",{cx:x(yr),cy:y(pci),r:4.3,fill:color,stroke:"white","stroke-width":1.3});
+      point.append(svgNode("title",{},`${yr} 年 · ${number(pci,2)}`));
+      svg.append(point);
+      if (yr===latest.year || yr===last.target_year) svg.append(txt(x(yr),y(pci)-10,number(pci,2)));
+    }
+    block.append(legend([["实测均值",teal],["无新增养护 · 期望均值",blue],["删失处理敏感性范围","#cce4ee"]]),svg);
+    block.append(table(["预测年份","PCI 期望均值","敏感性范围","较起报年下降"],rows.map(r=>[
+      r.target_year,number(r.pci_stabilized_ipcw,2),number(r.pci_min,2)+" – "+number(r.pci_max,2),number(r.drop_points,2)+" 分"])));
+    const excluded = support.surface_changes ? `已剔除 ${number(support.surface_changes)} 对路面类型变化的记录，` : "";
+    block.append(note(`当前范围的 ${number(data.unit_count)} 个起报单元中，${number(support.current_with_history)} 个有更早记录，`+
+      `${number(support.current_all_years)} 个在全部 ${years.length} 个检测年份均有记录。${excluded}项目共有 ${number(support.eligible_pairs)} 对可用相邻年观测，其中本范围 ${number(support.scope_pairs)} 对。`,"scenario-note"));
+  }
+  block.append(note(data.projection_note,last ? "fine" : "diagnostic"),
+    note("实测点按各年有效单元等权计算，覆盖范围可能变化。预测固定起报年单元，图中范围仅表示模型对缺测处理的敏感程度。","fine"),
+    disclosure("历年实测值与样本量",audit));
+  if (data.rapid_decay.length && data.unit_count>1) block.append(disclosure("查看期末预计降幅靠前的单元",
+    table(["路线","方向","位置","预计降幅"],data.rapid_decay.map(r=>[routeName(r.route_id),r.direction_code,
+      scopedUnit(s,r,data.as_of_year),number(r.drop_points,2)+" 分"]))));
+  return block;
+}
+function scopedUnit(s, row, year) {
+  return button(extent(row),()=>{
+    if ($("drawer").open) $("drawer").close();
+    s.area = {route_id:row.route_id,segment_id:row.segment_id,as_of_year:year};
+    return openTab("region");
+  },"link");
+}
+function conditionView(data,s) {
+  if (!data.unit_count) return note("该范围在所选年份没有检测记录。可切换年份或放宽路线、政区和方向。","diagnostic");
+  const stats = [["检测单元",number(data.unit_count)],["覆盖路线",number(data.route_count)]];
+  for (const k of ["PQI","PCI","RQI"]) if (data.indicators[k]) stats.push([k+" 均值",number(data.indicators[k].mean,2)]);
+  const block = el("div","region-summary",metrics(stats));
+  const gradeRows = Object.entries(data.grades);
+  if (gradeRows.length) block.append(table(["原表分级","优","良","中","次","差","次差占比"],gradeRows.map(([code,g])=>
+    [code,...["优","良","中","次","差"].map(k=>number(g.original_counts[k] || 0)),percent(g.poor_share)])));
+  block.append(note("各项均值按有效检测单元等权计算，分级沿用原表。点击位置可查看该单元的历年记录。","fine"),
+    disclosure("指标、缺测与数据来源",table(["指标","有效","缺测","均值","中位数"],Object.entries(data.indicators)
+      .map(([key,v])=>[key,number(v.count),number(v.missing),number(v.mean,2),number(v.median,2)])),
+      note([s.meta.source_file,...data.source_sheets].filter(Boolean).join(" · "),"fine"),
+      data.directions.length>0 && table(["方向","单元数","PCI 均值"],data.directions.map(d=>[d.direction,number(d.count),number(d.pci_mean,2)]))),
+    disclosure(data.unit_count===1 ? "单元实测值与原表位置" : "优先核对低分单元 · 按实测 PCI 升序",
+      table(["路线","方向","位置","PCI","原表位置"],data.lowest.map(r=>[routeName(r.route_id),r.direction_code,
+        scopedUnit(s,r,data.as_of_year),number(r.pci_standard_t,2),r.source_locator]))));
+  if (data.source_fields?.length) block.append(disclosure(`${data.as_of_year} 年原表字段与导入值`,
+    note(data.lowest[0].source_locator,"fine"),
+    table(["原列名","匹配字段","导入值"],data.source_fields.map(f=>[f.column,f.label,importedValue(f.field,f.value)]))));
+  if (data.materials.length) {
+    block.append(el("h4","minor-title",`养护需求核查 · 匹配 ${data.materials.length} 份资料`));
+    const cards = data.materials.map(m=>{
+      const u = m.check_unit;
+      return el("article","material-evidence",
+        el("div","flex",tag(m.topic),el("b","",m.filename),
+          Math.max(m.source_year,m.available_year)>data.as_of_year && tag("检测后资料","warn")),note(materialScope(m),"fine"),
+        note(m.measured ? `覆盖 ${number(m.scope_count)} 个单元，其中 ${number(m.measured)} 个有 ${m.indicator} 实测值，均值为 ${number(m.mean,2)} 分。` :
+          `覆盖 ${number(m.scope_count)} 个单元，缺少 ${m.indicator} 实测值。`,"evidence-measure"),
+        u && el("div","flex","低分位置",routeName(u.route_id),u.direction_code,u.lane_code,
+          scopedUnit(s,u,data.as_of_year),m.indicator+" "+number(u.score,2)+" 分"),
+        note(m.review,"review"),excerpt(m.passage),download("查看原件",projectURL("materials/"+enc(m.id))));
+    });
+    block.append(cards[0]);
+    if (cards.length>1) block.append(disclosure(`查看其余 ${cards.length-1} 份资料与核查位置`,...cards.slice(1)));
+  } else block.append(note("没有匹配该年份和范围的地区资料。可添加气候、交通、养护、巡查、地方规范或资金资料。","notice"));
+  return block;
+}
+function materialScope(m) {
+  return [[m.region,m.route_id && routeName(m.route_id),m.segment_id].filter(Boolean).join(" · ") || "全项目",
+    m.source_year && m.source_year+" 年成文",m.available_year ? m.available_year+" 年起可用" : "可用年份未知，仅供当前参考"].filter(Boolean).join(" · ");
+}
+function excerpt(hit) {
+  return el("blockquote","source-excerpt",el("small","",hit.locator,hit.ocr && " · 图片识别，需核对"),hit.excerpt);
+}
+function addMaterial(s,library) {
+  const files = Object.assign(el("input"),{type:"file",multiple:true,
+    accept:".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp,.tif,.tiff,.heic"});
+  const text = Object.assign(el("textarea"),{rows:5,maxLength:4000,
+    placeholder:"粘贴一段地区资料，或补充照片的拍摄位置、日期与观察到的病害。"});
+  const name = Object.assign(el("input"),{type:"text",maxLength:100,placeholder:"例如 春融期巡查记录"});
+  const submit = el("button","primary","保存并分析");
+  const msg = el("div","fine");
+  msg.setAttribute("role","status");
+  const unit = Object.assign(el("input"),{type:"checkbox",checked:!!s.area.segment_id});
+  const form = el("form","material-form",select("material-kind","资料类别",Object.entries(library.topics),"inspection"),
+    el("div","grid",select("material-route","适用路线",[["","全部路线"],...routes(true)],s.area.route_id),
+      library.regions.length>0 && select("material-region","适用政区",[["","全部政区"],...library.regions.map(n=>[n,n])],s.area.region)),
+    s.area.segment_id && el("label","v32-toggle",unit,"仅适用于当前单元 "+s.area.segment_id),
+    el("div","grid",input("source_year","成文或拍摄年份",null,{min:1900,max:2100,step:1,placeholder:"选填"}),
+      input("available_year","实际可用年份",null,{min:1900,max:2100,step:1,placeholder:"选填"})),
+    note("回看历史只引用当年已可用的资料。可用年份不明的资料仅供当前参考。检测后新增的资料可在最新检测年勾选复核。","fine"),
+    el("label","file-box",icon("upload"),el("strong","","选择一份或多份资料"),"支持 PDF、Word 文档（.docx）、TXT、Markdown 和图片",files),
+    el("label","","文字标题（只粘贴文字时使用）",name),el("label","","资料正文或附件说明",text),
+    note("文件和识别文字仅在本机处理。照片会识别文字，病害类型和位置请填写在说明中。多个附件共用本次分类与范围。","fine"),
+    msg,submit);
+  files.onchange = ()=>{ name.parentElement.hidden=!!files.files.length; };
+  drawer("添加地区资料",form);
+  form.onsubmit = async e=>{
+    e.preventDefault();
+    const batch = [...files.files], noteText = text.value.trim();
+    if (!batch.length && !noteText) { msg.textContent = "请选择文件或填写正文。"; return; }
+    const scope = {kind:$("material-kind").value,route_id:$("material-route").value || null,
+      region:$("material-region")?.value || null,segment_id:unit.checked ? s.area.segment_id : null,
+      source_year:form.elements.source_year.valueAsNumber || null,available_year:form.elements.available_year.valueAsNumber || null,
+      note:batch.length ? noteText : ""};
+    if (!batch.length) batch.push(new File([noteText],(name.value.trim() || library.topics[scope.kind])+".txt",{type:"text/plain"}));
+    const url = projectURL("materials"), errors = [];
+    form.inert = true;
+    for (const [i,file] of batch.entries()) {
+      msg.textContent = `本机正在读取 ${i+1}/${batch.length} · ${file.name}`;
+      const data = new FormData();
+      data.append("scope",JSON.stringify(scope));
+      data.append("file",file);
+      try { await api(url,data); }
+      catch (err) { errors.push(file.name+" · "+err.message); }
+    }
+    form.inert = false;
+    if (state!==s) return;
+    const saved = batch.length-errors.length;
+    if (errors.length) {
+      msg.replaceChildren(note(`已保存 ${saved} 份，以下资料需核对。`,"fine"),...errors.map(t=>note(t,"error")));
+      if (saved) files.value="";
+    } else {
+      if (form.isConnected) $("drawer").close();
+      toast(`已保存 ${saved} 份地区资料。`);
+    }
+    if (saved && s.tab==="region" && !$("science").hidden) await openTab("region",false);
+  };
+}
+function materialLibrary(s,library) {
+  const box = panel("folder","地区资料库",note("资料保存在当前项目本机目录，可检索原文。核查建议按资料分类和适用范围生成，地方条款与资金安排需确认后另行采用。","fine"));
+  const search = Object.assign(el("input"),{type:"search",placeholder:"搜索文件名或原文，如冻融、车辙、投资",maxLength:150});
+  search.setAttribute("aria-label","搜索地区资料");
+  const form = el("form","material-search",search,el("button","","搜索"));
+  const list = el("div","material-list");
+  box.append(form,list);
+  function show(items) {
+    list.replaceChildren(...items.map(m=>{
+      const url = projectURL("materials/"+enc(m.id));
+      const toggle = button(m.active ? "停用" : "恢复使用",async()=>{
+        toggle.disabled = true;
+        try {
+          await api(url+"/active?active="+(!m.active),{});
+          if (state===s) await openTab("region",false);
+        } finally { toggle.disabled = false; }
+      });
+      return el("article","material-entry",el("div","flex",tag(library.topics[m.kind]),el("b","",m.filename),
+        !m.active && tag("已停用","warn"),m.ocr && tag("含识别文字","warn")),note(materialScope(m),"fine"),
+        ...m.hits.map(excerpt),el("div","flex",download("下载原件",url),toggle,disclosure("文件摘要",el("code","",m.sha256))));
+    }));
+    if (!items.length) list.append(note(library.items.length ? "没有找到相关原文。" : "还没有地区资料，可上传文件或粘贴文字。","fine"));
+  }
+  form.onsubmit = async e=>{
+    e.preventDefault();
+    const q = search.value;
+    try {
+      const result = await view("materials",{q});
+      if (q===search.value) show(result.items);
+    } catch (err) { list.replaceChildren(note(err.message,"error")); }
+  };
+  search.onsearch = ()=>{ if (!search.value) show(library.items); };
+  box.querySelector(".head").append(button("添加资料",()=>addMaterial(s,library),"","plus"));
+  show(library.items);
+  return box;
+}
+
+async function regionTab(s, version) {
+  const area = s.area ||= {as_of_year:s.meta.years.at(-1)};
+  const latest = area.as_of_year===s.meta.years.at(-1);
+  const [library, data] = await Promise.all([view("materials"),view("assessment",{...area,current_review:latest && s.currentReview || null})]);
+  if (version !== revision) return;
+  const refresh = (key,value) => {
+    area[key] = value;
+    if (key==="as_of_year") s.currentReview=false;
+    else delete area.segment_id;
+    openTab("region",false);
+  };
+  const controls = el("div","grid area-filters",
+    select("area-year","检测年份",[...new Set([area.as_of_year,...s.meta.years])].sort((a,b)=>b-a)
+      .map(y=>[y,y+" 年"+(s.meta.years.includes(y) ? "" : " · 无记录")]),area.as_of_year,v=>refresh("as_of_year",+v)),
+    select("area-road","路线",[["","全部路线"],...routes(true)],area.route_id,v=>refresh("route_id",v)),
+    library.regions.length>0 && select("area-region","政区（原表）",[["","全部政区"],...library.regions.map(n=>[n,n])],area.region,v=>refresh("region",v)),
+    library.directions.length>0 && select("area-dir","方向",[["","全部方向"],...library.directions.map(n=>[n,n])],area.direction_code,v=>refresh("direction_code",v)));
+  const action = button("添加地区资料",()=>addMaterial(s,library),"primary","upload");
+  const summary = panel("database","实测路况",controls);
+  summary.querySelector(".head").append(action);
+  if (area.segment_id) summary.append(el("div","flex",tag("单元 "+area.segment_id),button("清除单元限定",()=>refresh("segment_id",null),"link")));
+  const plot = panel("chart","五年 PCI 衰退预测",loading("正在用本项目相邻年记录估计转移概率…"));
+  plot.id = "regional-forecast";
+  const sources = materialLibrary(s,library);
+  summary.append(el("div","flex area-links",
+    data.unit_count>0 && button("查看五年预测",()=>plot.scrollIntoView({block:"start"}),"link","chart"),
+    button(`查看地区资料（${library.items.length}）`,()=>sources.scrollIntoView({block:"start"}),"link","folder")));
+  if (latest && library.items.some(m=>m.active && Math.max(m.source_year,m.available_year)>area.as_of_year)) {
+    const current = Object.assign(el("input"),{type:"checkbox",checked:!!s.currentReview});
+    current.onchange = ()=>{s.currentReview=current.checked;openTab("region",false);};
+    summary.append(el("label","v32-toggle",current,"复核时纳入检测后至今新增的资料"),
+      note(`核查资料截至 ${data.review_year} 年。实测统计和预测仍以 ${area.as_of_year} 年为准。`,"fine"));
+  }
+  summary.append(conditionView(data,s));
+  $("bench").replaceChildren(summary, ...(data.unit_count ? [plot] : []), sources);
+  if (!data.unit_count) return;
+  if (s.meta.years.length < 2) {
+    plot.lastChild.replaceWith(note("当前项目只有一年检测记录。重新导入 Excel 时勾选多张年度表，可保留历年记录并估计五年衰退。"),
+      button("导入多年度数据",showImport,"","upload"));
+    return;
+  }
+  try {
+    const d = await view("projection",{...area,scenario:s.areaScenario || "medium"});
+    if (version !== revision) return;
+    plot.lastChild.replaceWith(projectionView(d,s));
+    if (d.history_support.traffic_scenarios) plot.querySelector(".head").append(
+      select("area-scenario","交通增长",Object.entries(growthScenarios),s.areaScenario || "medium",v=>{
+        s.areaScenario=v; openTab("region",false);
+      }));
+  } catch (e) { if (version === revision) plot.lastChild.replaceWith(note(e.message,"diagnostic")); }
+}
+
+async function openTab(tab, reset = true, anchor = null) {
   const s = state, version = ++revision;
-  const render = {forecast:corridorTab, knowledge:corridorTab, optimization:optimizationTab, compare:compareTab, ledgers:ledgersTab};
+  const render = {region:regionTab, forecast:corridorTab, knowledge:corridorTab, optimization:optimizationTab, compare:compareTab, ledgers:ledgersTab};
   if (!Object.hasOwn(render,tab)) return;
   s.tab = tab;
   showView("science");
@@ -956,11 +1260,15 @@ async function openTab(tab, reset = true) {
     return;
   }
   const focusStrip = document.activeElement === $("strip");
-  if (reset) $("bench").replaceChildren(loading("正在读取项目资料…"));
+  if (reset) {
+    $("bench").replaceChildren(loading("正在读取项目资料…"));
+    $("bench").scrollTop = 0;
+  }
   try {
     await render[tab](s,version);
     if (version === revision) {
-      $("bench").scrollTop = scroll;
+      if (anchor) $(anchor)?.scrollIntoView({block:"start"});
+      else if (!reset && (tab!=="region" || !$("bench").scrollTop)) $("bench").scrollTop = scroll;
       if (focusStrip) $("strip")?.focus({preventScroll:true});
     }
   } catch (e) {
@@ -1061,27 +1369,80 @@ function mappingCheck(rows, year) {
   for (const key of dated) if (targets.has(key)) errors.push(`${targets.get(key).label} 同时有分年和未分年的列，请核对年份。`);
   return {fields,fromLocation,needsYear,errors,duplicates};
 }
-function renderMapping(data, p, projectName, savedOverrides = "") {
+function sheetDraft(p) {
+  const rows = p.profile.columns.map(col=>{
+    const [key,year] = (Object.hasOwn(p.mapping,col) ? p.mapping[col] : "").split("@");
+    return {col,key,year,label:col};
+  });
+  const check = mappingCheck(rows,p.profile.suggested_year);
+  const spec = {sheet_name:p.profile.sheet_name, mapping:p.mapping, unit_hints:p.unit_hints};
+  if (check.needsYear) spec.as_of_year = p.profile.suggested_year;
+  return {proposal:p,spec,invalid:!!check.errors.length};
+}
+function renderMapping(data, p, book) {
   const form = $("mapping"), info = p.profile, catalog = data.field_options;
   const byKey = new Map(catalog.map(opt=>[opt.key,opt]));
   const multi = info.sheet_names.length > 1;
-  const defaultName = (p.file_path.replace(/\.[^.]+$/,"") + (multi ? "_" + info.sheet_name : ""))
+  const name = info.sheet_name, names = info.sheet_names;
+  book ||= {drafts:new Map([[name,sheetDraft(p)]]),selected:[name],overrides:""};
+  const draft = book.drafts.get(name);
+  const defaultName = (p.file_path.replace(/\.[^.]+$/,"") + (multi && book.selected.length===1 ? "_" + name : ""))
     .replace(/[^\p{L}\p{N}_-]/gu,"_").slice(0,96);
-  const id = Object.assign(el("input"),{name:"project",required:true,maxLength:96,value:projectName ?? defaultName});
-  const overrides = Object.assign(el("textarea"),{rows:4,placeholder:"{}",value:savedOverrides});
-  const sheet = select("import-sheet","工作表",info.sheet_names.map(n=>[n,n]),info.sheet_name, name=>{
-    const control = $("import-sheet");
-    importAction(form,"正在读取工作表…",async()=>{
-      control.value = info.sheet_name;
-      const next = await api(query("/projects/preview_sheet"),{staging_token:data.staging_token,sheet_name:name});
-      renderMapping(data,next,id.value === defaultName ? null : id.value,overrides.value);
+  const id = Object.assign(el("input"),{name:"project",required:true,maxLength:96,value:book.project ?? defaultName});
+  const overrides = Object.assign(el("textarea"),{rows:4,placeholder:"{}",value:book.overrides});
+  const progress = el("span","fine");
+  progress.setAttribute("role","status");
+  function changeSheets(chosen,focus) {
+    const next = names.filter(n=>chosen.includes(n));
+    if (!next.length) return;
+    book.project = id.value === defaultName ? null : id.value;
+    book.overrides = overrides.value;
+    return importAction(form,"正在读取工作表…",async()=>{
+      try {
+        for (const [i,n] of next.entries()) {
+          if (book.drafts.has(n)) continue;
+          progress.textContent = `正在匹配 ${i+1}/${next.length} · ${n}`;
+          const proposal = await api(query("/projects/preview_sheet"),{staging_token:data.staging_token,sheet_name:n});
+          book.drafts.set(n,sheetDraft(proposal));
+        }
+        book.selected = next;
+        const active = next.includes(focus) ? focus : next[0];
+        renderMapping(data,book.drafts.get(active).proposal,book);
+      } catch (err) {
+        renderMapping(data,p,book);
+        throw err;
+      }
     });
-  });
-  sheet.hidden = !info.sheet_name;
-  const year = input("import-year",info.suggested_year ? "检测年份（取自表名）" : "整表检测年份",info.suggested_year,
+  }
+  const sheet = select("import-sheet","正在核对", (regionalEnabled ? book.selected : names).map(n=>[n,n]),name,
+    n=>changeSheets(regionalEnabled ? book.selected : [n],n));
+  sheet.hidden = !multi;
+  const annualNames = names.filter(n=>/(?:19|20)\d{2}/.test(n));
+  const merge = annualNames.length > 1 ? annualNames : names;
+  const list = el("div","sheet-list");
+  const selection = el("div","sheet-selection",
+    el("div","flex",el("strong","",`合并导入 · 已选 ${book.selected.length} / ${names.length} 张`),
+      button(annualNames.length>1 ? "全选年度表" : "全选工作表",()=>changeSheets(merge,name),"link","stack"),
+      book.selected.length>1 && button("只选当前表",()=>changeSheets([name],name),"link"),progress),list);
+  selection.hidden = !multi || !regionalEnabled;
+  function sheetList() {
+    list.replaceChildren(...names.map(n=>{
+      const selected = book.selected.includes(n), item = book.drafts.get(n);
+      const check = Object.assign(el("input"),{type:"checkbox",checked:selected,disabled:selected && book.selected.length===1});
+      check.setAttribute("aria-label","合并 "+n);
+      check.onchange = ()=>changeSheets(check.checked ? [...book.selected,n] : book.selected.filter(v=>v!==n),name);
+      const edit = button(n,()=>changeSheets(selected ? book.selected : [...book.selected,n],n),"link");
+      edit.title = "核对 "+n;
+      edit.setAttribute("aria-pressed",String(n===name));
+      const info = selected ? item.invalid ? "待调整" : (item.spec.as_of_year ? item.spec.as_of_year+" 年" : "表内年份")+
+        " · 跳过 "+(item.proposal.profile.columns.length-Object.keys(item.spec.mapping).length)+" 列" : "未选";
+      return el("div",n===name ? "active" : "",check,el("div","",edit,el("small",selected && item.invalid ? "warn" : "",info)));
+    }));
+  }
+  const year = input("import-year",info.suggested_year ? "检测年份（表名建议）" : "整表检测年份",draft.spec.as_of_year,
     {id:"import-year",min:1900,max:2099,step:1,placeholder:"填写四位年份"});
   const grade = select("grade","默认公路等级",[["","不设置"],["expressway","高速公路"],["class_1","一级公路"],
-    ["class_2","二级公路"],["class_3","三级公路"],["class_4","四级公路"]]);
+    ["class_2","二级公路"],["class_3","三级公路"],["class_4","四级公路"]],draft.spec.highway_grade);
   const search = Object.assign(el("input"),{type:"search",placeholder:"查找原始列或中文字段",autocomplete:"off"});
   search.setAttribute("aria-label","筛选匹配表");
   const filter = el("select");
@@ -1090,7 +1451,7 @@ function renderMapping(data, p, projectName, savedOverrides = "") {
   feedback.setAttribute("role","status");
   const create = el("button","primary","确认匹配并创建项目");
   const rows = info.columns.map(col=>{
-    const [key,year] = (Object.hasOwn(p.mapping,col) ? p.mapping[col] : "").split("@");
+    const [key,year] = (Object.hasOwn(draft.spec.mapping,col) ? draft.spec.mapping[col] : "").split("@");
     const unit = el("select");
     unit.setAttribute("aria-label",col + " 单位");
     const row = {col,key,year,unit};
@@ -1123,7 +1484,7 @@ function renderMapping(data, p, projectName, savedOverrides = "") {
     if (!unit.hidden) {
       const units = [["m","米"],["km","千米"]];
       if (key !== "segment_length_m") units.push(["K+m","K+米"]);
-      options(unit,units,unit.value || p.unit_hints[col]);
+      options(unit,units,unit.value || draft.spec.unit_hints[col] || p.unit_hints[col]);
     }
     date.hidden = !byKey.get(key)?.dated;
     date.value = row.year || "";
@@ -1162,14 +1523,32 @@ function renderMapping(data, p, projectName, savedOverrides = "") {
     if (info.conflicting_rows) notes.push(`初次匹配发现 ${number(info.conflicting_rows)} 行主键冲突。`);
     feedback.textContent = (checked.errors.length ? checked.errors : notes).join("");
     feedback.classList.toggle("warn",checked.errors.length > 0);
-    create.disabled = checked.errors.length > 0;
+    const spec = {sheet_name:name,mapping:Object.create(null),unit_hints:Object.create(null)};
+    if (!year.hidden) spec.as_of_year = $("import-year").valueAsNumber;
+    if (!grade.hidden && $("grade").value) spec.highway_grade = $("grade").value;
+    for (const row of rows) {
+      if (row.key) spec.mapping[row.col] = row.key + (row.year ? "@" + row.year : "");
+      if (!row.unit.hidden) spec.unit_hints[row.col] = row.unit.value;
+    }
+    draft.spec = spec;
+    draft.invalid = checked.errors.length > 0 || !$("import-year").validity.valid || rows.some(r=>!r.date.validity.valid);
+    const pending = book.selected.filter(n=>book.drafts.get(n).invalid);
+    create.disabled = pending.length>0;
+    create.textContent = book.selected.length>1 ? `合并 ${book.selected.length} 张表并创建项目` : "确认匹配并创建项目";
+    if (multi && regionalEnabled) {
+      sheetList();
+      progress.textContent = pending.length ? "请核对标有“待调整”的工作表" :
+        "共 "+number(book.selected.reduce((n,k)=>n+book.drafts.get(k).proposal.profile.row_count,0))+" 行 · 每张表独立匹配";
+    }
     filterRows();
   }
   search.oninput = filter.onchange = () => { filterRows(); grid.scrollTop = 0; };
   for (const row of rows) row.unit.onchange = refresh;
   search.onkeydown = e => { if (e.key === "Enter") e.preventDefault(); };
   year.querySelector("input").oninput = refresh;
+  grade.querySelector("select").onchange = refresh;
   form.replaceChildren(el("div","map-file",el("h3","",p.file_path),`${number(info.row_count)} 行，${info.columns.length} 列`),
+    selection,
     el("div","map-settings",sheet,el("label","","新项目编号",id),year,grade),feedback,
     el("div","map-tools",summary,search,filter),grid,empty,
     disclosure("本地单价、寿命与其他项目参数",el("label","","项目参数 JSON",overrides)),
@@ -1184,22 +1563,23 @@ function renderMapping(data, p, projectName, savedOverrides = "") {
     try { meta = JSON.parse(overrides.value || "{}"); }
     catch { throw new Error("项目参数格式有误，请检查 JSON 的引号、逗号和括号。"); }
     if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw new Error("项目参数须为 JSON 对象。");
-    if (info.sheet_name) meta.sheet_name = info.sheet_name;
-    if (!year.hidden) meta.as_of_year = $("import-year").valueAsNumber;
-    if (!grade.hidden && $("grade").value) meta.highway_grade = $("grade").value;
-    const columns = Object.create(null);
-    meta.unit_hints = Object.create(null);
-    for (const row of rows) {
-      if (row.key) columns[row.col] = row.key + (row.year ? "@" + row.year : "");
-      if (!row.unit.hidden) meta.unit_hints[row.col] = row.unit.value;
+    const payload = {staging_token:data.staging_token,metadata_overrides:meta};
+    if (book.selected.length>1) payload.sheets = book.selected.map(n=>book.drafts.get(n).spec);
+    else {
+      const {mapping,sheet_name,...settings} = draft.spec;
+      payload.mapping = mapping;
+      if (sheet_name) meta.sheet_name=sheet_name;
+      Object.assign(meta,settings);
     }
     if (!/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u.test(id.value.trim())) throw new Error("项目编号可用中文、字母、数字、下划线和短横线，不能以点开头。");
-    const result = await api(query(`/projects/${enc(id.value.trim())}/confirm_mapping`),
-      {staging_token:data.staging_token,mapping:columns,metadata_overrides:meta});
+    const result = await api(query(`/projects/${enc(id.value.trim())}/confirm_mapping`),payload);
     $("onboard").close();
     projects = (await api(query("/projects"))).projects;
     await chooseProject(result.project_id);
-    toast(`已导入 ${result.project_id}，共 ${number(result.unit_count)} 个单元。`);
+    if (result.years.length>1 && regionalEnabled) {
+      toast(`已合并 ${result.years.length} 年、${number(result.history_coverage.observations)} 条检测记录。`);
+      await openTab("region");
+    } else toast(`已导入 ${result.project_id}，共 ${number(result.unit_count)} 个单元。`);
   });
 }
 importStep($("upload"),async()=>{
@@ -1216,6 +1596,7 @@ $("project").onchange = e => chooseProject(e.target.value);
 $("sessions").onchange = e => chooseProject(state.meta.project_id,false,e.target.value);
 $("new-session").onclick = () => chooseProject(state.meta.project_id,true);
 $("import-button").onclick = showImport;
+$("region-button").onclick = () => { sidebar(false); openTab("region"); };
 $("menu-button").onclick = () => sidebar(!$("sidebar").classList.contains("open"));
 $("scrim").onclick = () => sidebar(false);
 document.addEventListener("keydown",e=>{ if (e.key === "Escape") sidebar(false); });
@@ -1223,7 +1604,7 @@ all("[data-close]").forEach(b=>b.onclick=()=>b.closest("dialog").close());
 all("[data-view]").forEach(b=>b.onclick=()=>b.dataset.view==="science" ? openTab(state.tab) : showView("dialogue"));
 all("[data-tab]").forEach(b=>b.onclick=()=>openTab(b.dataset.tab));
 $("tabs").onkeydown = e => {
-  const tabs = all("[data-tab]"), i = tabs.indexOf(document.activeElement);
+  const tabs = all("[data-tab]:not([hidden])"), i = tabs.indexOf(document.activeElement);
   if (i<0 || !["ArrowRight","ArrowLeft","Home","End"].includes(e.key)) return;
   e.preventDefault();
   const next = e.key==="Home" ? 0 : e.key==="End" ? tabs.length-1 : (i+(e.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;

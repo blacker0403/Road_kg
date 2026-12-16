@@ -19,7 +19,7 @@ _UNIT = re.compile(r"\s*(亿元?|元|分(?!析)|公里|千米|米|km\b|m\b|平�
                    r"项(?=工程|工法|候选|费用)|名|行)",
                    re.I | re.ASCII)
 _METRIC = re.compile(r"(PCI|RQI|PBI|SRI|RDI|PQI|PWI|PSSI|预算|费用|支出|余额|结余|单元|施工段|降幅|恢复率|概率|"
-                     r"rho|ρ|[¥￥]|期望名次|计价|覆盖|合计|总长|长度)(?:标准|中位数|均值|得分|数量|总数)?"
+                     r"rho|ρ|[¥￥]|期望名次|计价|覆盖|合计|总长|长度)\s*(?:标准|中位数|均值|得分|数量|总数)?"
                      r"[\s:：=≈为约共至到有是达]*$", re.I)
 _RHO = re.compile(r"(?:rho|ρ)\s*(?:[=:：≈]|为)?\s*[-+.]?\d", re.I)
 _INTS = {"施工段": "n_sections", "段": "n_sections", "候选": "n_candidates",
@@ -106,7 +106,11 @@ def _targets(label, unit, data):
         return counts or None
     if unit in {"km", "m", "米", "千米", "公里"}:
         return [data[k] for k in ("length_m", "total_length_m") if k in data] or None
-    if label in {"pci", "rqi", "pbi", "sri", "rdi", "pqi", "pwi", "pssi"}:
+    # A year can introduce a list of scores. Its unit takes precedence over a
+    # preceding metric name, and the receipt audit still checks the date.
+    if unit != "年" and label in {"pci", "rqi", "pbi", "sri", "rdi", "pqi", "pwi", "pssi"}:
+        if "indicators" in data:
+            return [data["indicators"].get(label.upper(), {}).get("mean")]
         return [v for k, v in _numeric_fields(data) if label in k and "prob" not in k and "year" not in k
                 or label == "pci" and k in {"y0", "x_mean", "x0_mean"}]
     return None

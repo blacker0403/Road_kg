@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-16）
 
-> **阅读提示**　按时间正序追加。最新记录见 [V5.2 地区数据中文匹配](#agent-v5-import-20261216)，此前为 [Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)，此前为 [V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -21,6 +21,7 @@
 | **主线 P0 与 P1 整改** | 2026-12-15 | 六份重建清单、原始快照、Agent 离线复核 | 14,090 单元分流，61 个施工段，复审前联合 411 项通过，复审后定向 204 项通过，零漂移 | [执行与验收](#remediation-20261215) · [逐文件差异](remediation_20261215_files.md) |
 | **Phase F 独立运行** | 2026-12-16 | Agent V5.2 · `agent_v5` · 8782 | 移除旧版代码，独立 PCI 8 项通过，离线和模拟各 19 通过、0 失败、11 待评 | [迁移与离线核验](#agent-v5-standalone-20261216) |
 | **Phase F 地区导入** | 2026-12-16 | Agent V5.2 中文字段匹配 | 5 张年度表分别导入，缺测与零值分开保留，支持查看原表分级 | [操作和回归](#agent-v5-import-20261216) |
+| **Phase F 地区分析** | 2026-12-16 | Agent V5.2 多年路况与本地资料 | 5 张年度表合并复核，按范围查询全量实测和五年 PCI 情景，按资料来源定位复核单元 | [操作、模型边界与核验](#agent-v5-regional-20261216) |
 
 ---
 
@@ -2043,5 +2044,45 @@ export MPLCONFIGDIR=/private/tmp/roadkg-mpl
 node --check app/agent_v5/app.js
 (cd archive/pre_agent_v5_import_20261216 && shasum -a 256 -c SHA256SUMS)
 uv run --locked --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$(mktemp -d /private/tmp/roadkg-import.XXXXXX)/full" --tb=short -W error::FutureWarning -q tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5 -o addopts='' -ra
+uv run --locked --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+<a id="agent-v5-regional-20261216"></a>
+## 2026-12-16 · Phase F · 多年度项目、路况分析与地区资料
+
+### 工作台操作
+
+1. 在 [V5.2 工作台](http://127.0.0.1:8782/agent_v5/) 选「导入地区数据 → 预览字段匹配 → 全选年度表」。也可以只勾选部分工作表。逐表检查中文字段、检测年份、标准 PCI 列、桩号和长度单位。预览保留各表的修改，确认后统一校验并创建一个独立项目。原单年项目继续可用。
+2. 在「地区资料与分析」中选择年份、政区、路线或方向，查看实测统计、分级、低分位置和五年 PCI 预测。点击单元可回看对应年份的原表字段。年度数据的覆盖范围随检测计划变化，图中实测点按年独立显示。
+3. 通过「添加地区资料」导入 PDF、DOCX、TXT、Markdown、图片或粘贴文字。选择气候与冻融、交通与荷载、历年养护、巡查与病害、地方规范、规划与资金等类别，填写适用范围、成文年份和实际可用年份。可检索、停用或恢复资料。macOS 使用 PDFKit 和 Vision 在本机读取 PDF 与图片中的文字，照片病害需人工描述和复核。
+4. 可以直接问“评价当前项目最近一年的路况怎么样”或“预测全项目未来五年 PCI 衰退趋势”。选中范围后也可单独查实测、次年模型和多年情景。旧会话保留原答，更新后重新提问即可获得新结果。
+
+### 计算与证据
+
+- [导入](../src/pavement_knowledge/agent_v5/data_onboarding.py)逐表处理字段和单位，保留工作簿摘要、工作表、行号、字段映射和缺测标记。单位不明的病害数量作为原表参考。优先用稳定单元编号，缺编号时根据路线、方向、已有车道和起终桩号构建标识。跨表检查同年重复、跨路线冲突和空间矛盾。保留历年记录与最新年单元，分别列出历年覆盖、实际连续年配对和最新单元的历史长度。
+- [路况评价](../src/pavement_knowledge/agent_v5/regional_assessment.py)对所选范围的全部有效记录逐指标等权统计。分级比例使用原表中分级已知的单元作分母。此前明确的路况问题可能被规划为澄清，导致没有工具回执，草稿中的数字无法核验。现由 [Agent](../src/pavement_knowledge/agent_v5/orchestrator_v5.py) 直接调用本地统计或预测工具并核验回执，Pro 下也无需外部模型。修正了带空格的年份和年限被误判为表格行的问题。原始数据行仍拦截并提示使用导入入口。
+- [五年规划预测](../src/pavement_knowledge/agent_v5/regional_forecast.py)沿用起报年单元，仅使用本项目截至起报年可取得的检测记录。按相邻年同单元配对，排除已知路面类型变化，保留失访分母，调用现有 Markov 与逆删失概率加权方法估计无新增养护情景。缺少实测重车序列时只展示基准情景。显示项目配对数、选中范围配对数、历史覆盖和缺少训练配对的路线数。不同删失处理产生敏感性范围，不能解释为置信区间。次年模型单独计算，缺少多年配对时保留实测和可用的次年结果。
+- [地区资料](../src/pavement_knowledge/agent_v5/regional_materials.py)按项目隔离，保留原件、摘要和段落、页码、表行等位置。按范围、时间、类别和关键词匹配原文，将有关指标和低分单元列为核查线索。历史回看排除未来资料和实际可用年份未知的资料。最新检测年可勾选“复核时纳入检测后至今新增的资料”。资料不会自动改变实测、预测参数、规范效力或预算，正文不传入模型提示。
+
+### 验证与保留事项
+
+- 只读样表在隔离项目完成五张年度表合并，逐表核对字段、行数、桩号、单元标识、指标和来源，原文件 SHA-256 不变。检查历史截断、配对范围、次年与多年预测、单年项目和已导入项目兼容性。Chrome 验证中文匹配、合并、路况直答、预测图、原表回看和资料关联，桌面与 390 像素窄屏未见横向溢出。另以合成资料检查普通与扫描 PDF、图片识别、DOCX 表格、文本、检索、停用恢复及跨项目隔离。
+- 七个目录联合回归 **651 项通过**，耗时 181.91 秒。[地区工作流测试](../tests/agent_v5/test_regional_workflow.py)涵盖原提问、模型额度耗尽、空格变体、隐私过滤和外部提示隔离。另以禁止外部请求的模拟 Pro 客户端验证样表项目的 5 个实测及预测问题，均直接获得通过核验的本地回执。
+- 离线及模拟回放各 30 题 53 轮，均为 19 题通过、0 题失败、11 题待人工复核，实际外部模型请求 0 次。本地最终批次位于 `results/research/agent_v5/regional_20261216/replay_final/`。以上结果验证数据处理和编排，地区预测精度仍需后续独立观测检验，历史养护记录的完整性仍需核实。
+- [升级前清单及核验代码](../archive/pre_agent_v5_regional_20261216/SHA256SUMS)另存快照。原 147 项受控资产摘要保持不变，现有主线 191 项，受控资产 150 项。主线清单 SHA-256 为 `2e5010f099488410fb3462b1734347dd667f1b2f0b16739bf55fde1908b6bf44`。独立副本预检和正式 Phase E 核验一致，E 的 376 项、9 份 F0 清单 830 项、未暴露 74 项、独立诊断 170 项、历史 Agent 交付 28 项、客户端 751 项均无漂移。
+- 按原 live / Pro 参数在无活动请求时正常切换 8782，逐项只读比对健康状态、项目和会话标识、项目文件摘要、模型配置及调用计数，检查四个静态文件、原有项目实测与资料查询。未向正式工作台导入样表或添加资料，未改动旧项目和会话。未启动新的研究阶段。
+
+下列命令按同一环境复核。重跑时请保留原批次并指定新的评测输出目录。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+node --check app/agent_v5/app.js
+(cd archive/pre_agent_v5_regional_20261216 && shasum -a 256 -c SHA256SUMS)
+workdir="$(mktemp -d /private/tmp/roadkg-years.XXXXXX)"
+uv run --locked --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$workdir/full-final" --tb=short -W error::FutureWarning -q tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5 -o addopts='' -ra
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --split all --agents v5 --out "$workdir/replay_final" --mode offline
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --split all --agents v5 --out "$workdir/replay_final" --mode mock
 uv run --locked --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
 ```

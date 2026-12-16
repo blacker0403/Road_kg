@@ -13,6 +13,7 @@ from .data_onboarding import SCORES
 from .decision_inputs import MissingInputs, NoCurrentObservations, _mounted_flags, decision_pool, safety_flags, settings
 from .plan_ledgers import read_ledger
 from .planning_inputs import PREDICT
+from .regional_forecast import regional_projection
 from .tools_knowledge import (optimize_combinatorial_voi, query_engineering_facts,
                               run_deontic_screening)
 from .tools_prediction import ForecastUnavailable, _display, forecast_frame, query_archived_forecast, structural_disclosure
@@ -50,7 +51,7 @@ class Workbench:
         pid = plans.resolve(plan_id)
         if not meta.unit_count:
             return _missing(meta, units=[], corridors=[], plan_id=pid)
-        route = route_id or meta.route_ids[0]
+        route = route_id or meta.history_coverage.get("current_routes", meta.route_ids)[0]
         if route not in meta.route_ids:
             raise ValueError("该路线不在当前项目中。")
         keys = ["segment_id", "route_id", "as_of_year", "direction_code", "lane_code", "source_record_id",
@@ -91,6 +92,7 @@ class Workbench:
         if not meta.unit_count:
             return _missing(meta, annual=[], envelope=[])
         scope = dict(project_id=project, route_id=route_id, segment_id=segment_id)
+        projection = {}
         try:
             if archived:
                 receipt = query_archived_forecast(**scope, scenario=scenario, target_year=target_year,
@@ -102,8 +104,13 @@ class Workbench:
                                                  "pci_standard_conformal_hi"])
             else:
                 self.gate.validate(PREDICT, scope)
-                frame, source = forecast_frame(project, self.manager, route_ids=[route_id] if route_id else None,
-                                               segment_ids=[segment_id] if segment_id else None)
+                selection = dict(route_ids=[route_id] if route_id else None,
+                                 segment_ids=[segment_id] if segment_id else None)
+                if meta.data_source == "project_parquet" and mode == "auto" and len(meta.years) > 1:
+                    projection = regional_projection(self.manager, meta, max(meta.years), scenario=scenario, **selection)
+                    if target_year is not None:
+                        projection["envelope"] = [r for r in projection["envelope"] if r["target_year"] == target_year]
+                frame, source = forecast_frame(project, self.manager, **selection)
                 data = dict(**META, project_id=project, execution_mode="live_inference", is_counterfactual=False,
                             model_source=source, unit_count=len(frame), annual=_display(frame.head(20)), envelope=[],
                             ood_warnings=frame.ood_warning_level.value_counts().to_dict(),
@@ -113,7 +120,12 @@ class Workbench:
                     data["notice"] = "所选年份没有可用轨迹。下方仅展示本项目的次年预测。"
                 data["uncertainty"] = structural_disclosure(frame)
                 data["notice"] += data["uncertainty"].get("causal_availability", "")
+                if projection:
+                    data.update(projection, annual_model_source=source, notice=projection["projection_note"])
         except ForecastUnavailable as exc:
+            if projection.get("envelope"):
+                return dict(projection, project_id=project, execution_mode="live_inference", is_counterfactual=False,
+                            annual=[], notice="本项目可计算多年规划情景，暂无独立次年模型。")
             return _missing(meta, f"该范围没有可用的预测。{exc}", annual=[], envelope=[])
         ids = [row["segment_id"] for row in data["annual"]]
         q = frame.set_index("segment_id").loc[ids, QUANTILES]
@@ -128,7 +140,7 @@ class Workbench:
     def forecast_v3_2(self, meta, segment_id=None, scenario="medium", treatment_id=None,
                       treatment_year=None, timing="pre_inspection"):
         if meta.project_id != ROAD:
-            return _missing(meta, "当前外部项目仅保留本地实时预测，不借用默认路网的 prediction_v3_2 五年轨迹。",
+            return _missing(meta, "本项目可在路况与预测中查看本地预测。独立 PCI 诊断仅适用于默认路网。",
                             v3_2_available=False, segment_id=segment_id)
         if not meta.unit_count or not available_v3_2():
             return _missing(meta, "当前范围暂无 prediction_v3_2 隔离预览数据。",

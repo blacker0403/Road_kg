@@ -19,7 +19,7 @@ from .capability_gate import _number
 from .data_onboarding import DOMAINS, confirm_and_ingest, propose_schema_mapping
 from .decision_inputs import settings
 from .import_fields import field_options, label
-from .schemas import Contract
+from .schemas import Contract, SheetMapping
 from .tools_knowledge import screening_engine
 
 
@@ -32,18 +32,29 @@ class SheetPreview(StagedFile):
 
 
 class Confirmation(StagedFile):
-    mapping: dict[str, str]
+    mapping: dict[str, str] = {}
+    sheets: list[SheetMapping] = []
     metadata_overrides: dict[str, JsonValue] = {}
 
 
-def multipart_file(content_type, body):
+def multipart_file(content_type, body, *, with_scope=False):
     # The frozen agent environment has no python-multipart. Parse MIME boundaries
     # with the standard library so binary Excel/Parquet bytes remain untouched.
     header = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode()
     message = BytesParser(policy=policy.default).parsebytes(header + body)
     files = [p for p in message.iter_parts() if p.get_filename()]
     if message.defects or len(files) != 1:
-        raise ValueError("请上传一个 CSV、XLSX 或 Parquet 文件。")
+        raise ValueError("请一次上传一个文件。")
+    if with_scope:
+        from .regional_materials import MaterialScope
+        part = next((p for p in message.iter_parts() if p.get_param("name", header="content-disposition") == "scope"), None)
+        if part is None:
+            raise ValueError("请指定地区资料类型和适用范围。")
+        try:
+            spec = MaterialScope.model_validate_json(part.get_payload(decode=True))
+        except ValueError as exc:
+            raise ValueError("请核对资料分类、年份和适用范围。") from exc
+        return files[0].get_filename(), files[0].get_payload(decode=True), spec
     return files[0].get_filename(), files[0].get_payload(decode=True)
 
 
@@ -139,7 +150,11 @@ def confirm(manager, project_id, body):
     if project_id.casefold() == "_staging":
         raise ValueError("请选择其他项目编号。")
     _check_overrides(project_id, body.metadata_overrides)
+    for sheet in body.sheets:
+        if sheet.highway_grade:
+            _check_overrides(project_id, {"highway_grade": sheet.highway_grade})
     with _input(path) as local:
-        meta = confirm_and_ingest(project_id, local, body.mapping, body.metadata_overrides, manager.projects_root)
+        meta = confirm_and_ingest(project_id, local, body.mapping, body.metadata_overrides, manager.projects_root,
+                                  sheets=body.sheets)
     rmtree(path.parent)
     return meta

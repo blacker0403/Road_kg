@@ -17,6 +17,7 @@ from .data_onboarding import L1_KEYS, SCORES
 from .evidence_selector import search
 from .engineering_facts import imported_facts, mounted_facts
 from .registry import output, tool
+from .regional_assessment import assessment as assess_region
 from .tools_prediction_v3_2 import available_v3_2, load_v3_2_unit_evidence
 from .workspace_manager import WorkspaceManager, records, select_rows
 
@@ -37,7 +38,23 @@ def search_domain_knowledge(query, project_id=EMPTY, top_k=5, char_budget=CONFIG
 
 @tool
 def query_engineering_facts(project_id, route_id=None, segment_id=None, *, as_of_year=None, limit=10,
+                            assessment=False, direction_code=None, region=None,
                             projects_root=None):
+    if assessment:
+        if project_id == ROAD:
+            raise ValueError("地区路况统计使用已导入项目的原表指标。")
+        manager = WorkspaceManager(projects_root)
+        meta = manager.get_project(project_id)
+        data = assess_region(manager, meta, route_id=route_id, segment_id=segment_id, as_of_year=as_of_year,
+                             direction_code=direction_code, region=region)
+        refs = [meta.source_sha256 or meta.data_version, *data["source_sheets"]]
+        refs.extend("material:" + m["id"] + "#" + m["passage"]["locator"] for m in data["materials"])
+        return output(data, f"{data['as_of_year']} 年完整统计 {data['unit_count']} 个单元，"
+                      f"关联 {len(data['materials'])} 份地区资料。", mode="archived_query", source="project_parquet",
+                      units="原表实测分值，按有效检测单元等权，分级沿用原表", refs=refs,
+                      uncertainty={"regional_materials": "供核查，不自动写入评分、规则或预算"})
+    if region or direction_code:
+        raise ValueError("按政区或方向统计时，请使用地区路况评价。")
     args = route_id, segment_id, as_of_year, limit
     if project_id == ROAD:
         layers, conflicts = mounted_facts(*args)

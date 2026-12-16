@@ -52,7 +52,9 @@ def _pasted_table(text):
                 return True
     # Space-aligned inspection exports, including a single row without its header.
     for line in lines:
-        cells = line.split()
+        # Keep a year or planning horizon with its unit. A route and a direction
+        # followed by "2025 年" alone do not constitute a row of measurements.
+        cells = re.sub(r"(?<=\d) +(?=年)", "", line).split()
         if len(cells) >= 4:
             numeric = sum(bool(re.fullmatch(r"\d+(?:\.\d+)?", v)) for v in cells)
             identifiers = sum(bool(_ROW_ID.fullmatch(v)) for v in cells)

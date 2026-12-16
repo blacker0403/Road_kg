@@ -14,7 +14,8 @@ from langsmith import tracing_context
 
 from . import decision_inputs
 from .plan_ledgers import PendingPlan, _folder, pending_plan
-from .planning_inputs import ARCHIVE, FACTS, INSPECT, SEARCH, SOLVE, STAGES, _leading_unit, bind_call, call
+from .planning_inputs import (ARCHIVE, FACTS, INSPECT, PREDICT, SCREEN, SEARCH, SOLVE, STAGES, YEARS, _leading_unit,
+                              bind_call, call, condition_request)
 from .schemas import ProjectMetadata
 from .engineering_state import Reply, EngineeringState, SolverCache, Verification, session_lock, thread_config
 from .synthesis import render_answer
@@ -334,11 +335,11 @@ class AgentV5:
         turn.turn_idx = session.turn_count + 1
         try:
             turn.message = local_message(turn.message, req.meta, self.manager)
-        except PrivacyError as exc:
+        except PrivacyError:
             turn.message = "（原始资料仅在本地处理）"
             req.use_model = False
             turn.stop_reason = "privacy_blocked"
-            _fallback(turn, exc)
+            turn.diagnostics.append("本轮未发送给外部模型，也未将原文加入对话记忆。")
         return dict(session=session.model_copy(deep=True), turn=turn, decision=None)
 
     def _decide(self, session, turn, req):
@@ -349,12 +350,25 @@ class AgentV5:
                 return direct("analysis", "未找到可追溯的排序单元。")
             return decision
         if turn.stop_reason == "privacy_blocked":
-            return clarify("请先在本地整理表格或原文，再提供脱敏后的简短问题。")
+            if req.meta.data_source == "project_parquet":
+                return clarify("已导入的检测表可以直接查询。请用简短问题，例如“评价当前项目的路况”。"
+                               "报告、图片和长段原文可从“地区资料”添加。")
+            return clarify("请用“导入地区数据”添加检测表。问题中无需粘贴原始数据、文件路径或联系方式。")
         if not turn.tool_rounds and standalone_config(turn.message):
             turn.capability_topics = turn.local_fact_topics = ["identity"]
             return direct("identity", self.client.identity_reply())
         if reference := prior_leader(session, turn):
             return reference
+        if not turn.tool_rounds and req.meta.data_source == "project_parquet":
+            # Full-scope statistics and project-only multi-year paths have an exact
+            # local computation. Do not ask a chat model to guess a missing road.
+            text = turn.message.upper()
+            if condition_request(text) or YEARS.search(text):
+                local = offline_decision(session, req.meta, turn, self.manager, self.registry)
+                if (any(a.params.get("assessment") or a.tool == PREDICT for a in local.actions)
+                        and all(a.tool in (FACTS, PREDICT, SCREEN) for a in local.actions)):
+                    req.use_model = False
+                    return local
         if req.use_model:
             try:
                 proposal = self.client.decide_turn(session, req.meta, turn, self.registry)
@@ -406,7 +420,7 @@ class AgentV5:
         name, params = action.tool, action.params
         stage = STAGES.get(name)
         cached = engine.upstream_cache.receipts.get(stage)
-        if cached and cached.tool_name == name:
+        if cached and cached.tool_name == name and not params.get("assessment"):
             bound = signature(self.registry.tools[name]).bind(**params)
             bound.apply_defaults()
             bound.arguments.pop("projects_root", None)
@@ -675,7 +689,9 @@ class AgentV5:
         # Render a standalone lookup from the complete local receipt. Keep cross-tool synthesis.
         archive_lookup = (len(turn.receipts) == 1 and turn.receipts[0].tool_name == ARCHIVE
                           and turn.receipts[0].result.get("envelope") and not turn.receipts[0].result.get("v3_2_preview"))
-        if (check.ok and req.use_model and not archive_lookup and len(searches) < len(turn.receipts)
+        project_analysis = any(r.params.get("assessment") or r.result.get("model_source") == "regional_markov"
+                               for r in turn.receipts)
+        if (check.ok and req.use_model and not archive_lookup and not project_analysis and len(searches) < len(turn.receipts)
                 and turn.evidence_status in {"grounded", "relevant_verified"}):
             try:
                 draft = self.client.synthesize(session, req.meta, turn)

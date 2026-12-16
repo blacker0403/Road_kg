@@ -49,6 +49,14 @@ class ToolReceipt(Contract):
         return self
 
 
+class SheetMapping(Contract):
+    sheet_name: str = Field(min_length=1)
+    mapping: dict[str, str]
+    unit_hints: dict[str, str] = {}
+    as_of_year: int | None = Field(None, ge=1900, le=2099)
+    highway_grade: str | None = None
+
+
 class ProjectMetadata(Contract):
     project_id: str
     data_source: Literal["empty", "read_only_mount", "project_parquet"]
@@ -64,6 +72,9 @@ class ProjectMetadata(Contract):
     overrides: dict[str, JsonValue] = {}
     source_file: str | None = None
     mapping: dict[str, str] = {}
+    sheets: list[SheetMapping] = []
+    history_coverage: dict[str, JsonValue] = {}
+    source_sha256: str | None = None
 
 
 class SchemaMappingProposal(Contract):

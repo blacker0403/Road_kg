@@ -30,7 +30,7 @@ def guidance(meta):
     if meta.project_id == EMPTY:
         parts.append("可直接讨论工法和规范。导入 CSV、XLSX 或 Parquet 时，请用中文匹配路线编码、检测年份和标准 PCI。"
                      "没有单元编号时，可用路线、方向和起终点桩号生成，有车道时一并区分。"
-                     "Excel 可选择工作表，核对表名中的年份和桩号单位后再导入。")
+                     "同一 Excel 可勾选多张年度表，逐表核对年份和桩号单位后合并。建好项目后可在地区资料中补充报告和图片。")
     else:
         parts.append(f"已登记 {len(meta.route_ids)} 条路线。可先查工程事实和 L1 工法证据。")
     if meta.completeness_tier == "pci_only":
@@ -281,6 +281,60 @@ def _finding(r, state, claims, message=""):
     return kind, body
 
 
+def _condition(d, value, message):
+    year = value("as_of_year", "年")
+    focus = d["scope"]
+    scope = ("选定单元" if focus["segment_id"] else "选定路线" if focus["route_id"] else "全项目")
+    if focus["region"]:
+        scope = focus["region"] + ("内的" + scope if scope != "全项目" else "")
+    if focus["direction_code"]:
+        scope += "的" + focus["direction_code"]
+    if not d["unit_count"]:
+        years = "、".join(str(value(f"available_years.{i}")) for i in range(len(d["available_years"])))
+        return f"{scope}在 {year} 年没有检测记录。项目已登记的检测年份有 {years}，请核对路线和年份。"
+    scores = [f"{key} 均值为 {value(f'indicators.{key}.mean','分'):.2f} 分"
+              for key in ("PQI", "PCI", "RQI", "RDI", "PBI", "SRI", "PWI", "PSSI")
+              if d["indicators"].get(key, {}).get("count") and (key in ("PQI", "PCI", "RQI") or key in message.upper())]
+    lines = [f"{year} 年{scope}覆盖 {value('route_count')} 条路线、{value('unit_count')} 个检测单元。"
+             f"各指标按有实测值的单元等权计算，{'，'.join(scores)}。"]
+    for code in ("PQI", "PCI"):
+        if code in d["grades"]:
+            prefix = "grades." + code
+            lines.append(f"按原表 {code} 分级，{value(prefix+'.graded')} 条有效分级中，"
+                         f"优良占 {value(prefix+'.good_share'):.1%}，次、差共 {value(prefix+'.poor')} 条，"
+                         f"占 {value(prefix+'.poor_share'):.1%}。")
+    missing = [k for k in ("PQI","RQI","RDI","PBI","PWI","SRI","PSSI") if k in message.upper()
+               and not d["indicators"].get(k, {}).get("count")]
+    if missing:
+        lines.append("所选范围缺少 " + "、".join(missing) + " 有效实测值。")
+    pqi, pci = d["grades"].get("PQI"), d["grades"].get("PCI")
+    if pqi and pci and pqi["graded"] == pci["graded"] == d["unit_count"]:
+        if pqi["good_share"] > .5 and pci["poor_share"] > pqi["poor_share"]:
+            lines.append("路面综合状况以优、良为主，路面损坏状况的次差占比更高。")
+    if pci and pci["poor"]:
+        lines.append("建议先核查原表 PCI 为次、差的路段，再结合病害和结构检测判断养护需求。")
+    if len(d["directions"]) > 1:
+        lines.append("分方向看，" + "，".join(
+            f"{row['direction']}的损坏状况指数均值为 {value(f'directions.{i}.pci_mean', '分'):.2f} 分"
+            for i, row in enumerate(d["directions"][:4])) + "。")
+    seen = set()
+    for i, item in enumerate(d["materials"]):
+        if item["kind"] in seen:
+            continue
+        seen.add(item["kind"])
+        terms = "（匹配到“" + "、".join(item["terms"][:3]) + "”）" if item["terms"] else ""
+        measure = (f"关联范围内有 {value(f'materials.{i}.measured')} 条 {item['indicator']} 有效记录，"
+                   f"平均 {value(f'materials.{i}.mean','分'):.2f} 分。" if item["measured"] else
+                   f"关联范围缺少 {item['indicator']} 实测值。")
+        lines.append(f"结合{item['topic']}资料{terms}，{measure}{item['review']}")
+    if d["materials"]:
+        lines.append("可在地区资料中逐份核对原文和低分位置。" if len(seen) == len(d["materials"]) else
+                     "每类摘要列出一份资料，可在地区资料中逐份核对原文和低分位置。")
+    elif "养护需求" in message or "地区资料" in message:
+        lines.append("未找到适用于该范围和年份的地区资料。可补充巡查、养护、气候和交通资料后再核查。")
+    return "".join(lines)
+
+
 def _finding_body(r, state, value, message):
     d, name = r.result, r.tool_name
     if name == SEARCH:
@@ -290,6 +344,8 @@ def _finding_body(r, state, value, message):
             return "规范要求", "本次没有可直接引用的已审核条文，需核对版本与适用范围。"
         return "规范要求", f"可回查《{card['standard']}》{card.get('clause_number') or ''}，原文位置见本地核验锚点。"
     if name == FACTS:
+        if "indicators" in d:
+            return "实测路况", _condition(d, value, message)
         if d.get("v3_2_evidence") and any(w in message for w in ("为什么", "为何", "原因", "修补", "横裂", "纵裂", "回升", "升到", "只升", "核查", "冲突")):
             if rendered := _render_v3_2_evidence(d, value, message):
                 return "工程事实", rendered
@@ -309,6 +365,22 @@ def _finding_body(r, state, value, message):
         return "研究情景假设", (f"L2 VoI 补测覆盖 {value('tested_units')} 个单元，费用 {value('spent_yuan','元'):,.2f} 元，"
                                 f"检测包为 {packages}。检测费与通过率采用情景值。" + inspection)
     if name in (PREDICT, ARCHIVE):
+        if d.get("model_source") == "regional_history":
+            last = len(d["annual_observations"]) - 1
+            return "实测路况", (f"{value('as_of_year')} 年有 {value('unit_count')} 个检测单元，"
+                               f"实测 PCI 均值为 {value(f'annual_observations.{last}.pci_mean', '分'):.2f} 分。"
+                               + d["projection_note"] + "该起报年也没有可用的独立次年模型。")
+        if d.get("model_source") == "regional_markov":
+            points = [f"{value(f'envelope.{i}.target_year')} 年 {value(f'envelope.{i}.pci_stabilized_ipcw','分'):.2f}"
+                      for i in range(len(d["envelope"]))]
+            answer = (f"以 {value('as_of_year')} 年的 {value('unit_count')} 个单元为起点，"
+                      f"本项目有 {value('history_support.eligible_pairs')} 对可用相邻年观测。"
+                      f"无新增养护情景下，各年 PCI 期望均值为 {'、'.join(points)} 分。")
+            if d.get("rapid_decay") and any(k in message for k in ("最快", "靠前", "排名", "排序", "哪些")):
+                top = [f"{row['segment_id']} 下降 {value(f'rapid_decay.{i}.drop_points','分'):.2f} 分"
+                       for i, row in enumerate(d["rapid_decay"][:3])]
+                answer += "期末降幅靠前的单元有 " + "、".join(top) + "。"
+            return "模型预测", answer + d["projection_note"]
         if d.get("comparison"):
             labels = {"low": "低增长", "medium": "中增长", "high": "高增长", "baseline": "基准"}
             points = []
@@ -343,7 +415,7 @@ def _finding_body(r, state, value, message):
         if "pqi" in r.missing_fields or any(row["input_mode"] == "pci_fallback" for row in rows):
             lines.append("pci_fallback 单元仅预测 PCI，PQI 留空")
         if name == PREDICT and state.horizon_years > 1:
-            lines.append("本次仅支持次年推理，未将次年结果当作多年轨迹")
+            lines.append(d.get("projection_note", "本次仅支持次年推理，未将次年结果当作多年轨迹").rstrip("。"))
         return "模型预测", "，".join(lines) + "。"
     if name == SMAA:
         if not d["rankings"]:

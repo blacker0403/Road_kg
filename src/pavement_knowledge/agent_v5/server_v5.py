@@ -1,4 +1,5 @@
 """Same-origin V5 workbench. Only the selected chat runtime may contact a model."""
+from collections import Counter
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 import re
@@ -13,7 +14,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import server_uploads
+from . import regional_materials, server_uploads
+from .regional_assessment import assessment
+from .regional_forecast import regional_projection
 from .decision_inputs import settings
 from .delivery import STYLE
 from .planning_inputs import (ARCHIVE, COMPARE, INSPECT, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
@@ -27,7 +30,6 @@ from . import llm_client_v5
 from .config_v5 import CONFIG, EMPTY, ROAD, ROOT, WORKSPACE, Profile, RuntimeCapabilities, mounted_database
 from .llm_client_v5 import LLMBudgetExceeded, interactive_ledger_path
 from .orchestrator_v5 import AgentV5
-from .planner_v5 import standalone_config
 from .delivery import export_report
 
 API = "/api/v5"
@@ -77,6 +79,8 @@ def _public_turn(turn):
         hint = "compare"
     elif tools & {SOLVE, SMAA, LCCA}:
         hint = "optimization"
+    elif any(r.params.get("assessment") or r.result.get("model_source") == "regional_markov" for r in turn.receipts):
+        hint = "region"
     elif tools & {SCREEN, VOI, SEARCH} and tools.isdisjoint({ARCHIVE, PREDICT}):
         hint = "knowledge"
     else:
@@ -178,6 +182,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     def health():
         config = llm_client_v5.load_llm_settings(ROOT)
         return dict(status="ok", agent_version="5.2", project_count=len(inventory()), capabilities=defaults.public(),
+                    regional_workbench=True,
                     forecast_bundle_available=WORKSPACE["forecast_bundle"].is_file(),
                     llm=dict(used=_usage(ledger), max_calls=MAX_CALLS, default_mode=defaults.mode,
                              default_profile=defaults.profile, ready=bool(config.get("api_key") and config.get("base_url"))))
@@ -218,6 +223,55 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
         with lock:
             return server_uploads.confirm(manager, project_id, body)
 
+    @app.get(PROJECT + "/materials")
+    def materials(project_id: str, q: str = ""):
+        meta = manager.get_project(project_id)
+        items = regional_materials.materials(manager, meta, q)
+        _, choices = manager.imported_names(meta)
+        return dict(items=items, regions=choices.get("region_name", []), directions=choices.get("direction_code", []),
+                    topics={k: v[0] for k, v in regional_materials.TOPICS.items()})
+
+    @app.post(PROJECT + "/materials")
+    async def add_material(project_id: str, request: Request):
+        meta = manager.get_project(project_id)
+        mime = request.headers.get("content-type", "")
+        if mime.partition(";")[0].lower() != "multipart/form-data":
+            raise ValueError("请选择需要上传的地区资料。")
+        fields = await run_in_threadpool(server_uploads.multipart_file, mime, await request.body(), with_scope=True)
+        return await run_in_threadpool(regional_materials.add_material, manager, meta, *fields)
+
+    @app.get(PROJECT + "/materials/{key}")
+    def material_file(project_id: str, key: str):
+        info, source = regional_materials.material_file(manager, manager.get_project(project_id), key)
+        return FileResponse(source, filename=info["filename"], media_type="application/octet-stream")
+
+    @app.post(PROJECT + "/materials/{key}/active")
+    def set_material_active(project_id: str, key: str, active: bool):
+        _, source = regional_materials.material_file(manager, manager.get_project(project_id), key)
+        flag = source.parent / "withdrawn"
+        if active:
+            flag.unlink(missing_ok=True)
+        elif not flag.exists():
+            flag.touch(exist_ok=False)
+        return dict(active=active)
+
+    @app.get(PROJECT + "/assessment")
+    def condition(project_id: str, route_id: str | None = None, segment_id: str | None = None,
+                  as_of_year: int | None = None, region: str | None = None, direction_code: str | None = None,
+                  current_review: bool = False):
+        return assessment(manager, manager.get_project(project_id), route_id=route_id, segment_id=segment_id,
+                          as_of_year=as_of_year, region=region, direction_code=direction_code,
+                          source_detail=True, current_review=current_review)
+
+    @app.get(PROJECT + "/projection")
+    def projection(project_id: str, route_id: str | None = None, segment_id: str | None = None,
+                   as_of_year: int | None = None, region: str | None = None, direction_code: str | None = None,
+                   scenario: Literal["baseline", "low", "medium", "high"] = "medium"):
+        meta = manager.get_project(project_id)
+        return regional_projection(manager, meta, as_of_year or max(meta.years, default=None),
+                                   route_ids=[route_id] if route_id else None, segment_ids=[segment_id] if segment_id else None,
+                                   region=region, direction_code=direction_code, scenario=scenario)
+
     @app.get(API + "/sessions")
     def sessions(project_id: str | None = None):
         return dict(sessions=[s for s in agent.list_sessions() if project_id is None or s["project_id"] == project_id])
@@ -241,8 +295,8 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
         selected = runtime("offline" if body.mode == "offline" else profile)
         with session_lock(agent.store.path, session_id):
             session_project(session_id)
-            if selected.client.mode == "live" and not standalone_config(body.message) and _usage(ledger) >= MAX_CALLS:
-                raise LLMBudgetExceeded()
+            # The shared ledger reserves each paid call atomically. Local tools
+            # and privacy clarifications need no quota, including under Pro.
             turn = selected.chat(body.message, session_id=session_id, raise_on_budget=True)
             return _public_turn(turn) | {"constraints": selected.get_session(session_id).constraints()}
 
@@ -318,9 +372,9 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
         methods = treatment_names() | {tid: spec.get("name", tid) for tid, spec in priced.items()}
         routes = {r: f"{name} · {code}" for r, code, name in _mounted_aliases(mounted_database())} if project_id == ROAD else {}
         if meta.data_source == "project_parquet" and "route_name" in meta.columns:
-            pairs = manager.units(project_id, columns=["route_id", "route_name"]).dropna().drop_duplicates()
-            unique = pairs[~pairs.route_id.duplicated(keep=False)]
-            routes = {r: f"{name} · {r}" for r, name in unique.itertuples(index=False, name=None) if name}
+            pairs, _ = manager.imported_names(meta)
+            counts = Counter(r for r, _, _ in pairs)
+            routes = {r: f"{name} · {r}" for r, _, name in pairs if counts[r] == 1}
         return dict(**PlanViews(manager, meta).listing(), treatments=methods,
                     priced_treatments=list(priced), route_names=routes,
                     import_labels={k: LABELS[k] for k in meta.columns if k in LABELS})

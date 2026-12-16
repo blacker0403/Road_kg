@@ -172,7 +172,7 @@ def offline_decision(session, meta, turn, manager, registry):
     local = offline_plan(state, meta, turn.model_copy(update={"message": text}), manager)
     if local.actions:
         # The archived decay ranking already answers a forecast ranking request.
-        if _ranking_kind(text) == "forecast" and any(a.tool == ARCHIVE for a in local.actions):
+        if _ranking_kind(text) == "forecast" and any(a.tool in (ARCHIVE, PREDICT) for a in local.actions):
             local.actions = [a for a in local.actions if a.tool != SMAA]
         follow = (not turn.tool_rounds and _leading_reference(text)
                   and any(a.tool in (ARCHIVE, PREDICT, SMAA) for a in local.actions))
@@ -336,6 +336,8 @@ def _authorization(state, meta, text, decision, manager):
     if any(a.tool in (ARCHIVE, PREDICT) for a in decision.actions) and (match := inputs.YEARS.search(text)):
         years = match[1].replace("两", "二")
         edits["horizon_years"] = int(years) if years.isdigit() else "一二三四五六七八九".index(years)+1
+    elif any(a.tool == PREDICT for a in decision.actions) and any(w in text for w in ("次年", "明年", "下一年")):
+        edits["horizon_years"] = 1
     authorized = scope | edits
     for key, value in decision.updates.items():
         if key not in Constraints.model_fields or value != authorized.get(key, getattr(state, key)):
@@ -446,6 +448,13 @@ def bind_actions(decision, session, meta, turn, registry, gate, manager, *, defe
         a = proposed.model_copy(deep=True)
         if "as_of_year" in a.params and a.params["as_of_year"] != state.as_of_year:
             raise ValueError("工具起报年份与用户指定的截止年份不一致。")
+        if meta.data_source == "project_parquet" and (a.params.get("assessment") or a.tool == PREDICT):
+            focus = inputs.regional_focus(turn.message, meta, manager)
+            if any(a.params.get(k) is not None and a.params[k] != focus.get(k) for k in ("region", "direction_code")):
+                raise ValueError("政区或方向与本轮指定范围不一致。")
+            if a.tool == PREDICT and a.params.get("horizon_years", state.horizon_years) != state.horizon_years:
+                raise ValueError("预测期限与用户指定的年限不一致。")
+            a.params.update(focus)
         if a.tool == SOLVE:
             if turn.tool_rounds or any(c.tool == SOLVE for c in actions):
                 raise ValueError("求解必须在首次决策明确授权。")

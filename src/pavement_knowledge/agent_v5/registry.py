@@ -25,6 +25,8 @@ _PARAMETERS = {
     "query": Annotated[str, Field(min_length=1)], "route_id": str, "segment_id": str, "treatment_id": str,
     "top_k": PositiveInt, "limit": PositiveInt, "char_budget": PositiveInt, "budget_yuan": PositiveFloat,
     "execution_mode": Literal[*CAPABILITIES["run_deontic_screening"][1:]], "overrides": dict,
+    "traffic_scenario": Literal[*CFG["markov"]["growth"]], "assessment": bool, "region": str,
+    "horizon_years": Annotated[int, Field(ge=1, le=CFG["markov"]["horizons"])],
     "allowed_packages": list[str], "cost_scale": PositiveFloat, "pass_prob_overrides": dict[str, _PROBABILITY],
     "discount_rate": NonNegativeFloat, "gamma_green": _PROBABILITY, "life_case": Literal["lo", "hi"],
     "plan_id": str, "plan_a": str, "plan_b": str, "sheet_name": str,
@@ -81,7 +83,8 @@ def tool(fn):
         if values["execution_mode"] not in CAPABILITIES[name][1:]:
             raise ValueError(f"Unexpected execution mode for {name}")
         scope = {k: v for k, v in params.items() if k in ("route_id", "segment_id", "route_ids",
-                 "segment_ids", "as_of_year", "boundary", "scenario", "target_year", "target_years") and v is not None}
+                 "segment_ids", "as_of_year", "boundary", "scenario", "target_year", "target_years",
+                 "horizon_years", "traffic_scenario", "region", "direction_code") and v is not None}
         if params.get("scenarios"):
             scope.pop("scenario", None)
             scope["scenarios"] = params["scenarios"]
