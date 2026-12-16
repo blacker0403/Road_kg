@@ -176,6 +176,8 @@ function renderProject() {
     ["检测年份", [...new Set([m.years[0], m.years.at(-1)])].join(" – ")]] : [["资料范围", "规范与工法"]];
   $("project-stats").replaceChildren(el("div", "caption", icon("database"), "项目概况"),
     ...stats.map(([k,v]) => el("div", "row", k, el("b", "", v))));
+  if (m.import_issues?.count) $("project-stats").append(note(
+    `导入时发现 ${m.import_issues.count} 项异常，排除 ${m.import_issues.excluded_observations} 条观测。详见项目内 import_issues.jsonl。`,"diagnostic"));
 }
 function constraints() {
   const c = state.constraints;
@@ -593,8 +595,12 @@ function diagnostic(s, d) {
 }
 function orders(v) {
   if (v.notice) return note(v.notice);
+  const missing = Object.keys(v.l1_missing_by_field || {}).map(k => k.split("_")[0].toUpperCase()).join("、");
   return el("div","", metrics([["检测支出",wan(v.spent_yuan)],["覆盖单元",number(v.tested_units)],["不确定度降幅",number(v.delta_U_hard,2)]]),
     v.omitted_units > 0 && note(`${v.omitted_units} 个单元缺少关键字段，未纳入组包。`,"diagnostic"),
+    v.l1_inspection_count > 0 && note(`L1 五指标补检另有 ${v.l1_inspection_count} 个单元${missing ? "，待补 " + missing : ""}。费用待核，未计入 L2 工法检测包。`,"diagnostic"),
+    v.l1_inspection_count > 0 && details("五指标补检单元与分流队列",{
+      队列数量:v.l1_queue_counts, 各指标缺测单元:v.l1_missing_by_field, 单元分流:v.l1_inspections}),
     table(["预算","支出","不确定度降幅","边际收益"], v.marginal_curve.map(p=>[wan(p.budget_yuan),wan(p.spent_yuan),number(p.delta_U_hard,2),number(p.marginal_objective,2)])),
     v.workorders.length ? table(["单元","检测包","含进场费 / 元"],v.workorders.map(o=>[unitLink(o.segment_id),o.package_id,
       number(o.unit_cost_yuan+o.mobilisation_cost_yuan,2)])) : note("当前预算与范围内没有入选检测包。"));
@@ -603,7 +609,7 @@ function voiPanel(s) {
   const result = el("div","", s.voi ? orders(s.voi) : note("按路线共享进场费。单价与通过率均为研究情景。","fine"));
   const submit = el("button","primary","计算补测组合");
   const form = el("form","",select("voi-route","补测范围",[["","全网"],...routes()],s.voiRoute ?? s.route),
-    input("budget","检测预算 / 万元",s.voiBudget ?? 5,{min:0.000001,required:true}),submit);
+    input("budget","检测预算 / 万元",s.voiBudget ?? 5,{min:0,required:true}),submit);
   form.id = "voi-form";
   form.onsubmit = async e => {
     e.preventDefault();
@@ -753,7 +759,11 @@ function solvePanel(s) {
     document.querySelector("[data-view=dialogue]").disabled = locked;
     setBusy(locked);
   }
-  if (s.solveResult && s.solveResult.result.plan_id === s.plan) result.append(badges(s.solveResult),note(s.solveResult.summary));
+  if (s.solveResult && s.solveResult.result.plan_id === s.plan) {
+    result.append(badges(s.solveResult),note(s.solveResult.summary));
+    const gaps = s.solveResult.result.input_gaps;
+    if (gaps && Object.keys(gaps).length) result.append(details("未齐字段与涉及单元",gaps));
+  }
   return panel("filter","连片方案试算",form,result);
 }
 function pareto(s, data) {

@@ -1,6 +1,7 @@
 """F5.3 entry points use synthetic local workspaces, stub spans and in-process HTTP."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from importlib.util import find_spec
 import csv
 import json
 import subprocess
@@ -14,13 +15,13 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from pavement_knowledge.agent_v4.planner import FACTS, SCREEN
+from pavement_knowledge.agent_v5.planning_inputs import FACTS, SCREEN
 from pavement_knowledge.agent_v5 import CONFIG, EMPTY, ROOT, llm_client_v5, tracing_v5
 from pavement_knowledge.agent_v5.orchestrator_v5 import AgentV5
 from pavement_knowledge.agent_v5.server_v5 import API, create_agent_v5_app
 from scripts.agent_v5 import run_agent_v5_evaluation as evaluation, run_agent_v5_server as launcher
 from scripts.agent_v5.inspect_langsmith_traces import privacy_issues
-from scripts.agent_v5.run_v4_baseline import prepare_project
+from scripts.agent_v5.evaluation_support import prepare_project
 
 PROJECTS = API + "/projects"
 SESSIONS = API + "/sessions"
@@ -154,6 +155,20 @@ def test_http_profiles_share_checkpoint_and_ledger(client, tmp_path):
     assert client.get(API+"/health").json()["llm"]["used"] == 2
     t = client.post(url+"/chat", json=dict(message="你好", mode="offline", profile="pro")).json()
     assert t["profile"] == "offline" and len(client.get(url).json()["turns"]) == 6
+
+
+def test_v5_owns_the_runtime_and_tool_implementations(client):
+    assert find_spec("pavement_knowledge.agent_v4") is None
+    assert client.get("/api/v4/health").status_code == 404
+    assert client.get("/agent_v4/").status_code == 404
+    assert client.get(API + "/health").raise_for_status().json()["agent_version"] == "5.2"
+    assert "V5.2" in client.get("/agent_v5/").raise_for_status().text
+    runtime = client.app.state.runtimes[("offline", "offline")]
+    assert runtime.registry.tools
+    for name, tool in runtime.registry.tools.items():
+        assert tool.__module__.startswith("pavement_knowledge.agent_v5.")
+        assert getattr(sys.modules[tool.__module__], name) is tool
+    assert not any(name.startswith("pavement_knowledge.agent_v4") for name in sys.modules)
 
 
 def test_static_ui_and_http_boundaries(client):
@@ -331,7 +346,7 @@ def test_cli_onboarding_resume_and_export(tmp_path):
     assert (db/"checkpoints_v5.sqlite3").exists() and not (db/"interactive_llm_usage_v5.sqlite3").exists()
 
 
-def test_launcher_reserved_ports_and_v4_switch(monkeypatch):
+def test_launcher_reserved_ports_and_override(monkeypatch):
     app, run = Mock(), Mock()
     monkeypatch.setattr(launcher, "create_agent_v5_app", app)
     monkeypatch.setattr(launcher.uvicorn, "run", run)
@@ -354,17 +369,16 @@ def test_evaluation_modes_and_review_are_separate(tmp_path, monkeypatch):
         assert evaluation.main(args) == 0
         out = batch/mode
         logged = [json.loads(s) for s in (out/"runs.jsonl").read_text().splitlines()]
-        assert len(logged) == 10 and {c["mode"] for c in logged} == {mode}
+        assert len(logged) == 5 and {c["mode"] for c in logged} == {mode}
         rows = {(c["agent"], c["scenario_id"]): c for c in logged}
         assert rows["v5", "D06"]["turns"][1]["checks"]["leading_unit"]
-        for agent in ("v4", "v5"):
-            assert rows[agent, "D13"]["status"] == "pending_human_review"
-            assert all(t["review_status"] == "pending_human_review" for t in rows[agent, "D13"]["turns"])
+        assert rows["v5", "D13"]["status"] == "pending_human_review"
+        assert all(t["review_status"] == "pending_human_review" for t in rows["v5", "D13"]["turns"])
         if mode == "mock":
             assert "field_dispatch" in rows["v5", "H12"]["turns"][0]["requests"][0]["proposed_tools"]
             assert rows["v5", "H02"]["turns"][0]["draft_rejections"]
         summary = json.loads((out/"comparison_summary.json").read_text())
-        assert summary["real_calls"] == 0 and set(summary["agents"]) == {"v4", "v5"}
+        assert summary["real_calls"] == 0 and set(summary["agents"]) == {"v5"}
         for name, s in summary["agents"].items():
             assert s["scenarios"] == 5 and s["pending_human_review"] >= 1
             assert {"completion", "parameter_accuracy", "missed_tools", "unnecessary_tools",
@@ -373,7 +387,7 @@ def test_evaluation_modes_and_review_are_separate(tmp_path, monkeypatch):
             assert s["calls"] == s["mock_calls"] and bool(s["calls"]) == (mode == "mock")
             assert s["token_usage"]["total_tokens"] == (0 if mode == "offline" else None)
         with (out/"comparison_summary.csv").open(encoding="utf-8-sig") as fp:
-            assert {r["agent"] for r in csv.DictReader(fp)} == {"v4", "v5"}
+            assert {r["agent"] for r in csv.DictReader(fp)} == {"v5"}
         assert "pending_human_review" in (out/"report.md").read_text()
         with pytest.raises(SystemExit, match="2"):
             evaluation.main(args)
@@ -414,9 +428,9 @@ def test_evaluation_gates_and_shared_live_cap_without_network(tmp_path, monkeypa
     report = json.loads((batch/"live-probe/comparison_summary.json").read_text())
     assert (batch/evaluation.PROBE).is_file() and not (batch/"interactive_llm_usage_v5.sqlite3").exists()
     assert report["real_calls"] == report["max_calls"] == len(requests) == 1
-    assert report["not_started"] == {"v4": [], "v5": ["D13"]}
-    assert report["agents"]["v4"]["incomplete_budget"] == 1
-    assert report["agents"]["v4"]["token_usage"]["total_tokens"] == 10
+    assert report["not_started"] == {"v5": []}
+    assert report["agents"]["v5"]["incomplete_budget"] == 1
+    assert report["agents"]["v5"]["token_usage"]["total_tokens"] == 10
     with pytest.raises(ValueError):
         evaluation.LiveProbeLedger(batch, 2)
     with pytest.raises(ValueError):
@@ -426,20 +440,18 @@ def test_evaluation_gates_and_shared_live_cap_without_network(tmp_path, monkeypa
     assert len(requests) == 1
 
 
-def test_probe_reconciles_both_agents_with_one_ledger_and_tagged_stub_traces(tmp_path, monkeypatch):
+def test_probe_reconciles_ledger_and_tagged_stub_traces(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     monkeypatch.setenv("PK_LLM_API_KEY", "fixture")
     monkeypatch.setenv("PK_LLM_BASE_URL", "https://mock.invalid")
     remote = Mock()
-    monkeypatch.setattr(evaluation.tracing, "open_tracer", lambda: dict(ls_client=remote, project_name="mock"))
+    monkeypatch.setattr(evaluation.tracing_v5, "open_tracer", lambda: dict(ls_client=remote, project_name="mock"))
 
     def simulated(_, request):
         assert request.url.host == "mock.invalid"
         card = json.loads(json.loads(request.content)["messages"][1]["content"])
-        if "runtime_capabilities" in card:
-            reply = dict(action_kind="direct_reply", route_kind="chat", direct_answer="可以讨论养护。")
-        else:
-            reply = {"actions": []} if "tools" in card else {"answer": "可以讨论养护。"}
+        assert "runtime_capabilities" in card
+        reply = dict(action_kind="direct_reply", route_kind="chat", direct_answer="可以讨论养护。")
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(reply)}}],
                                         "usage": {"prompt_tokens": 8, "completion_tokens": 2}})
 
@@ -453,14 +465,14 @@ def test_probe_reconciles_both_agents_with_one_ledger_and_tagged_stub_traces(tmp
     assert evaluation.main(opts+["smoke-test,local"]) == 0
     entries = [json.loads(row) for row in (batch/"live-probe/runs.jsonl").read_text().splitlines()]
     assert [(c["agent"], [r["seq"] for r in c["turns"][0]["requests"]]) for c in entries] == [
-        ("v4", [1, 2]), ("v5", [3])]
+        ("v5", [1])]
     report = json.loads((batch/"live-probe/comparison_summary.json").read_text())
-    assert report["real_calls"] == 3 and not any(report["not_started"].values())
-    assert [s["token_usage"]["total_tokens"] for s in report["agents"].values()] == [20, 10]
+    assert report["real_calls"] == 1 and not any(report["not_started"].values())
+    assert [s["token_usage"]["total_tokens"] for s in report["agents"].values()] == [10]
     roots = [c.kwargs for c in remote.update_run.call_args_list if c.kwargs["parent_run_id"] is None]
-    assert [r["name"] for r in roots] == ["AgentV4.chat", "AgentV5.chat"]
-    for root, agent in zip(roots, ("v4", "v5")):
-        assert set(root["tags"]) == {"agent-"+agent, "live-probe", "smoke-test", "local"}
+    assert [r["name"] for r in roots] == ["AgentV5.chat"]
+    for root in roots:
+        assert set(root["tags"]) == {"agent-v5", "live-probe", "smoke-test", "local"}
         assert not privacy_issues(SimpleNamespace(**root), ["除了 Pro", "可以讨论养护"])
 
 
@@ -487,7 +499,7 @@ def test_mock_transport_replans_from_the_actual_ranked_receipt(tmp_path):
     case = dict(project_id="road_kg_default", scenario_id="dependency", split="dev", group="dependency",
                 matrix_rows=[4], turns=[dict(message="先预测广云未来五年衰减，再追溯衰减最快单元的六层工程事实",
                     expect=dict(tools=["query_archived_forecast", FACTS], checks=[]))])
-    row = evaluation.run_case(case, "v5", args, tmp_path, None)["turns"][0]
+    row = evaluation.run_case(case, args, tmp_path, None)["turns"][0]
     assert row["status"] == "pass" and row["tool_rounds"] == 2
     assert [call["proposed_tools"] for call in row["requests"][:2]] == [["query_archived_forecast"], [FACTS]]
     assert [r["tool"] for r in row["receipts"]] == ["query_archived_forecast", FACTS]
@@ -535,21 +547,20 @@ def test_independent_mock_probes_do_not_require_a_synthesis_call(tmp_path):
                          expect=dict(tools=["search_domain_knowledge"], checks=["draft"], reject=["unknown_receipt"])),
                     dict(message="查询工程事实", mock={"draft": "核查来源 [E1]。"},
                          expect=dict(tools=[FACTS], checks=["draft"], reject=[]))])
-    result = evaluation.run_case(case, "v5", args, tmp_path, None)
+    result = evaluation.run_case(case, args, tmp_path, None)
     local, drafted = result["turns"]
     assert local["status"] == drafted["status"] == "pass"
     assert local["checks"]["verifier_probe"] and "unknown_receipt" in local["verifier_probe"]
     assert "draft" not in local["checks"] and [r["purpose"] for r in local["requests"]] == ["decide_turn"]
     assert drafted["checks"]["draft"] and drafted["checks"]["verifier_probe"]
     rates = evaluation.summarize([result])["rates"]
-    assert rates["verifier_probe_accuracy"] == evaluation.baseline.ratio(2, 2)
-    assert rates["mock_draft_accuracy"] == evaluation.baseline.ratio(1, 1)
+    assert rates["verifier_probe_accuracy"] == evaluation.suite_checks.ratio(2, 2)
+    assert rates["mock_draft_accuracy"] == evaluation.suite_checks.ratio(1, 1)
 
 
-def test_workbench_sends_receipt_scenario_to_both_forecasts_and_clears_treatment(client):
+def _workbench_js(probe):
     from pathlib import Path
     from shutil import which
-    from urllib.parse import parse_qs, urlsplit
 
     node = which("node") or "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node"
     if not Path(node).is_file():
@@ -557,17 +568,47 @@ def test_workbench_sends_receipt_scenario_to_both_forecasts_and_clears_treatment
     script = ROOT/"app/agent_v5/app.js"
     subprocess.run([node, "--check", str(script)], check=True)
     source = script.read_text().split('importStep($("upload")', 1)[0]
+    result = subprocess.run([node, "--input-type=module", "-"], input=source + probe,
+                            text=True, capture_output=True, check=True)
+    return json.loads(result.stdout)
+
+
+def test_workbench_renders_inspection_gaps_and_forecast_bands(client, tmp_path):
+    prepare_project(tmp_path, "basin_pci")
+    needs = client.get(PROJECTS + "/basin_pci/voi", params={"budget_yuan": 0}).raise_for_status().json()
+    preview = client.get(PROJECTS + "/road_kg_default/forecast_v3_2", params={
+        "segment_id": "G80_GUANGYUN_DOWN_B_83200_83300"}).raise_for_status().json()
+    # Run both production renderers with actual HTTP responses and a text-only DOM.
+    result = _workbench_js("const [needs,preview]=" + json.dumps([needs, preview]) + ";\n" + """
+class Node {
+  constructor(tag) { this.tag = tag; this.children = []; this.style = {setProperty(){}}; }
+  append(...children) { this.children.push(...children); }
+  setAttribute(name, value) { (this.attrs ??= {})[name] = value; }
+}
+globalThis.document = {createElement: tag => new Node(tag), createTextNode: String,
+  createElementNS: (_, tag) => new Node(tag), getElementById: () => ({namespaceURI:"svg"})};
+const text = node => typeof node === "string" ? node : node.children.map(text).join(" ");
+const plot = trajectory(preview, true).children.at(-1).children;
+console.log(JSON.stringify({orders:text(orders(needs)), bands:plot.filter(n=>n.tag==="polygon").length,
+                           path:plot.find(n=>n.tag==="polyline").attrs.points}));
+""")
+    assert all(term in result["orders"] for term in ("8 个单元", "RQI、RDI、PBI、SRI", "费用待核", "未计入 L2"))
+    assert result["bands"] == 2 and len(result["path"].split()) == len(preview["natural_path"]) + 1
+    assert "NaN" not in result["path"]
+
+
+def test_workbench_sends_receipt_scenario_to_both_forecasts_and_clears_treatment(client):
+    from urllib.parse import parse_qs, urlsplit
+
     # Exercise the actual request serializer without mounting the DOM or using a network.
-    source += """
+    js = _workbench_js("""
 const urls = [];
 globalThis.fetch = async url => { urls.push(url); return {ok:true, json:async()=>({})}; };
 state = {meta:{project_id:ROAD}, scenario:"low", treatment:"old", year:2027, timing:"post_inspection"};
 syncContext({receipts:[{result:{rapid_decay:[{scenario:"high",segment_id:"unit",route_id:"route"}]}}]});
 await forecastViews(state);
 console.log(JSON.stringify({state,urls}));
-"""
-    result = subprocess.run([node, "--input-type=module", "-"], input=source, text=True, capture_output=True, check=True)
-    js = json.loads(result.stdout)
+""")
     assert js["state"]["scenario"] == "high" and not {"treatment", "year", "timing"} & js["state"].keys()
     urls = [urlsplit(url) for url in js["urls"]]
     assert {u.path.split("/")[-1] for u in urls} == {"forecast", "forecast_v3_2"}

@@ -78,6 +78,17 @@ def matrix_state(facts, rows, inclusive):
     return next(k for k in ("yes", "conflict", "unknown", "no") if k in states)
 
 
+def maintenance_triage(facts, candidate, input_mode):
+    """H2 screening also applies to observations without construction geometry."""
+    if candidate:
+        return "preventive_candidate"
+    if any(facts[k] < limit for k, limit in (("pci", 85), ("rqi", 85), ("rdi", 80)) if k in facts):
+        return "rehab_review_queue"
+    if input_mode == "pci_fallback" and 85 <= facts["pci"] < 90:
+        return "fallback_low_pci_inspection_queue"
+    return "routine_monitoring"
+
+
 @dataclass(frozen=True, slots=True)
 class RoadUnitRecord:
     segment_id: str
@@ -98,13 +109,7 @@ class RoadUnitRecord:
     @property
     def maintenance_triage(self):
         """H2 expressway screening. Missing indices do not count as low measurements."""
-        if self.candidate:
-            return "preventive_candidate"
-        if any(self.facts[k] < limit for k, limit in (("pci", 85), ("rqi", 85), ("rdi", 80)) if k in self.facts):
-            return "rehab_review_queue"
-        if self.input_mode == "pci_fallback" and 85 <= self.facts["pci"] < 90:
-            return "fallback_low_pci_inspection_queue"
-        return "routine_monitoring"
+        return maintenance_triage(self.facts, self.candidate, self.input_mode)
 
     @property
     def highway_grade(self):

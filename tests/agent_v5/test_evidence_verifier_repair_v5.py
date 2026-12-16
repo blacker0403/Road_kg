@@ -1,13 +1,13 @@
 """Negative controls for relevance, arithmetic, execution provenance and repair."""
 import pytest
 
-from pavement_knowledge.agent_v4.planner import FACTS, PREDICT, SCREEN, SEARCH
-from pavement_knowledge.agent_v4.verifier import OOD
+from pavement_knowledge.agent_v5.planning_inputs import FACTS, PREDICT, SCREEN, SEARCH
+from pavement_knowledge.agent_v5.receipt_audit import OOD
 from pavement_knowledge.agent_v5 import EMPTY, ROAD
 from pavement_knowledge.agent_v5.evidence_selector import search, select_evidence
 from pavement_knowledge.agent_v5.state_v5 import GroundedClaimV5, resolve_claim
 from pavement_knowledge.agent_v5.verifier_v5 import verify_answer
-from scripts.agent_v5.run_v4_baseline import prepare_project
+from scripts.agent_v5.evaluation_support import prepare_project
 
 
 @pytest.fixture

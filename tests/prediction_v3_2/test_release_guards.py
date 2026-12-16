@@ -16,7 +16,7 @@ from pavement_knowledge.core.staging import staging_root
     ("knowledge_v4_1.run_knowledge_v4_1_pipeline", "load_config"),
     ("prediction_v3_1.run_pred_v3_1_experiments", "protect"),
     ("prediction_v3_2.run_pred_v3_2_experiments", "protect"),
-    ("prediction_v3_2.run_v4_acceptance", "run_acceptance"),
+    ("prediction_v3_2.run_v5_acceptance", "run_acceptance"),
     ("decision_v3.run_decision_v3_pipeline", "load_config"),
     ("audit_research_v3_ui", "ResearchRepository"),
 ])

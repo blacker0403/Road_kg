@@ -6,14 +6,14 @@ from uuid import uuid4
 from langsmith.types.run import Run
 import pytest
 
-from pavement_knowledge.agent_v4.planner import ARCHIVE, FACTS, PREDICT, SCREEN, SEARCH, SOLVE, VOI
+from pavement_knowledge.agent_v5.planning_inputs import ARCHIVE, FACTS, PREDICT, SCREEN, SEARCH, SOLVE, VOI
 from pavement_knowledge.agent_v5 import ROAD, tracing_v5
 from pavement_knowledge.agent_v5.orchestrator_v5 import AgentV5
 from pavement_knowledge.agent_v5.repair_v5 import fill_claims
 from pavement_knowledge.agent_v5.state_v5 import DraftV5
 from pavement_knowledge.agent_v5.verifier_v5 import verify_answer
 from scripts.agent_v5 import inspect_langsmith_traces as inspector
-from scripts.agent_v5.run_v4_baseline import prepare_project, published, scenarios
+from scripts.agent_v5.evaluation_support import prepare_project, published, scenarios
 
 
 def proposal(*tools):

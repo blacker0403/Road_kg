@@ -31,27 +31,43 @@ def sample_weights(regime, spec, rng, n):
     k = len(FACTORS)
     if regime == "W_interval":
         lo, hi = np.array([spec[f] for f in FACTORS], float).T
-        if not (np.all((0 <= lo) & (lo < hi) & (hi <= 1)) and lo.sum() < 1 < hi.sum()):
+        tol = k * np.finfo(float).eps
+        if not (np.all((0 <= lo) & (lo <= hi) & (hi <= 1)) and lo.sum() <= 1+tol and hi.sum() >= 1-tol):
             raise ValueError("Empty weight simplex")
+        # A face of the simplex has zero probability under a full-dimensional draw.
+        # Sample in its free coordinates, then restore the fixed weights exactly.
+        free = hi > lo
+        base = np.tile(lo, (n, 1))
+        if 1-lo.sum() <= tol:
+            return base
+        if hi.sum()-1 <= tol:
+            return np.tile(hi, (n, 1))
+        total = 1-lo[~free].sum()
+        lo, hi = lo[free], hi[free]
+        k = len(lo)
+        if k == 1:
+            base[:, free] = total
+            return base
         batches, count = [], 0
         # Sample the smaller bounding simplex. For very narrow boxes, project along
         # the widest coordinate instead. Both proposals are uniform on their support.
         width = hi-lo
         widest = width.argmax()
-        mass = min(1-lo.sum(), hi.sum()-1)
+        mass = min(total-lo.sum(), hi.sum()-total)
         use_box = np.prod(np.delete(width, widest)) < mass**(k-1)/factorial(k-1)
         for _ in range(512):
             if use_box:
                 draws = rng.uniform(lo, hi, size=(max(n, 256), k))
-                draws[:, widest] = 1-np.delete(draws, widest, axis=1).sum(axis=1)
+                draws[:, widest] = total-np.delete(draws, widest, axis=1).sum(axis=1)
             else:
                 delta = mass*rng.dirichlet(np.ones(k), size=max(n, 256))
-                draws = lo+delta if 1-lo.sum() <= hi.sum()-1 else hi-delta
+                draws = lo+delta if total-lo.sum() <= hi.sum()-total else hi-delta
             valid = draws[((lo <= draws) & (draws <= hi)).all(axis=1)]
             batches.append(valid)
             count += len(valid)
             if count >= n:
-                return np.concatenate(batches)[:n]
+                base[:, free] = np.concatenate(batches)[:n]
+                return base
         raise ValueError("Insufficient support for interval sampling")
     w = rng.dirichlet(np.ones(k), size=n)
     if regime == "W_uniform":

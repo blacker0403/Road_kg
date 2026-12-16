@@ -1,8 +1,8 @@
 """Bounded claim repair. The original rejection is retained after every successful recheck."""
 import re
 
-from ..agent_v4.session_state import ReplyV4, VerificationV4
-from ..agent_v4.verifier import OOD, VERSION, has_ood
+from .engineering_state import Reply, Verification
+from .receipt_audit import OOD, VERSION, has_ood
 from .config_v5 import CONFIG
 from .llm_client_v5 import LLMBudgetExceeded, LLMError, compact_receipt, sanitize_message
 from .state_v5 import resolve_claim
@@ -33,7 +33,7 @@ def fill_claims(draft, receipts):
             answer += f"\n{sanitize_message(slot.label)} {text}"
     if _SLOT.search(answer) or not answer:
         raise ValueError("invalid_claim_binding")
-    return ReplyV4(answer=answer, claims=claims)
+    return Reply(answer=answer, claims=claims)
 
 
 def _patch(text, receipts):
@@ -82,7 +82,7 @@ def _localize(text, receipts, verify):
 def repair_draft(turn, draft, local, verify, client, *, raise_on_budget=False):
     """Return only a verified reply. Local findings remain independent of the model's explanation."""
     def accept(reply, status, source, outcome):
-        combined = ReplyV4(answer=reply.answer + "\n\n" + local.answer, claims=reply.claims + local.claims)
+        combined = Reply(answer=reply.answer + "\n\n" + local.answer, claims=reply.claims + local.claims)
         check = verify(combined.answer, combined.claims)
         if check.ok:
             turn.draft_status, turn.final_source, turn.repair_outcome = status, source, outcome
@@ -95,8 +95,8 @@ def repair_draft(turn, draft, local, verify, client, *, raise_on_budget=False):
         raw = fill_claims(draft, turn.receipts)
         check = verify(raw.answer, raw.claims)
     except (ValueError, LLMError):
-        raw = ReplyV4(answer=draft.answer)
-        check = VerificationV4(ok=False, errors=["invalid_claim_binding"])
+        raw = Reply(answer=draft.answer)
+        check = Verification(ok=False, errors=["invalid_claim_binding"])
     if check.ok:
         result = accept(raw, "accepted_raw", "model_raw", "not_needed")
         if result:
@@ -105,7 +105,7 @@ def repair_draft(turn, draft, local, verify, client, *, raise_on_budget=False):
         turn.draft_rejections = rejection_codes(check.errors)
     patched = _patch(raw.answer, turn.receipts)
     if patched and not _SLOT.search(patched) and patched != raw.answer and "invalid_claim_binding" not in turn.draft_rejections:
-        result = accept(ReplyV4(answer=patched, claims=raw.claims), "accepted_deterministic_repair",
+        result = accept(Reply(answer=patched, claims=raw.claims), "accepted_deterministic_repair",
                         "model_repaired", "deterministic")
         if result:
             return result
@@ -123,7 +123,7 @@ def repair_draft(turn, draft, local, verify, client, *, raise_on_budget=False):
             if raise_on_budget and isinstance(exc, LLMBudgetExceeded):
                 raise
     if keep:
-        partial = ReplyV4(answer=keep + "\n其余缺少支持的陈述已移除，相关结论待核。")
+        partial = Reply(answer=keep + "\n其余缺少支持的陈述已移除，相关结论待核。")
         result = accept(partial, "partial_degraded", "model_partial", "partial")
         if result:
             return result

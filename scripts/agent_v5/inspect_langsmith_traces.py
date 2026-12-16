@@ -14,8 +14,8 @@ from uuid import UUID
 from langsmith import Langsmith, agent_address
 
 from pavement_knowledge.config import read_local_env
-from pavement_knowledge.agent_v4.capability_gate import CAPABILITIES
-from pavement_knowledge.agent_v4.schemas import ExecutionMode
+from pavement_knowledge.agent_v5.capability_gate import CAPABILITIES
+from pavement_knowledge.agent_v5.schemas import ExecutionMode
 from pavement_knowledge.agent_v5.tracing_v5 import CONFIG, DIFFS, REJECTIONS, ROUTES, STAGES, TOPICS, _CATEGORIES, safe_tag
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,7 +34,7 @@ FLAGS = {"verified", "cached", "forecast_repaired", "needs_followup"}
 LABELS = {"intent": ROUTES, "llm_mode": {"offline", "live"}, "execution_mode": get_args(ExecutionMode),
           "response_issue": {"response_envelope", "json_decode", "schema_validation", "reasoning_content"},
           "ls_provider": {"deepseek"}, "ls_model_name": {p["model"] for p in CONFIG["profiles"].values() if p.get("model")}}
-NAMES = STAGES | set(CAPABILITIES) | {"AgentV4.chat", "AgentV5.chat", "plan_turn", "verify_and_synthesize",
+NAMES = STAGES | set(CAPABILITIES) | {"AgentV5.chat",
                                       "synthesize", "repair_claims", "repair_direct", "internal"}
 TOKEN_FIELDS = {"prompt_tokens": "input_tokens", "completion_tokens": "output_tokens", "total_tokens": "total_tokens"}
 CODE = re.compile(r"[a-zA-Z][a-zA-Z0-9_.-]{0,79}")

@@ -1,6 +1,5 @@
 """Same-origin V5 workbench. Only the selected chat runtime may contact a model."""
 from contextlib import asynccontextmanager, closing
-from functools import partial
 from pathlib import Path
 import re
 import sqlite3
@@ -11,23 +10,24 @@ from urllib.parse import quote
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import AliasChoices, Field
 from starlette.concurrency import run_in_threadpool
 
-from ..agent_v4 import server_uploads
-from ..agent_v4.decision_inputs import settings
-from ..agent_v4.delivery import STYLE
-from ..agent_v4.planner import _mounted_aliases, treatment_names
-from ..agent_v4.schemas import ToolReceiptV4
-from ..agent_v4.server import Chat as ChatV4, NewSession, Solve, _turn
-from ..agent_v4.session_state import session_lock
-from ..agent_v4.workbench import Workbench
-from ..agent_v4.workbench_plans import PlanViews
+from . import server_uploads
+from .decision_inputs import settings
+from .delivery import STYLE
+from .planning_inputs import (ARCHIVE, COMPARE, INSPECT, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
+                              _mounted_aliases, treatment_names)
+from .schemas import Contract, ToolReceipt
+from .engineering_state import session_lock
+from .workbench import Workbench
+from .workbench_plans import PlanViews
 from . import llm_client_v5
 from .config_v5 import CONFIG, EMPTY, ROAD, ROOT, WORKSPACE, Profile, RuntimeCapabilities, mounted_database
 from .llm_client_v5 import LLMBudgetExceeded, interactive_ledger_path
 from .orchestrator_v5 import AgentV5
 from .planner_v5 import standalone_config
-from .workspace_v5 import CapabilityGateV5, _bind, _forecast, confirm_and_ingest, export_report
+from .delivery import export_report
 
 API = "/api/v5"
 PROJECT = API + "/projects/{project_id}"
@@ -36,38 +36,51 @@ MAX_CALLS = CONFIG["llm_usage"]["max_calls"]
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
        "connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'self'")
-confirm = _bind(server_uploads.confirm, confirm_and_ingest=confirm_and_ingest)
 
 
-class Chat(ChatV4):
+class NewSession(Contract):
+    project_id: str = EMPTY
+
+
+class Chat(Contract):
+    message: str = Field(min_length=1)
+    mode: Literal["offline", "live"] | None = None
     profile: Profile | None = None
 
 
-def _workbench(agent):
-    # V4's views instantiate their own gates and decorated tool functions. Supply V5
-    # dependencies in private namespaces so even the in-repository root is isolated.
-    tools = agent.registry.tools
-
-    class Research(Workbench):
-        __init__ = _bind(Workbench.__init__, CapabilityGate=CapabilityGateV5)
-
-        def forecast(self, meta, route_id=None, segment_id=None, mode="auto", target_year=None, scenario="medium"):
-            archived = partial(tools["query_archived_forecast"], scenario=scenario)
-            forecast = _bind(Workbench.forecast, forecast_frame=_forecast, query_archived_forecast=archived)
-            return forecast(self, meta, route_id, segment_id, mode, target_year)
-
-        unit = _bind(Workbench.unit, query_engineering_facts=tools["query_engineering_facts"],
-                     run_deontic_screening=tools["run_deontic_screening"])
-        _voi = _bind(Workbench._voi, optimize_combinatorial_voi=tools["optimize_combinatorial_voi"])
-
-    class Plans(PlanViews):
-        compare = _bind(PlanViews.compare, compare_portfolio_plans=tools["compare_portfolio_plans"])
-
-    return Research(agent.manager), Plans
+class Solve(Contract):
+    budget_yuan: float | None = Field(None, gt=0, strict=True)
+    route_ids: list[str] | None = None
+    segment_ids: list[str] | None = None
+    allowed_treatments: list[str] | None = None
+    excluded_treatments: list[str] | None = None
+    route_equity_cap: float = 1.
+    safety_policy: Literal["mandatory_preempt", "unconstrained_tradeoff"] = "mandatory_preempt"
+    safety_budget_cap_ratio: float = .35
+    skid_priority_tilt: float = 0.
+    gap_mode: Literal["allow_gap_bridging", "pure_candidates"] = "allow_gap_bridging"
+    min_length_override_m: float | None = Field(None, validation_alias=AliasChoices("min_length_override_m", "min_length_m"))
+    cost_basis: Literal["lo", "mid", "hi"] = "hi"
+    bel_eff_threshold: float = 0.
+    scenario: Literal["Scenario-Full", "Scenario-Block-Clean"] = "Scenario-Full"
+    boundary: Literal["strict_upper_open", "inclusive_boundary"] = "strict_upper_open"
+    voi_budget_yuan: float | None = None
+    weight_regime: Literal["W_ordinal", "W_uniform", "W_interval"] = "W_ordinal"
 
 
 def _public_turn(turn):
-    return _turn(turn) | {"has_engineering_receipts": bool(turn.receipts)}
+    tools = {call.tool for call in turn.tool_calls}
+    if turn.intent == "delivery" or turn.delivery or INSPECT in tools:
+        hint = "ledgers"
+    elif COMPARE in tools:
+        hint = "compare"
+    elif tools & {SOLVE, SMAA, LCCA}:
+        hint = "optimization"
+    elif tools & {SCREEN, VOI, SEARCH} and tools.isdisjoint({ARCHIVE, PREDICT}):
+        hint = "knowledge"
+    else:
+        hint = "forecast" if tools else None
+    return dict(**turn.model_dump(mode="json"), active_tab_hint=hint, has_engineering_receipts=bool(turn.receipts))
 
 
 def _usage(path):
@@ -103,7 +116,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
 
     agent = runtime(defaults.profile)
     manager = agent.manager
-    research, plans_view = _workbench(agent)
+    research = Workbench(manager)
 
     @asynccontextmanager
     async def lifespan(_):
@@ -113,7 +126,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             for instance in runtimes.values():
                 instance.close()
 
-    app = FastAPI(title="公路养护决策助手 V5", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="公路养护决策助手 V5.2", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.agent = agent
     app.state.runtimes = runtimes
 
@@ -163,7 +176,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     @app.get(API + "/health")
     def health():
         config = llm_client_v5.load_llm_settings(ROOT)
-        return dict(status="ok", project_count=len(inventory()), capabilities=defaults.public(),
+        return dict(status="ok", agent_version="5.2", project_count=len(inventory()), capabilities=defaults.public(),
                     forecast_bundle_available=WORKSPACE["forecast_bundle"].is_file(),
                     llm=dict(used=_usage(ledger), max_calls=MAX_CALLS, default_mode=defaults.mode,
                              default_profile=defaults.profile, ready=bool(config.get("api_key") and config.get("base_url"))))
@@ -198,7 +211,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     @app.post(PROJECT + "/confirm_mapping")
     def confirm_mapping(project_id: str, body: server_uploads.Confirmation):
         with lock:
-            return confirm(manager, project_id, body)
+            return server_uploads.confirm(manager, project_id, body)
 
     @app.get(API + "/sessions")
     def sessions(project_id: str | None = None):
@@ -229,7 +242,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             return _public_turn(turn) | {"constraints": selected.get_session(session_id).constraints()}
 
     @app.post(PROJECT + "/solve_portfolio")
-    def solve(project_id: str, body: Solve, session_id: str | None = Query(None, min_length=1)) -> ToolReceiptV4:
+    def solve(project_id: str, body: Solve, session_id: str | None = Query(None, min_length=1)) -> ToolReceipt:
         edits = body.model_dump(exclude_unset=True)
         for name in ("route_ids", "segment_ids", "excluded_treatments"):
             if name in edits and edits[name] is None:
@@ -237,7 +250,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
         return agent.solve_portfolio(project_id, edits, session_id=session_id)
 
     @app.post(SESSION + "/solve")
-    def solve_session(session_id: str, body: Solve) -> ToolReceiptV4:
+    def solve_session(session_id: str, body: Solve) -> ToolReceipt:
         return solve(session_project(session_id), body, session_id)
 
     @app.get(PROJECT + "/strip_map")
@@ -283,10 +296,10 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
 
     @app.get(PROJECT + "/pareto")
     def pareto(project_id: str, plan_id: str | None = None, route_id: str | None = None):
-        return plans_view(manager, manager.get_project(project_id)).pareto(plan_id, route_id)
+        return PlanViews(manager, manager.get_project(project_id)).pareto(plan_id, route_id)
 
     @app.get(PROJECT + "/voi")
-    def voi(project_id: str, budget_yuan: float = Query(500000., gt=0, allow_inf_nan=False),
+    def voi(project_id: str, budget_yuan: float = Query(500000., ge=0, allow_inf_nan=False),
             route_ids: list[str] | None = Query(None), refresh: bool = False):
         routes = [r.strip() for item in route_ids or [] for r in item.split(",")]
         return research.voi(manager.get_project(project_id), budget_yuan, routes, refresh)
@@ -299,24 +312,24 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
         priced = catalog["treatments"]
         methods = treatment_names() | {tid: spec.get("name", tid) for tid, spec in priced.items()}
         routes = {r: f"{name} · {code}" for r, code, name in _mounted_aliases(mounted_database())} if project_id == ROAD else {}
-        return dict(**plans_view(manager, meta).listing(), treatments=methods,
+        return dict(**PlanViews(manager, meta).listing(), treatments=methods,
                     priced_treatments=list(priced), route_names=routes)
 
     @app.get(PROJECT + "/plans/compare")
     def compare(project_id: str, plan_a: str, plan_b: str):
-        return plans_view(manager, manager.get_project(project_id)).compare(plan_a, plan_b)
+        return PlanViews(manager, manager.get_project(project_id)).compare(plan_a, plan_b)
 
     @app.get(API + "/workbench/ledgers")
     @app.get(PROJECT + "/ledgers")
     def ledgers(project_id: str, plan_id: str | None = None):
-        return plans_view(manager, manager.get_project(project_id)).ledgers(plan_id)
+        return PlanViews(manager, manager.get_project(project_id)).ledgers(plan_id)
 
     @app.get(API + "/workbench/ledgers/{ledger_id}")
     @app.get(PROJECT + "/ledgers/{ledger_id}")
     def ledger_file(project_id: str, ledger_id: str, plan_id: str | None = None,
                     download: Literal["0", "1"] = "0", sheet: str | None = None,
                     limit: int = Query(25, ge=1, le=1000)):
-        view = plans_view(manager, manager.get_project(project_id))
+        view = PlanViews(manager, manager.get_project(project_id))
         result = view.ledger(plan_id, ledger_id, sheet, limit, download == "1")
         if download == "1":
             return FileResponse(result, filename=result.name)
@@ -333,7 +346,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             # Choosing a comparison snapshot for export must not change the active chat plan.
             state = agent.session_snapshot(session_id).engineering_state
             if plan_id:
-                _, plan = plans_view(manager, manager.get_project(state.project_id)).snapshot(plan_id)
+                _, plan = PlanViews(manager, manager.get_project(state.project_id)).snapshot(plan_id)
                 if not plan:
                     raise ValueError("请先求解本项目方案，再生成年度建议。")
                 state.plan_registry[plan_id] = plan
@@ -355,10 +368,6 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
                 link = f"{base}{name[:2]}?plan_id={files['plan_id']}&download=1"
                 body = body.replace("ledgers/" + name, link.replace("&", "&amp;") if format == "html" else link)
             return Response(body, media_type=mime)
-
-    @app.get("/agent_v5/base.css")
-    def base_style():
-        return FileResponse(ROOT / "app/agent_v4/styles.css", media_type="text/css")
 
     app.mount("/agent_v5", StaticFiles(directory=ROOT / "app/agent_v5", html=True), name="agent_v5")
     return app

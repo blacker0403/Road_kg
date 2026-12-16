@@ -5,24 +5,20 @@ import re
 
 from pydantic import ValidationError
 
-from ..agent_v4 import planner as v4
-from ..agent_v4.decision_inputs import settings
-from ..agent_v4.planner import (ARCHIVE, FACTS, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
+from . import planning_inputs as inputs
+from .data_onboarding import GEOMETRY, L1_KEYS, RANK_FIELDS
+from .decision_inputs import settings
+from .planning_inputs import (ARCHIVE, FACTS, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
                                 bind_call, call, offline_plan)
-from ..agent_v4.registry import parameter_model
-from ..agent_v4.session_state import ConstraintsV4
-from ..agent_v4.synthesis import discussion, guidance
-from ..agent_v4.tools_knowledge import L1_KEYS
+from .registry import parameter_model
+from .engineering_state import Constraints
+from .synthesis import discussion, guidance
 from .capabilities_v5 import capability_facts, catalog_position, requested_topics
 from .config_v5 import CONFIG, ROAD
 from .llm_client_v5 import TOOL_GUIDANCE, compact_tool_contracts, scoped_tool_contracts
 from .state_v5 import TurnDecisionV5
 from .tracing_v5 import ROUTES
-from .workspace_v5 import PLAN_TOKEN, _bind, project_scope, scope_inputs
-
-# The offline planner checks GEOMETRY only for VoI. Its network adapter needs
-# grade, pavement and chainage, not the lane geometry required for construction.
-_local_plan = _bind(offline_plan, GEOMETRY=L1_KEYS, _scope=project_scope)
+from .workspace_v5 import PLAN_TOKEN, project_scope, scope_inputs
 
 
 def direct(route, answer):
@@ -34,7 +30,7 @@ def clarify(question):
 
 
 def standalone_config(message):
-    if v4.is_identity_question(message):
+    if inputs.is_identity_question(message):
         return True
     text = "".join(message.split()).strip("。！？?!").removeprefix("请问")
     return bool(re.fullmatch(r"(?:你|助手|本工作台)?(?:现在|当前)(?:用的|使用的|的)?(?:对话|模型|运行)?"
@@ -89,8 +85,8 @@ def plan_only(text):
 def prior_leader(session, turn):
     """A reference to an existing result must not replace its source ranking."""
     if (turn.tool_rounds or not _leading_reference(turn.message) or catalog_position(turn.message, session.memory) is not None
-            or v4.YEARS.search(turn.message) or plan_only(turn.message)
-            or v4.MONEY.search(turn.message) or "未来" in turn.message):
+            or inputs.YEARS.search(turn.message) or plan_only(turn.message)
+            or inputs.MONEY.search(turn.message) or "未来" in turn.message):
         return None
     # A new ranking has its own leader. Do not intercept a compound task as a follow-up.
     if "再" in turn.message.partition("先")[2] or "重新" in turn.message:
@@ -137,7 +133,7 @@ def _plan_mode(state, text):
 
 def _user_text(message):
     text = re.sub(r"(?<=\d)\s*[wW](?![a-zA-Z])", "万元", message)
-    # In the V4 parameter parser commas continue a list of restricted methods.
+    # In the parameter parser commas continue a list of restricted methods.
     # A percentage assignment starts a new clause, independently of the method list.
     return re.sub(r"[,，](?=[^，,。；;]+?\d\s*[%％])", "；", text)
 
@@ -160,23 +156,20 @@ def contextual_decision(session, turn, meta, registry, proposal=None):
         return clarify("你希望更换对话模型的运行配置，还是调整养护方案的连片施工模式？")
     if domain == "plan" and not any(w in text for w in ("换", "改", "试排", "重排", "调整")):
         return _plan_mode(session.engineering_state, text)
-    if domain == "domain" and "模式" in text and not v4.MONEY.search(text):
+    if domain == "domain" and "模式" in text and not inputs.MONEY.search(text):
         return TurnDecisionV5(action_kind="execute_tools", route_kind="domain", actions=[call(SEARCH, query=text)])
 
 
 def offline_decision(session, meta, turn, manager, registry):
     state, text = session.query_state(), _user_text(turn.message)
-    planner = _local_plan
     if not turn.tool_rounds:
         if decision := contextual_decision(session, turn, meta, registry):
             return decision
     if meta.data_source == "project_parquet":
         scope = project_scope(text, meta, manager)
-        meta, voi_subset = scope_inputs(meta, manager, scope.get("route_ids", state.route_ids),
+        meta = scope_inputs(meta, manager, scope.get("route_ids", state.route_ids),
                                         scope.get("segment_ids", state.segment_ids))
-        if voi_subset:
-            planner = _bind(_local_plan, GEOMETRY=())
-    local = planner(state, meta, turn.model_copy(update={"message": text}), manager)
+    local = offline_plan(state, meta, turn.model_copy(update={"message": text}), manager)
     if local.actions:
         # The archived decay ranking already answers a forecast ranking request.
         if _ranking_kind(text) == "forecast" and any(a.tool == ARCHIVE for a in local.actions):
@@ -271,7 +264,7 @@ def delivery_requested(text, *, solved=False):
     return False
 
 
-def _portfolio_command(text, meta, scope, edits, active):
+def _portfolio_command(text, edits, active):
     """Accept affirmative portfolio or constraint-edit clauses; reject negated, interrogative, or meta phrasing."""
     operations = ("试排", "重排", "求解", "优化方案", "组合优化", "生成方案", "排方案", "重算", "重新优化", "重新试排")
     changes = ("改为", "改成", "调整至", "调整为", "调到", "调至", "降到", "降至", "上调", "下调", "削减", "追加", "增加", "减少", "换成", "改用")
@@ -280,10 +273,20 @@ def _portfolio_command(text, meta, scope, edits, active):
     negations = ("不要", "别", "勿", "不用", "无需", "不必", "暂不", "先不", "不可", "不得", "禁止", "取消", "停止", "不按", "不试排", "不重排", "不求解", "不重算", "不做", "不生成", "不再")
     solve = change = False
     for raw_clause in _clauses(text):
-        clause = v4.RESTRICTION.sub("", raw_clause)
+        # An explanation requested after the action does not negate the action.
+        # Keep the question/conditional guard on the whole utterance.
+        if any(tok in raw_clause for tok in interrogative):
+            continue
+        clause = raw_clause.replace("分别", "")
+        if {"excluded_treatments", "allowed_treatments"} & edits.keys():
+            # _changes has already resolved the restricted methods against the project catalog.
+            clause = inputs.RESTRICTION.sub("", clause)
+        action, conjunction, following = clause.partition("并")
+        if conjunction and following.startswith(meta_talk):
+            clause = action
         for keep in ("其他条件不变", "其余条件不变", "其他不变", "其余不变"):
             clause = clause.replace(keep, "")
-        if not clause or any(tok in clause for tok in interrogative) or any(tok in clause for tok in meta_talk):
+        if not clause or any(tok in clause for tok in meta_talk):
             continue
         # A topic reference may name a previous operation. It cannot authorize
         # another run unless the clause itself contains an explicit change verb.
@@ -318,24 +321,24 @@ def _authorization(state, meta, text, decision, manager):
     if solve:
         if versions and versions != {state.latest_plan_id}:
             raise ValueError("请明确要用于修改的活动方案。")
-        edits = v4._changes(text, state, meta)
-        budget, testing = v4._budgets(text, state.budget_yuan)
-        if len(v4.MONEY.findall(text)) > sum(v is not None for v in (budget, testing)):
+        edits = inputs._changes(text, state, meta)
+        budget, testing = inputs._budgets(text, state.budget_yuan)
+        if len(inputs.MONEY.findall(text)) > sum(v is not None for v in (budget, testing)):
             raise ValueError("请分别指定唯一的路面预算和补测预算。")
         if budget is not None:
             edits["budget_yuan"] = budget
         if testing is not None:
             edits["voi_budget_yuan"] = testing
-        if not _portfolio_command(text, meta, scope, edits, state.latest_plan_id):
+        if not _portfolio_command(text, edits, state.latest_plan_id):
             raise ValueError("没有明确的试排或变更请求。")
     elif any(a.tool in (SMAA, LCCA, SCREEN) for a in decision.actions):
-        edits = v4._changes(text, state, meta)
-    if any(a.tool in (ARCHIVE, PREDICT) for a in decision.actions) and (match := v4.YEARS.search(text)):
+        edits = inputs._changes(text, state, meta)
+    if any(a.tool in (ARCHIVE, PREDICT) for a in decision.actions) and (match := inputs.YEARS.search(text)):
         years = match[1].replace("两", "二")
         edits["horizon_years"] = int(years) if years.isdigit() else "一二三四五六七八九".index(years)+1
     authorized = scope | edits
     for key, value in decision.updates.items():
-        if key not in ConstraintsV4.model_fields or value != authorized.get(key, getattr(state, key)):
+        if key not in Constraints.model_fields or value != authorized.get(key, getattr(state, key)):
             raise ValueError("未授权的条件变更。")
     return authorized
 
@@ -362,23 +365,42 @@ def _call_key(action, registry):
 
 
 def _forecast_parameters(action, state, turn):
-    if state.as_of_year != v4.ORIGIN:
+    if state.as_of_year != inputs.ORIGIN:
         raise ValueError("归档预测仅支持已封存的运营起点。")
     text = turn.message
     scenarios = {value for value, names in (
         ("low", ("低增长", "低交通")), ("medium", ("中增长", "中交通")),
         ("high", ("高增长", "高交通")), ("baseline", ("基准增长", "零增长")))
         if any(s in text for s in names) or re.search(rf"\b{value}\b", text, re.I | re.ASCII)}
-    targets = {int(y) for y in re.findall(r"(?<!\d)(20\d\d)\s*年", text) if int(y) > v4.ORIGIN}
-    if v4.YEARS.search(text):
-        targets.add(v4.ORIGIN + state.horizon_years)
-    if len(scenarios) > 1 or len(targets) > 1:
-        raise ValueError("请指定一个交通情景和预测年份。")
+    years = set()
+    for clause in _clauses(text):
+        dates = set(map(int, re.findall(r"(?<!\d)((?:19|20)\d\d)(?=年|[、和与至到](?:19|20)\d\d年)", clause)))
+        # A treatment date belongs to the intervention, not to the archive comparison.
+        if dates and inputs.resolve_treatment_alias(clause) and inputs.YEARS.search(text):
+            continue
+        years.update(dates)
+    if any(year < inputs.ORIGIN for year in years):
+        raise ValueError("归档情景不能覆盖运营起点之前的年份。")
+    targets = years - {inputs.ORIGIN}
+    if inputs.YEARS.search(text):
+        targets.add(inputs.ORIGIN + state.horizon_years)
     fixed = {}
-    if scenarios:
-        fixed["scenario"] = scenarios.pop()
-    if targets or action.params.get("target_year") is None:
-        fixed["target_year"] = targets.pop() if targets else v4.ORIGIN + state.horizon_years
+    # The comparison axes come from the question. Preserve the scalar contract
+    # for older clients and remove incompatible defaults proposed by a model.
+    for key, values in (("scenario", scenarios), ("target_year", targets)):
+        plural = key + "s"
+        if len(values) > 1:
+            fixed[plural] = sorted(values)
+            action.params.pop(key, None)
+        else:
+            if plural in action.params:
+                raise ValueError("比较范围与问题中的情景或年份不一致。")
+            if values:
+                fixed[key] = next(iter(values))
+    if not scenarios and len(targets) > 1:
+        fixed["scenario"] = "medium"
+    if not targets and action.params.get("target_year") is None:
+        fixed["target_year"] = inputs.ORIGIN + state.horizon_years
     if any(k in action.params and action.params[k] != v for k, v in fixed.items()):
         turn.proposal_vs_actual_diff.append("forecast_parameters")
     action.params.update(fixed)
@@ -438,12 +460,12 @@ def bind_actions(decision, session, meta, turn, registry, gate, manager, *, defe
                 turn.proposal_vs_actual_diff.append("referent_bound")
         if a.tool == ARCHIVE and state.project_id == ROAD:
             _forecast_parameters(a, state, turn)
-        if a.tool == v4.INSPECT and (versions := PLAN_TOKEN.findall(turn.message)):
+        if a.tool == inputs.INSPECT and (versions := PLAN_TOKEN.findall(turn.message)):
             pid = versions[0].lower()
             if len(versions) != 1 or a.params.get("plan_id", pid) != pid:
                 raise ValueError("台账与指定的方案版本不一致。")
             a.params["plan_id"] = pid
-        if a.tool == v4.COMPARE and (versions := PLAN_TOKEN.findall(turn.message)):
+        if a.tool == inputs.COMPARE and (versions := PLAN_TOKEN.findall(turn.message)):
             if len(versions) > 2:
                 raise ValueError("一次只能比较两个方案。")
             for key, version in zip(("plan_a", "plan_b"), versions):
@@ -465,12 +487,20 @@ def bind_actions(decision, session, meta, turn, registry, gate, manager, *, defe
             bound.params = solver_arguments(bound, state, registry)
         routes = [bound.params["route_id"]] if bound.params.get("route_id") else bound.params.get("route_ids")
         units = [bound.params["segment_id"]] if bound.params.get("segment_id") else bound.params.get("segment_ids")
-        selected, voi_subset = scope_inputs(meta, manager, routes, units)
-        if a.tool not in compact_tool_contracts(registry, selected, voi_subset):
-            raise ValueError("工具不适用于当前分析范围。")
-        if a.tool == VOI and voi_subset:
-            bound.params["segment_ids"] = voi_subset
-            gate.validate(bound.tool, bound.params)
+        selected = scope_inputs(meta, manager, routes, units)
+        if a.tool not in compact_tool_contracts(registry, selected):
+            # Only after schema, authority and scope checks may a missing input
+            # skip an independent read. An explicit solve has its own typed report.
+            required = {SMAA: RANK_FIELDS, LCCA: GEOMETRY, VOI: L1_KEYS}
+            if selected.data_source == "project_parquet" and a.tool in required:
+                missing = sorted(set(required[a.tool]).intersection(selected.missing_fields))
+                label = {SMAA: "SMAA 排序", LCCA: "LCCA 计价", VOI: "VoI 组包"}[a.tool]
+                turn.diagnostics.append(f"{label}未执行，当前范围需补齐{'、'.join(missing) or '当年观测'}。")
+                turn.proposal_vs_actual_diff.append("incomplete_inputs")
+                continue
+            if a.tool != SOLVE or selected.data_source != "project_parquet":
+                raise ValueError("工具不适用于当前分析范围。")
+        if a.tool == VOI and selected.input_coverage.get("l1", selected.unit_count) < selected.unit_count:
             turn.diagnostics.append("VoI 仅对桩号、路面类型和公路等级齐全的单元组包，缺项单元保留 L1 初筛。")
         key = _call_key(bound, registry)
         if key in seen:

@@ -6,12 +6,20 @@ from typing import Literal
 
 import yaml
 
-from ..agent_v4 import EMPTY, ROAD, ROOT, mounted_database
+ROOT = Path(__file__).resolve().parents[3]
+ROAD = "road_kg_default"
+EMPTY = "empty"
 
 CONFIG = yaml.safe_load((ROOT/"configs/agent_v5/agent_v5.yaml").read_text())
 WORKSPACE = {k: ROOT/v for k, v in CONFIG["workspace"].items()}
+CORPUS = {k: ROOT/v for k, v in CONFIG["corpus"].items()}
+MOUNT = {k: ROOT/v for k, v in CONFIG[ROAD].items() if k != "read_only"}
 DB_ROOT = ROOT/"databases/agent_v5"
 Profile = Literal["pro", "standard", "offline"]
+
+
+def mounted_database():
+    return ROOT / (os.getenv("PK_DUCKDB_PATH") or MOUNT["database"])
 
 
 def local_db_path_v5(path):

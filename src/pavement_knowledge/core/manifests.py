@@ -25,7 +25,7 @@ MARKOV_SHA256 = "e40a91f24ee2d68e8a4359b4f0a2b121c9db23a9fcea697b0742ff8da4e57b7
 
 
 LOCK = "configs/thesis_evaluation_v3/mainline_sha256.json"
-LOCK_SHA256 = "1d4821a018a15cff1499dfda73e68d7f9c7dd1fd822d5752edfd8ce77ca9cb77"
+LOCK_SHA256 = "9108abb74861bad5f0e31f82adfaa599f486605d1bf973e62814954e42be4785"
 
 
 def mainline_lock(root):
@@ -55,12 +55,17 @@ def relocated(root, name):
 
 
 def published_path(root, name):
-    """Read the A–F release version when a file changed during environment consolidation."""
+    """Resolve immutable release inputs independently of the active runtime."""
     path = Path(name)
     if path.is_absolute() or ".." in path.parts:
         raise ValueError(f"Not a project-relative name: {name}")
-    original = Path("archive/pre_unification_20261215") / path
-    return root / original if str(original) in mainline_lock(root)["artifacts"] else root / path
+    pins = mainline_lock(root)["artifacts"]
+    migration = Path("archive/pre_agent_v5_standalone_20261216")
+    for original in (Path("archive/pre_unification_20261215") / path,
+                     migration / (str(path) + ".snapshot"), migration / path):
+        if str(original) in pins:
+            return root / original
+    return root / path
 
 
 def release_path(root, name):
@@ -116,9 +121,8 @@ def verify_mainline(root):
         for name, expected in study[key].items():
             path = published_path(root, name)
             # The diagnostic release predates the Agent's historical-evidence fix.
-            # Its original adapter and the current one have independent seals.
-            if (key == "stage2_code_sha256" and name == "src/pavement_knowledge/agent_v4/tools_prediction_v3_2.py"
-                    and expected != lock["active"][name]):
+            # Resolve that adapter from the original diagnostic snapshot.
+            if key == "stage2_code_sha256" and name == "src/pavement_knowledge/agent_v4/tools_prediction_v3_2.py":
                 path = root / "archive/pre_p1_20261215" / name
             if not path.is_file() or sha256(path) != expected:
                 raise RuntimeError(f"Diagnostic release drift: {name}")

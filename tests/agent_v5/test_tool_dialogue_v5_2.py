@@ -4,13 +4,13 @@ from contextlib import closing
 import pytest
 from pydantic import ValidationError
 
-from pavement_knowledge.agent_v4.planner import FACTS, SEARCH, SMAA, SOLVE
-from pavement_knowledge.agent_v4.registry import parameter_model
+from pavement_knowledge.agent_v5.planning_inputs import FACTS, SEARCH, SMAA, SOLVE
+from pavement_knowledge.agent_v5.registry import parameter_model
 from pavement_knowledge.agent_v5 import EMPTY, ROAD, tracing_v5
 from pavement_knowledge.agent_v5.llm_client_v5 import TOOL_GUIDANCE
 from pavement_knowledge.agent_v5.orchestrator_v5 import AgentV5
 from pavement_knowledge.agent_v5.state_v5 import TurnDecisionV5
-from scripts.agent_v5.run_v4_baseline import prepare_project
+from scripts.agent_v5.evaluation_support import prepare_project
 
 QUESTION = ("1. search_domain_knowledge　说明病害、工法或规范主题，检索条文及适用范围。\n"
             "这个工具接受的详细参数是什么？")

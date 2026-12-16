@@ -1,8 +1,8 @@
 # 项目进度
 
-## 阶段总览与快速索引（截至 2026-12-15）
+## 阶段总览与快速索引（截至 2026-12-16）
 
-> **阅读提示**　按时间正序追加。最新记录见 [Agent V5 终验、审阅修复与主线封存](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，上次发布见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)，上一版见 [V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -19,6 +19,7 @@
 | **Phase D 只读养护研究台** | 2026-12-14 | `research_v3_ui` · `ui_audit_v3` | 7 条实际路线与 3 条合成路线联测，28 项专项通过 | [Phase D 报告](../results/research/ui_audit_v3/ui_audit_v3_report.md) · [验收](#2026-12-14--phase-d-只读养护研究台) |
 | **Phase E 论文评价和独立盲评** | 2026-12-14 | `thesis_evaluation_v3` | 九项实验，四层合成迁移，六图双格式，60 对规范题、14 对排程题待独立评阅 | [Phase E 报告](../results/research/thesis_evaluation_v3/thesis_evaluation_v3_report.md) · [验收](#2026-12-14-phase-e--thesis-evaluation-v3) |
 | **主线 P0 与 P1 整改** | 2026-12-15 | 六份重建清单、原始快照、Agent 离线复核 | 14,090 单元分流，61 个施工段，复审前联合 411 项通过，复审后定向 204 项通过，零漂移 | [执行与验收](#remediation-20261215) · [逐文件差异](remediation_20261215_files.md) |
+| **Phase F 独立运行** | 2026-12-16 | Agent V5.2 · `agent_v5` · 8782 | 移除旧版代码，独立 PCI 8 项通过，离线和模拟各 19 通过、0 失败、11 待评 | [迁移与离线核验](#agent-v5-standalone-20261216) |
 
 ---
 
@@ -1966,3 +1967,51 @@ node --check app/agent_v5/app.js
 ```
 
 **联合回归与上线**　V4、V5 和 Phase E 共 422 项通过，用时 188.19 秒。清单登记后，旧进程仍使用旧信任锚，健康检查短暂返回 500。确认无在途调用后，用 SIGINT 正常结束原工作台，执行 `.venv/bin/python -B scripts/agent_v5/run_agent_v5_server.py --port 8782`。健康接口恢复 `ok`，默认 Pro，配置可用。已逐字节核对首页、脚本和样式，读取旧会话并刷新原浏览器页面，历史回答与已保存的方案保持原样。交互账本切换前后均为 16 次，未在日常会话重发问题。
+
+<a id="agent-v5-standalone-20261216"></a>
+## 2026-12-16 · Phase F · Agent V5.2 独立运行与资料缺项处理
+
+**迁移范围**　迁移前版本为 `681140d`。原 V5.2 通过导入旧 Agent 并动态替换函数依赖来调用工程工具。本次将项目导入、11 个工程工具、会话约束、证据与金额核验、交付、工作台和评测所需代码提取到 [V5 源码](../src/pavement_knowledge/agent_v5/)、[脚本](../scripts/agent_v5/) 和 [工作台](../app/agent_v5/)。移除旧包、服务、CLI、页面、配置、专属测试、双版本评测入口及旧 PCI 接入脚本。保留 V5.2 的编排器、检查点格式、模型客户端和工作区边界。现行地址为 `/agent_v5/` 和 `/api/v5`，默认端口 8782。项目指令旧版阶段表中 F 的包名和 8781 端口记录早于这次迁移。
+
+**版本核查**　204 份原活跃文件中移出 51 份，新增 31 份，修改 32 份，现为 184 份。保留全部 123 项既有受控资产，另登记 20 份迁移前原件及其 [SHA256SUMS](../archive/pre_agent_v5_standalone_20261216/SHA256SUMS)。源码快照使用不可导入的 `.snapshot` 后缀，仅用于复核发布版本。完整旧版可从 Git 历史追溯。当前清单 SHA-256 为 `9108abb74861bad5f0e31f82adfaa599f486605d1bf973e62814954e42be4785`。冻结预测模型仍从 `databases/agent_v4/models/forecast_bundle_2024.pkl` 只读加载，未移动旧库、账本和盲评包。外部模型标识 `deepseek-v4-pro` 保持不变。
+
+### 定向反例和处理结果
+
+| 检查 | 实测结果 |
+|---|---|
+| 单元缺项与局部计价 | 合成 8 单元完整时有 56 项工法计价。缺 1 个单元的面积或结构类别后，仍有 8 个排序、7 个可计价单元、49 项计价，单查 BS00 仍有 7 项。缺末单元面积、预算 42 万元时选出 2 段，支出 258,125 元，求解间隙和独立复算误差均为零。中间缺项时禁止跨缺口连片。 |
+| 空间分块 | 1 个历史桩号缺失时保留其余观测的真实空间块。定位不全的路线中，无法定位的历史行不进入空间校准折。合成数据仍为 7+1 两块，8 条预测均使用空间校准。 |
+| 规范检索 | 日常养护、灌缝及预防性养护可以命中已审核并逐字核实的条文，通用检索短语、无关主题、版本或范围冲突不作为依据。 |
+| 独立工具 | 按所选范围分别检查排序、计价和组包条件。单项资料不足保留其他获授权查询，越权、跨项目和非法参数仍在执行前拒绝。缺输入、约束不可行、求解器未认证分别记录。 |
+| 补检与工单 | 默认路网 14,090 个单元中 314 个需五指标补检，其中低 PCI 队列 268 个，修复复核队列 46 个。按实际观测核对，各有 314 个单元缺 RQI、RDI、PBI、SRI。L1 按指标和单元列出，费用待核。L2 工单单独计算，显示条数不改变补检范围。 |
+| 试排与解释 | “请试排方案并解释依据”与分句表达均能执行。拒绝、询问是否执行和只问含义均不产生新方案。 |
+| 数字直答 | 模拟模型提出“分 2 步”可以保留，无回执支出金额仍被拒绝。可独立核验的段落单独保留。 |
+| 年份和情景比较 | 支持多个年份与交通增长情景的组合，按相同单元集合等权汇总，逐项校对预测原表和声明路径。处治年份与预测目标年分开。 |
+| 专业写法 | `PCI/RQI/SRI`、`元/平方米` 和 `65元/㎡` 可以得到专业解释。本地路径、凭据和原始表格仍受保护。 |
+| 导入异常 | 无效可选指标设为缺失，缺 PCI 的观测隔离。逐行保留来源、原值和处理动作到项目内 `import_issues.jsonl`。不把无效安全标记当作核查通过。主键冲突、未来交通及悄然回退至旧年份仍被拦截。 |
+| SMAA 权重 | 固定、部分固定及仅有一个可行点的区间均可计算，空可行域仍报错。 |
+| 零补测预算 | 显式 0 元保留为零，未获资金的必测项仍保留。省略参数才采用默认预算。 |
+
+共享计算仅改动 [A 的养护分流](../src/pavement_knowledge/knowledge_v4_1/network_adapter.py)、[B 的空间分块](../src/pavement_knowledge/prediction_v3_1/panel_adapter.py) 和 [C 的权重抽样](../src/pavement_knowledge/decision_v3/smaa_full_archive.py)。旧版实验数据、正式报告和冻结清单均未改写。合成路网用于检查程序行为，不能证明外部路网精度。
+
+### 回归和复现
+
+- 七目录联合回归 626 项通过，用时 184.37 秒。独立 PCI 离线验收 8/8，通过接口对照自然轨迹、处治证据、历史缺失与冲突、单指标回退和外部项目隔离。
+- 在迁移前版本创建合成项目和两轮 V5.2 会话，迁移后复制到临时目录，恢复 `plan_v1`，将预算改为 40 万元并得到 `plan_v2`，2 段、支出 302,000 元。运行时未加载旧 Agent 模块。另以离线模式在本机随机端口启动工作台，检查健康接口、4 个静态资源、3 轮对话及旧入口 404，验证完正常关闭。未重启日常服务。
+- [离线回放](../results/research/agent_v5/standalone_20261216/offline/report.md)和[模拟 HTTP 回放](../results/research/agent_v5/standalone_20261216/mock/report.md)各 30 个场景、53 轮。每组 19 通过、0 失败、11 待人工复核（15 轮），参数 23/23，独立核验探针 6/6，模拟实际成稿探针 3/3。批次结果仅保存在本机。真实外部模型调用为 0，未启用远程追踪。开放问答仍需独立评分，本轮结果不用于推断在线模型质量。
+- Phase E `--verify-only` 复核主线 184 项、独立诊断 170 项、原 Agent 交付 28 项、客户端 751 项和 E 的 376 项，9 份 F0 清单合计 830 项，未暴露项 74 项，均无漂移。未重训、重建历史发布或启动后续研究阶段。
+
+下列命令在根目录执行，使用既有统一环境。复跑评测时需更换为新的批次目录，PCI 验收写入独立临时目录。
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+node --check app/agent_v5/app.js
+(cd archive/pre_agent_v5_standalone_20261216 && shasum -a 256 -c SHA256SUMS)
+uv run --no-sync --frozen --offline --no-env-file python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning -q tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5 -o addopts='' -ra
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/prediction_v3_2/run_v5_acceptance.py --out "$(mktemp -d /private/tmp/roadkg-pci-v5.XXXXXX)"
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --mode offline --split all --agents v5 --out results/research/agent_v5/standalone_20261216
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --mode mock --split all --agents v5 --out results/research/agent_v5/standalone_20261216
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```

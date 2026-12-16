@@ -8,9 +8,9 @@ import duckdb
 import httpx
 import pytest
 
-from pavement_knowledge.agent_v4 import MOUNT, WORKSPACE as V4_WORKSPACE
-from pavement_knowledge.agent_v4.capability_gate import CapabilityViolationError
-from pavement_knowledge.agent_v4.planner import ARCHIVE, FACTS, SCREEN, SEARCH, SOLVE
+from pavement_knowledge.agent_v5 import MOUNT
+from pavement_knowledge.agent_v5.capability_gate import CapabilityViolationError
+from pavement_knowledge.agent_v5.planning_inputs import ARCHIVE, FACTS, SCREEN, SEARCH, SOLVE
 from pavement_knowledge.agent_v5 import CONFIG, EMPTY, ROAD, ROOT, WORKSPACE, tracing_v5
 from pavement_knowledge.agent_v5.config_v5 import RuntimeCapabilities, local_db_path_v5
 from pavement_knowledge.agent_v5.llm_client_v5 import (
@@ -19,7 +19,7 @@ from pavement_knowledge.agent_v5.llm_client_v5 import (
 )
 from pavement_knowledge.agent_v5.orchestrator_v5 import AgentV5
 from pavement_knowledge.agent_v5.state_v5 import SessionStoreV5
-from scripts.agent_v5.run_v4_baseline import prepare_project, regional
+from scripts.agent_v5.evaluation_support import prepare_project, regional
 
 
 def test_v4_and_frozen_paths_are_never_writable(tmp_path):
@@ -34,7 +34,7 @@ def test_v4_and_frozen_paths_are_never_writable(tmp_path):
     with pytest.raises(ValueError):
         LLMUsageLedgerV5(ROOT/CONFIG["llm_usage"]["evaluation_database"])
     assert local_db_path_v5(WORKSPACE["checkpoints"]).parent == ROOT/"databases/agent_v5"
-    assert V4_WORKSPACE["projects_root"] == old/"projects"
+    assert not WORKSPACE["projects_root"].is_relative_to(old)
     assert before == {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in old.rglob("*") if p.is_file()}
 
 
@@ -240,7 +240,7 @@ def test_mixed_invalid_tool_batch_is_rejected_before_execution(mock_agent):
 
 
 def _import_rows(tmp_path, project, rows):
-    from pavement_knowledge.agent_v4.data_onboarding import propose_schema_mapping
+    from pavement_knowledge.agent_v5.data_onboarding import propose_schema_mapping
     from pavement_knowledge.agent_v5.workspace_v5 import confirm_and_ingest
 
     path = tmp_path/(project+".csv")
@@ -250,7 +250,7 @@ def _import_rows(tmp_path, project, rows):
 
 def test_mixed_project_capabilities_follow_route_and_preserve_voi(tmp_path, mock_agent):
     import pandas as pd
-    from pavement_knowledge.agent_v4.planner import LCCA, SMAA, VOI
+    from pavement_knowledge.agent_v5.planning_inputs import LCCA, SMAA, VOI
 
     prepare_project(tmp_path, "basin_short")
     full = pd.read_csv(tmp_path/"basin_short.csv").assign(route_id="R1")
@@ -303,7 +303,7 @@ def test_registered_generated_id_is_local_and_cannot_mask_a_path(tmp_path, mock_
 
 def test_partial_route_voi_and_active_plan_have_independent_scopes(tmp_path, mock_agent):
     import pandas as pd
-    from pavement_knowledge.agent_v4.planner import VOI
+    from pavement_knowledge.agent_v5.planning_inputs import VOI
 
     prepare_project(tmp_path, "basin_short")
     full = pd.read_csv(tmp_path/"basin_short.csv").assign(route_id="R1")
@@ -317,7 +317,10 @@ def test_partial_route_voi_and_active_plan_have_independent_scopes(tmp_path, moc
         t = local.chat("对 R2 做 L1 初筛和 VoI 补测", session_id=sid)
         screen, testing = t.receipts
         assert screen.result["partial_l1"] and testing.tool_name == VOI and t.verification.ok
-        assert testing.params["segment_ids"] == sorted(partial.segment_id[1:]) and t.diagnostics
+        # Keep the requested scope intact. Only package selection drops the incomplete row.
+        assert testing.params["route_ids"] == ["R2"] and testing.params["segment_ids"] is None
+        assert testing.result["omitted_units"] == 1 and t.diagnostics
+        assert {o["segment_id"] for o in testing.result["workorders"]} <= set(partial.segment_id[1:])
 
     def propose(card):
         assert card["engineering_state"]["constraints"]["route_ids"] == ["R1"]

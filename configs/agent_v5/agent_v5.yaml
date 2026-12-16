@@ -1,7 +1,7 @@
 workspace:
   projects_root: databases/agent_v5/projects
   checkpoints: databases/agent_v5/checkpoints_v5.sqlite3
-  # Frozen V4 model, read only. Never fit or replace it in this workspace.
+  # Read-only calibrated transfer model. Do not overwrite the registered asset.
   forecast_bundle: databases/agent_v4/models/forecast_bundle_2024.pkl
   results: results/research/agent_v5
 llm_usage:
@@ -51,3 +51,8 @@ road_kg_default:
   donors: data/prediction_v2/p6_registry.parquet
   h1: data/operational_inputs/h1/units.jsonl
   h2: data/operational_inputs/h2/assessments.jsonl
+pcst:
+  char_budget: 6000
+  max_case_char_ratio: 0.25
+  edge_cost: 0.15
+  hops: 2

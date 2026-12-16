@@ -90,8 +90,14 @@ class PanelForecastAdapter:
         if not rows.panel_row_id.is_unique or rows.panel_row_id.isna().any():
             raise ValueError("Expected unique panel_row_id")
         if "start_stake_m" in rows:
-            km = np.floor(rows.start_stake_m / 1000).astype(int).astype(str).str.zfill(4)
-            rows["spatial_block_id"] = rows.route_id + "_KM" + km
+            km = np.floor(rows.start_stake_m / 1000).astype("Int64").astype("string").str.zfill(4)
+            rows["spatial_block_id"] = rows.route_id + ("_KM" + km).fillna("_unlocated").astype(str)
+            if cutoff is not None:
+                # An unlocated observation could belong to ANY fold on a partially
+                # located route. Never assign it a synthetic independent training block.
+                located = km.notna()
+                mixed = located.groupby(rows.route_id).transform("any")
+                rows = rows.loc[located | ~mixed].reset_index(drop=True)
         elif "spatial_block_id" not in rows:
             rows["spatial_block_id"] = rows.route_id + "_unlocated"
         else:

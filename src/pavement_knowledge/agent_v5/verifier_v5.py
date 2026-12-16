@@ -1,18 +1,18 @@
-"""Keep the V4 receipt and ledger audit. Bind prose only where it asserts an engineering quantity."""
+"""Bind prose only where it asserts an engineering quantity."""
 from math import isclose
 import re
 
-from ..agent_v4 import verifier as v4
-from ..agent_v4.planner import SEARCH
-from ..agent_v4.schemas import ToolReceiptV4
-from ..agent_v4.session_state import VerificationV4
-from ..agent_v4.synthesis import LAYERS
+from . import receipt_audit as audit_rules
+from .planning_inputs import SEARCH
+from .schemas import ToolReceipt
+from .engineering_state import Verification
+from .synthesis import LAYERS
 from .evidence_selector import citations_match, clause_body
 from .state_v5 import GroundedClaimV5, resolve_claim
 
-OOD = v4.OOD
-CITE = v4.CITE
-_MODE = re.compile("|".join(sorted(v4.MODES)))
+OOD = audit_rules.OOD
+CITE = audit_rules.CITE
+_MODE = re.compile("|".join(sorted(audit_rules.MODES)))
 _NEGATION = re.compile(r"(?:非|不是|不曾|没有|未|不)(?:采用|使用|调用|执行|依据|通过|进行|运行)?\s*$", re.I)
 _UNIT = re.compile(r"\s*(亿元?|元|分(?!析)|公里|千米|米|km\b|m\b|平方米|m²|年|"
                    r"(?:个|条)?(?:运营|施工|候选|安全复核|过渡|需求)?(?:单元|路段|区段|段|候选)|"
@@ -29,7 +29,8 @@ _LAYER_NAMES = {label: field for field, label in LAYERS.items()} | {"路面单�
 _VERSION = re.compile(r"plan_v\d+", re.I | re.ASCII)
 _COMPACT_SCORE = re.compile(r"\b(PCI|RQI|PBI|SRI|RDI|PQI|PWI|PSSI)(?=\d)", re.I | re.ASCII)
 _OUTLINE = re.compile(r"(?:^|[\n；;：:])\s*(?:\d+[、)）]|\d+\.(?!\d)|[（(]\d+[）)])"
-                      r"|第\s*\d+\s*[章节步]|(?:从|有|比较)\s*\d+\s*(?:个方面|个角度|个维度|项建议|种方法)")
+                      r"|第\s*\d+\s*[章节步]|(?:分为?|共|按)\s*\d+\s*(?:个步骤|步)(?!长)"
+                      r"|(?:从|有|比较)\s*\d+\s*(?:个方面|个角度|个维度|项建议|种方法)")
 
 
 def _mode_view(text):
@@ -70,7 +71,7 @@ def _numeric_view(text):
         if unit in {"公里", "千米", "km", "亿", "亿元"}:
             return str(value)
         return match[0]
-    return v4.NUMBER.sub(replace, text)
+    return audit_rules.NUMBER.sub(replace, text)
 
 
 def _numeric_fields(data):
@@ -99,7 +100,8 @@ def _targets(label, unit, data):
             counts.extend(v for key, v in _numeric_fields(data.get("v3_2_evidence")) if key == "neighbor_n")
         return counts
     if name in {"单元", "运营单元", "路面单元"} or label == "单元":
-        counts = [data[k] for k in ("unit_count", "scope_unit_count", "candidate_pool_size", "tested_units") if k in data]
+        counts = [data[k] for k in ("unit_count", "scope_unit_count", "candidate_pool_size", "tested_units",
+                                      "l1_inspection_count", "located_unit_count", "priced_unit_count") if k in data]
         counts.extend(len(data[k]) for k in ("added_units", "removed_units") if k in data)
         return counts or None
     if unit in {"km", "m", "米", "千米", "公里"}:
@@ -112,7 +114,7 @@ def _targets(label, unit, data):
 
 def _field_errors(text, receipt_id, data):
     text = _COMPACT_SCORE.sub(r"\1 ", text)
-    for match in v4.NUMBER.finditer(text):
+    for match in audit_rules.NUMBER.finditer(text):
         quantity = _quantity(text, match)
         if not quantity:
             continue
@@ -135,15 +137,15 @@ def verify_answer(answer, receipts=(), claims=(), *, active_plan_id=None, projec
     """Use the same structural verifier for local, original, repaired and partial replies."""
     try:
         answer = _VERSION.sub(lambda m: m[0].lower(), answer)
-        receipts = [ToolReceiptV4.model_validate(r.model_dump() if isinstance(r, ToolReceiptV4) else r)
+        receipts = [ToolReceipt.model_validate(r.model_dump() if isinstance(r, ToolReceipt) else r)
                     for r in receipts]
         resolved = [resolve_claim(c, receipts) if isinstance(c, GroundedClaimV5) else c for c in claims]
     except ValueError as exc:
-        return VerificationV4(ok=False, errors=["invalid_claim_binding" if str(exc) == "invalid_claim_binding"
+        return Verification(ok=False, errors=["invalid_claim_binding" if str(exc) == "invalid_claim_binding"
                                                 else "invalid_receipt"])
     by_id = {r.receipt_id: r for r in receipts}
     try:
-        # The V4 audit removes clause IDs before matching verbatim text. Use the same
+        # The receipt audit removes clause IDs before matching verbatim text. Use the same
         # body displayed by the renderer, keeping the original receipt for provenance.
         audit = []
         for r in receipts:
@@ -151,7 +153,7 @@ def verify_answer(answer, receipts=(), claims=(), *, active_plan_id=None, projec
                 cards = [c | {"text": clause_body(c)} for c in r.result["cards"]]
                 r = r.model_copy(update={"result": r.result | {"cards": cards}})
             audit.append(r)
-        check = v4.verify_answer(_numeric_view(_mode_view(answer)), audit, resolved,
+        check = audit_rules.verify_answer(_numeric_view(_mode_view(answer)), audit, resolved,
                                  active_plan_id=active_plan_id, project_id=project_id,
                                  plan_registry=plan_registry, manager=manager)
         errors = check.errors
@@ -167,7 +169,7 @@ def verify_answer(answer, receipts=(), claims=(), *, active_plan_id=None, projec
                             c.get("anchor_verified") is not True or c.get("review_status") not in {"approved", "active"}
                             or c.get("source_locator") not in r.evidence_refs for c in r.result["cards"])):
                     errors.append("unsupported_citation")
-        for eid, span in v4._cited_spans(answer):
+        for eid, span in audit_rules._cited_spans(answer):
             if r := by_id.get(eid):
                 if not citations_match(span, r.result.get("cards", [])):
                     errors.append("unsupported_citation")
@@ -180,9 +182,9 @@ def verify_answer(answer, receipts=(), claims=(), *, active_plan_id=None, projec
             if not citations_match(line, ()):
                 errors.append("unsupported_citation")
             if not receipts:
-                if model_direct and v4.NUMBER.search(_numeric_view(line.replace("SMAA-2", ""))):
+                if model_direct and audit_rules.NUMBER.search(_numeric_view(line.replace("SMAA-2", ""))):
                     plan = (plan_registry or {}).get(active_plan_id)
-                    if not plan or active_plan_id not in v4.VERSION.findall(line):
+                    if not plan or active_plan_id not in audit_rules.VERSION.findall(line):
                         errors.append("unbound_quantity")
                     else:
                         errors.extend(_field_errors(line, active_plan_id, plan.metrics))
@@ -190,15 +192,15 @@ def verify_answer(answer, receipts=(), claims=(), *, active_plan_id=None, projec
             if any(_sparse(r) for r in receipts) and _RHO.search(line):
                 errors.append("ungrounded_sparse_intervention_effect")
             view = _numeric_view(line)
-            if v4.NUMBER.search(view) and not (active_plan_id and active_plan_id in line):
+            if audit_rules.NUMBER.search(view) and not (active_plan_id and active_plan_id in line):
                 if len(receipts) == 1:
                     errors.extend(f"{receipts[0].receipt_id}:numeric_mismatch:{n}"
-                                  for n in v4._bound_numbers(view, receipts[0].result))
+                                  for n in audit_rules._bound_numbers(view, receipts[0].result))
                     errors.extend(_field_errors(line, receipts[0].receipt_id, receipts[0].result))
                 else:
                     errors.append("unbound_quantity")
         if re.search(r"\[E0\d*\]", answer):
             errors.append("unknown_receipt")
     except (IndexError, KeyError, TypeError, ValueError, AttributeError, OverflowError):
-        return VerificationV4(ok=False, errors=["invalid_receipt"])
-    return VerificationV4(ok=not errors, errors=list(dict.fromkeys(errors)), warnings=check.warnings)
+        return Verification(ok=False, errors=["invalid_receipt"])
+    return Verification(ok=not errors, errors=list(dict.fromkeys(errors)), warnings=check.warnings)

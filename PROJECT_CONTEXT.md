@@ -2,19 +2,27 @@
 
 ## 当前状态速览（2026-12-16）
 
+**Agent V5.2 已独立运行**　阶段 F 的现行代码是 [agent_v5](src/pavement_knowledge/agent_v5/)，[工作台](http://127.0.0.1:8782/agent_v5/) 使用 8782 和 `/api/v5`。项目指令旧表中的 `agent_v4` 和 8781 是迁移前入口。V4 包、服务、脚本、页面、配置及测试已从主线移除。V5.2 直接加载原位封存的预测模型，保留旧会话、账本和历史发布证据。启动见 [README](README.md#ui-启动命令)，核验见 [本次迁移记录](docs/progress.md#agent-v5-standalone-20261216)。
+
+**资料不全时的处理**　排序、计价与试排分别按单元判定可用性，不能计价的单元不会被当成施工连接段。五指标补检与有价格的工法检测包分列。共享筛查、空间分块和 SMAA 权重抽样有对应修正，历史实验数据和旧清单保持原样。离线和模拟 HTTP 回放各 30 题、53 轮，19 通过、0 失败、11 待人工复核。独立 PCI 诊断 8/8 通过。本轮没有发出外部模型请求。
+
+### 迁移前的版本记录
+
 **Agent V5.2 工具问答与规划**　[8782 工作台](http://127.0.0.1:8782/agent_v5/) 已切换新版。V5.1 现场 7 轮中有 5 轮整段回退，均记录无依据数字。新版按实际接口核对参数，记住刚介绍的工具，允许一次模型修订，分开处理建议步骤和真实执行。独立在线探针消耗 Standard 3 次、Pro 5 次，截图原句得到完整参数，合成路网的排序和首位取证按依赖执行。只给计划时仍曾整段回退，后续逐项保留与简短确认执行仅经模拟验证。LangSmith 6 条追踪、43 个运行记录通过隐私检查。联合回归 422 项通过，主线 204 项核验无漂移。两组冻结回放各 19 通过、0 失败、11 待评。[验证结果与限制](docs/progress.md#agent-v5-2-20261216)
 
 **Agent V5.1 能力问答**　[8782 工作台](http://127.0.0.1:8782/agent_v5/) 已改为保留通过核验的模型直答，按需补充当前配置和项目工具。支持复合提问、按清单序号追问和跨模式接续。“证据与声明”可查看直答保留、补充、替换或拒绝的原因。新增 23 项测试，联合回归 405 项通过，主线 203 项及 Phase E 核验无漂移。离线和模拟 HTTP 回放各 30 题 53 轮，均为 19 通过、0 失败、11 待人工复核。Chrome 在临时工作台完成 7 轮验证。尚未用真实 DeepSeek 复测本次变更，新增 LangSmith 字段已用模拟客户端核验。[复现与限制](docs/progress.md#agent-v5-1-20261216)
 
-**Agent V5 验收与发布**　已在独立目录与 [8782 工作台](http://127.0.0.1:8782/agent_v5/) 完成交付并完成主线封存（201 个活跃文件，新增 30 个 V5 文件，`LOCK_SHA256 = 8535a5caf4ccfc7e8e966baee7ca9ed37a698d91ed4f731e653a76e2ed565f58`；[封存前快照](archive/pre_agent_v5_20261215/) 校验不变）。日常入口保留 [8781 V4](http://127.0.0.1:8781/agent_v4/)，V4 与 A–E 资产零改动。联合回归（`tests/agent_v4` + `tests/agent_v5` + `tests/thesis_evaluation_v3`）**382/382 通过**，Phase E `--verify-only` 为 `drift=[]`。最终对照评测（[最终验收报告](results/research/agent_v5/eval_final/agent_v5_acceptance_report.md)）Offline 与 Mock HTTP 均为 **19 通过 / 0 失败 / 11 待人工复核**（30 题 53 轮，0 外部调用；独立核验探针 6/6，Mock 实际成稿探针 3/3）。真实 DeepSeek Pro 在线探针（`D01,D06,D08,D13,D14,D15`，共 37/50 笔账本占用）与 LangSmith（30 roots / 233 runs，`privacy ok: True`）完成调优后，又完成 `codex_review` 19 项问题修复与真实 Chrome 端到端验收（0 报错，验证 `plan_v1`→`plan_v2` 多轮调预算及五研究页签）。待办：11 题（15 轮）开放性问答待人工评分，审阅修复后尚未重跑付费在线探针。[完整记录与启停命令](docs/progress.md#agent-v5-release-20261215)
+**Agent V5 验收与发布**　已在独立目录与 [8782 工作台](http://127.0.0.1:8782/agent_v5/) 完成交付并完成主线封存（201 个活跃文件，新增 30 个 V5 文件，`LOCK_SHA256 = 8535a5caf4ccfc7e8e966baee7ca9ed37a698d91ed4f731e653a76e2ed565f58`；[封存前快照](archive/pre_agent_v5_20261215/) 校验不变）。该次发布曾保留 8781 的 V4 对照服务，后续独立迁移已移除该入口。联合回归（`tests/agent_v4` + `tests/agent_v5` + `tests/thesis_evaluation_v3`）**382/382 通过**，Phase E `--verify-only` 为 `drift=[]`。最终对照评测（[最终验收报告](results/research/agent_v5/eval_final/agent_v5_acceptance_report.md)）Offline 与 Mock HTTP 均为 **19 通过 / 0 失败 / 11 待人工复核**（30 题 53 轮，0 外部调用；独立核验探针 6/6，Mock 实际成稿探针 3/3）。真实 DeepSeek Pro 在线探针（`D01,D06,D08,D13,D14,D15`，共 37/50 笔账本占用）与 LangSmith（30 roots / 233 runs，`privacy ok: True`）完成调优后，又完成 `codex_review` 19 项问题修复与真实 Chrome 端到端验收（0 报错，验证 `plan_v1`→`plan_v2` 多轮调预算及五研究页签）。待办：11 题（15 轮）开放性问答待人工评分，审阅修复后尚未重跑付费在线探针。[完整记录与启停命令](docs/progress.md#agent-v5-release-20261215)
 
 **Agent V4 运行追踪**　工作台与 CLI 可按 [.env.example](.env.example) 启用 LangSmith。只记录阶段、模型用量、工具和核验指标，离线与评测保持隔离。在 `AgentV4.chat` 下查看 `llm_mode`、`draft_rejections` 和 `verified` 可区分模型草稿被退回与最终答复通过核验。两次模拟对话的追踪已从远端回读。[配置与验收](docs/progress.md#agent-v4-tracing-20261215)
 
-**Agent V4 对话更新**　工作台与 CLI 使用 [DeepSeek V4 Pro 配置](configs/agent_v4/agent_v4.yaml)，思考强度为 `high`。五年预测已区分交通增长情景和养护决策情景，工具执行前可校正错误的情景和聚合参数。七目录联合测试 429 项通过，详情见[验收记录](docs/progress.md#agent-v4-pro-20261215)。本次使用模拟传输，未运行付费评测。[UI 启动命令](README.md#ui-启动命令)
+**Agent V4 对话更新**　工作台与 CLI 使用 当时的 DeepSeek V4 Pro 配置，思考强度为 `high`。五年预测已区分交通增长情景和养护决策情景，工具执行前可校正错误的情景和聚合参数。七目录联合测试 429 项通过，详情见[验收记录](docs/progress.md#agent-v4-pro-20261215)。本次使用模拟传输，未运行付费评测。[UI 启动命令](README.md#ui-启动命令)
 
 **统一 Python 环境**　根目录执行 `uv sync --locked`。研究、Agent、预测和嵌入重排统一使用 `.venv/bin/python`，macOS 的 LightGBM 需要 `libomp`。七目录联合测试 418 项通过，主线 169 项和历史清单核验均无漂移。两份原锁及合并前的源码和清单见[环境合并前快照](archive/pre_unification_20261215/)。[环境核验记录](docs/progress.md#unified-env-20261215)
 
-论文主线完成 P0、P1 整改。日常入口为 [8780 只读研究台](http://127.0.0.1:8780/research_v2/) 和 [8781 Agent V4](http://127.0.0.1:8781/agent_v4/)。旧版 8000、8771、H1–H4、v1–v3 研究基线已归档。启动前请看 [README](README.md)、[交接文档](交接文档.md) 和[归档清单](archive/ARCHIVE_MANIFEST.md)。
+### 论文主线与日常核验
+
+论文主线完成 P0、P1 整改。日常入口为 [8780 只读研究台](http://127.0.0.1:8780/research_v2/) 和 [8782 Agent V5.2](http://127.0.0.1:8782/agent_v5/)。旧版 8000、8771、H1–H4、v1–v3 研究基线已归档。启动前请看 [README](README.md)、[交接文档](交接文档.md) 和[归档清单](archive/ARCHIVE_MANIFEST.md)。
 
 | 阶段 | 主线证据 | 整改前 | 本轮核验 |
 |---|---|---|---|
@@ -24,7 +32,7 @@
 | C | [500 万元方案](results/research/decision_v3/decision_v3_report.md) · [六张台账](results/research/decision_v3/ledgers/) | 129 个需求单元、21 个过渡单元、36 段，4,999,750 元 | 191 个需求单元、43 个过渡单元、61 段，4,987,162.50 元。234 个单元均列必测包。唯一的就地热再生段长 500 米，5 个单元均列 RAP 试验，未使用短段豁免。 |
 | D | [研究台审计](results/research/ui_audit_v3/ui_audit_v3_report.md) | 169,080 次工法筛查 | 211,350 次筛查，14,090 组 PCI、8,634 组 PQI 与 16 个方案逐项复算。 |
 | E | [论文评价](results/research/thesis_evaluation_v3/thesis_evaluation_v3_report.md) | 严格等支出 0 胜 24 平 | 新预算网格下对较优贪心 4 胜 8 平，36 份等支出凭证。新旧网格与可行域不同。双轨空白母版冻结在整改前，仍待独立评阅。 |
-| F | [冻结的 Agent V4 交付](results/research/agent_v4/agent_v4_report.md) · [本次离线验收](results/research/prediction_v3_2/v4_acceptance/acceptance_summary.csv) | 原整题结果 B3 为 94/104、B2 为 68/104 | 历史结果和账本原样保留。独立 PCI 验收 8/8。复审后本地泛化与优化检查分别通过 9/9 和 7/7，外部调用 0 次。 |
+| F | [冻结的 Agent V4 交付](results/research/agent_v4/agent_v4_report.md) · [当时的离线验收](results/research/prediction_v3_2/v4_acceptance/acceptance_summary.csv) | 原整题结果 B3 为 94/104、B2 为 68/104 | 历史结果和账本原样保留。独立 PCI 验收 8/8。复审后本地泛化与优化检查分别通过 9/9 和 7/7，外部调用 0 次。 |
 
 **复核入口**　[整改前快照及摘要](archive/pre_remediation_20261215/SHA256SUMS) · [完整命令、对照与限制](docs/progress.md#remediation-20261215) · [逐文件变更](docs/remediation_20261215_files.md)。复审前七目录联合测试 411 项通过，耗时 179.55 秒。五项 P1 修复后，三目录定向测试 204 项通过，0 失败，耗时 136.90 秒。主线与 E 核验均为 `drift=[]`，9 份 F0 清单的 830 项全部通过。
 
@@ -32,12 +40,12 @@
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v4 tests/prediction_v3_2 tests/thesis_evaluation_v3
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v5 tests/prediction_v3_2 tests/thesis_evaluation_v3
 ```
 
 本次 E 清单为 `a67e4c96e85dbdf4a5754db91d3e1f30ccffea7d7d4ff16f8eea588d4fa5f95c`。18 份输出已通过双构建逐字节核对，本次复审只读核验。
 
-Agent 的历史查询按证据首见年份截断。挂载项目按已封存的输入版本隔离缓存和方案，旧会话须新建。新方案经回执核验后才在工作台发布。默认对话使用外部模型。离线验收显式指定临时会话、项目、账本和离线模式。原始资料、规范、DuckDB、Agent V4 工作区、专家母版与密钥、环境和锁文件均保持受控。
+Agent 的历史查询按证据首见年份截断。挂载项目按已封存的输入版本隔离缓存和方案。资料版本相同的 V5.2 会话可继续使用，挂载资料版本变化时需新建会话。新方案经回执核验后才在工作台发布。默认对话使用外部模型。离线验收显式指定临时会话、项目、账本和离线模式。原始资料、规范、DuckDB、Agent V4 工作区、专家母版与密钥、环境和锁文件均保持受控。
 
 **版本追溯**。2026-12-15 解除旧 F0 的原地路径约束。9 份清单、未暴露题集及上游发布按历史摘要核验，当前代码和输入单独登记。主线运行无需历史包。比较实验、归档复算与完整性验证仍需本地归档。旧报告里的路径用 [映射表](archive/relocations.json) 解析。迁移前的[状态速览](archive/pre_slim/PROJECT_CONTEXT.md)保留原始口径。下方为按日期保存的历史记录，其中“线上”“当前”和原路径均以记录当日为准。
 

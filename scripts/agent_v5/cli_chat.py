@@ -4,7 +4,7 @@ from contextlib import closing
 from pathlib import Path
 import sys
 
-from pavement_knowledge.agent_v4.data_onboarding import propose_schema_mapping
+from pavement_knowledge.agent_v5.data_onboarding import propose_schema_mapping
 from pavement_knowledge.agent_v5 import CONFIG, EMPTY
 from pavement_knowledge.agent_v5.orchestrator_v5 import AgentV5
 from pavement_knowledge.agent_v5.workspace_v5 import confirm_and_ingest
@@ -59,7 +59,7 @@ def _run(agent, args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="公路养护决策助手 V5")
+    parser = argparse.ArgumentParser(description="公路养护决策助手 V5.2")
     parser.add_argument("--project", help="empty、road_kg_default 或外部项目编号")
     parser.add_argument("--onboard", type=Path, help="本地 CSV、XLSX 或 Parquet")
     parser.add_argument("--yes", action="store_true", help="确认无歧义的默认映射")

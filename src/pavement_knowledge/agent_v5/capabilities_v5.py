@@ -3,8 +3,8 @@ from datetime import datetime
 import re
 from zoneinfo import ZoneInfo
 
-from ..agent_v4.planner import (FACTS, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI, is_identity_question)
-from ..agent_v4.registry import parameter_model
+from .planning_inputs import (FACTS, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI, is_identity_question)
+from .registry import parameter_model
 from .config_v5 import CONFIG, RuntimeCapabilities
 from .llm_client_v5 import TOOL_GUIDANCE, _spec, identity_reply, scoped_tool_contracts
 from .verifier_v5 import _UNIT

@@ -4,6 +4,7 @@ from contextlib import ExitStack, closing, nullcontext, suppress
 from dataclasses import dataclass
 from inspect import signature
 from pathlib import Path
+import re
 from time import perf_counter
 from typing import TypedDict
 
@@ -11,12 +12,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langsmith import tracing_context
 
-from ..agent_v4 import decision_inputs
-from ..agent_v4.plan_ledgers import PendingPlan, _folder, pending_plan
-from ..agent_v4.planner import ARCHIVE, FACTS, INSPECT, SEARCH, SOLVE, STAGES, _leading_unit, bind_call, call
-from ..agent_v4.schemas import ProjectMetadata
-from ..agent_v4.session_state import ReplyV4, SessionStateV4, VerificationV4, session_lock, thread_config
-from ..agent_v4.synthesis import render_answer
+from . import decision_inputs
+from .plan_ledgers import PendingPlan, _folder, pending_plan
+from .planning_inputs import ARCHIVE, FACTS, INSPECT, SEARCH, SOLVE, STAGES, _leading_unit, bind_call, call
+from .schemas import ProjectMetadata
+from .engineering_state import Reply, EngineeringState, SolverCache, Verification, session_lock, thread_config
+from .synthesis import render_answer
 from . import tracing_v5 as tracing
 from .capabilities_v5 import capability_facts, supplement, supported_identifiers, verification_view
 from .config_v5 import CONFIG, DB_ROOT, EMPTY, WORKSPACE
@@ -26,7 +27,7 @@ from .evidence_selector import clause_body, select_evidence
 from .planner_v5 import (bind_actions, clarify, delivery_requested, direct, guard_decision, offline_decision,
                          plan_only, preview_actions, prior_leader, solver_arguments, split_dependencies, standalone_config)
 from .repair_v5 import repair_draft
-from .state_v5 import DialogueTurn, RankedSegment, SessionStateV5, SessionStoreV5, SolverCache, TurnDecisionV5, TurnV5
+from .state_v5 import DialogueTurn, RankedSegment, SessionStateV5, SessionStoreV5, TurnDecisionV5, TurnV5
 from .verifier_v5 import verify_answer
 from .workspace_v5 import PLAN_TOKEN, CapabilityGateV5, ToolRegistryV5, WorkspaceManagerV5, export_report
 
@@ -121,7 +122,7 @@ def _local_findings(session, turn, meta):
     supported, lines = [], []
     for r in turn.receipts:
         if r.tool_name != SEARCH:
-            if r.tool_name == ARCHIVE and r.result.get("envelope"):
+            if r.tool_name == ARCHIVE and r.result.get("envelope") and not r.result.get("comparison"):
                 lines.append(f"[{r.receipt_id}] 交通增长情景为 {r.params['scenario']}。"
                              "降幅按起点 PCI 与目标年预测值之差排序。情景包络表示删失敏感性，与次年共形区间含义不同。")
             # The legacy caveat contains counts from uncertainty, not from the numeric result.
@@ -138,12 +139,14 @@ def _local_findings(session, turn, meta):
                 text, number = card["text"].strip(), card.get("clause_number") or ""
                 if len(text) <= 125 and "|" not in text and "<" not in text:
                     note = clause_body(card)
-                else:
+                elif "|" in text or "<" in text:
                     note = "请按本地原文锚点核对表中适用条件与范围。"
+                else:
+                    note = "条文较长，请通过本地原文锚点核对完整条件与范围。"
                 lines.append(f"[{r.receipt_id}] 《{card['standard']}》{number} {note}")
         else:
             lines.append("本次未找到主题、适用范围和审核状态均相符的条文，缺乏直接规范依据。")
-    base = ReplyV4(answer=" ")
+    base = Reply(answer=" ")
     if supported:
         local_turn = turn.model_copy(update={"receipts": supported, "intent": "analysis", "diagnostics": []})
         base = render_answer(session.query_state(), meta, local_turn)
@@ -230,7 +233,7 @@ class AgentV5:
 
     @staticmethod
     def _new_state(sid, meta):
-        engine = SessionStateV4(session_id=sid, project_id=meta.project_id, input_data_version=meta.data_version,
+        engine = EngineeringState(session_id=sid, project_id=meta.project_id, input_data_version=meta.data_version,
                                 as_of_year=max(meta.years, default=None))
         engine.update_context({})
         return SessionStateV5(engineering_state=engine)
@@ -378,7 +381,12 @@ class AgentV5:
                 decision, req.deferred = split_dependencies(decision, turn)
                 decision = bind_actions(decision, session, req.meta, turn, self.registry, self.gate, self.manager,
                                         deferred=deferred)
-                if not decision.actions:
+                if not decision.actions and "incomplete_inputs" in turn.proposal_vs_actual_diff:
+                    session = previous.model_copy(deep=True)
+                    turn.invalidated = invalidated
+                    turn.stop_reason = "missing_inputs"
+                    decision = clarify("".join(turn.diagnostics))
+                elif not decision.actions:
                     turn.stop_reason = "duplicate_call"
         except (ValueError, TypeError):
             # Roll back just this binding attempt, retaining earlier verified dependencies.
@@ -410,7 +418,7 @@ class AgentV5:
         params = solver_arguments(action, engine, self.registry)
         # Recompute stage keys from the exact call, independent of transient query
         # scope, forecast horizon and any cache created by an earlier implementation.
-        inputs = SessionStateV4(session_id=engine.session_id, project_id=engine.project_id,
+        inputs = EngineeringState(session_id=engine.session_id, project_id=engine.project_id,
                                 input_data_version=engine.input_data_version, as_of_year=engine.as_of_year)
         inputs.update_context({k: v for k, v in params.items() if k != "project_id"})
         cache = SolverCache(self.store, inputs) if engine.session_id else None
@@ -552,7 +560,7 @@ class AgentV5:
                                   model_direct=req.model_direct)
             if req.model_direct and (turn.route_kind == "capabilities" or turn.planned_steps) and not supported_identifiers(
                     text, session, turn, self.registry, req.meta):
-                return VerificationV4(ok=False, errors=[*check.errors, "unsupported_capability"])
+                return Verification(ok=False, errors=[*check.errors, "unsupported_capability"])
             return check
 
         if decision.workflow:
@@ -594,6 +602,18 @@ class AgentV5:
                 if req.raise_on_budget and isinstance(exc, LLMBudgetExceeded):
                     raise
                 # The original rejection still governs. A failed repair must not lose the validated contract.
+        # Preserve independent discussion sentences only. Parameter help, plan
+        # versions and citations keep their dedicated checks and repair paths.
+        if (req.model_direct and decision.direct_answer and not decision.workflow and not turn.capability_topics
+                and turn.route_kind in {"discussion", "writing", "chat"} and check.errors == ["unbound_quantity"]):
+            parts = re.split(r"(?<=[。！？])\s*|\n+", answer)
+            kept = [part for part in parts if part.strip() and verify_direct(part).ok]
+            if kept:
+                turn.draft_rejections = tracing.rejection_codes(check.errors)
+                answer = "\n".join([*kept, "缺少工程回执的数值已略去。"])
+                check = verify_direct(answer)
+                turn.repair_outcome, turn.draft_status, turn.final_source = "partial", "partial_degraded", "model_partial"
+                turn.direct_answer_outcome, turn.direct_answer_reason = "partial", "verification_failed"
         # Verify model prose independently. A trusted catalog cannot authorize an engineering number.
         if check.ok and req.capability_supplement:
             answer = supplement(answer, req.capability_supplement, turn, session.memory)
@@ -650,7 +670,7 @@ class AgentV5:
             reply = _local_findings(session, turn, req.meta)
             check = verify(reply.answer, reply.claims)
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            check = VerificationV4(ok=False, errors=["invalid_receipt"])
+            check = Verification(ok=False, errors=["invalid_receipt"])
         # The external projection omits clause text, forecast envelopes and interval bounds.
         # Render a standalone lookup from the complete local receipt. Keep cross-tool synthesis.
         archive_lookup = (len(turn.receipts) == 1 and turn.receipts[0].tool_name == ARCHIVE
@@ -673,8 +693,14 @@ class AgentV5:
             turn.evidence_status = "invalid_receipt"
         else:
             turn.answer, turn.claims = reply.answer, reply.claims
+            if "incomplete_inputs" in turn.proposal_vs_actual_diff:
+                turn.stop_reason = "partial_results"
+                for note in turn.diagnostics:
+                    if note not in turn.answer:
+                        turn.answer += "\n" + note
             if req.solve_failed:
-                turn.stop_reason = "solve_failed"
+                turn.stop_reason = ("missing_inputs" if any(r.result.get("solver_status") == "missing_inputs"
+                                                             for r in turn.receipts) else "solve_failed")
                 turn.answer += "\n本轮未生成新方案，原方案和约束保持不变。"
         if not check.ok or req.solve_failed or not turn.receipts:
             session = req.original.model_copy(deep=True)

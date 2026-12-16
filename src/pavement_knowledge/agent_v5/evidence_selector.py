@@ -1,11 +1,12 @@
-"""Rank topical evidence separately from V4's lexical and verbatim retrieval."""
+"""Rank topical evidence after lexical search and verbatim retrieval."""
 from collections import Counter
+from difflib import SequenceMatcher
 from functools import cache
 import re
 from unicodedata import normalize
 
-from ..agent_v4 import CONFIG as V4_CONFIG, domain_search
-from ..agent_v4.data_onboarding import ALIASES, SCORES
+from . import CONFIG, domain_search
+from .data_onboarding import ALIASES, SCORES
 
 _STANDARD = re.compile(r"\b(?:JTG|GB|DB\d*)\s*(?:/\s*T)?\s*[A-Z]?\s*\d{3,5}(?:-\d{1,4})*", re.I | re.ASCII)
 _CLAUSE = re.compile(r"(?<![\d.])(?:表\s*|第\s*)?\d+\.\d+(?:\.\d+)+(?![\d.])|(?:第|表)\s*\d+\.\d+(?![\d.])")
@@ -77,12 +78,44 @@ def _scope_mismatch(query, card):
     return bool(wanted and available and wanted.isdisjoint(available))
 
 
+@cache
+def _defined_terms():
+    """Bilingual term headings identify short terms such as 灌缝 without a manual vocabulary."""
+    heading = re.compile(r"^\s*#*\s*(?:\d+\.)+\d+\s+([\u3400-\u9fff]{2,})(?=\s+[A-Za-z])", re.M)
+    cards, _, _ = domain_search._index(False)
+    return {m[1] for card in cards.values() if card["kind"] == "normative_clause"
+            for m in heading.finditer(card["text"])}
+
+
+def _subject_phrases(query, cards):
+    """Use complete phrases, defined terms, or a common phrase in distinct verified clauses."""
+    defined = {term for term in _defined_terms() if term in query}
+    parts = re.split(r"[\W\dA-Z_]+|的|有哪些|有什么|是什么|如何|为什么|请问|请查|依据|规范|条款|条文|规定|要求", query)
+    phrases = {part for part in parts if len(part) >= 3}
+    bodies = {_clean(card["text"]) for card in cards if card.get("anchor_verified")
+              and card.get("review_status") in {"approved", "active"} and card.get("standard")}
+    if defined or any(p in text for p in phrases for text in bodies):
+        return defined | phrases
+    # A leading request such as 请给出 can be attached to the subject without a word boundary.
+    matches = Counter()
+    for text in bodies:
+        shared = set()
+        for part in phrases:
+            match = SequenceMatcher(None, part, text, autojunk=False).find_longest_match()
+            if match.size >= 4:
+                shared.add(part[match.a:match.a + match.size])
+        matches.update(shared)
+    return phrases | {term for term, count in matches.items() if count >= 2}
+
+
 def select_evidence(query, packed):
     """Keep only supported anchors. A verified location alone says nothing about relevance."""
     query = _clean(query)
     terms = {name for name in _concepts() if name in query}
     subjects = terms & _treatments()
     numbers = _clauses(query)
+    if not terms and not numbers:
+        terms = _subject_phrases(query, packed.get("cards", []))
     accepted, counts = [], Counter()
     for card in packed.get("cards", []):
         text = _clean(card.get("text", ""))
@@ -101,7 +134,12 @@ def select_evidence(query, packed):
     # Prefer directly readable statements on ties. Retain a table when it covers
     # another part of the question, instead of repeating the same topical hit.
     cards, uncovered = [], terms | numbers
-    for shared, card in sorted(accepted, key=lambda pair: (-len(pair[0]), "|" in pair[1]["text"])):
+    def priority(pair):
+        shared, card = pair
+        body = card["text"]
+        return -len(shared), "|" in body or "<" in body, len(body) > 125
+
+    for shared, card in sorted(accepted, key=priority):
         covered = uncovered & shared
         if covered:
             cards.append(card)
@@ -112,7 +150,7 @@ def select_evidence(query, packed):
                 verified_anchors=[c["source_locator"] for c in cards])
 
 
-def search(query, top_k=5, char_budget=V4_CONFIG["pcst"]["char_budget"], include_cases=False):
+def search(query, top_k=5, char_budget=CONFIG["pcst"]["char_budget"], include_cases=False):
     if numbers := _clauses(query):
         # Numeric locators are exact keys, easily lost in the lexical top-k.
         cards, _, _ = domain_search._index(include_cases)

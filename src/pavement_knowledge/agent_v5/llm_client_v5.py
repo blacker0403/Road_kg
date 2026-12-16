@@ -1,5 +1,6 @@
 """Short, typed DeepSeek requests. Private state is projected before any reservation."""
 from contextlib import closing
+from datetime import UTC, datetime
 from functools import cache
 from hashlib import sha256
 import json
@@ -11,12 +12,10 @@ from unicodedata import normalize
 
 import httpx
 
-from ..agent_v4.data_onboarding import GEOMETRY
-from ..agent_v4.llm_client import (LLMBudgetExceeded, LLMError, LLMUsageLedger, PrivacyError, _decode,
-                                   compact_receipt as _v4_receipt, sanitize_message as _v4_sanitize)
-from ..agent_v4.planner import ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI
-from ..agent_v4.registry import parameter_model
-from ..agent_v4.tools_knowledge import L1_KEYS
+from .data_onboarding import GEOMETRY, L1_KEYS, RANK_FIELDS
+from .model_projection import LLMBudgetExceeded, LLMError, PrivacyError, _decode, receipt_summary, validate_text
+from .planning_inputs import ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI
+from .registry import parameter_model
 from ..config import load_llm_settings
 from . import tracing_v5 as tracing
 from .config_v5 import CONFIG, EMPTY, ROAD, ROOT, RuntimeCapabilities, local_db_path_v5
@@ -36,8 +35,8 @@ def interactive_ledger_path(db_dir=None, ledger_path=None):
     return path
 
 
-class LLMUsageLedgerV5(LLMUsageLedger):
-    """Share only the reservation/settlement protocol, never a V4 database."""
+class LLMUsageLedgerV5:
+    """Reserve each call before transport and settle it once, including failed requests."""
 
     def __init__(self, db_path=DEFAULT_LEDGER, max_calls=None):
         self.path = interactive_ledger_path(ledger_path=db_path)
@@ -54,9 +53,41 @@ class LLMUsageLedgerV5(LLMUsageLedger):
                 prompt_tokens INTEGER, completion_tokens INTEGER, total_tokens INTEGER,
                 latency_ms REAL, outcome TEXT, session_id TEXT, turn_idx INTEGER)""")
 
+    @property
+    def calls(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute("SELECT count(*) FROM calls").fetchone()[0]
 
+    def reserve(self, purpose, model, session_id, turn_idx):
+        with closing(sqlite3.connect(self.path, timeout=30)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT count(*) FROM calls").fetchone()[0] >= self.max_calls:
+                raise LLMBudgetExceeded("Agent V5 调用额度已用完。")
+            return db.execute("""INSERT INTO calls(started_at,purpose,model,outcome,session_id,turn_idx)
+                                 VALUES(?,?,?,'reserved',?,?)""",
+                              (datetime.now(UTC).isoformat(), purpose, model, session_id, turn_idx)).lastrowid
+
+    def complete(self, seq, *, outcome, latency_ms, usage=None):
+        tokens = {k: (usage or {}).get(k) for k in ("prompt_tokens", "completion_tokens", "total_tokens")}
+        if tokens["total_tokens"] is None and all(type(v) is int for v in list(tokens.values())[:2]):
+            tokens["total_tokens"] = tokens["prompt_tokens"] + tokens["completion_tokens"]
+        event = dict(seq=seq, outcome=outcome, latency_ms=latency_ms, **tokens)
+        with closing(sqlite3.connect(self.path, timeout=30)) as db, db:
+            if not db.execute("""UPDATE calls SET prompt_tokens=:prompt_tokens,completion_tokens=:completion_tokens,
+                    total_tokens=:total_tokens,latency_ms=:latency_ms,outcome=:outcome
+                    WHERE seq=:seq AND outcome='reserved'""", event).rowcount:
+                raise ValueError("Unknown or completed reservation")
+        return event
+
+
+_INDEX = r"(?:PCI|RQI|RDI|PBI|SRI|PQI|PWI|PSSI|MQI)"
+_NOTATION = re.compile(
+    rf"(?:(?<![\w./-])(?:{_INDEX}(?:\s*/\s*{_INDEX})+|JTG/T)"
+    r"|(?<![a-z_./-])万?元\s*/\s*(?:平方米|平米|米|公里|年|m2|km|m))"
+    r"(?![\w./-])", re.I | re.ASCII)
 _PRIVATE = re.compile(
     r"(?:file:|https?:|[A-Z]:[\\/]|[\\]|(?:~|\.\.?)?/[\w.-]+/|(?<![a-z0-9])/(?:[\w.-]+))"
+    r"|\.env(?![a-z0-9_])|[\w.-]+/[\w.-]+\.[a-z0-9]+"
     r"|[\w.-]+@[\w.-]+\.\w+|(?<!\d)1[3-9]\d{9}(?!\d)|(?:sk-|lsv2_|bearer\s|api[_-]?key\s*[:=])"
     r"|</?think\b|(?:规范|条文)原文\s*[:：]|(?:^|\n)\s*(?:user|assistant|system|用户|助手)\s*[:：]", re.I)
 _PRIVATE_KEYS = {"text", "raw", "rows", "messages", "path", "file_path", "raw_text", "raw_clause", "raw_values_json",
@@ -65,8 +96,9 @@ _PRIVATE_KEYS = {"text", "raw", "rows", "messages", "path", "file_path", "raw_te
 
 
 def sanitize_message(message):
-    text = _v4_sanitize(message)
-    if len(text) > 600 or _PRIVATE.search(normalize("NFKC", text)):
+    text = validate_text(message)
+    view = _NOTATION.sub(" ", normalize("NFKC", text))
+    if len(text) > 600 or _PRIVATE.search(view):
         raise PrivacyError("仅可传输脱敏短问句，请将原始资料留在本地。")
     return text
 
@@ -86,7 +118,7 @@ def local_message(message, meta, manager):
     index = manager.segment_routes(meta.project_id)
     masked = _GENERATED_ID.sub(lambda m: _alias(m[0]) if index.get(m[0]) == m[1] else m[0], message)
     sanitize_message(masked)
-    return _v4_sanitize(message)
+    return validate_text(message)
 
 
 def _model_message(message):
@@ -131,7 +163,7 @@ def _claim_paths(data, prefix=""):
 
 
 def compact_receipt(receipt):
-    card = _v4_receipt(receipt)
+    card = receipt_summary(receipt)
     if receipt.tool_name == SEARCH:
         card["result"]["evidence_status"] = receipt.result["evidence_status"]
     boundaries = {
@@ -173,18 +205,19 @@ def _contract(fn):
     return fields
 
 
-def compact_tool_contracts(registry, meta, voi_subset=None):
+def compact_tool_contracts(registry, meta):
     available = set(registry.tools)
     if meta.project_id == EMPTY or meta.completeness_tier == "empty":
         available &= {SEARCH}
     elif meta.project_id != ROAD:
         available.discard(ARCHIVE)
         missing = set(meta.missing_fields)
-        if missing.intersection(L1_KEYS) and not voi_subset:
+        coverage = meta.input_coverage
+        if not coverage.get("l1", not missing.intersection(L1_KEYS)):
             available.discard(VOI)
-        if missing.intersection(GEOMETRY[:-1]):
+        if not coverage.get("ranking", not missing.intersection(RANK_FIELDS)):
             available.discard(SMAA)
-        if missing.intersection(GEOMETRY):
+        if not coverage.get("pricing", not missing.intersection(GEOMETRY)):
             available -= {LCCA, SOLVE}
     return {name: _contract(fn) for name, fn in registry.tools.items() if name in available}
 
@@ -192,17 +225,17 @@ def compact_tool_contracts(registry, meta, voi_subset=None):
 def scoped_tool_contracts(registry, session, meta, turn):
     """The model and the visible catalog must see the same query and active plan scopes."""
     state = session.query_state()
-    scope, voi_subset = {}, None
+    scope = {}
     if meta.data_source == "project_parquet":
         manager = WorkspaceManagerV5(registry.projects_root)
         scope = project_scope(turn.message, meta, manager)
-        selected, voi_subset = scope_inputs(meta, manager, scope.get("route_ids", state.route_ids),
+        selected = scope_inputs(meta, manager, scope.get("route_ids", state.route_ids),
                                             scope.get("segment_ids", state.segment_ids))
     else:
         selected = meta
-    tools = compact_tool_contracts(registry, selected, voi_subset)
+    tools = compact_tool_contracts(registry, selected)
     if meta.data_source == "project_parquet" and session.query_context and "route_ids" not in scope:
-        active, _ = scope_inputs(meta, manager, session.route_ids, session.segment_ids)
+        active = scope_inputs(meta, manager, session.route_ids, session.segment_ids)
         tools.pop(SOLVE, None)
         if SOLVE in (plan_tools := compact_tool_contracts(registry, active)):
             tools[SOLVE] = plan_tools[SOLVE]
@@ -211,7 +244,7 @@ def scoped_tool_contracts(registry, session, meta, turn):
 
 def identity_reply(profile):
     caps = RuntimeCapabilities(profile)
-    name = "我是公路养护决策助手 V5。"
+    name = "我是公路养护决策助手 V5.2。"
     if caps.mode == "offline":
         return name + "当前为本地模式（离线），不调用外部对话模型。"
     spec = caps.profiles[profile]

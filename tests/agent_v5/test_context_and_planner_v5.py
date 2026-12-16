@@ -8,14 +8,14 @@ import sys
 from langgraph.checkpoint.sqlite import SqliteSaver
 import pytest
 
-from pavement_knowledge.agent_v4.plan_ledgers import PendingPlan
-from pavement_knowledge.agent_v4.planner import ARCHIVE, COMPARE, FACTS, SCREEN, SEARCH, SOLVE
-from pavement_knowledge.agent_v4.registry import parameter_model
+from pavement_knowledge.agent_v5.plan_ledgers import PendingPlan
+from pavement_knowledge.agent_v5.planning_inputs import ARCHIVE, COMPARE, FACTS, SCREEN, SEARCH, SOLVE
+from pavement_knowledge.agent_v5.registry import parameter_model
 from pavement_knowledge.agent_v5 import CONFIG, EMPTY, ROAD
 from pavement_knowledge.agent_v5.llm_client_v5 import compact_tool_contracts
 from pavement_knowledge.agent_v5.orchestrator_v5 import AgentV5
 from pavement_knowledge.agent_v5.state_v5 import TurnDecisionV5
-from scripts.agent_v5.run_v4_baseline import prepare_project, published, scenarios
+from scripts.agent_v5.evaluation_support import prepare_project, published, scenarios
 
 PROJECT = "basin_short"
 

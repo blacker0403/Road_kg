@@ -5,12 +5,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from pavement_knowledge.agent_v4.planner import ARCHIVE, FACTS, LCCA, SCREEN, SEARCH, SMAA, SOLVE, VOI
+from pavement_knowledge.agent_v5.planning_inputs import ARCHIVE, FACTS, LCCA, SCREEN, SEARCH, SMAA, SOLVE, VOI
 from pavement_knowledge.agent_v5 import EMPTY, ROAD, tracing_v5
 from pavement_knowledge.agent_v5.llm_client_v5 import compact_tool_contracts
 from pavement_knowledge.agent_v5.orchestrator_v5 import AgentV5
 from scripts.agent_v5.inspect_langsmith_traces import privacy_issues
-from scripts.agent_v5.run_v4_baseline import prepare_project
+from scripts.agent_v5.evaluation_support import prepare_project
 
 
 def reply(text, **fields):
@@ -224,7 +224,7 @@ def test_report_status_is_traced_as_local_replacement(tmp_path, mock_agent):
 
 def test_catalog_uses_selected_route_and_rechecks_old_ordinals(tmp_path, mock_agent):
     import pandas as pd
-    from pavement_knowledge.agent_v4.data_onboarding import propose_schema_mapping
+    from pavement_knowledge.agent_v5.data_onboarding import propose_schema_mapping
     from pavement_knowledge.agent_v5.workspace_v5 import confirm_and_ingest
 
     prepare_project(tmp_path, "basin_short")

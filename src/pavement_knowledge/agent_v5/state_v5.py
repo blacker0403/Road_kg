@@ -11,11 +11,11 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from portalocker import Lock
 from pydantic import Field, JsonValue, model_validator
 
-from ..agent_v4.plan_ledgers import PendingPlan, _PLAN
-from ..agent_v4.schemas import Contract, TypedClaimV4
-from ..agent_v4.session_state import (ConstraintsV4, SessionStateV4, SessionStore, SolverCache, ToolCallV4,
-                                      TurnV4, UpstreamCache, thread_config)
-from ..agent_v4.verifier import resolve_path
+from .plan_ledgers import PendingPlan, _PLAN
+from .schemas import Contract, TypedClaim
+from .engineering_state import (Constraints, EngineeringState, ToolCall,
+                                      TurnBase, UpstreamCache, thread_config)
+from .receipt_audit import resolve_path
 from .config_v5 import CONFIG, EMPTY, WORKSPACE, Profile, local_db_path_v5
 
 FinalSource = Literal["model_raw", "model_augmented", "model_repaired", "model_partial", "local_direct", "local_fallback"]
@@ -84,7 +84,7 @@ class TurnDecisionV5(Contract):
     action_kind: Literal["direct_reply", "clarify", "execute_tools"]
     route_kind: str = Field(min_length=1, max_length=48)
     updates: dict[str, JsonValue] = {}
-    actions: list[ToolCallV4] = Field(default_factory=list, max_length=8)
+    actions: list[ToolCall] = Field(default_factory=list, max_length=8)
     needs_followup: bool = Field(False, strict=True)
     direct_answer: str | None = None
     capability_topics: list[CapabilityTopic] = Field(default_factory=list, max_length=7)
@@ -141,7 +141,7 @@ def claim_scalar(key, value):
     return type(value) in (float, int, bool) or isinstance(value, str) and key in public_labels
 
 
-def resolve_claim(claim: GroundedClaimV5, receipts) -> TypedClaimV4:
+def resolve_claim(claim: GroundedClaimV5, receipts) -> TypedClaim:
     """Only a scalar from an identified receipt can fill a model-selected slot."""
     try:
         receipt, = [r for r in receipts if r.receipt_id == claim.receipt_id]
@@ -150,12 +150,12 @@ def resolve_claim(claim: GroundedClaimV5, receipts) -> TypedClaimV4:
         raise ValueError("invalid_claim_binding") from None
     if not claim_scalar(claim.result_path.split(".")[-1], value):
         raise ValueError("invalid_claim_binding")
-    return TypedClaimV4(receipt_id=receipt.receipt_id, result_path=claim.result_path, value=value,
+    return TypedClaim(receipt_id=receipt.receipt_id, result_path=claim.result_path, value=value,
                         unit=claim_unit(claim.result_path), execution_mode=receipt.execution_mode,
                         is_counterfactual=receipt.is_counterfactual, evidence_refs=receipt.evidence_refs[:2])
 
 
-class TurnV5(TurnV4):
+class TurnV5(TurnBase):
     profile: Profile = "offline"
     route_kind: str = ""
     proposed_route: str = "none"
@@ -177,12 +177,12 @@ class TurnV5(TurnV4):
     stage_latencies_ms: dict[str, float] = {}
 
 
-class QueryContext(ConstraintsV4):
+class QueryContext(Constraints):
     upstream_cache: UpstreamCache
 
 
 class SessionStateV5(Contract):
-    engineering_state: SessionStateV4
+    engineering_state: EngineeringState
     query_context: QueryContext | None = None
     memory: ConversationMemoryV5 = ConversationMemoryV5()
     turn_count: int = 0
@@ -209,8 +209,8 @@ class SessionStateV5(Contract):
     def activate_portfolio(self):
         engine = self.engineering_state
         if plan := engine.plan_registry.get(engine.latest_plan_id):
-            # V4 serializes absent lists as null in a solver snapshot.
-            params = {k: v for k, v in plan.params.items() if k in ConstraintsV4.model_fields}
+            # Solver snapshots serialize absent lists as null.
+            params = {k: v for k, v in plan.params.items() if k in Constraints.model_fields}
             for key in ("route_ids", "segment_ids", "excluded_treatments"):
                 params[key] = params.get(key) or []
             engine.update_context(params)
@@ -228,8 +228,8 @@ class SessionStateV5(Contract):
         refs.sync_leader()
 
     def __getattr__(self, name):
-        # Read-only compatibility for callers inspecting a V4 session or plan.
-        if name in SessionStateV4.model_fields:
+        # Read-only compatibility for callers inspecting the engineering state.
+        if name in EngineeringState.model_fields:
             return getattr(self.engineering_state, name)
         return super().__getattr__(name)
 
@@ -248,8 +248,8 @@ class _CompletedTurns(SqliteSaver):
         return None
 
 
-class SessionStoreV5(SessionStore):
-    """V4 history is never opened. Pin a project version even before the first message."""
+class SessionStoreV5:
+    """Pin a project version even before the first message."""
 
     def __init__(self, db_dir=None):
         path = WORKSPACE["checkpoints"]
@@ -329,6 +329,19 @@ class SessionStoreV5(SessionStore):
             if version is None and data_version is not None:
                 db.execute("UPDATE sessions SET data_version=? WHERE session_id=?", (data_version, sid))
         return sid
+
+    def close(self):
+        self.conn.close()
+
+    def list_sessions(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute("SELECT * FROM sessions ORDER BY created_at DESC")]
+
+    def project_id(self, session_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT project_id FROM sessions WHERE session_id=?", (session_id,)).fetchone()
+        return row[0] if row else None
 
     def binding(self, session_id):
         with closing(sqlite3.connect(self.path)) as db:

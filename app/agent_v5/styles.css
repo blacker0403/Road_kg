@@ -1,4 +1,3 @@
-/* Keep the shared layout and chart typography in the frozen, same-origin base sheet. */
 @import url("./base.css");
 
 :root {

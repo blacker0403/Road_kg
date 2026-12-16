@@ -1,6 +1,8 @@
 # Agent V5 对话与专业任务编排实施计划
 
-2026-12-15 · Phase F · 交给 Antigravity 与 Codex Executor 联合执行 · 状态为待实施
+2026-12-15 · Phase F · 原实施计划
+
+> 2026-12-16 更新。V5.2 已独立运行。下文保留当时的双版本对照设计，当前主线已移除 V4 运行代码。日常入口见 [README](../README.md#ui-启动命令)，迁移与核验见[进度记录](progress.md#agent-v5-standalone-20261216)。
 
 ## 1. 目标和交付边界
 
