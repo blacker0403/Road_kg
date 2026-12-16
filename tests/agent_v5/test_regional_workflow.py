@@ -163,12 +163,40 @@ def test_projection_same_scope_temporal_cutoff_and_no_mount(http,tmp_path,monkey
     assert http.get(PROJECTS+"/road_kg_default/projection").status_code == 422
 
 
-def test_missing_year_is_not_an_annual_pair_and_no_overwrite(tmp_path):
+def test_hindcast_never_trains_on_target_or_scores_interpolated_labels(tmp_path, http):
+    ingest(tmp_path)
+    ingest(tmp_path, "changed", future=100)
+    prior = http.get(PROJECT+"/projection", params={"as_of_year": 2024}).raise_for_status().json()
+    checks = [http.get(PROJECTS+"/"+p+"/hindcast", params={"through": 2025}).raise_for_status().json()
+              for p in ("north", "changed")]
+    original, changed = (d["rows"][0] for d in checks)
+    assert original["count"] == 20 and changed["count"] == 20
+    assert original["unchanged_mae"] == 2 and changed["observed"] == 100
+    assert original["predicted"] == pytest.approx(prior["envelope"][0]["pci_stabilized_ipcw"])
+    assert original["predicted"] == changed["predicted"]
+    assert original["bias"] != changed["bias"] and changed["increased_percent"] == 100
+    assert http.get(PROJECT+"/hindcast", params={"through": 2022}).json()["rows"] == []
+    assert http.get(PROJECT+"/hindcast", params={"through": 2030}).status_code == 422
+    assert http.get(PROJECTS+"/road_kg_default/hindcast", params={"through": 2025}).status_code == 422
+    raw = pd.concat([rows(y).assign(年份=y) for y in range(2021, 2026)], ignore_index=True)
+    raw.loc[(raw.年份 == 2024) & (raw.index % 20 == 3), "PCI"] = np.nan
+    source = tmp_path/"missing.csv"
+    raw.to_csv(source, index=False)
+    confirm_and_ingest("missing", source, propose_schema_mapping(source), projects_root=tmp_path/"projects")
+    result = http.get(PROJECTS+"/missing/hindcast", params={"through": 2024}).raise_for_status().json()
+    assert result["matched_units"] == 19 and result["projected_units"] == 20
+
+
+def test_missing_year_is_not_a_measured_pair_and_no_overwrite(tmp_path):
     meta = ingest(tmp_path,years=[2021,2023,2025])
     m = WorkspaceManager(tmp_path/"projects")
     assert meta.history_coverage["consecutive_pairs"] == 0
     before = (m.project_dir("north")/"units.parquet").read_bytes()
-    assert not regional_projection(m,meta,2025)["envelope"]
+    view = regional_projection(m,meta,2025)
+    assert view["history_support"]["measured_pairs"] == 0 and len(view["envelope"]) == 5
+    assert view["history_support"]["interpolated_pairs"] == 80
+    assert [x["year"] for x in view["annual_observations"]] == [2021,2023,2025]
+    assert [x["year"] for x in view["annual_interpolations"]] == [2022,2024]
     with pytest.raises(ValueError, match="已存在"):
         ingest(tmp_path,years=[2024])
     assert (m.project_dir("north")/"units.parquet").read_bytes() == before

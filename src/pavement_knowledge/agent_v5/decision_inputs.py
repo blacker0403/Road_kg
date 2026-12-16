@@ -13,7 +13,8 @@ from pavement_knowledge.decision_v3.network_decision_adapter import DecisionNetw
 from pavement_knowledge.decision_v3.smaa_full_archive import FACTORS, run_smaa
 
 from . import MOUNT, ROAD, mounted_database
-from .data_onboarding import GEOMETRY, RANK_FIELDS
+from .data_onboarding import GEOMETRY, RANK_FIELDS, field_presence
+from .project_parameters import pricing_geometry
 from .tools_knowledge import complete_network, decision_row, screening_engine
 from .tools_prediction import forecast_frame
 from .workspace_manager import select_rows
@@ -78,6 +79,10 @@ def settings(meta, *, weight_regime="W_ordinal", custom_weight_order=None, weigh
                 spec = {f"price_{k}": spec for k in ("lo", "mid", "hi")}
             base = rates.get(spec.get("rule_treatment", tid), {})
             rates[tid] = base | spec | {"source_ref": f"{meta.project_id}/{tid}", "price_proxy": "项目情景价"}
+    if params := getattr(meta, "parameters", None):
+        for tid, rate in params.rates.items():
+            rates[tid] = rates[tid] | rate.model_dump() | {"source_ref": f"{meta.project_id}/{tid}",
+                                                            "price_proxy": "项目设定单价"}
     if "pci_threshold" in meta.overrides.get("threshold_overrides", {}):
         cfg["risk"]["pci_threshold"] = meta.overrides["threshold_overrides"]["pci_threshold"]
     return cfg, catalog
@@ -143,7 +148,7 @@ def safety_flags(frame, meta, cfg):
               for g in m["grades"] for row in m["rows"] if "skid_lt" in row}
     override = meta.overrides.get("threshold_overrides", {}).get("skid_lt")
     pairs = frame.reindex(columns=["pavement_type", "highway_grade"]).itertuples(index=False, name=None)
-    threshold = pd.Series([override if override is not None else limits.get(p) for p in pairs],
+    threshold = pd.Series([max(override, limits.get(p, 0.)) if override is not None else limits.get(p) for p in pairs],
                           index=frame.index, dtype=float)
     skid = frame.reindex(columns=["sri_t", "pwi_t", "pwi"]).min(axis=1)
     flags = frame.reindex(columns=["safety_recheck", "poor_skid_resistance"])
@@ -158,7 +163,9 @@ def _external_adapter(manager, meta, cfg, routes, segments, require_area):
     u = select_rows(manager.units(meta.project_id), routes).copy()
     if u.empty or (segments is not None and not u.segment_id.isin(segments).any()):
         raise NoCurrentObservations(f"No current-year observations in scope for as_of_year={max(meta.years)}")
-    gaps = u.set_index("segment_id").reindex(columns=GEOMETRY).isna()
+    width = meta.parameters.width_m
+    u = pricing_geometry(u, width)
+    gaps = ~field_presence(u.set_index("segment_id"))
     scope = gaps if segments is None else gaps.loc[gaps.index.isin(segments)]
     fields = GEOMETRY if require_area else RANK_FIELDS
     if scope[fields].any(axis=1).all():
@@ -180,6 +187,7 @@ def _external_adapter(manager, meta, cfg, routes, segments, require_area):
     # Keep the imported value distinct from the effective, grade/override-resolved threshold.
     u = u.rename(columns={"tau_crit": "raw_tau_crit"})
     u["area_source"] = u.source_locator
+    u.loc[u.area_estimated, "area_source"] += f" · 桩号长度 × 项目设定宽度 {width} 米（估算）"
     u["safety_recheck"] = safety_flags(u, meta, engine.config).fillna(False).astype(bool)
     if "invalid_safety_input" in u:
         # Keep the source flag unknown. A malformed safety instruction needs

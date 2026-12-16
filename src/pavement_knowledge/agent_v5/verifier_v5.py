@@ -14,7 +14,7 @@ OOD = audit_rules.OOD
 CITE = audit_rules.CITE
 _MODE = re.compile("|".join(sorted(audit_rules.MODES)))
 _NEGATION = re.compile(r"(?:非|不是|不曾|没有|未|不)(?:采用|使用|调用|执行|依据|通过|进行|运行)?\s*$", re.I)
-_UNIT = re.compile(r"\s*(亿元?|元|分(?!析)|公里|千米|米|km\b|m\b|平方米|m²|年|"
+_UNIT = re.compile(r"\s*(亿元?|元|分·公里·年|公里·年|分(?!析)|公里|千米|米|km\b|m\b|平方米|m²|年|"
                    r"(?:个|条)?(?:运营|施工|候选|安全复核|过渡|需求)?(?:单元|路段|区段|段|候选)|"
                    r"项(?=工程|工法|候选|费用)|名|行)",
                    re.I | re.ASCII)
@@ -88,6 +88,10 @@ def _numeric_fields(data):
 
 def _targets(label, unit, data):
     """Avoid accepting a section count as a length or a budget as actual expenditure."""
+    if unit in ("公里·年", "分·公里·年") and "alternatives" in data:
+        row = next((x for x in data["alternatives"] if x["strategy"] == data["strategy"]), {})
+        return [row.get("shortfall_km_year")] if unit == "公里·年" else [
+            row.get("improvement_per_wan"), row.get("score_km_year")]
     if label in _MONEY and _MONEY[label] in data:
         return [data[_MONEY[label]]]
     name = unit.removeprefix("个").removeprefix("条")
@@ -105,6 +109,8 @@ def _targets(label, unit, data):
         counts.extend(len(data[k]) for k in ("added_units", "removed_units") if k in data)
         return counts or None
     if unit in {"km", "m", "米", "千米", "公里"}:
+        if "readiness" in data:
+            return [data["readiness"]["default_width_m"]]
         return [data[k] for k in ("length_m", "total_length_m") if k in data] or None
     # A year can introduce a list of scores. Its unit takes precedence over a
     # preceding metric name, and the receipt audit still checks the date.

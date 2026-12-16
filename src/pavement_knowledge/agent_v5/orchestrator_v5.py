@@ -15,15 +15,15 @@ from langsmith import tracing_context
 from . import decision_inputs
 from .plan_ledgers import PendingPlan, _folder, pending_plan
 from .planning_inputs import (ARCHIVE, FACTS, INSPECT, PREDICT, SCREEN, SEARCH, SOLVE, STAGES, YEARS, _leading_unit,
-                              bind_call, call, condition_request)
+                              bind_call, call, condition_request, readiness_request, library_request, LIBRARY, LCCA, SMAA)
 from .schemas import ProjectMetadata
 from .engineering_state import Reply, EngineeringState, SolverCache, Verification, session_lock, thread_config
 from .synthesis import render_answer
 from . import tracing_v5 as tracing
-from .capabilities_v5 import capability_facts, supplement, supported_identifiers, verification_view
+from .capabilities_v5 import supplement, supported_identifiers, verification_view
 from .config_v5 import CONFIG, DB_ROOT, EMPTY, WORKSPACE
 from .llm_client_v5 import (TOOL_GUIDANCE, DeepSeekClientV5, LLMBudgetExceeded, LLMError, PrivacyError, interactive_ledger_path,
-                            local_message, memory_summary, scoped_tool_contracts)
+                            UnavailableTool, local_message, memory_summary, scoped_tool_contracts)
 from .evidence_selector import clause_body, select_evidence
 from .planner_v5 import (bind_actions, clarify, delivery_requested, direct, guard_decision, offline_decision,
                          plan_only, preview_actions, prior_leader, solver_arguments, split_dependencies, standalone_config)
@@ -58,18 +58,29 @@ class Request:
     raise_on_budget: bool = False
 
 
-def _fallback(turn, error):
-    turn.draft_status, turn.final_source = "fallback_after_reject", "local_fallback"
-    turn.repair_outcome = "fallback"
-    turn.proposal_vs_actual_diff.append("local_fallback")
-    if isinstance(error, LLMBudgetExceeded):
-        turn.diagnostics.append("对话调用额度已用完，已转为本地处理。")
+def _model_issue(turn, error, stage):
+    """Only expose controlled reasons. Exceptions can include credentials or private payloads."""
+    outcome = turn.llm_usage[-1]["outcome"] if turn.llm_usage else None
+    turn.stop_reason = "model_failed" if stage == "planning" else "synthesis_failed"
+    if turn.repair_attempts:
+        turn.repair_outcome = "failed"
+    if isinstance(error, UnavailableTool):
+        turn.stop_reason = "unavailable_tool"
+        turn.issue(stage, "unavailable_tool", "模型提出了未注册的工具，已拦截该操作。",
+                   "请核对可用工具。工作台只提供辅助决策，不执行审批、签发或派工。")
+    elif isinstance(error, LLMBudgetExceeded):
+        turn.issue(stage, "budget_exhausted", "对话调用额度已用完。", "请检查调用额度，或自行切换到离线模式。")
     elif isinstance(error, PrivacyError):
-        turn.diagnostics.append("含敏感内容，本轮仅在本地处理。")
-    elif turn.draft_rejections:
-        turn.diagnostics.append("模型回答包含无法核实的内容，已改用本地资料。")
+        turn.issue(stage, "privacy_blocked", "敏感内容未提交给模型。", "请去掉原文、文件路径和联系方式后重试。")
     else:
-        turn.diagnostics.append("对话请求未完成，已转为本地处理。")
+        reasons = {"timeout": "模型请求超时。", "length": "模型回复达到长度上限。",
+                   "transport_error": "与模型服务的连接失败。", "invalid_response": "模型没有返回可执行的有效结果。"}
+        if outcome in reasons:
+            turn.issue(stage, outcome, reasons[outcome], "请稍后重试，或将任务拆成几个问题。")
+        elif re.fullmatch(r"http_\d{3}", outcome or ""):
+            turn.issue(stage, outcome, f"模型服务返回 HTTP {outcome[-3:]}。", "请检查服务状态和调用权限后重试。")
+        else:
+            turn.issue(stage, "model_unavailable", "模型服务不可用。", "请检查对话配置和服务连接后重试。")
 
 
 def _tool_summary(receipt):
@@ -88,6 +99,12 @@ def _tool_summary(receipt):
 
 def _remember(session, turn, workflow):
     memory = session.memory
+    if turn.final_source == "execution_failed":
+        # Do not replace the last successful scope, topic or referents with an unsuccessful proposal.
+        memory.append(DialogueTurn(user=memory_summary(turn.message), assistant="该请求未完成，不能引用为已取得的结果。",
+                                   source=turn.final_source, confidence="degraded", profile=turn.profile))
+        session.turn_count = turn.turn_idx
+        return
     refs = memory.referents
     topic = turn.route_kind
     domain = {"identity": "capabilities", "capabilities": "capabilities",
@@ -100,7 +117,7 @@ def _remember(session, turn, workflow):
     if domain:
         refs.last_mode_domain = domain
     confidence = "unverified"
-    if turn.final_source in ("local_fallback", "model_partial") or not turn.verification.ok:
+    if turn.execution_issues or turn.final_source in ("local_fallback", "model_partial") or not turn.verification.ok:
         confidence = "degraded"
     elif turn.evidence_status in {"grounded", "relevant_verified"}:
         confidence = "verified"
@@ -114,6 +131,8 @@ def _remember(session, turn, workflow):
     if turn.receipts and turn.verification.ok:
         # Only derived summaries, never observations, source text or the full tool response.
         summary = " ".join(_tool_summary(r) for r in turn.receipts)
+        if turn.execution_issues:
+            summary = "仅部分完成，已核对的回执为 " + summary
     memory.append(DialogueTurn(user=memory_summary(turn.message), assistant=memory_summary(summary),
                                source=turn.final_source, confidence=confidence, profile=turn.profile))
     session.turn_count = turn.turn_idx
@@ -152,7 +171,7 @@ def _local_findings(session, turn, meta):
         local_turn = turn.model_copy(update={"receipts": supported, "intent": "analysis", "diagnostics": []})
         base = render_answer(session.query_state(), meta, local_turn)
         lines.insert(0, base.answer)
-    traced = {r.params.get("segment_id") for r in supported if r.tool_name == FACTS}
+    traced = {r.params.get("segment_id") for r in supported if r.tool_name == FACTS and "layer_counts" in r.result}
     sources = {"forecast": "预测降幅", "decision": "SMAA 养护优先级"}
     kinds = [sources[k] for k, ref in session.memory.referents.leaders.items() if ref.segment_id in traced]
     if kinds:
@@ -230,14 +249,18 @@ class AgentV5:
         if version != meta.data_version or session and (
                 session.project_id != project or session.input_data_version != version):
             raise ValueError("会话和项目版本不一致，请新建会话。")
-        return session or self._new_state(session_id, meta)
+        session = session or self._new_state(session_id, meta)
+        session.sync_parameters(meta)
+        return session
 
     @staticmethod
     def _new_state(sid, meta):
         engine = EngineeringState(session_id=sid, project_id=meta.project_id, input_data_version=meta.data_version,
                                 as_of_year=max(meta.years, default=None))
         engine.update_context({})
-        return SessionStateV5(engineering_state=engine)
+        state = SessionStateV5(engineering_state=engine)
+        state.sync_parameters(meta)
+        return state
 
     def solve_portfolio(self, project_id, edits, *, session_id=None):
         """Apply an explicit form submission without adding a synthetic chat turn."""
@@ -248,7 +271,7 @@ class AgentV5:
             if original.project_id != project_id or original.input_data_version != meta.data_version:
                 raise ValueError("会话与项目或数据版本不匹配。")
             session = original.model_copy(deep=True)
-            engine = session.activate_portfolio()
+            engine = session.activate_portfolio(meta)
             turn = TurnV5(session_id=engine.session_id, project_id=project_id, turn_idx=session.turn_count,
                           message="", intent="portfolio", route_kind="portfolio")
             turn.invalidated = engine.update_context(edits)
@@ -295,7 +318,7 @@ class AgentV5:
                     result = self.graph.invoke({"turn": turn, "finalized": False}, thread_config(sid),
                                                context=req, durability="exit")
                 turn = result["turn"]
-                if (turn.verification.ok and not req.solve_failed and not req.tool_failed
+                if (turn.verification.ok and not turn.execution_issues and not req.solve_failed and not req.tool_failed
                         and (turn.route_kind == "delivery" or turn.plan_events)
                         and delivery_requested(turn.message, solved=bool(turn.plan_events))):
                     self._deliver(turn, req.output_dir)
@@ -313,13 +336,18 @@ class AgentV5:
         except (ValueError, OSError):
             status = "当前没有可安全导出的完整方案，请核对版本与台账。"
             turn.stop_reason = "export_failed"
+            turn.issue("delivery", "export_failed", status, "请先确认活动方案及其台账完整，再重新导出。")
         turn.answer = turn.answer + "\n" + status if turn.receipts else status
         if not turn.receipts:
             last = session.memory.dialogue_window[-1]
-            if turn.direct_answer_outcome == "preserved":
+            if turn.direct_answer_outcome == "preserved" and turn.delivery:
                 turn.direct_answer_outcome, turn.direct_answer_reason = "overridden", "delivery_result"
                 turn.draft_status = turn.final_source = last.source = "local_direct"
             last.assistant = memory_summary(turn.answer)
+        if turn.execution_issues:
+            turn.incomplete(partial=bool(turn.receipts))
+            last = session.memory.dialogue_window[-1]
+            last.source, last.confidence = turn.final_source, "degraded"
         self.graph.update_state(thread_config(turn.session_id), dict(session=session, turn=turn, finalized=True),
                                 as_node="persist_turn")
 
@@ -331,6 +359,7 @@ class AgentV5:
         if (session.session_id, session.project_id, session.input_data_version) != (
                 turn.session_id, turn.project_id, req.meta.data_version):
             raise ValueError("会话和项目版本不一致，请新建会话。")
+        session.sync_parameters(req.meta)
         req.original = session
         turn.turn_idx = session.turn_count + 1
         try:
@@ -347,6 +376,8 @@ class AgentV5:
             decision, req.deferred = req.deferred, None
             if not any(_leading_unit(r) for r in turn.receipts):
                 turn.stop_reason = "missing_dependency"
+                turn.issue("binding", "missing_dependency", "前一步未返回可追溯的首位单元，后续查询未执行。",
+                           "请指定路线或单元后查询。", tool=FACTS)
                 return direct("analysis", "未找到可追溯的排序单元。")
             return decision
         if turn.stop_reason == "privacy_blocked":
@@ -357,6 +388,10 @@ class AgentV5:
         if not turn.tool_rounds and standalone_config(turn.message):
             turn.capability_topics = turn.local_fact_topics = ["identity"]
             return direct("identity", self.client.identity_reply())
+        if (not turn.tool_rounds and req.meta.data_source == "project_parquet"
+                and (readiness_request(turn.message) or library_request(turn.message))):
+            req.use_model = False
+            return offline_decision(session, req.meta, turn, self.manager, self.registry)
         if reference := prior_leader(session, turn):
             return reference
         if not turn.tool_rounds and req.meta.data_source == "project_parquet":
@@ -378,8 +413,8 @@ class AgentV5:
             except LLMError as exc:
                 if req.raise_on_budget and isinstance(exc, LLMBudgetExceeded):
                     raise
-                req.use_model = False
-                _fallback(turn, exc)
+                _model_issue(turn, exc, "planning")
+                return clarify("本轮任务规划未完成。原因和重试建议见“证据与声明”。")
         return offline_decision(session, req.meta, turn, self.manager, self.registry)
 
     def decide_turn(self, state: GraphState, runtime: Runtime[Request]):
@@ -402,13 +437,19 @@ class AgentV5:
                     decision = clarify("".join(turn.diagnostics))
                 elif not decision.actions:
                     turn.stop_reason = "duplicate_call"
+                    turn.issue("binding", "duplicate_call", "后续步骤重复了本轮已执行的调用，已停止重复执行。",
+                               "如需继续，请指定新的范围或查询目标。")
         except (ValueError, TypeError):
             # Roll back just this binding attempt, retaining earlier verified dependencies.
             session = previous if turn.tool_rounds else previous.model_copy(deep=True)
             turn.invalidated = invalidated
-            turn.proposal_vs_actual_diff.append("invalid_parameters")
-            turn.diagnostics.append("请求超出可用工具、项目范围或已确认的约束。")
-            turn.stop_reason = "invalid_parameters"
+            unavailable = any(i.code == "unavailable_tool" for i in turn.execution_issues)
+            turn.stop_reason = "unavailable_tool" if unavailable else "invalid_parameters"
+            turn.proposal_vs_actual_diff.append(turn.stop_reason)
+            if not unavailable:
+                turn.issue("binding", "invalid_parameters", "工具参数与可用字段、项目范围或已确认的约束不符。",
+                           "请核对路线、单元、年份或试排条件。")
+            turn.diagnostics.append(turn.execution_issues[-1].message)
             decision = clarify("请核对当前项目的路线、单元或试排条件后再指定任务。")
         if not turn.tool_rounds:
             turn.intent = turn.route_kind = "clarify" if decision.action_kind == "clarify" else decision.route_kind
@@ -420,7 +461,9 @@ class AgentV5:
         name, params = action.tool, action.params
         stage = STAGES.get(name)
         cached = engine.upstream_cache.receipts.get(stage)
-        if cached and cached.tool_name == name and not params.get("assessment"):
+        fresh = (params.get("assessment") or params.get("readiness")
+                 or name == PREDICT and params.get("horizon_years", 1) > 1)
+        if cached and cached.tool_name == name and not fresh:
             bound = signature(self.registry.tools[name]).bind(**params)
             bound.apply_defaults()
             bound.arguments.pop("projects_root", None)
@@ -438,7 +481,8 @@ class AgentV5:
         cache = SolverCache(self.store, inputs) if engine.session_id else None
         if cache:
             # Pre-fix frame keys did not prove which scope was actually solved.
-            cache.keys = {stage: "v5:bound:" + key for stage, key in cache.keys.items()}
+            version = self.manager.get_project(engine.project_id).parameter_version
+            cache.keys = {stage: "v5:bound:" + version + ":" + key for stage, key in cache.keys.items()}
         ptoken = pending_plan.set(pending)
         ctoken = decision_inputs.solver_cache.set(cache)
         try:
@@ -452,7 +496,8 @@ class AgentV5:
         if receipt is None:
             req.tool_failed = True
             req.solve_failed |= action.tool == SOLVE
-            turn.diagnostics.append(f"{action.tool} 未完成，已保留原有约束。")
+            turn.issue("execution", "tool_failed", "工具执行异常或未返回回执。", "请检查数据和范围后重试。", tool=action.tool)
+            turn.stop_reason = "tool_failed"
             turn.proposal_vs_actual_diff.append("tool_failed")
             return
         eid = f"E{len(turn.receipts)+1}"
@@ -466,6 +511,7 @@ class AgentV5:
         turn.execution_modes[eid] = r.execution_mode
         if (r.tool_name != action.tool or r.project_id != engine.project_id
                 or any(r.params.get(k) != v for k, v in action.params.items())
+                or r.applicable_scope.get("parameter_version", req.meta.parameter_version) != req.meta.parameter_version
                 or r.tool_name != SEARCH and r.input_data_version != engine.input_data_version):
             req.invalid_receipt = True
             return
@@ -473,6 +519,22 @@ class AgentV5:
         if (stage := STAGES.get(r.tool_name)) and not r.reused and not r.params.get("overrides"):
             engine.upstream_cache.receipts[stage] = r
         refs = session.memory.referents
+        if r.tool_name == LIBRARY and r.result.get("issue"):
+            reason = r.result["solver_status"]
+            if r.result.get("limitations"):
+                reason += "。" + r.result["limitations"][0]
+            turn.issue("execution", r.result["issue"], reason,
+                       "请核对建库字段、项目预算、优化目标和工法参数。需求明细已保留。", tool=LIBRARY)
+            turn.stop_reason = r.result["issue"]
+        if r.tool_name in (SMAA, LCCA) and r.result.get("solver_status") in ("missing_inputs", "skipped_empty_pool"):
+            turn.issue("execution", r.result["solver_status"],
+                       "缺少计算所需字段。" if r.missing_fields else "当前范围没有符合筛查条件的候选单元，未执行排序。",
+                       "请核对建库条件、范围和筛查阈值。", tool=r.tool_name)
+            turn.stop_reason = r.result["solver_status"]
+        if r.result.get("model_source") == "regional_history":
+            turn.issue("execution", "missing_inputs", r.result["projection_note"],
+                       "请补充可配对的年度检测记录，再进行多年预测。", tool=r.tool_name)
+            turn.stop_reason = "missing_inputs"
         refs.last_tool = r.tool_name
         if r.tool_name != SEARCH:
             refs.last_route_ids = engine.route_ids
@@ -498,6 +560,10 @@ class AgentV5:
             if not pid:
                 req.solve_failed = True
                 req.tool_failed |= bool(r.missing_fields)
+                missing = r.result.get("solver_status") == "missing_inputs"
+                turn.issue("execution", "missing_inputs" if missing else "solve_failed",
+                           "缺少必要输入，尚未判断可行性。" if missing else "求解没有生成可用的新方案。",
+                           "请核对回执中的缺项或调整预算和约束。", tool=SOLVE)
                 return
             if not req.pending.path or req.pending.path.name != pid:
                 req.invalid_receipt = True
@@ -520,9 +586,12 @@ class AgentV5:
             with tracing.span(action.tool, "tool", parent=parent) as metrics:
                 try:
                     receipt, reused = self._run(action, session.query_state(), req.pending)
+                    if receipt is None:
+                        metrics["outcome"] = "tool_failed"
+                        return None, []
                     metrics.update(execution_mode=receipt.execution_mode, cached=receipt.cached_reuse)
                     return receipt, reused
-                except (ValueError, RuntimeError, TypeError, OSError, KeyError):
+                except (ValueError, RuntimeError, TypeError, OSError, LookupError, ArithmeticError, AttributeError):
                     metrics["outcome"] = "tool_failed"
                     return None, []
 
@@ -540,7 +609,7 @@ class AgentV5:
                 self._collect(session, turn, req, action, receipt, reused)
             except (ValueError, KeyError, TypeError, AttributeError, OSError):
                 req.invalid_receipt = True
-        follow = not req.invalid_receipt and (decision.needs_followup or req.tool_failed)
+        follow = decision.needs_followup and not (req.invalid_receipt or req.tool_failed or req.solve_failed)
         # A staged solve is private until verification and publication. No further planner
         # can consume it or authorize a second solve. Preserve already bound dependencies.
         if follow and turn.plan_events and req.deferred is None:
@@ -548,11 +617,18 @@ class AgentV5:
             follow = False
         if follow and turn.tool_rounds >= CONFIG["max_tool_rounds"]:
             turn.stop_reason, follow = "max_tool_rounds", False
+            turn.issue("planning", "max_tool_rounds", "已到本轮工具调用上限，后续步骤未执行。", "请分开询问剩余任务。")
         return dict(session=session, turn=turn, decision=decision.model_copy(update={"needs_followup": follow}))
 
     def direct_finalize(self, state: GraphState, runtime: Runtime[Request]):
         session, turn, decision, req = state["session"], state["turn"], state["decision"], runtime.context
         answer = decision.direct_answer or decision.clarify_question
+        if turn.execution_issues:
+            turn.incomplete()
+            turn.answer = answer
+            turn.stop_reason = turn.stop_reason or turn.execution_issues[0].code
+            turn.verification = Verification(ok=False, errors=[turn.stop_reason])
+            return dict(turn=turn, session=req.original.model_copy(deep=True))
         if req.model_direct:
             turn.llm_mode, turn.draft_status, turn.final_source = "live", "accepted_raw", "model_raw"
             if decision.direct_answer:
@@ -615,7 +691,7 @@ class AgentV5:
             except LLMError as exc:
                 if req.raise_on_budget and isinstance(exc, LLMBudgetExceeded):
                     raise
-                # The original rejection still governs. A failed repair must not lose the validated contract.
+                _model_issue(turn, exc, "verification")
         # Preserve independent discussion sentences only. Parameter help, plan
         # versions and citations keep their dedicated checks and repair paths.
         if (req.model_direct and decision.direct_answer and not decision.workflow and not turn.capability_topics
@@ -637,25 +713,38 @@ class AgentV5:
             check = verify_answer(answer, active_plan_id=pid, plan_registry=session.plan_registry)
         if not check.ok:
             turn.draft_rejections = tracing.rejection_codes([*turn.draft_rejections, *check.errors])
-            _fallback(turn, None)
+            turn.stop_reason = "verification_failed"
+            turn.issue("verification", "verification_failed", "回答包含无法核实的数值、引用或工具说明，已拦截。",
+                       "请指定要核查的数据范围，或分开查询工具参数。")
             if req.model_direct and decision.direct_answer:
                 turn.direct_answer_outcome, turn.direct_answer_reason = "rejected", "verification_failed"
             if turn.route_kind == "delivery":
                 turn.route_kind = "clarify"
-            if req.capability_supplement:
-                answer = req.capability_supplement
-            elif turn.route_kind == "capabilities":
-                turn.capability_topics = ["overview"]
-                answer = capability_facts(session, turn, self.registry, req.meta)
+            if req.capability_supplement and verify_answer(req.capability_supplement).ok:
+                # The explicitly requested registry information is an independent, verified result.
+                answer = "模型说明未通过核验。以下仅列出本次查询已核对的配置或工具参数。\n" + req.capability_supplement
+                check = verify_answer(answer)
+                turn.incomplete(partial=True)
             else:
-                answer = "本轮没有可引用的工程回执，请说明需要核查的资料。"
-            check = verify_answer(answer)
+                answer = "本轮回答未通过核验。原因和下一步见“证据与声明”。"
+                turn.incomplete()
+                session = req.original.model_copy(deep=True)
+        elif turn.final_source == "model_partial":
+            turn.issue("verification", "partial_verification", "已移除不能核实的内容。", "请补充依据后单独核查缺失部分。")
         turn.answer, turn.verification = answer, check
         turn.stop_reason = turn.stop_reason or decision.action_kind
         return dict(turn=turn, session=session)
 
     def synthesize_and_verify(self, state: GraphState, runtime: Runtime[Request]):
         session, turn, req = state["session"], state["turn"], runtime.context
+        if not turn.receipts and not req.invalid_receipt:
+            turn.stop_reason = turn.stop_reason or "tool_failed"
+            turn.incomplete()
+            turn.answer = "本轮工具执行未完成，没有可核验的结果。请查看“证据与声明”。"
+            turn.verification = Verification(ok=False, errors=[turn.stop_reason])
+            turn.invalidated.clear()
+            turn.plan_events.clear()
+            return dict(session=req.original.model_copy(deep=True), turn=turn)
         searches = [r.result.get("evidence_status") for r in turn.receipts if r.tool_name == SEARCH]
         turn.evidence_status = (searches[0] if searches else "grounded" if turn.receipts else "no_evidence")
         if searches and turn.evidence_status != "relevant_verified":
@@ -689,24 +778,39 @@ class AgentV5:
         # Render a standalone lookup from the complete local receipt. Keep cross-tool synthesis.
         archive_lookup = (len(turn.receipts) == 1 and turn.receipts[0].tool_name == ARCHIVE
                           and turn.receipts[0].result.get("envelope") and not turn.receipts[0].result.get("v3_2_preview"))
-        project_analysis = any(r.params.get("assessment") or r.result.get("model_source") == "regional_markov"
+        project_analysis = any(r.params.get("assessment") or r.params.get("readiness") or r.tool_name == LIBRARY
+                               or r.result.get("model_source") == "regional_markov"
                                for r in turn.receipts)
-        if (check.ok and req.use_model and not archive_lookup and not project_analysis and len(searches) < len(turn.receipts)
+        if (check.ok and req.use_model and not turn.execution_issues and not archive_lookup and not project_analysis
+                and len(searches) < len(turn.receipts)
                 and turn.evidence_status in {"grounded", "relevant_verified"}):
             try:
                 draft = self.client.synthesize(session, req.meta, turn)
-                reply, check = repair_draft(turn, draft, reply, verify, self.client, raise_on_budget=req.raise_on_budget)
-                if turn.final_source != "local_fallback":
+                result = repair_draft(turn, draft, reply, verify, self.client, raise_on_budget=req.raise_on_budget)
+                if result:
+                    reply, check = result
                     turn.llm_mode = "live"
+                    if turn.final_source == "model_partial":
+                        turn.issue("verification", "partial_verification", "已移除无法由回执支持的内容。", "请单独核查待补部分。")
+                else:
+                    turn.stop_reason = "verification_failed"
+                    turn.issue("verification", "verification_failed", "模型的综合分析未通过回执核验，已拦截。",
+                               "请查看本轮已核验的工具结果，或缩小问题范围再试。")
             except LLMError as exc:
                 if req.raise_on_budget and isinstance(exc, LLMBudgetExceeded):
                     raise
-                _fallback(turn, exc)
+                _model_issue(turn, exc, "synthesis")
+            if turn.execution_issues and turn.final_source != "model_partial":
+                # The receipts passed their independent checks. Do not replace a failed synthesis
+                # with the deterministic rendering used to validate those receipts.
+                reply = Reply(answer="工具已返回结果，但综合回答未完成。已核验的回执和原因见“证据与声明”。")
         if not check.ok:
             turn.answer = "本轮工程回执未通过核验，已保留原方案和约束。"
             turn.draft_rejections = tracing.rejection_codes([*turn.draft_rejections, *check.errors])
-            turn.draft_status, turn.final_source, turn.stop_reason = "failed", "local_fallback", "verification_failed"
-            turn.evidence_status = "invalid_receipt"
+            turn.stop_reason = "verification_failed"
+            turn.issue("verification", "invalid_receipt", "工具回执与项目、输入或计算结果未能相互核对。",
+                       "请核对数据版本和工具回执后重新执行。")
+            turn.incomplete()
         else:
             turn.answer, turn.claims = reply.answer, reply.claims
             if "incomplete_inputs" in turn.proposal_vs_actual_diff:
@@ -718,6 +822,10 @@ class AgentV5:
                 turn.stop_reason = ("missing_inputs" if any(r.result.get("solver_status") == "missing_inputs"
                                                              for r in turn.receipts) else "solve_failed")
                 turn.answer += "\n本轮未生成新方案，原方案和约束保持不变。"
+            if turn.execution_issues and turn.final_source != "model_partial":
+                turn.incomplete(partial=True)
+                if turn.stop_reason == "sufficient_evidence":
+                    turn.stop_reason = "partial_results"
         if not check.ok or req.solve_failed or not turn.receipts:
             session = req.original.model_copy(deep=True)
             turn.invalidated.clear()

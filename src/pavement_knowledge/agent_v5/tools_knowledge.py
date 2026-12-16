@@ -38,16 +38,25 @@ def search_domain_knowledge(query, project_id=EMPTY, top_k=5, char_budget=CONFIG
 
 @tool
 def query_engineering_facts(project_id, route_id=None, segment_id=None, *, as_of_year=None, limit=10,
-                            assessment=False, direction_code=None, region=None,
+                            assessment=False, readiness=False, direction_code=None, region=None,
                             projects_root=None):
-    if assessment:
+    if assessment and readiness:
+        raise ValueError("路况评价和建库检查请分别查询。")
+    if assessment or readiness:
         if project_id == ROAD:
             raise ValueError("地区路况统计使用已导入项目的原表指标。")
         manager = WorkspaceManager(projects_root)
         meta = manager.get_project(project_id)
         data = assess_region(manager, meta, route_id=route_id, segment_id=segment_id, as_of_year=as_of_year,
-                             direction_code=direction_code, region=region)
+                             direction_code=direction_code, region=region, readiness=readiness)
         refs = [meta.source_sha256 or meta.data_version, *data["source_sheets"]]
+        if readiness:
+            check = data["readiness"]
+            return output(data, f"{data['as_of_year']} 年检查 {data['unit_count']} 个单元，"
+                          f"其中 {check['pricing']} 个具备排序和计价基础字段。",
+                          mode="archived_query", source="project_parquet", refs=refs, missing=check["missing"],
+                          units="按检测单元逐行核查，分阶段统计同一行内齐全的字段",
+                          uncertainty={"readiness": "仅核对字段，不代表通过工法筛查或预算试排。"})
         refs.extend("material:" + m["id"] + "#" + m["passage"]["locator"] for m in data["materials"])
         return output(data, f"{data['as_of_year']} 年完整统计 {data['unit_count']} 个单元，"
                       f"关联 {len(data['materials'])} 份地区资料。", mode="archived_query", source="project_parquet",

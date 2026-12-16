@@ -14,12 +14,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import regional_materials, server_uploads
+from . import history_interpolation, library_store, project_parameters, quality_targets, regional_materials, server_uploads
 from .regional_assessment import assessment
-from .regional_forecast import regional_projection
+from .regional_forecast import hindcast, regional_projection
 from .decision_inputs import settings
 from .delivery import STYLE
-from .planning_inputs import (ARCHIVE, COMPARE, INSPECT, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
+from .planning_inputs import (ARCHIVE, COMPARE, INSPECT, LCCA, LIBRARY, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
                               _mounted_aliases, treatment_names)
 from .schemas import Contract, ToolReceipt
 from .engineering_state import session_lock
@@ -73,7 +73,11 @@ class Solve(Contract):
 
 def _public_turn(turn):
     tools = {call.tool for call in turn.tool_calls}
-    if turn.intent == "delivery" or turn.delivery or INSPECT in tools:
+    if not turn.receipts and not turn.delivery or any(r.params.get("readiness") for r in turn.receipts):
+        hint = None
+    elif LIBRARY in tools:
+        hint = "library"
+    elif turn.intent == "delivery" or turn.delivery or INSPECT in tools:
         hint = "ledgers"
     elif COMPARE in tools:
         hint = "compare"
@@ -122,6 +126,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     agent = runtime(defaults.profile)
     manager = agent.manager
     research = Workbench(manager)
+    libraries = library_store.Libraries(manager)
 
     @asynccontextmanager
     async def lifespan(_):
@@ -182,7 +187,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     def health():
         config = llm_client_v5.load_llm_settings(ROOT)
         return dict(status="ok", agent_version="5.2", project_count=len(inventory()), capabilities=defaults.public(),
-                    regional_workbench=True,
+                    regional_workbench=True, planning_workbench=True,
                     forecast_bundle_available=WORKSPACE["forecast_bundle"].is_file(),
                     llm=dict(used=_usage(ledger), max_calls=MAX_CALLS, default_mode=defaults.mode,
                              default_profile=defaults.profile, ready=bool(config.get("api_key") and config.get("base_url"))))
@@ -222,6 +227,60 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     def confirm_mapping(project_id: str, body: server_uploads.Confirmation):
         with lock:
             return server_uploads.confirm(manager, project_id, body)
+
+    @app.get(API + "/project_parameters")
+    def parameter_catalog():
+        return dict(catalog=project_parameters.catalogue(), planning_defaults=quality_targets.defaults())
+
+    @app.get(PROJECT + "/parameters")
+    def project_settings(project_id: str):
+        meta = manager.get_project(project_id)
+        if meta.data_source != "project_parquet":
+            raise ValueError("请选择已导入的地区项目。")
+        return dict(catalog=project_parameters.catalogue(meta), parameters=meta.parameters,
+                    planning_defaults=quality_targets.defaults(),
+                    expected_version=meta.parameter_version)
+
+    @app.post(PROJECT + "/parameters")
+    def update_parameters(project_id: str, body: project_parameters.ParameterChange):
+        with lock:
+            return project_parameters.save_parameters(manager, manager.get_project(project_id), body)
+
+    @app.get(PROJECT + "/interpolations")
+    def interpolations(project_id: str, through: int | None = None, route_id: str | None = None,
+                       segment_id: str | None = None, download: bool = False):
+        meta = manager.get_project(project_id)
+        filters = dict(through=through, route_id=route_id, segment_id=segment_id)
+        if download:
+            return Response(history_interpolation.export(manager, meta, **filters), media_type="text/csv; charset=utf-8",
+                            headers={"Content-Disposition": 'attachment; filename="linear_interpolations.csv"'})
+        return history_interpolation.report(manager, meta, **filters)
+
+    @app.get(PROJECT + "/libraries")
+    def library_list(project_id: str):
+        return dict(libraries=libraries.index(project_id))
+
+    @app.post(PROJECT + "/libraries/preview")
+    def preview_library(project_id: str, body: library_store.Preview):
+        return libraries.preview(project_id, body)
+
+    @app.get(PROJECT + "/libraries/{library_id}")
+    def library_page(project_id: str, library_id: str, year: int | None = None,
+                     status: Literal["待核", "储备", "拟安排"] | None = None,
+                     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
+        return libraries.page(project_id, library_id, year=year, status=status, offset=offset, limit=limit)
+
+    @app.post(PROJECT + "/libraries/{library_id}/save")
+    def save_library(project_id: str, library_id: str):
+        with lock:
+            return libraries.save(project_id, library_id)
+
+    @app.get(PROJECT + "/libraries/{library_id}/download")
+    def library_file(project_id: str, library_id: str):
+        data, rows = libraries.read(project_id, library_id)
+        name = f"maintenance_{data['origin']+1}_{data['origin']+data['horizon']}_{data['metric']}.csv"
+        return Response(library_store.export(data, rows), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.get(PROJECT + "/materials")
     def materials(project_id: str, q: str = ""):
@@ -271,6 +330,10 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
         return regional_projection(manager, meta, as_of_year or max(meta.years, default=None),
                                    route_ids=[route_id] if route_id else None, segment_ids=[segment_id] if segment_id else None,
                                    region=region, direction_code=direction_code, scenario=scenario)
+
+    @app.get(PROJECT + "/hindcast")
+    def prior_year_check(project_id: str, through: int):
+        return hindcast(manager, manager.get_project(project_id), through)
 
     @app.get(API + "/sessions")
     def sessions(project_id: str | None = None):

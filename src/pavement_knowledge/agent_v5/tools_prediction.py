@@ -271,12 +271,17 @@ def predict_pavement_performance(project_id, route_id=None, segment_id=None, *, 
                                          region=region, direction_code=direction_code)
         if projection["envelope"]:
             stats = projection["history_support"]
-            return output(projection, f"本项目有 {stats['eligible_pairs']} 对可用相邻年观测，"
-                          f"完成 {projection['unit_count']} 个单元的 {horizon_years} 年 PCI 规划预测。",
+            return output(projection, f"本项目有 {stats['measured_pairs']} 对相邻年实测、"
+                          f"{stats['interpolated_pairs']} 对含插值的年度转移，"
+                          f"完成 {stats['projected_units']} 个单元的 {horizon_years} 年 PCI 规划预测。",
                           mode="live_inference", source="regional_markov", units="单元等权 PCI 期望值（分）",
                           refs=[meta.source_sha256 or meta.data_version, *[r["segment_id"] for r in projection["rapid_decay"]]],
-                          dependencies=["PanelForecastAdapter", "markov_5yr_v2_1"],
+                          dependencies=["PanelForecastAdapter", "markov_5yr_v2_1", projection["model"]],
                           uncertainty={"sensitivity": projection["projection_note"]})
+        projection.update(model_source="regional_history", knowledge_kind="observed_summary", forecasts=[])
+        return output(projection, "保留历年实测汇总，当前范围缺少多年预测所需的配对。",
+                      mode="live_inference", source="project_parquet", units="实测单元等权 PCI 均值（分）",
+                      refs=[meta.source_sha256 or meta.data_version], missing=["annual_pairs"])
     if overrides and "v3_2_intervention" in overrides:
         if project_id != ROAD or set(overrides) != {"v3_2_intervention"}:
             raise ValueError("v3_2_intervention 情景仅支持默认路网单单元对比。")
@@ -327,16 +332,8 @@ def predict_pavement_performance(project_id, route_id=None, segment_id=None, *, 
         segments = frame.segment_id.tolist()
         if not segments:
             raise ForecastUnavailable("所选政区或方向在起报年没有实测记录。")
-    try:
-        frame, source = forecast_frame(project_id, manager, as_of_year=as_of_year, route_ids=routes,
-                                       segment_ids=segments, overrides=overrides)
-    except ForecastUnavailable:
-        if not projection:
-            raise
-        projection.update(model_source="regional_history", knowledge_kind="observed_summary", forecasts=[])
-        return output(projection, "当前范围保留历年实测汇总，暂无可用的多年或次年模型。",
-                      mode="live_inference", source="project_parquet", units="实测单元等权 PCI 均值（分）",
-                      refs=[meta.source_sha256 or meta.data_version], missing=["annual_model", "annual_pairs"])
+    frame, source = forecast_frame(project_id, manager, as_of_year=as_of_year, route_ids=routes,
+                                   segment_ids=segments, overrides=overrides)
     warnings = frame.ood_warning_level.value_counts().to_dict()
     uncertainty = {"ood": warnings, "calibration": frame.calibration.unique().tolist(), **structural_disclosure(frame)}
     caveat = uncertainty.get("causal_availability", "")

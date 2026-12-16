@@ -82,7 +82,9 @@ def _localize(text, receipts, verify):
 def repair_draft(turn, draft, local, verify, client, *, raise_on_budget=False):
     """Return only a verified reply. Local findings remain independent of the model's explanation."""
     def accept(reply, status, source, outcome):
-        combined = Reply(answer=reply.answer + "\n\n" + local.answer, claims=reply.claims + local.claims)
+        paragraphs = dict.fromkeys(p.strip() for answer in (reply.answer, local.answer)
+                                   for p in answer.split("\n\n") if p.strip())
+        combined = Reply(answer="\n\n".join(paragraphs), claims=reply.claims + local.claims)
         check = verify(combined.answer, combined.claims)
         if check.ok:
             turn.draft_status, turn.final_source, turn.repair_outcome = status, source, outcome
@@ -122,10 +124,12 @@ def repair_draft(turn, draft, local, verify, client, *, raise_on_budget=False):
         except (LLMError, ValueError) as exc:
             if raise_on_budget and isinstance(exc, LLMBudgetExceeded):
                 raise
+            if isinstance(exc, LLMError) and not keep:
+                raise
     if keep:
         partial = Reply(answer=keep + "\n其余缺少支持的陈述已移除，相关结论待核。")
         result = accept(partial, "partial_degraded", "model_partial", "partial")
         if result:
             return result
-    turn.draft_status, turn.final_source, turn.repair_outcome = "fallback_after_reject", "local_fallback", "fallback"
-    return local, verify(local.answer, local.claims)
+    turn.repair_outcome = "failed"
+    return None

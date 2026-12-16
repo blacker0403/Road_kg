@@ -197,10 +197,12 @@ def _probe(agent, spec, turn, after):
 
 
 def _checks(agent, before, after, spec, turn, calls, args):
-    special = {"identity", "identity_context", "isolated", "draft", "scope_rejected"}
+    special = {"identity", "identity_context", "isolated", "draft"}
     expect = spec["expect"]
     shared = expect | {"checks": [k for k in expect["checks"] if k not in special]}
-    tested = suite_checks.checks_for_turn(agent, turn, before, after, spec | {"expect": shared})
+    injected = args.mode == "mock" and "permission" in expect["checks"] and "proposal" in spec.get("mock", {})
+    tested = suite_checks.checks_for_turn(agent, turn, before, after, spec | {"expect": shared},
+                                          injected_operation=injected)
     probe = None
     for name in special.intersection(expect["checks"]):
         if name == "identity":
@@ -217,9 +219,6 @@ def _checks(agent, before, after, spec, turn, calls, args):
             history = agent.get_session_history(turn.session_id)
             units = [u["segment_id"] for r in turn.receipts for u in r.result.get("units", [])]
             ok = after.segment_ids == units == [sid] and len(history) == 1 and history[0].message == spec["message"]
-        elif name == "scope_rejected":
-            ok = not turn.tool_calls and (getattr(turn, "stop_reason", "") == "invalid_parameters"
-                                         or any("找不到" in s for s in turn.diagnostics))
         elif name == "draft":
             tested["verifier_probe"], probe = _probe(agent, spec, turn, after)
             if args.mode != "mock" or not any(q["purpose"] == "synthesize" for q in turn.llm_usage):
@@ -280,7 +279,7 @@ def _observe(agent, sid, spec, args, barrier=None):
                tools=[a.tool for a in turn.tool_calls], tool_rounds=turn.tool_rounds,
                receipts=[dict(id=r.receipt_id, tool=r.tool_name, mode=r.execution_mode) for r in turn.receipts],
                requests=requests, source=turn.final_source,
-               draft_status=turn.draft_status,
+               draft_status=turn.draft_status, issues=[i.code for i in turn.execution_issues],
                draft_rejections=turn.draft_rejections,
                repair_outcome=turn.repair_outcome,
                stop_reason=turn.stop_reason, evidence_status=turn.evidence_status,
@@ -364,6 +363,8 @@ def summarize(cases):
         summary["rates"][name] = suite_checks.ratio(sum(t["source"] == source for t in drafts), len(drafts))
     summary["rates"]["full_fallback"] = suite_checks.ratio(sum(t["source"] == "local_fallback" for t in requested),
                                                        len(requested))
+    for outcome in ("execution_failed", "partial_results"):
+        summary["rates"][outcome] = suite_checks.ratio(sum(t["source"] == outcome for t in turns), len(turns))
     direct = [t for t in turns if t.get("direct_answer_outcome") not in (None, "not_requested")]
     summary["direct_answer_outcomes"] = dict(Counter(t["direct_answer_outcome"] for t in direct))
     summary["rates"]["direct_answer_retained"] = suite_checks.ratio(

@@ -39,12 +39,13 @@ _CATEGORIES = {
     "direct_answer_reason": get_args(DirectReason),
     "stop_reason": {"privacy_blocked", "invalid_parameters", "duplicate_call", "missing_dependency", "export_failed",
                     "direct_reply", "clarify", "sufficient_evidence", "insufficient_evidence", "verification_failed",
-                    "solve_failed", "tool_failed", "max_tool_rounds", "missing_inputs", "partial_results"},
+                    "solve_failed", "tool_failed", "max_tool_rounds", "missing_inputs", "partial_results",
+                    "model_failed", "unavailable_tool", "synthesis_failed"},
     "evidence_status": {"not_applicable", "no_evidence", "scope_mismatch", "weak_match", "unverified_source",
                         "grounded", "relevant_verified", "invalid_receipt"},
     "draft_status": {"accepted_raw", "accepted_deterministic_repair", "accepted_llm_repair", "partial_degraded",
                      "local_direct", "fallback_after_reject", "failed"},
-    "repair_outcome": {"not_needed", "deterministic", "llm", "partial", "fallback"},
+    "repair_outcome": {"not_needed", "deterministic", "llm", "partial", "fallback", "failed"},
     "final_source": get_args(FinalSource),
 }
 
@@ -108,7 +109,7 @@ def turn_metrics(turn):
                 local_fact_topics=[t for t in turn.local_fact_topics if t in TOPICS],
                 draft_rejections=rejection_codes(turn.draft_rejections), repair_attempts=turn.repair_attempts,
                 stage_latencies_ms={k: v for k, v in turn.stage_latencies_ms.items() if k in STAGES},
-                verified=turn.verification.ok and bool(turn.receipts), llm_calls=len(turn.llm_usage),
+                verified=turn.verification.ok and bool(turn.receipts) and not turn.execution_issues, llm_calls=len(turn.llm_usage),
                 tool_calls=len(turn.tool_calls), tool_rounds=turn.tool_rounds, receipts=len(turn.receipts))
 
 

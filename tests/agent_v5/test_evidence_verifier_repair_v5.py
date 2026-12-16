@@ -160,14 +160,16 @@ def test_llm_repair_is_local_and_bounded(mock_agent):
     assert "tools" not in repair and "dialogue_window" not in repair and "历史记录只支持核查" not in str(repair)
 
 
-def test_partial_degradation_and_full_fallback(mock_agent):
+def test_partial_synthesis_or_explicit_rejection_with_receipts(mock_agent):
     bad = {"answer": "实测 PCI 为999.13分 [E1]。"}
     a, requests = mock_agent(DECIDE, {"answer": "先核对采样范围 [E1]。" + bad["answer"]}, bad, DECIDE, bad, bad)
     first = a.chat(QUESTION, project_id=ROAD)
     assert first.draft_status == "partial_degraded" and first.final_source == "model_partial"
     assert "先核对采样范围" in first.answer and "999.13" not in first.answer and "待核" in first.answer
     second = a.chat(QUESTION, project_id=ROAD)
-    assert second.draft_status == "fallback_after_reject" and second.final_source == "local_fallback"
+    assert second.draft_status == "failed" and second.final_source == "partial_results"
+    assert second.receipts and not second.claims and "999.13" not in second.answer
+    assert "证据与声明" in second.answer and second.execution_issues[0].stage == "verification"
     assert first.repair_attempts == second.repair_attempts == 1 and len(requests) == 6
     assert first.verification.ok and second.verification.ok and second.draft_rejections
 
@@ -252,8 +254,9 @@ def test_repair_never_detaches_a_claim_from_its_only_citation(mock_agent, unsupp
 def test_ungrounded_direct_reply_cannot_publish_numbers_or_plans(mock_agent, answer):
     a, calls = mock_agent(dict(action_kind="direct_reply", route_kind="discussion", direct_answer=answer))
     t = a.chat("介绍本项目情况", project_id=ROAD)
-    assert len(calls) == 1 and not t.receipts and t.verification.ok
-    assert t.final_source == "local_fallback" and answer not in t.answer and t.draft_rejections
+    assert len(calls) == 1 and not t.receipts and not t.verification.ok
+    assert t.final_source == "execution_failed" and answer not in t.answer and t.draft_rejections
+    assert t.execution_issues[0].stage == "verification"
 
 
 def test_general_discussion_can_still_use_an_outline(mock_agent):
@@ -272,7 +275,7 @@ def test_direct_plan_amount_must_match_the_registered_metric(tmp_path, mock_agen
     a.solve_portfolio("basin_short", {"budget_yuan": 420000}, session_id=sid)
     good, swapped, missing = (a.chat("概述方案", session_id=sid) for _ in replies)
     assert good.final_source == "model_raw" and good.answer == replies[0]
-    assert swapped.final_source == missing.final_source == "local_fallback"
+    assert swapped.final_source == missing.final_source == "execution_failed"
     assert not verify_answer(replies[-1], model_direct=True).ok
 
 

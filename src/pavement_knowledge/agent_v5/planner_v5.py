@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from . import planning_inputs as inputs
 from .data_onboarding import GEOMETRY, L1_KEYS, RANK_FIELDS
 from .decision_inputs import settings
+from .import_fields import label as field_label
 from .planning_inputs import (ARCHIVE, FACTS, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
                                 bind_call, call, offline_plan)
 from .registry import parameter_model
@@ -212,6 +213,7 @@ def guard_decision(proposal, session, turn, meta, registry):
         _, tools = scoped_tool_contracts(registry, session, meta, turn)
         if any(step.tool not in tools for step in proposal.workflow):
             turn.proposal_vs_actual_diff.append("unavailable_tool")
+            turn.issue("binding", "unavailable_tool", "拟议步骤包含当前项目不可用的工具。", "请核对项目和可用工具清单。")
             turn.direct_answer_outcome, turn.direct_answer_reason = "overridden", "clarification_required"
             return clarify("拟议步骤包含当前项目不可用的工具。请确认要分析的项目及可用资料。"), None
         turn.planned_steps = len(proposal.workflow)
@@ -422,11 +424,15 @@ def solver_arguments(action, state, registry):
 
 def bind_actions(decision, session, meta, turn, registry, gate, manager, *, deferred=False):
     """Validate the entire group before running any action, including one proposed in a later round."""
+    for action in decision.actions:
+        if not callable(registry.tools.get(action.tool)):
+            turn.issue("binding", "unavailable_tool", "工作台未加载此工具。", "请检查服务配置后重试。", tool=action.tool)
+            raise ValueError("工具未加载。")
     solving = any(a.tool == SOLVE for a in decision.actions)
     if solving and turn.tool_rounds:
         raise ValueError("求解必须在首次决策明确授权。")
     previous = session.query_state().model_copy()
-    state = session.activate_portfolio() if solving else session.query_state()
+    state = session.activate_portfolio(meta) if solving else session.query_state()
     if turn.tool_rounds and decision.updates:
         raise ValueError("依赖查询不能修改会话约束。")
     if any(a.tool != SEARCH for a in decision.actions):
@@ -446,9 +452,16 @@ def bind_actions(decision, session, meta, turn, registry, gate, manager, *, defe
     seen = [_call_key(a, registry) for a in turn.tool_calls]
     for proposed in decision.actions:
         a = proposed.model_copy(deep=True)
+        if a.tool == inputs.LIBRARY:
+            if (state.segment_ids or state.as_of_year != max(meta.years, default=None)
+                    or not inputs.library_request(turn.message) or inputs.regional_focus(turn.message, meta, manager)):
+                raise ValueError("项目库仅支持最新检测年全项目或单条路线。")
+            wanted = inputs.library_parameters(turn.message)
+            if any(a.params.get(k) != wanted.get(k) for k in ("metric", "strategy", "investment_yuan", "library_years")):
+                raise ValueError("本轮项目库参数与要求不一致。")
         if "as_of_year" in a.params and a.params["as_of_year"] != state.as_of_year:
             raise ValueError("工具起报年份与用户指定的截止年份不一致。")
-        if meta.data_source == "project_parquet" and (a.params.get("assessment") or a.tool == PREDICT):
+        if meta.data_source == "project_parquet" and (a.params.get("assessment") or a.params.get("readiness") or a.tool == PREDICT):
             focus = inputs.regional_focus(turn.message, meta, manager)
             if any(a.params.get(k) is not None and a.params[k] != focus.get(k) for k in ("region", "direction_code")):
                 raise ValueError("政区或方向与本轮指定范围不一致。")
@@ -504,10 +517,14 @@ def bind_actions(decision, session, meta, turn, registry, gate, manager, *, defe
             if selected.data_source == "project_parquet" and a.tool in required:
                 missing = sorted(set(required[a.tool]).intersection(selected.missing_fields))
                 label = {SMAA: "SMAA 排序", LCCA: "LCCA 计价", VOI: "VoI 组包"}[a.tool]
-                turn.diagnostics.append(f"{label}未执行，当前范围需补齐{'、'.join(missing) or '当年观测'}。")
+                fields = "、".join(field_label(k) for k in missing) or "当年观测"
+                message = f"{label}未执行，当前范围需补齐{fields}。"
+                turn.issue("binding", "missing_inputs", message, "可先检查建库条件，核对原表缺项。", tool=a.tool)
+                turn.diagnostics.append(message)
                 turn.proposal_vs_actual_diff.append("incomplete_inputs")
                 continue
             if a.tool != SOLVE or selected.data_source != "project_parquet":
+                turn.issue("binding", "unavailable_tool", "所选项目不支持此工具。", "请核对可用工具或切换项目。", tool=a.tool)
                 raise ValueError("工具不适用于当前分析范围。")
         if a.tool == VOI and selected.input_coverage.get("l1", selected.unit_count) < selected.unit_count:
             turn.diagnostics.append("VoI 仅对桩号、路面类型和公路等级齐全的单元组包，缺项单元保留 L1 初筛。")

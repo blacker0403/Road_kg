@@ -27,7 +27,8 @@ def test_screenshot_profile_change_and_catalog_reference(mock_agent):
     pro, calls = mock_agent(reply(lead), reply("第 3 个工具可以先指定要筛查的路线，再看哪些条件还需要补测。"))
     tools = pro.chat("你能够调用的养护决策用工具tools有哪些？", session_id=first.session_id)
     assert lead in tools.answer and "当前配置为" not in tools.answer
-    assert all(name in tools.answer for name in pro.registry.tools)
+    assert all(name in tools.answer for name in compact_tool_contracts(pro.registry, pro.manager.get_project(ROAD)))
+    assert "preview_maintenance_library" not in tools.answer
     assert all(label in tools.answer for label in ("规范", "筛查", "补测", "预测", "排序", "费用", "试排", "台账"))
     assert tools.final_source == "model_augmented" and not tools.receipts
     follow = pro.chat("你刚才说的第三个工具怎么用？", session_id=first.session_id)
@@ -72,7 +73,7 @@ def test_business_explanation_is_not_replaced_by_a_configuration(mock_agent):
 def test_catalog_never_bypasses_evidence_verification(mock_agent):
     a, _ = mock_agent(reply("本项目预算 999 万元，已批准施工 [E99]。"))
     t = a.chat("有哪些养护工具？", project_id=ROAD)
-    assert t.draft_rejections and t.final_source == "local_fallback"
+    assert t.draft_rejections and t.final_source == "partial_results" and t.execution_issues
     assert "999" not in t.answer and "E99" not in t.answer and SOLVE in t.answer
     assert not t.tool_calls and t.verification.ok
 
@@ -84,7 +85,8 @@ def test_structured_multi_topic_and_trace_privacy(mock_agent, monkeypatch):
                           enable_tracing=True)
     t = a.chat("介绍一下你自己和手头的专业手段。", project_id=ROAD)
     assert "deepseek-v4-pro" in t.answer and SOLVE in t.answer and "拟定研究方案" in t.answer
-    assert set(calls[0][1]["tool_guidance"]) == set(a.registry.tools)
+    assert set(calls[0][1]["tool_guidance"]) == set(compact_tool_contracts(a.registry, a.manager.get_project(ROAD)))
+    assert "preview_maintenance_library" not in calls[0][1]["tool_guidance"]
     root, = [c.kwargs for c in remote.update_run.call_args_list if not c.kwargs["parent_run_id"]]
     out = root["outputs"]
     assert out["proposed_route"] == out["route_kind"] == "capabilities"
@@ -183,7 +185,7 @@ def test_topics_are_closed_and_only_for_direct_replies():
 def test_complete_model_catalog_is_not_duplicated_or_reordered(mock_agent):
     from pavement_knowledge.agent_v5.llm_client_v5 import TOOL_GUIDANCE
 
-    order = list(reversed(TOOL_GUIDANCE))
+    order = [k for k in reversed(TOOL_GUIDANCE) if k != "preview_maintenance_library"]
     text = "\n".join(f"{i}. {k} {TOOL_GUIDANCE[k]}" for i, k in enumerate(order, 1))
     a, _ = mock_agent(reply(text), reply("要提供两个已保存的版本。"))
     t = a.chat("有哪些可调用的工具？", project_id=ROAD)
@@ -202,7 +204,7 @@ def test_named_tool_help_and_ordinal_are_bound_to_visible_tools(agent):
 def test_correct_catalog_count_does_not_authorize_an_engineering_quantity(mock_agent):
     from pavement_knowledge.agent_v5.llm_client_v5 import TOOL_GUIDANCE
 
-    count = f"当前有 {len(TOOL_GUIDANCE)} 个工具，建议先查检测记录。"
+    count = f"当前有 {len(TOOL_GUIDANCE.keys() - {'preview_maintenance_library'})} 个工具，建议先查检测记录。"
     a, _ = mock_agent(reply(count), reply(count+"预算 123 万元。"))
     first = a.chat("有多少个工具？", project_id=ROAD)
     assert first.direct_answer_outcome == "supplemented" and count in first.answer

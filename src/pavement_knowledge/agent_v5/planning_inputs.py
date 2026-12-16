@@ -19,11 +19,14 @@ SCREEN, VOI = "run_deontic_screening", "optimize_combinatorial_voi"
 ARCHIVE, PREDICT = "query_archived_forecast", "predict_pavement_performance"
 SMAA, LCCA, SOLVE = "compute_smaa_ranking", "analyze_treatment_lcca", "solve_sectional_portfolio"
 INSPECT, COMPARE = "inspect_engineering_ledger", "compare_portfolio_plans"
+LIBRARY = "preview_maintenance_library"
 STAGES = {FACTS: "facts", ARCHIVE: "forecast", PREDICT: "forecast", SMAA: "smaa", LCCA: "lcca"}
 HIR = "TRT_HOT_IN_PLACE_RECYCLING"
 MONEY = re.compile(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*(亿元?|万元?|元)")
 YEARS = re.compile(r"(?<!\d)([一二两三四五六七八九]|\d{1,2})\s*年")
 SCORE = re.compile(r"(PCI|RQI|RDI|PBI|SRI|PSSI|车辙深度)\s*(?:[=:：]|为|调到|降至|改为|到)\s*(\d+(?:\.\d+)?)", re.I)
+LIBRARY_STRATEGIES = {"low_carbon": "低碳", "economy": "节约资金", "performance": "改善优先",
+                      "net_benefit": "净收益优先", "quality": "优先达标"}
 
 
 def call(name, **params):
@@ -36,8 +39,35 @@ def condition_request(text):
         return False
     if any(w in text for w in ("养护需求", "路网现状", "路况评价")):
         return True
-    return (any(w in text for w in ("路况", "技术状况", "路面状况", "检测结果", "PCI", "PQI", "RQI", "RDI", "PBI", "PWI", "PSSI", "SRI"))
-            and any(w in text for w in ("评价", "评估", "怎么样", "如何", "概况", "现状", "均值", "平均", "统计", "分布", "优良率")))
+    return (any(w in text for w in ("路况", "技术状况", "路面状况", "检测结果", "PCI", "PQI", "MQI", "RQI", "RDI", "PBI", "PWI", "PSSI", "SRI"))
+            and any(w in text for w in ("评价", "评估", "怎么样", "如何", "概况", "现状", "均值", "平均", "统计", "分布", "优良率", "优良路率", "优等路率")))
+
+
+def library_request(text):
+    text = text.upper()
+    # A plain annual trial creates a versioned plan for subsequent edits and comparisons.
+    if "试排" in text and not any(w in text for w in (
+            "预览", "五年", "5年", "中期", "多年", "长期", "多目标", "PQI", "MQI", *LIBRARY_STRATEGIES.values()
+    )) and not ("规划" in text and not any(w in text for w in ("一年", "1年", "年度"))):
+        return False
+    planning = any(w in text for w in ("项目库", "养护规划", "规划项目", "需求储备库", "养护计划", "养护项目"))
+    medium = any(w in text for w in ("五年", "5年", "中期")) and "养护" in text
+    command = any(w in text for w in ("试排", "预览", "生成", "编制", "建立", "制定", "做一", "给出", "多目标优化"))
+    return ((planning and command or medium and (command or "规划" in text))
+            and not any(w in text for w in ("如何", "怎么", "能否", "能不能", "不要", "不能", "为什么", "为何",
+                                            "方法", "原理", "论文", "文献", "介绍", "解释")))
+
+
+def readiness_request(text):
+    """Ask about available observations or portfolio prerequisites, without running a solve."""
+    if any(w in text for w in ("如何导入", "怎么导入", "导入模板", "按预算试排")):
+        return False
+    data = any(w in text for w in ("数据", "资料", "字段", "检测表"))
+    check = any(w in text for w in ("齐全", "齐不齐", "完整", "够不够", "是否够", "缺失", "缺哪些", "缺什么",
+                                     "还缺", "缺少哪些", "待补", "要补", "需要补", "还需补", "能否建库"))
+    portfolio = any(w in text for w in ("项目库", "建库", "入库"))
+    return (data and check or portfolio and (check or any(
+        w in text for w in ("条件", "检查", "校验", "准备", "能否", "是否", "能不能", "可以", "能生成", "可否"))))
 
 
 def regional_focus(text, meta, manager):
@@ -193,7 +223,7 @@ def project_scope(text, meta, manager):
         scope["as_of_year"] = int(match[1])
     elif match := re.search(r"((?:19|20)\d\d)\s*年?\s*(?:为)?(?:基线|基准|起报)", text):
         scope["as_of_year"] = int(match[1])
-    elif meta.data_source == "project_parquet" and condition_request(text):
+    elif meta.data_source == "project_parquet" and (condition_request(text) or readiness_request(text)):
         years = set(re.findall(r"(?<![A-Z0-9_+])((?:19|20)\d\d)(?![0-9_+])", text))
         if len(years) == 1 and "预测" not in text:
             scope["as_of_year"] = int(years.pop())
@@ -323,6 +353,31 @@ def _budgets(text, current):
     return pavement, testing
 
 
+def library_parameters(text):
+    """Only one explicit preview budget. A chat request cannot rewrite annual limits or settings."""
+    text = text.upper()
+    def has(*words):
+        return any(w in text for w in words)
+    years = 5 if has("五年", "5年", "中期", "长期", "多年") or has("规划") and not has("一年", "1年", "年度") else 1
+    if any(y not in ("一", "1", "五", "5") for y in YEARS.findall(text)):
+        raise ValueError("请选择年度或五年项目库。")
+    params = {"library_years": years}
+    for key, word in LIBRARY_STRATEGIES.items():
+        if word in text:
+            params["strategy"] = key
+            break
+    if has("PQI", "MQI"):
+        params["metric"] = "MQI" if has("MQI") else "PQI"
+    if has("PQI") and has("MQI") or re.search(r"\d\s*(?:%|％|分|吨)", text):
+        raise ValueError("请在项目参数中核对分界、目标占比和排放上限，每次选择一个优化指标。")
+    if amounts := MONEY.findall(text):
+        if (len(amounts) != 1 or years == 5 and has("逐年", "每年", "分年", "年度上限", "年度预算")
+                or has("单价", "每平", "补测", "追加", "减少", "上调", "下调", "增加", "削减")):
+            raise ValueError("一次预览只接受一个总预算。逐年额度和工法单价请在项目参数中设置。")
+        params["investment_yuan"] = _budgets(text, None)[0]
+    return params
+
+
 def offline_plan(state, meta, turn, manager):
     text = turn.message.upper()
     has = lambda *words: any(w in text for w in words)
@@ -337,11 +392,19 @@ def offline_plan(state, meta, turn, manager):
             if first:
                 return PlanStep(actions=[call(FACTS, segment_id=first)])
             turn.diagnostics.append("未找到正降幅或排序结果，无法定位首位单元。")
-        partial = any(r.tool_name in (SOLVE, LCCA) and r.missing_fields for r in turn.receipts)
-        failed = any(a.tool in (SMAA, LCCA, VOI, SOLVE) and a.tool not in completed for a in turn.tool_calls)
-        if partial or failed:
-            return PlanStep(actions=[call(k) for k in (SCREEN, PREDICT) if k not in completed])
         return PlanStep(intent=turn.intent)
+    if meta.data_source == "project_parquet" and readiness_request(text):
+        return PlanStep(actions=[call(FACTS, readiness=True, **regional_focus(text, meta, manager))],
+                        updates=project_scope(text, meta, manager))
+    if meta.data_source == "project_parquet" and library_request(text):
+        try:
+            params = library_parameters(text)
+            if regional_focus(text, meta, manager):
+                raise ValueError("项目库支持全项目或单条路线，请按其中一种范围预览。")
+        except ValueError as exc:
+            turn.diagnostics.append(str(exc))
+            return PlanStep()
+        return PlanStep(actions=[call(LIBRARY, **params)], updates=project_scope(text, meta, manager))
     evaluate = meta.data_source == "project_parquet" and condition_request(text)
     if has("导入", "接入数据", "需要哪些字段", "数据完整", "ONBOARD", "缺哪些列") and not evaluate:
         return PlanStep(intent="onboard")
@@ -497,13 +560,9 @@ def offline_plan(state, meta, turn, manager):
         actions.append(call(LCCA, **({"discount_rate": float(rate[1])/100} if rate else {})))
     if voi or missing and not only:
         unavailable = sorted(set(L1_KEYS).intersection(meta.missing_fields))
-        if meta.input_coverage.get("l1", not unavailable):
+        if meta.input_coverage.get("l1", not unavailable) or voi:
             cap = testing if solve or testing is not None else amount
             actions.append(call(VOI, **({"budget_yuan": cap} if cap is not None else {})))
-        elif voi:
-            turn.diagnostics.append("VoI 检测包计价需补齐 " + "、".join(unavailable) + "，先列出初筛和待核项。")
-            if not any(a.tool == SCREEN for a in actions):
-                actions.append(call(SCREEN))
     if solve and (amount or state.budget_yuan):
         actions.append(call(SOLVE))
     if not actions and not state.budget_yuan and (solve or {"allowed_treatments", "excluded_treatments"} & patch.keys()):

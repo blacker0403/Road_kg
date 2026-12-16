@@ -67,10 +67,10 @@ def test_invalid_read_followup_cannot_reset_the_successful_round(mock_agent, tmp
     a, calls = mock_agent(first, bad, {"answer": "只依据已有的查询回执 [E1]。"})
     t = a.chat("查询单元 BS03 的历史工程事实。", project_id="basin_short")
     session = a.get_session(t.session_id)
-    assert [q["outcome"] for q in t.llm_usage] == ["ok", "ok", "ok"]
-    assert [q["purpose"] for q in t.llm_usage] == ["decide_turn", "decide_turn", "synthesize"]
+    assert [q["outcome"] for q in t.llm_usage] == ["ok", "ok"]
+    assert [q["purpose"] for q in t.llm_usage] == ["decide_turn", "decide_turn"]
     assert t.stop_reason == "invalid_parameters" and t.verification.ok
-    assert len(calls) == 3 and [x.tool for x in t.tool_calls] == [FACTS]
+    assert len(calls) == 2 and [x.tool for x in t.tool_calls] == [FACTS] and t.execution_issues
     assert t.receipts[0].params["segment_id"] == "BS03" and session.segment_ids == ["BS03"]
     assert session.upstream_cache.receipts["facts"] == t.receipts[0]
     assert not session.plan_registry and not session.budget_yuan and not t.plan_events
@@ -85,7 +85,8 @@ def test_invalid_deferred_lookup_keeps_staged_registry_for_verification(mock_age
     t = a.chat("预算降到380万元重排，预测未来两年衰减并追溯首位单元的工程事实。", session_id=sid)
     state = a.get_session(sid)
     assert t.stop_reason == "invalid_parameters" and t.verification.ok and t.diagnostics
-    assert [x.tool for x in t.tool_calls] == [SOLVE, ARCHIVE] and len(calls) == 2
+    assert [x.tool for x in t.tool_calls] == [SOLVE, ARCHIVE] and len(calls) == 1
+    assert t.final_source == "partial_results" and t.execution_issues
     assert t.proposal_vs_actual_diff == ["dependency_deferred", "referent_bound", "invalid_parameters"]
     assert state.latest_plan_id == "plan_v2" and state.previous_plan_id == "plan_v1"
     assert "milp" in t.invalidated and published(a, state, t.receipts[0])

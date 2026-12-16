@@ -18,7 +18,9 @@ from .engineering_state import (Constraints, EngineeringState, ToolCall,
 from .receipt_audit import resolve_path
 from .config_v5 import CONFIG, EMPTY, WORKSPACE, Profile, local_db_path_v5
 
-FinalSource = Literal["model_raw", "model_augmented", "model_repaired", "model_partial", "local_direct", "local_fallback"]
+# local_fallback is retained only for reading earlier checkpoints.
+FinalSource = Literal["model_raw", "model_augmented", "model_repaired", "model_partial", "local_direct",
+                      "local_fallback", "execution_failed", "partial_results"]
 CapabilityTopic = Literal["identity", "profiles", "overview", "tools", "usage", "parameters", "clock"]
 DirectOutcome = Literal["not_requested", "preserved", "supplemented", "repaired", "partial", "overridden", "rejected"]
 DirectReason = Literal["none", "runtime_facts", "clarification_required", "plan_guard", "verification_failed",
@@ -155,6 +157,14 @@ def resolve_claim(claim: GroundedClaimV5, receipts) -> TypedClaim:
                         is_counterfactual=receipt.is_counterfactual, evidence_refs=receipt.evidence_refs[:2])
 
 
+class ExecutionIssue(Contract):
+    stage: Literal["planning", "binding", "execution", "synthesis", "verification", "delivery"]
+    code: str
+    message: str
+    next_step: str
+    tool: str | None = None
+
+
 class TurnV5(TurnBase):
     profile: Profile = "offline"
     route_kind: str = ""
@@ -175,6 +185,17 @@ class TurnV5(TurnBase):
     final_source: FinalSource = "local_direct"
     proposal_vs_actual_diff: list[str] = []
     stage_latencies_ms: dict[str, float] = {}
+    execution_issues: list[ExecutionIssue] = []
+
+    def issue(self, stage, code, message, next_step, *, tool=None):
+        self.execution_issues.append(ExecutionIssue(stage=stage, code=code, message=message,
+                                                    next_step=next_step, tool=tool))
+
+    def incomplete(self, *, partial=False):
+        self.final_source = "partial_results" if partial else "execution_failed"
+        self.draft_status = "failed"
+        if not partial:
+            self.evidence_status = "invalid_receipt" if self.receipts else "no_evidence"
 
 
 class QueryContext(Constraints):
@@ -186,6 +207,22 @@ class SessionStateV5(Contract):
     query_context: QueryContext | None = None
     memory: ConversationMemoryV5 = ConversationMemoryV5()
     turn_count: int = 0
+    parameter_version: str = ""
+
+    def sync_parameters(self, meta):
+        """Update defaults for future calculations without editing historical plans or imported measurements."""
+        if not meta.parameters or self.parameter_version == meta.parameter_version:
+            return
+        self.parameter_version = meta.parameter_version
+        engine = self.engineering_state
+        for cache in [engine.upstream_cache, *([self.query_context.upstream_cache] if self.query_context else [])]:
+            for stage in ("smaa", "lcca"):
+                cache.receipts.pop(stage, None)
+        self.memory.referents.leaders.pop("decision", None)
+        self.memory.referents.sync_leader()
+        if not engine.latest_plan_id:
+            engine.update_context(dict(budget_yuan=meta.parameters.budget_yuan,
+                                       voi_budget_yuan=meta.parameters.voi_budget_yuan))
 
     def constraints(self):
         return self.engineering_state.constraints()
@@ -206,13 +243,18 @@ class SessionStateV5(Contract):
             self.query_context = QueryContext(**state.constraints(), upstream_cache=state.upstream_cache)
         return state, invalidated
 
-    def activate_portfolio(self):
+    def activate_portfolio(self, meta=None):
         engine = self.engineering_state
         if plan := engine.plan_registry.get(engine.latest_plan_id):
             # Solver snapshots serialize absent lists as null.
             params = {k: v for k, v in plan.params.items() if k in Constraints.model_fields}
             for key in ("route_ids", "segment_ids", "excluded_treatments"):
                 params[key] = params.get(key) or []
+            if meta and meta.parameters:
+                for key in ("budget_yuan", "voi_budget_yuan"):
+                    current = getattr(meta.parameters, key)
+                    if current != getattr(plan.project_parameters, key, None):
+                        params[key] = current
             engine.update_context(params)
         self.query_context = None
         return engine

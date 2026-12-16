@@ -1,0 +1,170 @@
+"""Immutable, project-bound libraries. Previews stay in memory until explicitly saved."""
+import csv
+import io
+import json
+from collections import OrderedDict
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+from threading import RLock
+from typing import Literal
+from uuid import uuid4
+
+import pandas as pd
+from pydantic import Field
+
+from .regional_library import build
+from .schemas import Contract, Strategy
+from .workspace_manager import records
+
+
+class Preview(Contract):
+    expected_version: str
+    horizon: Literal[1, 5] = 5
+    route_id: str | None = None
+    metric: Literal["PQI", "MQI"] | None = None
+    strategy: Strategy | None = None
+    investment_yuan: float | None = Field(None, gt=0, strict=True)
+
+
+def _directory(manager, meta):
+    if meta.data_source != "project_parquet":
+        raise ValueError("项目库只用于已导入的地区项目。")
+    path = manager.project_dir(meta.project_id) / "libraries"
+    if path.is_symlink():
+        raise ValueError("项目库目录必须在本项目内。")
+    return path
+
+
+def _version(meta, version):
+    if meta.parameter_version != version:
+        raise ValueError("项目参数已更新，请按新设置重新生成预览。")
+
+
+def _summary(folder, meta):
+    target = folder / "summary.json"
+    if (folder.is_symlink() or target.is_symlink() or not target.is_file()
+            or (folder / "units.parquet").is_symlink()):
+        raise KeyError("未找到该项目库。")
+    data = json.loads(target.read_text())
+    if (data["project_id"] != meta.project_id or data["data_version"] != meta.data_version
+            or data["id"] != folder.name):
+        raise ValueError("该项目库不属于当前数据版本。")
+    return data
+
+
+def _page(summary, df, year=None, status=None, offset=0, limit=50):
+    if year is not None:
+        # Count unfulfilled demand in the backlog until its construction year.
+        if year not in {y["year"] for y in summary["years"]}:
+            raise ValueError("所选年份超出本版规划期。")
+        if len(df):
+            df = df[df.demand_year.le(year) & (df.status.ne("拟安排") | df.year.ge(year))].copy()
+            future = df.status.eq("拟安排") & df.year.gt(year)
+            df.loc[future, "status"] = "储备"
+            df.loc[future, "scheduled_year"] = df.loc[future, "year"]
+    if status and len(df):
+        df = df[df.status.eq(status)]
+    return dict(summary=summary, count=len(df), offset=offset, rows=records(df.iloc[offset:offset+limit]))
+
+
+class Libraries:
+    def __init__(self, manager):
+        self.manager = manager
+        self.previews = OrderedDict()
+        self.lock = RLock()
+
+    def index(self, project):
+        meta = self.manager.get_project(project)
+        base = _directory(self.manager, meta)
+        keys = ("id", "created_at", "horizon", "origin", "metric", "demand_count", "scheduled_sections",
+                "route_id", "parameter_version", "spend_yuan", "strategy")
+        items = [_summary(folder, meta) for folder in base.glob("lib_*")
+                 if re.fullmatch(r"lib_[a-f0-9]{32}", folder.name)]
+        return [{k: s.get(k) for k in keys} for s in sorted(items, key=lambda s: s["created_at"], reverse=True)]
+
+    def preview(self, project, request):
+        meta = self.manager.get_project(project)
+        _version(meta, request.expected_version)
+        summary, rows = build(self.manager, meta, request.horizon, request.route_id, metric=request.metric,
+                              strategy=request.strategy, investment_yuan=request.investment_yuan)
+        _version(self.manager.get_project(project), request.expected_version)
+        key = "draft_" + uuid4().hex
+        summary["id"] = key
+        frame = pd.DataFrame(rows)
+        with self.lock:
+            self.previews[project, key] = summary, frame
+            if len(self.previews) > 4:
+                self.previews.popitem(last=False)
+        return _page(summary, frame)
+
+    def read(self, project, key):
+        meta = self.manager.get_project(project)
+        base = _directory(self.manager, meta)
+        if re.fullmatch(r"lib_[a-f0-9]{32}", key):
+            summary = _summary(base/key, meta)
+            return summary, pd.read_parquet(base/key/"units.parquet")
+        with self.lock:
+            pair = self.previews.get((project, key))
+            if not pair or pair[0]["data_version"] != meta.data_version:
+                raise KeyError("预览不存在或已过期，请重新生成。")
+            return pair
+
+    def page(self, project, key, **filters):
+        return _page(*self.read(project, key), **filters)
+
+    def save(self, project, key):
+        with self.lock:
+            if (project, key) not in self.previews:
+                raise KeyError("预览不存在或已保存。")
+            data, rows = self.read(project, key)
+            meta = self.manager.get_project(project)
+            _version(meta, data["parameter_version"])
+            base = _directory(self.manager, meta)
+            base.mkdir(exist_ok=True)
+            summary = data | {"id": "lib_" + uuid4().hex}
+            with TemporaryDirectory(dir=base) as tmp:
+                path = Path(tmp)
+                rows.to_parquet(path / "units.parquet", index=False)
+                (path / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, allow_nan=False))
+                path.rename(base/summary["id"])
+            del self.previews[project, key]
+            return _page(summary, rows)
+
+
+COLUMNS = dict(year="列示年份", demand_year="首次需求年", basis_year="触发依据年", status="状态", category="需求类型",
+               route_id="路线编码", route_name="路线名称", direction_code="方向", lane_code="车道",
+               start_m="起点桩号（米）", end_m="终点桩号（米）", length_m="评定长度（米）", area_m2="面积（平方米）",
+               area_estimated="项目宽度估算", area_source="面积依据", structure_category="结构类别", trigger="触发条件", pci="触发时 PCI",
+               score="触发时目标指标", method="候选或拟用工法", estimate_year="估价适用年", estimate_yuan="不含进场费估价（元）",
+               section="施工段", setup_yuan="本行计入进场费（元）", allocated_yuan="拟安排金额（元）",
+               pv_yuan="费用现值（元）", carbon_t="施工三阶段排放（吨 CO₂e）", construction_kg_m2="碳因子（kg CO₂e/㎡）",
+               carbon_source="碳因子出处", unit_price="工法单价（元/㎡）", life_years="参考寿命下限（年）",
+               improvement="改善量（分·公里·年）", user_saving_pv_yuan="通行节约扣干扰后现值（元）",
+               net_benefit_yuan="净收益现值（元）", user_source="用户成本出处",
+               before="当年无新增养护", after="当年实施后", pending="待核事项", gaps="工法待核字段",
+               pretreatment="预处理", segment_id="单元编号", source_locator="原表位置")
+
+
+def csv_cell(value):
+    if isinstance(value, (list, tuple)) or hasattr(value, "tolist"):
+        value = "、".join(map(str, value))
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def export(summary, frame):
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream)
+    fields = {"need_path": "无新增养护需求", "pci_path": "PCI 基线", "baseline_path": "目标指标基线",
+              "plan_path": "目标指标方案情景"}
+    paths = {(k, j): f"{y['year']} {title}" for j, y in enumerate(summary["years"]) for k, title in fields.items()}
+    writer.writerow(["项目", "起报年", "规划年数", "指标", "偏好", "折现率", *COLUMNS.values(), *paths.values()])
+    values = {title: frame[k].str[j] for (k, j), title in paths.items() if k in frame}
+    data = frame.reindex(columns=list(COLUMNS)).assign(**values).astype(object)
+    prefix = [csv_cell(summary["project_id"]), summary["origin"], summary["horizon"], summary["metric"],
+              summary["strategy"], summary["parameters"]["planning"]["discount_rate"]]
+    for row in data.where(data.notna(), None).itertuples(index=False, name=None):
+        writer.writerow([*prefix, *map(csv_cell, row)])
+    return stream.getvalue().encode("utf-8-sig")

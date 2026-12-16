@@ -713,7 +713,7 @@ def test_empty_ranking_and_historical_only_route(tmp_path, frozen, isolated, mon
 def test_smaa_needs_no_pricing_quantity(tmp_path, frozen, isolated):
     root = tmp_path/"projects"
     df = external_frame().drop(columns="width_m")
-    ingest(tmp_path, df)
+    ingest(tmp_path, df, overrides={"width_m": None})
     ranking = compute_smaa_ranking("region", projects_root=root)
     assert ranking.execution_mode == "live_optimization" and len(ranking.result["rankings"]) == len(df)
     assert "area_m2" in analyze_treatment_lcca("region", projects_root=root).missing_fields

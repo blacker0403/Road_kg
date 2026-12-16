@@ -190,7 +190,7 @@ class Workbench:
         if route_id and route_id not in meta.route_ids:
             raise ValueError("该路线不在当前项目中。")
         try:
-            pool = self.rank_pool(meta.project_id, meta.data_version, route_id, weight_regime)
+            pool = self.rank_pool(meta.project_id, meta.parameter_version or meta.data_version, route_id, weight_regime)
         except (MissingInputs, NoCurrentObservations, ForecastUnavailable) as exc:
             return _missing(meta, f"保留现有初筛，排序仍需补齐输入。{exc}", getattr(exc, "fields", None),
                             rankings=[], contested_units=[])

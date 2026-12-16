@@ -51,9 +51,11 @@ def test_catalog_to_implicit_focus_survives_restart(tmp_path, mock_agent):
     assert len(calls) == 2
 
 
-def test_all_tool_parameters_come_from_the_public_schema(agent):
+def test_all_tool_parameters_come_from_the_public_schema(agent, tmp_path):
+    prepare_project(tmp_path, "ridge_no_fwd")
     for tool, fn in agent.registry.tools.items():
-        t = agent.chat(f"{tool} 的参数和默认值是什么？", project_id=ROAD)
+        project = "ridge_no_fwd" if tool == "preview_maintenance_library" else ROAD
+        t = agent.chat(f"{tool} 的参数和默认值是什么？", project_id=project)
         assert not t.tool_calls and t.help_tool == tool and t.verification.ok
         spec = parameter_model(fn).model_json_schema()
         assert all(key in t.answer for key in spec["properties"])
@@ -80,7 +82,7 @@ def test_help_failure_never_licenses_a_project_quantity(mock_agent):
     a, calls = mock_agent(direct("top_k=5。本项目预算 6000 元。"), {"answer": "本路段 PCI 为 5。"})
     t = a.chat(QUESTION, project_id=ROAD)
     assert len(calls) == 2 and t.repair_attempts == 1 and not t.tool_calls
-    assert t.final_source == "local_fallback" and "unbound_quantity" in t.draft_rejections
+    assert t.final_source == "partial_results" and "unbound_quantity" in t.draft_rejections and t.execution_issues
     assert "6000 元" not in t.answer and "PCI" not in t.answer
     assert all(word in t.answer for word in ("query", "必填", "top_k", "char_budget", "6000"))
 
@@ -135,7 +137,7 @@ def test_explicit_plan_only_blocks_misrouted_actions_and_offline_tools(mock_agen
 
 
 def test_complete_catalog_deduplicates_mixed_topics_and_keeps_display_order(mock_agent):
-    order = list(reversed(TOOL_GUIDANCE))
+    order = [k for k in reversed(TOOL_GUIDANCE) if k != "preview_maintenance_library"]
     answer = "建议按目标选择。\n" + "、".join(order)
     a, _ = mock_agent(direct(answer, ["tools", "overview", "usage", "identity"]))
     t = a.chat("你是什么模型，有哪些工具？", project_id=ROAD)

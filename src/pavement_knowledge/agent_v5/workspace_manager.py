@@ -13,6 +13,7 @@ from pavement_knowledge.core.manifests import mainline_lock
 
 from . import EMPTY, MOUNT, ROAD, ROOT, WORKSPACE, mounted_database
 from .schemas import ProjectMetadata
+from .project_parameters import effective_metadata
 from .config_v5 import local_db_path_v5
 
 
@@ -126,7 +127,7 @@ class WorkspaceManager:
         meta = ProjectMetadata.model_validate_json(path.read_text())
         if meta.project_id != project_id or meta.data_source != "project_parquet":
             raise ValueError("Project binding mismatch")
-        return meta
+        return effective_metadata(root, meta)
 
     def units(self, project_id, *, history=False, columns=None, filters=None):
         if project_id in (EMPTY, ROAD):

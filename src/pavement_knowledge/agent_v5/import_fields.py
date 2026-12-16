@@ -37,6 +37,7 @@ GROUPS = {
         "management_unit": "管养单位", "maintenance_unit": "养护单位", "source_record_id": "来源记录编号",
     },
     "技术状况指标": {
+        "mqi_t": "公路技术状况指数（MQI）",
         "pci_standard_t": "路面损坏状况指数（标准 PCI）", "pqi_t": "路面技术状况指数（PQI）",
         "rqi_t": "路面行驶质量指数（RQI）", "rdi_t": "路面车辙深度指数（RDI）",
         "pbi_t": "路面跳车指数（PBI）", "sri_t": "路面抗滑性能指数（SRI）",
@@ -73,7 +74,7 @@ GROUPS = {
     },
 }
 LABELS = {key: label for group in GROUPS.values() for key, label in group.items()}
-INDICATORS = {"pci_standard_t", "pqi_t", "rqi_t", "rdi_t", "sri_t", "pbi_t", "pwi_t", "pssi"}
+INDICATORS = {"pci_standard_t", "pqi_t", "mqi_t", "rqi_t", "rdi_t", "sri_t", "pbi_t", "pwi_t", "pssi"}
 DISTANCES = {"start_m", "end_m", "segment_length_m"}
 ALIASES = {
     "route_id": "路线 路线编号 路线编码 路线ID 道路编号 路线代码 实际编码 实际路线 公路编号 route road_id",
@@ -91,6 +92,7 @@ ALIASES = {
     "rqi_t": "RQI 行驶质量指数 路面行驶质量指数", "rdi_t": "RDI 车辙深度指数 路面车辙深度指数",
     "sri_t": "SRI 抗滑性能指数 路面抗滑性能指数", "pwi_t": "PWI 路面磨耗指数",
     "pbi_t": "PBI 路面跳车指数", "pqi_t": "PQI 路面技术状况指数", "pssi": "PSSI_t 结构强度指数 路面结构强度指数",
+    "mqi_t": "MQI 公路技术状况指数 公路技术状况指数MQI 公路技术状况综合指数",
     "structure_category": "构造物 结构类别 构造物类型 结构类型 structure",
     "area_m2": "面积 检测面积 路面面积 inspected_area_m2 area",
     "width_m": "宽度 车道宽度 车道宽 路面宽度 width",

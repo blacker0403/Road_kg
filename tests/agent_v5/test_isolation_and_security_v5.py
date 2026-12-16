@@ -131,7 +131,7 @@ def test_bad_or_unauthorized_proposals_do_not_execute(mock_agent, proposal):
     a, requests = mock_agent(dict(action_kind="execute_tools", route_kind="analysis", actions=[proposal]))
     t = a.chat("讨论路面病害成因", project_id=ROAD)
     assert not t.tool_calls and not t.plan_events and a.get_session(t.session_id).budget_yuan is None
-    assert t.diagnostics or t.proposal_vs_actual_diff
+    assert t.execution_issues or t.proposal_vs_actual_diff
     assert len(requests) == 1
 
 
@@ -187,16 +187,18 @@ def test_tracing_parallel_tools_private_and_fault_isolated(mock_agent, monkeypat
     assert "private exception" not in str(remote.mock_calls)
 
 
-def test_timeout_and_budget_fall_back_locally(mock_agent):
+def test_timeout_and_budget_stop_without_local_execution(mock_agent):
     def timeout(_):
         raise httpx.ReadTimeout("sensitive response")
 
     a, calls = mock_agent(timeout, max_calls=1)
     first = a.chat("查广云工程事实", project_id=ROAD)
     second = a.chat("介绍微表处的原理", session_id=first.session_id)
-    assert first.receipts and first.verification.ok and first.final_source == "local_fallback"
+    assert not first.receipts and not first.verification.ok and first.final_source == "execution_failed"
+    assert first.execution_issues[0].code == "timeout" and not first.tool_calls
     assert "sensitive response" not in first.model_dump_json()
-    assert second.answer and not second.llm_usage and second.final_source == "local_fallback"
+    assert second.answer and not second.llm_usage and second.final_source == "execution_failed"
+    assert second.execution_issues[0].code == "budget_exhausted" and not second.tool_calls
     assert len(calls) == 1 and a.client.ledger.calls == 1
 
 

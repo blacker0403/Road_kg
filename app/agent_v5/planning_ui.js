@@ -1,0 +1,420 @@
+// The editor writes only the current project's assumptions. Pricing can be copied as a snapshot.
+export function planningUI(ui) {
+  const { $, el, tag, button, select, input, table, note, panel, disclosure, details, metrics, number,
+    api, query, projectURL, drawer, wan, extent, importedValue, currentRoutes, toast, openTab, loading } = ui;
+  const pct = n => n == null ? "—" : number(n,2)+"%";
+  const metricChoices = [["PQI","PQI · 路面技术状况"],["MQI","MQI · 公路技术状况"]];
+  const strategies = [["quality","优先达标"],["performance","路况改善优先"],["economy","节约资金"],["low_carbon","低碳方案"],["net_benefit","净收益优先"]];
+  const strategyName = key=>strategies.find(([k])=>k===key)?.[1] || key;
+  const priceKeys = ["price_lo","price_mid","price_hi","setup_yuan"];
+  const money = n => n == null ? "" : n / 10000;
+  const read = field => field.value === "" ? null : field.valueAsNumber;
+  const yuan = field => field.value === "" ? null : Math.round(field.valueAsNumber*1e6)/100;
+  const amount = (id,title,n,min=0) => input(id,title,money(n),{min,step:.000001,placeholder:"未设置"});
+  const index = (id,title,n,attrs={}) => input(id,title,n,{min:0,max:100,placeholder:"按规范",...attrs});
+  const same = (spec,base) => priceKeys.every(key=>spec[key]===base[key]);
+  const byProject = (id, suffix) => query("/projects/"+encodeURIComponent(id)+"/"+suffix);
+
+  function priceRow(id,spec,values,limits) {
+    const title = el("span");
+    const controls = priceKeys.map((key,i)=>input(id+"_"+key,["下限价","中位价","上限价","进场费 / 元"][i],
+      values[key],{min:i===3 ? 0 : .01,required:true}));
+    const fields = controls.map(c=>c.lastChild);
+    const range = el("div","grid price-fields",controls);
+    const set = rate => { fields.forEach((f,i)=>f.value=rate[priceKeys[i]]); show(); };
+    const get = () => Object.fromEntries(fields.map((f,i)=>[priceKeys[i],read(f)]));
+    function show() {
+      const v=get();
+      title.textContent = spec.name+"　"+(v.price_lo===v.price_hi ? number(v.price_mid,2) :
+        number(v.price_lo,2)+" – "+number(v.price_hi,2))+" 元/㎡"+(same(v,spec) ? "" : " · 已调整");
+    }
+    fields.forEach(f=>f.oninput=show);
+    const points = ["pci","rqi","rdi","sri","pwi"].map(k=>index(id+"_limit_"+k,k.toUpperCase()+" ≤",
+      limits[k],{placeholder:"不限"}));
+    const block = disclosure(title,range,el("div","flex",
+      button("按中位价固定单价",()=>set({...get(),price_lo:read(fields[1]),price_hi:read(fields[1])}),"link"),
+      button("恢复目录价",()=>set(spec),"link")),
+      disclosure("可选 · 本工法的项目筛选条件",note("已填指标须同时满足。缺测时此工法暂不参与试排，规范排除条件仍然有效。","fine"),
+        el("div","grid price-fields",points)));
+    show();
+    return {block,set,get,limits:()=>Object.fromEntries(points.filter(p=>p.lastChild.value!=="")
+      .map(p=>[p.lastChild.name.split("_").at(-1),read(p.lastChild)]))};
+  }
+
+  function matrixEditor(data, policy) {
+    const groups = new Map(), rows = [];
+    for (const spec of data.matrix) {
+      const group = importedValue("pavement_type",spec.pavement_type)+" · "+
+        spec.grades.map(k=>importedValue("highway_grade",k)).join(" / ");
+      if (!groups.has(group)) groups.set(group,[]);
+      const fields = [];
+      for (const [key,limits] of Object.entries(spec.row)) {
+        const effective = policy.preventive?.[spec.key]?.[key] ?? limits;
+        const labels = key==="skid_lt" ? ["SRI 或 PWI <"] :
+          [key.toUpperCase()+" ≥",key.toUpperCase()+" <"];
+        const controls = [limits].flat().map((n,i)=>index(spec.key+"_"+key+"_"+i,labels[i]+"（原 "+n+"）",
+          [effective].flat()[i],{required:true}));
+        fields.push({key,limits,controls});
+      }
+      const restore = () => fields.forEach(f=>f.controls.forEach((p,i)=>p.lastChild.value=[f.limits].flat()[i]));
+      const bucket=groups.get(group);
+      bucket.push(el("div","matrix-row",el("div","flex",el("b","","条件 "+(bucket.length+1)),
+        button("恢复原值",restore,"link")),el("div","grid price-fields",fields.flatMap(f=>f.controls))));
+      rows.push({key:spec.key,fields,group});
+    }
+    function collect() {
+      const patch = {};
+      for (const row of rows) {
+        const changed = {};
+        for (const f of row.fields) {
+          const nums = f.controls.map(p=>read(p.lastChild));
+          if (nums.length===2 && nums[0]>=nums[1]) throw new Error(row.group+" 的 "+f.key.toUpperCase()+" 下限必须小于上限。");
+          const v = Array.isArray(f.limits) ? nums : nums[0];
+          if (JSON.stringify(v)!==JSON.stringify(f.limits)) changed[f.key]=v;
+        }
+        if (Object.keys(changed).length) patch[row.key]=changed;
+      }
+      return patch;
+    }
+    return {blocks:[...groups].map(([key,items])=>disclosure(key,items)),collect};
+  }
+
+  async function edit(s, book, done) {
+    const creating = Boolean(book);
+    const result = await api(creating ? query("/project_parameters") : byProject(s.meta.project_id,"parameters"));
+    if (s!==ui.state() || creating && !$("onboard").open) return;
+    const p = creating ? book.parameters || {width_m:3.75,rates:{}} : result.parameters;
+    const catalog = result.catalog, defaults=result.planning_defaults, plan=p.planning || {};
+    const annual = plan.annual_yuan || Array(5).fill(null);
+    const others = ui.projects().filter(x=>x.data_source==="project_parquet" && (creating || x.project_id!==s.meta.project_id));
+    const from = select("copy-source","沿用其他项目",[["","选择已有项目"],...others.map(m=>[m.project_id,m.project_id])],"");
+    const width = input("width_m","默认计价宽度 / 米",p.width_m,{min:.01,placeholder:"留空即停用估算"});
+    const prices = new Map(Object.entries(catalog).map(([id,spec])=>[id,priceRow(id,spec,p.rates[id] || spec,plan.method_limits?.[id] || {})]));
+    const message = el("p","fine");
+    const copy = button("复制宽度和单价",async()=>{
+      const source = from.lastChild.value;
+      if (!source) { message.textContent="请先选择要沿用的项目。"; return; }
+      copy.disabled = true;
+      try {
+        const other = await api(byProject(source,"parameters"));
+        width.lastChild.value=other.parameters.width_m ?? "";
+        let count=0;
+        for (const [id,controller] of prices) {
+          const value=other.parameters.rates[id] || other.catalog[id];
+          if (value) { controller.set(value); count++; }
+        }
+        message.textContent="已复制宽度和 "+count+" 项工法价格。预算、决策目标和阈值保持本项目的设置。保存后生效。";
+      } finally { copy.disabled=false; }
+    });
+    const year = creating ? null : s.meta.years.at(-1);
+    const moneyFields = el("div","parameter-section",
+      others.length>0 && el("div","inherit",el("div","inherit-fields",from,copy),message),
+      width,note("优先用原表面积，其次用原表宽度与桩号长度。仍缺面积时才采用项目宽度，留空关闭估算。","fine"),
+      !creating && el("p","fine","当前按项目宽度估算 "+number(s.meta.estimated_area_count)+" 个单元。"),
+      el("h3","","年度试排"),el("div","grid",amount("budget_yuan","年度养护预算 / 万元",p.budget_yuan,.000001),
+        amount("voi_budget_yuan","补测预算 / 万元",p.voi_budget_yuan)),
+      el("h3","","五年规划"),amount("total_yuan","五年总额 / 万元",plan.total_yuan),
+      el("div","annual-grid",annual.map((v,i)=>amount("cap_"+i,(year ? year+i+1+" 年" : "第 "+(i+1)+" 年")+" / 万元",v))),
+      note("五年总额与年度上限同时生效。只设总额时按需求分配，只设逐年额度时空白年份不安排支出。填 0 表示当年不安排，全部留空仅列需求与估价。","fine"));
+    const confirm = Object.assign(el("input"),{type:"checkbox",name:"same_unit",checked:!!plan.mqi_same_unit});
+    const targets=el("div","parameter-section",select("metric","优化指标",metricChoices,plan.metric || "PQI"),
+      el("div","grid",index("cutoff","项目达标分界 / 分",plan.cutoff),index("target_percent","期望达标里程占比 / %",plan.target_percent)),
+      note("留空按技术等级选取。自定义分界后，未填写目标比例的组按可达里程最大化。规范对照始终保留。","fine"),
+      table(["公路技术等级","分界","PQI 目标","MQI 目标"],Object.entries(defaults.targets).map(([name,t])=>[
+        name,(t.cutoff===90 ? "优等" : "优良")+" ≥ "+t.cutoff,pct(t.PQI),pct(t.MQI)])),
+      note("JTG 5210—2018 表 4.0.1、4.0.2 和 JTG 5110—2023 表 3.5.2。比例按有效评定长度计算，分母和覆盖率随结果显示。","fine"),
+      el("label","check-line",confirm,"我已确认 MQI 与 PQI 是同一评定单元、同一统计范围"),
+      note("只提供 MQI 分级或路线级均值时请勿勾选。对齐后，推演采用路面分项变化，其余分项保持不变。","fine"));
+    const matrix = matrixEditor(defaults,plan);
+    const triggers=el("div","parameter-section",el("h3","","修复养护复核线"),
+      note("JTG 5110—2023 第 5.2.2 条给出建议区间。这里取中等级中点 75 分作为初值，可在 70 至不足 80 分内调整。任一适用指标低于复核线时转入修复调查，RDI 用于沥青路面。","fine"),
+      el("div","annual-grid",Object.entries(defaults.repair).map(([k,v])=>index("repair_"+k,k.toUpperCase()+" <",plan.repair?.[k] ?? v,{min:70,max:79.999,required:true}))),
+      el("h3","","预防养护条件"),note("JTG/T 5310—2026 表 5.3.2-1、5.3.2-2。每组条件满足一行即可，同一行需全部满足。调整作为项目情景，仍核验工法适用性与安全条件。","fine"),
+      ...matrix.blocks);
+    const costs=el("div","parameter-section",select("cost_basis","项目库计价口径",[["hi","上限价"],["mid","中位价"],["lo","下限价"]],plan.cost_basis || "hi"),
+      note("单价单位为元/㎡。可填价格区间，或输入中位价后设为固定价。标线、清扫、预处理和每段进场费另计。","fine"),
+      ...[...prices.values()].map(o=>o.block));
+    const requireAll = Object.assign(el("input"),{type:"checkbox",checked:!!plan.enforce_targets});
+    targets.prepend(select("strategy","项目库默认方案",strategies,plan.strategy || "quality"));
+    targets.append(el("label","check-line",requireAll,"各年度、各等级均须满足目标（硬约束）"),
+      note("不勾选时，先尽量缩小技术目标缺口。设为硬约束后，覆盖不全或无可行方案时仅列需求，不生成虚假的达标方案。","fine"));
+    const useLiterature=Object.assign(el("input"),{type:"checkbox",checked:plan.use_published_carbon!==false});
+    const impacts=new Map();
+    const impactSection=el("div","parameter-section",el("h3","","方案比较"),
+      el("div","grid",index("retention","改善保留比例 / %",plan.retention_percent??80,{min:.01,required:true}),
+        index("discount","年折现率 / %",(plan.discount_rate??.04)*100,{required:true})),
+      note("保留比例为项目试算参数。先求可补足的达标里程年，再在保留相应比例的条件下求最大改善量。节约资金、低碳和净收益方案都要保留这两项成果的设定比例。","fine"),
+      input("carbon_cap","规划期排放上限 / 吨 CO₂e",plan.carbon_cap_t,{min:0,placeholder:"留空不限制"}),
+      el("label","check-line",useLiterature,"采用论文中的同名工法参考值，项目输入优先"),
+      note(defaults.carbon_source+"。仅计材料生产、运输、施工，不含运营阶段。参考情景不代表本地实测排放。","fine"),
+      note("缺因子的工法不能进入限碳或低碳方案。要算净收益，请同时填入相对不新增养护的年通行成本节约、一次性施工干扰费。确认无干扰费可填 0。","fine"));
+    for (const [id,spec] of Object.entries(catalog)) {
+      const x=plan.impacts?.[id] || {}, ref=defaults.carbon[id];
+      const carbon=input("carbon_"+id,"三阶段排放 / kg CO₂e·㎡⁻¹",x.construction_kg_m2,{min:0,placeholder:ref==null ? "缺少参考值" : "参考 "+ref});
+      const saving=input("saving_"+id,"年通行成本节约 / 元·㎡⁻¹",x.annual_user_saving_yuan_m2,{min:0});
+      const delay=input("delay_"+id,"一次性干扰费 / 元·㎡⁻¹",x.disruption_yuan_m2,{min:0});
+      const source=Object.assign(el("input"),{type:"text",value:x.source || "",maxLength:160,placeholder:"如本地区定额、核算表及年份"});
+      const heading=el("span");
+      const update=()=>{
+        const manual=read(carbon.lastChild);
+        heading.textContent=spec.name+" · "+(manual!=null ? "项目 "+manual : useLiterature.checked && ref!=null ?
+          "文献 "+ref : "待补碳因子")+(manual!=null || useLiterature.checked && ref!=null ? " kg CO₂e/㎡" : "");
+        carbon.lastChild.placeholder=useLiterature.checked && ref!=null ? "参考 "+ref : "无项目数据";
+      };
+      carbon.lastChild.oninput=update;useLiterature.addEventListener("change",update);update();
+      impactSection.append(disclosure(heading,el("div","grid",carbon,el("label","","本地参数出处",source),saving,delay)));
+      impacts.set(id,()=>({construction_kg_m2:read(carbon.lastChild),annual_user_saving_yuan_m2:read(saving.lastChild),
+        disruption_yuan_m2:read(delay.lastChild),source:source.value.trim() || "项目设置"}));
+    }
+    const sections=[["宽度与资金",moneyFields],["优化目标",targets],["养护阈值",triggers],["工法单价",costs],["经济与环境",impactSection]];
+    const tabs=el("div","parameter-tabs");
+    const activate = i=>sections.forEach(([,block],j)=>{block.hidden=i!==j;tabs.children[j].setAttribute("aria-pressed",String(i===j));});
+    sections.forEach(([name],i)=>tabs.append(button(name,()=>activate(i))));
+    activate(0);
+    const error=el("div","error");error.hidden=true;error.setAttribute("role","alert");
+    const submit=Object.assign(el("button","primary",creating ? "应用到新项目" : "保存项目参数"),{type:"submit"});
+    const form=el("form","parameter-form",tabs,...sections.map(a=>a[1]),
+      el("div","parameter-footer",error,el("div","flex",button("取消",()=>$("drawer").close()),submit)));
+    form.noValidate=true;
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if (form.inert) return;
+      const fields=form.elements;
+      const invalid = form.querySelector("input:invalid");
+      if (invalid) {
+        activate(sections.findIndex(([,block])=>block.contains(invalid)));
+        for (let parent=invalid.parentElement;parent!==form;parent=parent.parentElement) if (parent.tagName==="DETAILS") parent.open=true;
+        invalid.reportValidity();return;
+      }
+      error.hidden=true;
+      try {
+        const rates={},limits={},repair={};
+        for (const [id,x] of prices) {
+          const v=x.get();
+          if (v.price_lo>v.price_mid || v.price_mid>v.price_hi) { activate(3);x.block.open=true;throw new Error(catalog[id].name+" 需满足下限价 ≤ 中位价 ≤ 上限价。"); }
+          if (!same(v,catalog[id])) rates[id]=v;
+          const entries=x.limits();
+          if (Object.keys(entries).length) limits[id]=entries;
+        }
+        for (const [k,v] of Object.entries(defaults.repair)) if (read(fields["repair_"+k])!==v) repair[k]=read(fields["repair_"+k]);
+        const factors=Object.fromEntries([...impacts].map(([k,get])=>[k,get()]).filter(([,x])=>
+          x.construction_kg_m2!=null || x.annual_user_saving_yuan_m2!=null || x.disruption_yuan_m2!=null));
+        const parameters={width_m:read(fields.width_m),budget_yuan:yuan(fields.budget_yuan),
+          voi_budget_yuan:yuan(fields.voi_budget_yuan),rates,planning:{
+            total_yuan:yuan(fields.total_yuan),annual_yuan:annual.map((_,i)=>yuan(fields["cap_"+i])),
+            metric:fields.metric.value,cutoff:read(fields.cutoff),target_percent:read(fields.target_percent),
+            mqi_same_unit:confirm.checked,cost_basis:fields.cost_basis.value,method_limits:limits,
+            strategy:fields.strategy.value,discount_rate:read(fields.discount)/100,retention_percent:read(fields.retention),
+            enforce_targets:requireAll.checked,carbon_cap_t:read(fields.carbon_cap),use_published_carbon:useLiterature.checked,
+            impacts:factors,repair,preventive:matrix.collect()}};
+        form.inert=true;
+        if (creating) { book.parameters=parameters; done(); }
+        else {
+          const meta=await api(byProject(s.meta.project_id,"parameters"),{parameters,expected_version:result.expected_version});
+          if (ui.state()!==s) return;
+          ui.update(s,meta);
+        }
+        $("drawer").close();
+        if (!creating) {
+          toast("已保存本项目参数。历史版本保持原值。");
+          if (!$("science").hidden) await openTab(s.tab);
+        }
+      } catch(e) {error.textContent=e.message;error.hidden=false;}
+      finally {form.inert=false;}
+    };
+    drawer(creating ? "新项目参数" : "参数与预算 · "+s.meta.project_id,form);
+  }
+
+  function rates(data) {
+    if (!data) return null;
+    const rows=Object.entries(data).filter(([,v])=>v.confirmed && v.good.evaluated_m);
+    if (!rows.length) return null;
+    return el("div","quality-rates",table(["原表指标","优良路率 ≥80","优等路率 ≥90","优良 / 有效评定公里","长度覆盖率"],rows.map(([k,x])=>[
+      k,pct(x.good.percent),pct(x.excellent.percent),number(x.good.passed_m/1000,3)+" / "+number(x.good.evaluated_m/1000,3),pct(x.good.coverage_percent)])),
+      note("按评定单元长度计，方向和车道分别计量。单元公里合计不等于路线净里程。","fine"));
+  }
+
+  function tradeoffs(summary,rerun) {
+    const chosen=summary.alternatives.find(x=>x.strategy===summary.strategy);
+    const body=el("div","library-comparison");
+    if (summary.alternatives.length) {
+      body.append(table(["方案","拟支出","费用现值","达标缺口¹","改善量²","每万元改善²","吨 CO₂e","用户净收益现值³",""],summary.alternatives.map(x=>{
+        const active=x.strategy===summary.strategy;
+        const title=active ? tag(x.name,"verified") : x.name;
+        return [title,wan(x.spend_yuan),wan(x.pv_yuan),number(x.shortfall_km_year,2),number(x.score_km_year,2),
+          number(x.improvement_per_wan,3),number(x.carbon_t,3),wan(x.net_benefit_yuan),
+          !x.available ? tag("条件不足","warn") : active ? "当前方案" : rerun ? button("查看明细",()=>rerun(x.strategy),"link") : "已存摘要"];
+      })),note("¹ 各组逐年距目标还差的公里数之和。² 改善量按指标分 × 评定公里 × 年累计，单位资金采用费用现值。³ 通行成本节约扣除施工干扰和养护支出，仅在参数齐全时计算。","fine"));
+      const lower=summary.minimum_closed_km_year;
+      body.append(note("费用、低碳和净收益方案共用下限，至少弥补 "+number(lower,3)+" 公里年，改善量不少于 "+number(summary.minimum_improvement,3)+" 分·公里·年。","fine"));
+      if (chosen?.available) {
+        const known=summary.alternatives.filter(x=>x.available && x.carbon_t!=null && x.sections>0);
+        if (known.length>1) {
+          const a=known.reduce((a,b)=>a.carbon_t<b.carbon_t ? a : b);
+          const b=known.reduce((a,b)=>a.carbon_t>b.carbon_t ? a : b);
+          if (b.carbon_t-a.carbon_t>1e-6) body.append(note(a.name+"比"+b.name+"少排 "+number(b.carbon_t-a.carbon_t,3)+" 吨 CO₂e，费用现值差 "+wan(a.pv_yuan-b.pv_yuan)+"，请同时核对改善量。"));
+        }
+      }
+    }
+    for (const [k,names] of Object.entries(summary.missing_factors || {})) {
+      if (names.length) body.append(note((k==="carbon_t"?"缺碳因子":"缺用户成本参数")+" · "+names.join("、"),"fine"));
+    }
+    if (summary.alternatives.some(x=>!x.available)) body.append(note("条件不足表示可比参数缺失，或有参数的工法无法达到共同改善下限。未以其他方案替换。","diagnostic"));
+    return body;
+  }
+
+  function targetsTable(d) {
+    const hasPlan=d.selected_available;
+    const rows=d.assessments.map(x=>[x.year,x.group,"≥ "+x.cutoff,pct(x.target_percent),pct(x.baseline_percent),
+      hasPlan ? pct(x.percent) : "—",x.gap_pp==null ? "—" : x.gap_pp>.00001 ? tag(number(x.gap_pp,2)+" 个百分点","warn") :
+      tag(x.evaluated_units===x.units ? "已达标" : "覆盖内达标",x.evaluated_units===x.units?"verified":"warn"),
+      number(x.passed_m/1000,3)+" / "+number(x.evaluated_m/1000,3),pct(x.coverage_percent),
+      x.standard_cutoff==null?"—":"≥ "+x.standard_cutoff+" · "+pct(x.standard_percent)+" / "+pct(x.standard_target)]);
+    const basis=hasPlan ? "方案" : "基线";
+    return table(["年份","道路分组","分界","目标比例","不新增养护","方案情景",basis+"差距",basis+"达标 / 有效公里","覆盖率","规范分界 · "+basis+" / 目标"],rows);
+  }
+
+  async function tab(s,version) {
+    const p=s.meta.parameters;
+    if (!p) throw new Error("请先选择已导入的地区项目。");
+    const saved=await api(projectURL("libraries"));
+    if (version!==ui.revision()) return;
+    const selections=s.libraryChoice || {};
+    const horizon=select("library-horizon","规划期",[["1","年度项目库"],["5","五年规划项目库"]],selections.horizon || 5);
+    const route=select("library-route","范围",[["","全项目"],...currentRoutes(s.meta).map(k=>[k,k+" · "+ui.routeName(k)])],selections.route_id||"");
+    const metric=select("library-metric","评价指标",metricChoices,selections.metric || p.planning.metric);
+    const strategy=select("library-strategy","方案偏好",strategies,selections.strategy || p.planning.strategy);
+    const result=el("div","library-results"), tip=el("div"), savedList=el("div");
+    const editor=button("项目参数与预算",()=>edit(s),"","filter");
+    const generate=button("生成预览",()=>run(),"primary","stack");
+    const override=amount("preview-total","本次试算总额 / 万元",selections.investment_yuan,.000001);
+    override.lastChild.placeholder="沿用项目参数";
+    const property=el("div","library-options",horizon,route,metric,strategy,override);
+    const error=el("div","error");error.hidden=true;
+    const top=panel("stack","养护项目库",property,tip,el("div","library-actions",editor,generate),error,savedList);
+    $("bench").replaceChildren(top,result);
+    function updateTip() {
+      const five=horizon.lastChild.value==="5", origin=s.meta.years.at(-1);
+      const plan=p.planning;
+      const text = five ? "五年总额 "+wan(plan.total_yuan)+" · 已设 "+plan.annual_yuan.filter(v=>v!=null).length+" 个年度上限" : "年度预算 "+wan(p.budget_yuan);
+      const year=five ? (origin+1)+"–"+(origin+5) : origin+1;
+      tip.replaceChildren(el("div","tagline",tag(year+" 年","mode"),tag(text),
+        tag("折现率 "+pct(100*plan.discount_rate)),tag(plan.carbon_cap_t==null?"未限碳":"排放上限 "+number(plan.carbon_cap_t,3)+" 吨")));
+      if (override.lastChild.value) tip.append(note("本次总额 "+wan(yuan(override.lastChild))+"，只影响这次预览。"+(five?"仍遵守已设置的逐年上限。":""),"fine"));
+      if (s.meta.input_coverage.pricing<s.meta.unit_count) tip.append(note("计价基础字段齐全 "+number(s.meta.input_coverage.pricing)+" / "+number(s.meta.unit_count)+" 个单元。其余需求保留在待核清单。","fine"));
+    }
+    function list() {
+      const entries=saved.libraries.map(x=>[x.id,new Date(x.created_at).toLocaleString("zh-CN")+" · "+
+        (x.horizon===5?"五年":"年度")+" · "+(x.route_id || "全项目")+" · "+x.metric+" · "+strategyName(x.strategy)+" · "+wan(x.spend_yuan)]);
+      if (!entries.length) return;
+      const versions=select("library-saved","已保存版本",[["","选择已有项目库"],...entries],s.libraryPage?.summary.id || "",id=>{
+        if (id) action(()=>api(projectURL("libraries/"+id)));
+      });
+      savedList.replaceChildren(versions);
+    }
+    function request() {
+      return {expected_version:s.meta.parameter_version,route_id:route.lastChild.value || null,investment_yuan:yuan(override.lastChild),
+        horizon:+horizon.lastChild.value,metric:metric.lastChild.value,strategy:strategy.lastChild.value};
+    }
+    let serial=0;
+    async function action(load,description="正在读取项目库…",scroll=true) {
+      const seq=++serial;
+      top.inert=result.inert=true;
+      error.hidden=true;
+      const waiting=loading(description);top.append(waiting);
+      try {
+        const page=await load();
+        if (version!==ui.revision() || seq!==serial) return;
+        s.libraryPage=page;
+        render(page);list();
+        if (scroll) result.scrollIntoView({block:"start"});
+      } catch(e) {
+        if (version===ui.revision()) {error.textContent=e.message;error.hidden=false;error.scrollIntoView({block:"nearest"});}
+      } finally {waiting.remove(); if (seq===serial) top.inert=result.inert=false;}
+    }
+    function run(preference) {
+      if (preference) strategy.lastChild.value=preference;
+      if (!override.lastChild.reportValidity()) return;
+      s.libraryChoice=request();
+      s.libraryFilters={};
+      return action(()=>api(projectURL("libraries/preview"),s.libraryChoice),"正在检查入库窗口、连续施工条件和多目标资金方案…");
+    }
+    function render(page) {
+      const d=page.summary, preview=d.id.startsWith("draft_"), stale=d.parameter_version!==s.meta.parameter_version;
+      const canSelect=preview && !stale;
+      const filters=s.libraryFilters || {};
+      const inspect=button("参数快照",()=>drawer("该版项目参数",details("计价与规划参数",d.parameters),details("标准锚点",d.references)));
+      const actions=el("div","library-actions",inspect,
+        Object.assign(el("a","btn","导出完整 CSV"),{href:projectURL("libraries/"+d.id+"/download"),download:""}),
+        canSelect && button("保存此版项目库",()=>action(async()=>{
+          const next=await api(projectURL("libraries/"+d.id+"/save"),{});
+          saved.libraries.unshift(next.summary);
+          s.libraryFilters={};
+          toast("已保存独立版本，后续调整不会覆盖本次结果。");return next;
+        },"正在保存参数与项目明细…",false),"primary"));
+      const overview=panel("stack",(preview?"预览 · ":"已保存 · ")+(d.route_id||"全项目")+" · "+d.years[0].year+
+        (d.horizon===5?"–"+d.years.at(-1).year:"")+" · "+d.metric+" · "+strategyName(d.strategy),
+        metrics([["首次需求",number(d.demand_count)+" 条"],["待核",number(d.counts["待核"]||0)+" 条"],
+          ["拟安排",number(d.scheduled_sections)+" 段"],["资金占用",d.selected_available ? wan(d.spend_yuan) : "未试排"]]),
+        note(d.solver_status,d.scheduled_sections ? "notice" : "diagnostic"),actions);
+      if (stale) overview.append(note("本版使用此前参数，按原值显示。请重新生成以应用当前设置。","diagnostic"));
+      for (const n of d.limitations || []) overview.append(note(n,"fine"));
+      if (d.investment_yuan!=null) overview.append(note("此版使用单次试算总额 "+wan(d.investment_yuan)+"，项目默认预算未变。","fine"));
+      overview.append(disclosure("统计口径与边界",d.notes.map(n=>note(n,"fine")),rates(d.observed),details("需求分类",d.categories)));
+      const compare=tradeoffs(d,canSelect ? key=>{
+        horizon.lastChild.value=d.horizon;route.lastChild.value=d.route_id||"";metric.lastChild.value=d.metric;
+        override.lastChild.value=money(d.investment_yuan);updateTip();return run(key);
+      }:null);
+      const funds=table(["年份","可用上限¹","新增需求","当年施工段","拟安排单元","养护支出","费用现值","吨 CO₂e","年末储备","年末待核"],
+        d.years.map(y=>[y.year,wan(y.cap_yuan),number(y.new_demands),number(y.sections),number(y.funded_units),d.selected_available?wan(y.spend_yuan):"—",
+          wan(y.pv_yuan),number(y.carbon_t,3),number(y.open_reserve),number(y.open_pending)]));
+      const plan=panel("chart","逐年计划与目标缺口",funds,
+        note("¹ 已设总额时，未单设上限的年份共用该总额。年末储备含计划以后年度实施的项目，逐年结转。金额只计入实施年。","fine"),
+        !d.selected_available && note("当前只列无新增养护基线，未获得可执行的预算情景。","diagnostic"),
+        targetsTable(d),note("按方向和车道的评定长度计。覆盖率只针对已知长度，缺测不计为达标。","fine"));
+      if (d.assessments.some(x=>x.gap_pp>0)) plan.append(note("部分年份仍有缺口。可对照上表检查预算、未定价工法和待核项，再调整项目阈值并预览新版本。","diagnostic"));
+      const rows=el("div");
+      const years=select("library-year","当年施工及在库项目",[["","全部年份"],...d.years.map(y=>[y.year,y.year+" 年"])],filters.year || "");
+      const status=select("library-status","按状态",[["","全部状态"],...["拟安排","储备","待核"].map(k=>[k,k])],filters.status || "");
+      async function pageAt(offset) {
+        const next={offset,year:years.lastChild.value,status:status.lastChild.value};
+        await action(async()=>{
+          const nextPage=await api(projectURL("libraries/"+d.id,next));
+          s.libraryFilters=next;return nextPage;
+        },"正在筛选项目明细…",false);
+        if (version===ui.revision()) $("library-rows")?.scrollIntoView({block:"start"});
+      }
+      years.lastChild.onchange=status.lastChild.onchange=()=>pageAt(0);
+      const previous=button("上一页",()=>pageAt(Math.max(0,page.offset-50)));
+      const next=button("下一页",()=>pageAt(page.offset+50));
+      previous.disabled=!page.offset;next.disabled=page.offset+page.rows.length>=page.count;
+      const rowStatus=r=>r.scheduled_year ? "储备 · 拟于 "+r.scheduled_year+" 年实施" : r.status;
+      const showRow=r=>drawer("项目明细 · "+r.route_id+" "+extent(r),
+        el("div","tagline",tag(rowStatus(r)),tag(r.category),tag(r.area_source || (r.area_estimated?"按项目宽度估算":"原表工程量或待补"))),
+        note(r.trigger),table(["项目","本版值"],[["需求年 / 依据年",r.demand_year+" / "+r.basis_year],["原表",r.source_locator],
+          ["单元",r.segment_id],["方向 / 车道",[r.direction_code||"待核",r.lane_code||"待核"].join(" / ")],
+          ["面积",number(r.area_m2,2)+" ㎡"],["估价工法",r.method],["估价适用年",r.estimate_year],["单元变动费",wan(r.estimate_yuan)],
+          ["本行承担进场费",wan(r.setup_yuan)],["当年无新增养护 / 实施后",number(r.before,2)+" / "+number(r.after,2)],
+          ["费用现值",wan(r.pv_yuan)],["吨 CO₂e",number(r.carbon_t,4)],["碳因子出处",r.carbon_source],
+          ["通行节约扣干扰后现值",wan(r.user_saving_pv_yuan)],["净收益现值",wan(r.net_benefit_yuan)],["用户成本出处",r.user_source]]),
+        r.pci_path && table(["年份","基线 PCI","无新增养护需求",d.metric+" 基线",d.metric+" 方案"],
+          d.years.map((y,i)=>[y.year,number(r.pci_path[i],2),r.need_path[i],number(r.baseline_path[i],2),number(r.plan_path[i],2)])),
+        r.pending?.length>0 && note("待核 · "+r.pending.join("、"),"diagnostic"),details("工法证据与原始定位",r));
+      rows.append(el("div","library-actions",years,status,el("span","fine",number(page.count)+" 条 · 第 "+(page.offset/50+1)+" 页"),previous,next));
+      if (page.rows.length) rows.append(table(["年份","状态","路线 / 桩号","方向 · 车道","需求类别","工法","面积 ㎡","拟支出","待核事项"],
+        page.rows.map(r=>[r.year,tag(rowStatus(r),r.status==="待核"?"warn":r.status==="拟安排"?"verified":"neutral"),
+          button(r.route_id+" "+extent(r),()=>showRow(r),"link"),[r.direction_code,r.lane_code||"待核"].filter(Boolean).join(" · "),
+          r.category,r.method,number(r.area_m2,1)+(r.area_estimated?" *":""),r.scheduled_year?"—":wan(r.allocated_yuan),r.pending?.join("、")||"—"])));
+      else rows.append(note("此范围没有项目记录。","fine"));
+      const unitPanel=panel("route","项目明细",rows,note("列示拟实施年或首次需求年。筛选年度时，拟安排只计当年施工，以后年度的计划列入储备。点击路线与桩号查看逐年走势和原表位置。* 表示按项目宽度估算。","fine"));
+      unitPanel.id="library-rows";
+      result.replaceChildren(overview,...(compare.childElementCount?[panel("split","多目标方案比较",compare)]:[]),plan,unitPanel);
+    }
+    property.onchange=e=>{if(e.target===horizon.lastChild) override.lastChild.value="";updateTip();s.libraryChoice=request();};
+    list();updateTip();
+    if (s.libraryPage) render(s.libraryPage);
+    else if (s.previewFromChat) {s.previewFromChat=false;await run();}
+    else result.append(panel("route","从需求到实施年份",note("选择年度或五年规划，先生成预览。符合触发条件但资料不足的路段进入待核清单，满足试排条件的项目按资金和目标安排年份。确认后可保存独立版本。","fine")));
+  }
+  return {edit,tab,rates};
+}

@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-16）
 
-> **阅读提示**　按时间正序追加。最新记录见 [V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)，此前为 [V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)，此前为 [V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -22,6 +22,7 @@
 | **Phase F 独立运行** | 2026-12-16 | Agent V5.2 · `agent_v5` · 8782 | 移除旧版代码，独立 PCI 8 项通过，离线和模拟各 19 通过、0 失败、11 待评 | [迁移与离线核验](#agent-v5-standalone-20261216) |
 | **Phase F 地区导入** | 2026-12-16 | Agent V5.2 中文字段匹配 | 5 张年度表分别导入，缺测与零值分开保留，支持查看原表分级 | [操作和回归](#agent-v5-import-20261216) |
 | **Phase F 地区分析** | 2026-12-16 | Agent V5.2 多年路况与本地资料 | 5 张年度表合并复核，按范围查询全量实测和五年 PCI 情景，按资料来源定位复核单元 | [操作、模型边界与核验](#agent-v5-regional-20261216) |
+| **Phase F 地区规划** | 2026-12-16 | Agent V5.2 项目参数、插值审计与多期优化 | 单年空缺按原实测补值，逐年预测轨迹用于年度或五年规划，核验分年预算、路率、成本与碳排放 | [方法](agent_v5_five_year_planning.md) · [验收](#agent-v5-planning-20261216) |
 
 ---
 
@@ -2084,5 +2085,43 @@ workdir="$(mktemp -d /private/tmp/roadkg-years.XXXXXX)"
 uv run --locked --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$workdir/full-final" --tb=short -W error::FutureWarning -q tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5 -o addopts='' -ra
 uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --split all --agents v5 --out "$workdir/replay_final" --mode offline
 uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --split all --agents v5 --out "$workdir/replay_final" --mode mock
+uv run --locked --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+<a id="agent-v5-planning-20261216"></a>
+## 2026-12-16　Phase F · 地区插值、参数与年度及五年养护项目库
+
+**交付范围**　仅升级 Agent V5.2 的地区项目计算、对话、导入和工作台。使用方法、研究依据、公式及适用范围见[五年规划与验算](agent_v5_five_year_planning.md)。保留默认研究路网、历史回执和原会话年度试排流程，不修改研究模型、原始检测文件、盲评资料或历史发布。
+
+- **输入与插值**　确认时逐行核查基础条件，严格建库另查最新年度可定位、可计价条件。多表先联合再判断中间一年空缺。只在同一单元和相同口径、前后两年均有原实测时线性插值。原记录、估计记录和异常值分开，旧项目可只读派生。下载列出两端值、年份、原工作表、行和可定位的列。禁止把补值作为实测路率、监督标签或回看真值。
+- **模型与对话**　最低分档在地区层按训练样本估计连续损失，回升记零损失。增加截至上一年的滚动回看，列出配对数、偏差、平均绝对误差、沿用上年误差与实测回升比例。滚动回看不作外部精度证明。建库缺项与路况实测使用不同查询参数。工具不可用、证据未核实或模型失败时给出分阶段诊断，已核验的部分与失败项分开。未静默切换到本地回答。
+- **项目参数**　可从其他项目复制计价宽度和工法单价，预算、目标、阈值和环境参数保持项目独立。已保存版本保有快照，参数版本变更时拒绝保存过期预览。可对照规范分界、目标与项目值，分开核查评定长度、达标长度与覆盖率。
+- **计算节点**　A4 的 `preview_maintenance_library` 和工作台使用同一组预测轨迹。输出年度或五年首次需求、逐年储备、待核、施工段、资金占用、目标缺口、改善量及每万元改善。多期整数规划同时约束总额与年上限，连续施工段只计一次进场费。碳排放按论文同名工法参考情景或自填来源核算。只有用户通行节约与施工干扰数据齐全时才计算净收益。每个单元期内最多一次施工，不覆盖未核定修复工程、交通均衡、使用阶段排放或残值。
+
+### 复核和结果
+
+- [中间年缺失、截止年份及低分档](../tests/agent_v5/test_annual_gaps.py)与[地区工作流](../tests/agent_v5/test_regional_workflow.py)覆盖缺行、缺列、宽表、哨兵值、零值、跨材质、连续缺年及后一年变动不影响前期预测。五张年度表在临时副本完成合并、严格拒绝、补值逐项复算、需求预览、保存与 CSV 复核。未把外部样表或地区结果写入仓库。
+- 本机已导入版本与当前工作簿的文件摘要不同。按路线、单元和年份逐项比对后，共有检测字段、插值明细、逐年预测及需求记录全部一致。当前导入多记录了面积换算来源。对照回看中，低分组的平均绝对误差高于沿用上年实测的误差，预测偏低，实际应用前应核查养护与检测变化。
+- [规划测试](../tests/agent_v5/test_regional_library.py)独立穷举 125 种配置，核对达标、改善、费用、低碳、净收益五项目标和进场费。五年合成项目首年无资金、后四年各 18 万元上限，优先达标方案名义支出 57.30 万元，折现约 50.00 万元。初始年度零支出，后续拟安排仅计入相应施工年。
+- 隔离 Chrome 覆盖桌面和 390 像素窄屏、整张中间表缺 PCI、参数复制、项目库筛选与明细、回看、两次连续提问及模拟 HTTP 429 和 500。旧版临时服务在清单切换后按预期拒绝新摘要，同步重启测试实例后复测通过。
+- 联合回归在候选副本 **689 项通过**（192.96 秒），正式工作区 **689 项通过**（188.67 秒）。初次预检中保护目录软链导致路径保护用例失败，第二次副本缺少 F0 登记的一个隐藏文件。补齐原样副本后从头执行，无绕过校验或修改受控基线。独立 PCI 离线验收 8 项全部通过。
+- 离线与模拟 HTTP 各 30 题、53 轮，均 19 通过、0 失败、11 待人工复核，实际外部请求 0 次。冻结题库未改。预期拦截与故障注入须核对未通过核验、明确错误、无替代调用和发布状态，未将失败回执改判为有效答案。结果仅存本地 `results/research/agent_v5/planning_20261216/replay_final/`。
+- [切换前清单及核验代码](../archive/pre_agent_v5_feedback_20261216/SHA256SUMS)保留快照。主线 191 项中修改 45 项，增加 10 项，原有受控资产 150 项摘要未变，登记 3 个快照文件。现行清单 SHA-256 为 `a1095e85046395371f64af714ad0b30e271be4da6bf909ce724a3282783fc804`。候选与正式核验输出相同，现行 201 项、Phase E 376 项、F0 九份 830 项、未暴露基准 74 项及历史发布校验均无漂移。
+- 本机 8782 在无活动连接时正常停止，首次重新登记未就绪，确认监听空闲后按相同 launchd 标签及原 live / Pro 配置恢复。仅用 GET 核对项目与会话、逐轮原文摘要、项目文件哈希、模型配置及调用数，重启前后一致。五个前端文件逐字节相符。已导入项目的插值、五年预测和一年回看与隔离复算一致。未代用户导入、创建会话或发起在线模型请求。
+
+### 复现
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export MPLCONFIGDIR=/private/tmp/roadkg-mpl
+workdir="$(mktemp -d /private/tmp/roadkg-planning.XXXXXX)"
+node --check app/agent_v5/app.js
+node --check app/agent_v5/planning_ui.js
+(cd archive/pre_agent_v5_feedback_20261216 && shasum -a 256 -c SHA256SUMS)
+uv run --locked --no-sync python -B -m pytest -p no:cacheprovider --tb=short -W error::FutureWarning -q -o addopts='' -ra --basetemp="$workdir/full" tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/prediction_v3_2/run_v5_acceptance.py --out "$workdir/pci"
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --split all --agents v5 --out "$workdir/replay" --mode offline
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --split all --agents v5 --out "$workdir/replay" --mode mock
 uv run --locked --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
 ```

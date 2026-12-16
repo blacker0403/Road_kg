@@ -175,10 +175,16 @@ def test_reference_columns_are_separate_from_scores_and_maintenance(tmp_path):
     assert units.patch_area_m2.tolist() == ["0", "15"] and units.traffic_class.tolist() == ["轻交通", "轻交通"]
 
 
-def test_pci_marker_exclusion_is_reported_separately_from_zero(tmp_path):
+def test_pci_marker_blocks_import_while_zero_remains_measured(tmp_path):
     path = tmp_path/"missing.csv"
     frame = regional_rows().assign(年份=2025, PCI=["-", 0])
     frame.to_csv(path, index=False)
+    proposal = propose_schema_mapping(path)
+    assert proposal.profile["required_checks"]["PCI"] == {"field": "pci_standard_t", "count": 1, "rows": [2], "gaps": 1}
+    with pytest.raises(ValueError, match="标准 PCI.*missing.csv!R2.*补全"):
+        confirm_and_ingest("missing", path, proposal, projects_root=tmp_path)
+    assert not (tmp_path/"missing").exists()
+    frame.assign(PCI=[83, 0]).to_csv(path, index=False)
     meta = confirm_and_ingest("missing", path, propose_schema_mapping(path), projects_root=tmp_path)
-    assert meta.import_issues["excluded_observations"] == 1 and meta.unit_count == 1
-    assert WorkspaceManager(tmp_path).units("missing").pci_standard_t.tolist() == [0]
+    assert meta.import_issues["excluded_observations"] == 0 and meta.unit_count == 2
+    assert WorkspaceManager(tmp_path).units("missing").pci_standard_t.tolist() == [83, 0]

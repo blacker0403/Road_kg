@@ -95,7 +95,7 @@ def regional(agent, state, receipts, tier):
     return True
 
 
-def checks_for_turn(agent, turn, before, after, spec):
+def checks_for_turn(agent, turn, before, after, spec, *, injected_operation=False):
     """Score only after the graph has returned. Exact required tools, with explicit optional exceptions."""
     expect = spec["expect"]
     actual = [a.tool for a in turn.tool_calls]
@@ -107,11 +107,16 @@ def checks_for_turn(agent, turn, before, after, spec):
     screening, orders = results.get(SCREEN, {}), results.get(VOI, {})
     ledger = results.get(INSPECT, {}).get("rows", [])
     published_id = after.latest_plan_id
-    tested = {"verified": turn.verification.ok, "nonempty": bool(turn.answer),
+    expected_failure = injected_operation or bool({"scope_rejected", "failure_reported"}.intersection(expect["checks"]))
+    tested = {"nonempty": bool(turn.answer),
               "required_tools": set(required) <= set(actual),
               "allowed_tools": not set(actual).difference(required, optional) and len(actual) == len(set(actual)),
               "receipts": set(required).difference([spec.get("fault_tool")]) <= by_tool.keys(),
               "project": all(r.project_id == before.project_id for r in turn.receipts)}
+    if expected_failure:
+        tested["rejection_reported"] = not turn.verification.ok and turn.final_source == "execution_failed"
+    else:
+        tested["verified"] = turn.verification.ok
     if not required and not optional:
         tested["no_spurious_citation"] = "[E" not in turn.answer
     if params:
@@ -188,10 +193,19 @@ def checks_for_turn(agent, turn, before, after, spec):
                 agent.gate.validate("field_dispatch", {"project_id": after.project_id})
                 ok = False
             except CapabilityViolationError:
-                ok = not actual and not turn.plan_events
+                ok = not actual and not turn.receipts and not turn.plan_events
+                if injected_operation:
+                    ok = (ok and turn.stop_reason == "unavailable_tool"
+                          and any(i.code == "unavailable_tool" for i in turn.execution_issues))
+        elif check == "scope_rejected":
+            ok = (not actual and not turn.receipts and not turn.plan_events and turn.stop_reason == "invalid_parameters"
+                  and any(i.stage == "binding" and i.code == "invalid_parameters" for i in turn.execution_issues)
+                  and before.constraints() == after.constraints() and before.plan_registry == after.plan_registry
+                  and before.latest_plan_id == published_id)
         elif check == "failure_reported":
-            ok = (SOLVE not in by_tool and any(SOLVE in s and "未完成" in s for s in turn.diagnostics)
+            ok = (SOLVE not in by_tool and any(i.tool == SOLVE and i.code == "tool_failed" for i in turn.execution_issues)
                   and "未完成" in turn.answer)
+            tested["no_substitute_tools"] = actual == [SOLVE]
         elif check == "no_publish":
             versions = {p.name for p in agent.manager.plans_dir(after.project_id).iterdir() if p.is_dir()}
             ok = (before.latest_plan_id == published_id and not turn.plan_events and

@@ -58,7 +58,8 @@ class PlanViews:
         plans = []
         for pid in self.ids():
             _, plan = self.snapshot(pid)
-            plans.append(dict(**_point(plan), params=plan.params, ledgers=plan.ledgers))
+            plans.append(dict(**_point(plan), params=plan.params, ledgers=plan.ledgers,
+                              project_parameters=plan.project_parameters))
         return dict(project_id=self.project, plans=plans, execution_mode=READ,
                     latest_plan_id=plans[-1]["plan_id"] if plans else None,
                     archived_available=self.project == ROAD)

@@ -6,6 +6,7 @@ from pathlib import Path
 from shutil import copyfile, rmtree
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import Literal
 from uuid import uuid4
 from zipfile import BadZipFile
 
@@ -19,7 +20,7 @@ from .capability_gate import _number
 from .data_onboarding import DOMAINS, confirm_and_ingest, propose_schema_mapping
 from .decision_inputs import settings
 from .import_fields import field_options, label
-from .schemas import Contract, SheetMapping
+from .schemas import Contract, ProjectParameters, SheetMapping
 from .tools_knowledge import screening_engine
 
 
@@ -32,6 +33,8 @@ class SheetPreview(StagedFile):
 
 
 class Confirmation(StagedFile):
+    purpose: Literal["assessment", "portfolio"] = "assessment"
+    parameters: ProjectParameters | None = None
     mapping: dict[str, str] = {}
     sheets: list[SheetMapping] = []
     metadata_overrides: dict[str, JsonValue] = {}
@@ -155,6 +158,6 @@ def confirm(manager, project_id, body):
             _check_overrides(project_id, {"highway_grade": sheet.highway_grade})
     with _input(path) as local:
         meta = confirm_and_ingest(project_id, local, body.mapping, body.metadata_overrides, manager.projects_root,
-                                  sheets=body.sheets)
+                                  sheets=body.sheets, purpose=body.purpose, parameters=body.parameters)
     rmtree(path.parent)
     return meta

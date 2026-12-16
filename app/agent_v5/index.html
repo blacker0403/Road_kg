@@ -46,6 +46,8 @@
         <select id="project" aria-label="切换项目"></select>
         <button id="import-button" class="wide"><svg><use href="#icon-upload"/></svg>导入地区数据</button>
         <button id="region-button" class="wide" hidden><svg><use href="#icon-folder"/></svg>地区资料与分析</button>
+        <button id="parameter-button" class="wide" hidden><svg><use href="#icon-filter"/></svg>项目参数与预算</button>
+        <button id="library-button" class="wide" hidden><svg><use href="#icon-stack"/></svg>养护项目库</button>
       </section>
       <section>
         <label for="sessions" class="caption"><svg><use href="#icon-chat"/></svg>会话记录</label>
@@ -78,6 +80,7 @@
     <section id="science" hidden aria-label="研究工作台">
       <nav id="tabs" role="tablist" aria-label="研究视图">
         <button role="tab" id="tab-region" data-tab="region" aria-controls="bench" aria-selected="false" hidden>地区分析与资料</button>
+        <button role="tab" id="tab-library" data-tab="library" aria-controls="bench" aria-selected="false" hidden>养护项目库</button>
         <button role="tab" id="tab-forecast" data-tab="forecast" aria-controls="bench" aria-selected="true">路况与预测</button>
         <button role="tab" id="tab-knowledge" data-tab="knowledge" aria-controls="bench" aria-selected="false">规范与补测</button>
         <button role="tab" id="tab-optimization" data-tab="optimization" aria-controls="bench" aria-selected="false">排序与优化</button>
@@ -124,7 +127,7 @@
       <label class="file-box"><svg><use href="#icon-upload"/></svg><strong>选择地区检测表</strong><span>支持 UTF-8 CSV、Excel（.xlsx）和 Parquet</span>
         <input id="file" type="file" accept=".csv,.xlsx,.parquet" required>
       </label>
-      <p>请准备路线编码和标准 PCI。没有单元编号时，可用方向和起终点桩号生成。可勾选同一 Excel 的多张年度表，逐表核对中文字段和年份，合并为一个项目。</p>
+      <p>每行须有路线编码、检测年份、标准 PCI 和单元编号。年份可整表指定，单元编号可由方向和起终点桩号生成。可合并多张年度表，任一必填项不合格时整批暂停创建。</p>
       <button class="primary">预览字段匹配 <svg><use href="#icon-arrow"/></svg></button>
     </form>
     <form id="mapping" hidden></form>

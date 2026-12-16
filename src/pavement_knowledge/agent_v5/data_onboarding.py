@@ -13,7 +13,9 @@ from pavement_knowledge.knowledge_v4_1 import load_config
 
 from . import EMPTY, ROAD, ROOT
 from .import_fields import DISTANCES, INDICATORS, REFERENCE_FIELDS, YEAR, field_options, label, normalized
-from .schemas import ProjectMetadata, SchemaMappingProposal, SheetMapping
+from . import history_interpolation
+from .schemas import ProjectMetadata, ProjectParameters, SchemaMappingProposal, SheetMapping
+from .project_parameters import pricing_geometry, validate_methods, version
 from .workspace_manager import WorkspaceManager, json_value
 
 KEY = ["route_id", "segment_id", "as_of_year"]
@@ -26,6 +28,7 @@ LOCATION = ["route_id", "direction_code", "start_m", "end_m"]
 TEXT_FIELDS = {"route_id", "segment_id", "direction_code", "lane_code", "route_name", "region_name",
                "management_unit", "maintenance_unit", "source_record_id", *REFERENCE_FIELDS}
 MISSING_MARKS = {"-", "—", "－"}
+EMPTY_KEYS = {"", *MISSING_MARKS, "–", "未知", "未提供", "未检测", "缺失", "无数据", "unknown", "null", "nan", "n/a"}
 STAKE = re.compile(r"[Kk]?\s*(\d+)\s*\+\s*(\d+(?:\.\d+)?)")
 DOMAINS = {"高速公路": "expressway", "高速": "expressway", "一级": "class_1", "二级": "class_2",
            "三级": "class_3", "四级": "class_4", "水泥路面": "cement",
@@ -158,7 +161,7 @@ def _proposal(df):
     return mapping, hints, flags
 
 
-def _profile(df, mapping, hints, sheet, sheets):
+def _profile(df, mapping, hints, sheet, sheets, first_row):
     inverse = {v: k for k, v in mapping.items()}
     keys = [inverse[k] for k in KEY if k in inverse]
     # Profile nested values by content without flattening the stored Parquet columns.
@@ -170,16 +173,29 @@ def _profile(df, mapping, hints, sheet, sheets):
     if len(keys) == len(KEY) and len(df):
         conflicts = int(comparable.drop_duplicates().duplicated(keys, keep=False).sum())
     years = [c for c in df if YEAR.search(c) or mapping.get(c) == "as_of_year"]
-    samples, missing = {}, {}
+    samples, missing, checks = {}, {}, {}
     for col, values in comparable.items():
         available = values.dropna()
         if mapping.get(col, "").partition("@")[0] in INDICATORS or mapping.get(col) in REFERENCE_FIELDS:
             available = available[~available.isin(MISSING_MARKS)]
         missing[col] = len(values) - len(available)
         samples[col] = str(available.iloc[0])[:48] if len(available) else None
+        key = mapping.get(col, "").partition("@")[0]
+        if key in {*CORE, *GEOMETRY, "width_m"}:
+            if key in {"as_of_year", "pci_standard_t"}:
+                numbers = pd.to_numeric(values, errors="coerce")
+                valid = (numbers.between(1900, 2099) & numbers.mod(1).eq(0) if key == "as_of_year"
+                         else numbers.between(0, 100))
+                bad = ~valid.fillna(False)
+            else:
+                bad = _blank(values)
+            if bad.any():
+                checks[col] = dict(field=key, count=int(bad.sum()), rows=(np.flatnonzero(bad)[:5]+first_row).tolist())
+                if key == "pci_standard_t":
+                    checks[col]["gaps"] = int((bad & _blank(values)).sum())
     return dict(row_count=len(df), columns=df.columns.tolist(), sheet_name=sheet, sheet_names=sheets,
                 suggested_year=_sheet_year(sheet), year_columns=years, samples=samples,
-                unit_hints=hints, missingness=missing,
+                unit_hints=hints, missingness=missing, required_checks=checks,
                 duplicate_rows=int(comparable.duplicated().sum()), conflicting_rows=conflicts)
 
 
@@ -198,7 +214,8 @@ def propose_schema_mapping(file_path, sheet_name=None):
     return SchemaMappingProposal(file_path=str(file_path), mapping=mapping, unit_hints=hints,
                                  ambiguities=flags, unmapped_columns=[c for c in df if c not in mapping],
                                  missing_fields=sorted(set(CORE)-fields),
-                                 profile=_profile(df, mapping, hints, sheet, sheets))
+                                 profile=_profile(df, mapping, hints, sheet, sheets,
+                                                  1 if Path(file_path).suffix.lower() == ".parquet" else 2))
 
 
 def _stake(value, unit):
@@ -242,7 +259,41 @@ def _location_ids(df):
     return [segment(*row) for row in df.reindex(columns=cols).itertuples(index=False, name=None)]
 
 
+def _blank(values):
+    return values.isna() | values.astype("string").str.strip().str.lower().isin(EMPTY_KEYS)
+
+
+def _valid_field(values, field):
+    if field == "as_of_year":
+        return values.between(1900, 2099) & values.mod(1).eq(0)
+    if field == "pci_standard_t":
+        return values.between(0, 100)
+    if field in {"area_m2", "width_m", "start_m", "end_m"}:
+        return np.isfinite(values) & (values.gt(0) if field in {"area_m2", "width_m"} else values.ge(0))
+    return ~_blank(values)
+
+
+def _require_rows(frame, fields, purpose):
+    """Reject the whole selection before writing a project. Report original rows after wide-to-long conversion."""
+    errors = []
+    for field in fields:
+        if field not in frame:
+            sheets = "、".join(map(str, frame.source_sheet.dropna().unique())) if "source_sheet" in frame else ""
+            errors.append(f"缺少「{label(field)}」列" + (f"（{sheets}）" if sheets else ""))
+            continue
+        invalid = ~_valid_field(frame[field], field).fillna(False)
+        if not invalid.any():
+            continue
+        examples = "、".join(frame.loc[invalid, "source_locator"].drop_duplicates().head(5))
+        errors.append(f"「{label(field)}」缺失或无效 {int(invalid.sum())} 条（{examples}）")
+    if errors:
+        hint = "检测面积也可由有效的起终点桩号和路面宽度计算。" if any("检测面积" in e for e in errors) else ""
+        raise ValueError(f"{purpose}必填数据不完整。{'；'.join(errors)}。{hint}请补全或修正后再导入。")
+
+
 def _normalize(raw, mapping, overrides, sheet, path):
+    if raw.empty:
+        raise ValueError("没有检测记录，请补全数据后再导入。")
     if not set(mapping) <= set(raw) and set(mapping.values()) <= set(raw):
         mapping = {src: dest for dest, src in mapping.items()}
     if set(mapping) - set(raw):
@@ -276,7 +327,7 @@ def _normalize(raw, mapping, overrides, sheet, path):
             raise ValueError("请选择检测年份列，或为整张表填写四位检测年份。")
         df["as_of_year"] = int(year)
         overrides["as_of_year"] = int(year)
-    for k in ["highway_grade", "pavement_type", "structure_category", "width_m"]:
+    for k in ["highway_grade", "pavement_type", "structure_category"]:
         if k not in df and k in overrides:
             df[k] = overrides[k]
     original = df.copy()
@@ -292,7 +343,7 @@ def _normalize(raw, mapping, overrides, sheet, path):
                                as_of_year=str(year), segment_id=str(original.at[idx, "segment_id"])
                                if "segment_id" in original else "", field=field, reason=reason,
                                original_value=None if pd.isna(value) else str(value),
-                               action="exclude_observation" if field == "pci_standard_t" else "set_missing"))
+                               action="set_missing"))
         df.loc[mask, field] = np.nan
 
     hints, _ = _distance_hints(raw, mapping)
@@ -310,7 +361,9 @@ def _normalize(raw, mapping, overrides, sheet, path):
                               if pd.notna(v) else None)
         # Keep special-asset labels for the engineering adapter. Never turn an
         # invalid supplied condition into a favourable configured default.
-        if col != "structure_category" and col not in cfg["field_defaults"]:
+        if col == "structure_category":
+            isolate(col, df[col].notna() & _blank(df[col]), "missing_category")
+        elif col not in cfg["field_defaults"]:
             isolate(col, df[col].notna() & ~df[col].isin(cfg["domains"][col]), "unknown_category")
     booleans = set(cfg["boolean_fields"]) | {"safety_recheck"}
     for col in sorted(booleans & set(df)):
@@ -330,7 +383,15 @@ def _normalize(raw, mapping, overrides, sheet, path):
         values = pd.to_numeric(df[col], errors="coerce").astype(float)
         df[col] = values
         invalid = original[col].notna() & ~np.isfinite(values)
-        if col in ("as_of_year", "traffic_year"):
+        if col == "as_of_year":
+            continue
+        if col == "pci_standard_t":
+            missing = _blank(original[col])
+            invalid = ~missing & ~values.between(0, 100)
+            if invalid.any():
+                _require_rows(df.loc[invalid], [col], "检测记录")
+            continue
+        if col == "traffic_year":
             if invalid.any() or (values.dropna() % 1 != 0).any():
                 raise ValueError(f"「{label(col)}」应填写整数年份。")
             continue
@@ -342,11 +403,15 @@ def _normalize(raw, mapping, overrides, sheet, path):
             invalid |= values.notna() & ~values.between(0, 100)
         elif col in {"area_m2", "width_m", "tau_crit", "segment_length_m"}:
             invalid |= values.le(0) | ((col == "tau_crit") & values.gt(100))
-        elif col in nonnegative:
+        elif col in nonnegative or col in ("start_m", "end_m"):
             invalid |= values.lt(0)
+        if col in history_interpolation.NUMERIC:
+            block = invalid & ~_blank(original[col])
+            if block.any():
+                if "invalid_interpolation_fields" not in df:
+                    df["invalid_interpolation_fields"] = ""
+                df.loc[block, "invalid_interpolation_fields"] += f"|{col}|"
         isolate(col, invalid, "invalid_number_or_range")
-    if "pci_standard_t" in df:
-        isolate("pci_standard_t", original.pci_standard_t.isna(), "missing_pci")
     if {"start_m", "end_m"} <= set(df):
         length = df.end_m - df.start_m
         if length.le(0).any():
@@ -354,28 +419,21 @@ def _normalize(raw, mapping, overrides, sheet, path):
             length = df.end_m - df.start_m
         if "width_m" in df:
             area = df.width_m * length
+            df["area_from_width"] = area.notna() & (df.area_m2.isna() if "area_m2" in df else True)
             df["area_m2"] = df.area_m2.fillna(area) if "area_m2" in df else area
     for c in TEXT_FIELDS & set(df):
         df[c] = df[c].map(lambda v: str(v).strip() if pd.notna(v) else None)
-        if c in ("direction_code", "lane_code"):
-            isolate(c, df[c].eq(""), "empty_location")
-        elif c in KEY and df[c].eq("").any():
-            raise ValueError(f"「{label(c)}」不能为空。")
+        if c in ("direction_code", "lane_code", "route_id", "segment_id"):
+            isolate(c, df[c].notna() & _blank(df[c]), "empty_location")
     if "segment_id" not in df:
-        if not set(LOCATION) <= set(df) or df[LOCATION].isna().any().any():
-            raise ValueError("请匹配单元编号，或提供完整的路线编码、行车方向、起点桩号和终点桩号。")
+        _require_rows(df, [*LOCATION, "as_of_year"], "检测记录")
         df["segment_id"] = _location_ids(df)
-    for col in CORE:
-        if col not in df or (col in KEY and df[col].isna().any()):
-            raise ValueError(f"请匹配「{label(col)}」并检查空值。")
+    _require_rows(df, [*KEY], "检测记录")
     df["as_of_year"] = df.as_of_year.astype(int)
     _check_identity(df)
     if "traffic_year" in df and df.traffic_year.gt(df.as_of_year).any():
         raise ValueError("交通量年份不能晚于检测年份。")
-    valid = df.pci_standard_t.notna()
-    if len(df) and not (valid & df.as_of_year.eq(df.as_of_year.max())).any():
-        raise ValueError("最新检测年份没有有效的标准 PCI，请检查所选列和分值。")
-    return df.loc[valid].copy(), mapping, issues
+    return df, mapping, issues
 
 
 def _check_identity(df):
@@ -395,7 +453,7 @@ def _combine_sheets(path, selections, overrides):
     names = [s.sheet_name for s in selections]
     if path.suffix.lower() != ".xlsx" or len(names) != len(set(names)):
         raise ValueError("请选择同一个 Excel 中不重复的工作表。")
-    frames, confirmed, issues = [], [], []
+    frames, confirmed, issues, errors = [], [], [], []
     with pd.ExcelFile(path) as book:
         for spec in selections:
             name = spec.sheet_name
@@ -406,27 +464,29 @@ def _combine_sheets(path, selections, overrides):
             raw.columns = raw.columns.astype(str)
             try:
                 frame, mapping, audit = _normalize(raw, spec.mapping, options, name, path)
-                if frame.empty:
-                    raise ValueError("没有检测记录，请取消勾选这张表。")
             except ValueError as exc:
-                raise ValueError(f"工作表「{name}」需要调整。{exc}") from exc
+                errors.append(f"工作表「{name}」需要调整。{exc}")
+                continue
             frames.append(frame)
             issues.extend(audit)
-            confirmed.append(SheetMapping(sheet_name=name, mapping=mapping, unit_hints=options["unit_hints"],
+            confirmed.append(SheetMapping(sheet_name=name, mapping=mapping, unit_hints=options.get("unit_hints", {}),
                                           as_of_year=options.get("as_of_year"), highway_grade=spec.highway_grade))
+    if errors:
+        raise ValueError("\n".join(errors))
     panel = pd.concat(frames, ignore_index=True)
     _check_identity(panel)
     return panel, confirmed, issues
 
 
 def history_coverage(panel):
-    """Report exact matches, never treating gaps as one-year transitions."""
+    """Count source rows separately from consecutive, measured PCI pairs."""
     years = panel.groupby("as_of_year", sort=True).size()
     current = panel.loc[panel.as_of_year.eq(years.index[-1])]
-    counts = panel.groupby("segment_id").size().reindex(current.segment_id)
-    previous = panel[["segment_id", "as_of_year"]].copy()
+    measured = panel.loc[panel.pci_standard_t.notna(), ["segment_id", "as_of_year"]]
+    counts = measured.groupby("segment_id").size().reindex(current.segment_id)
+    previous = measured.copy()
     previous["as_of_year"] += 1
-    pairs = previous.merge(panel[["segment_id", "as_of_year"]]).groupby("as_of_year").size()
+    pairs = previous.merge(measured).groupby("as_of_year").size()
     return dict(observations=len(panel), current_routes=sorted(current.route_id.unique()),
                 annual=[dict(year=int(y), observations=int(n), previous_pairs=int(pairs.get(y, 0)))
                         for y, n in years.items()],
@@ -434,9 +494,16 @@ def history_coverage(panel):
                 consecutive_pairs=int(pairs.sum()))
 
 
-def input_coverage(units):
+def field_presence(units):
+    """Use the same completeness criteria for new uploads and existing regional projects."""
+    return pd.DataFrame({k: _valid_field(units[k], k).fillna(False) if k in units else False
+                         for k in GEOMETRY}, index=units.index)
+
+
+def input_coverage(units, *, present=None):
     """Count complete rows jointly. Marginal counts cannot establish eligibility."""
-    present = units.reindex(columns=GEOMETRY).notna()
+    if present is None:
+        present = field_presence(units)
     return {name: int(present[fields].all(axis=1).sum()) for name, fields in
             (("l1", L1_KEYS), ("ranking", RANK_FIELDS), ("pricing", GEOMETRY))}
 
@@ -453,12 +520,18 @@ def _tier(units, years):
     return ("no_fwd" if missing else "full"), missing
 
 
-def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, projects_root=None, *, sheets=()):
+def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, projects_root=None, *, sheets=(),
+                       purpose="assessment", parameters=None):
     manager = WorkspaceManager(projects_root)
     root = manager.project_dir(project_id)
     if project_id in (EMPTY, ROAD) or root.exists():
         raise ValueError("该项目编号已存在或被保留，请换一个新编号。")
+    if purpose not in ("assessment", "portfolio"):
+        raise ValueError("请选择路况分析或项目库。")
     overrides = dict(metadata_overrides or {})
+    default_width = overrides.pop("width_m", 3.75)
+    params = ProjectParameters.model_validate(parameters if parameters is not None else {"width_m": default_width})
+    validate_methods(params, overrides)
     if isinstance(mapping, SchemaMappingProposal):
         if mapping.profile["sheet_name"]:
             overrides.setdefault("sheet_name", mapping.profile["sheet_name"])
@@ -472,21 +545,30 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
     else:
         raw, sheet, _ = _read(file_path, overrides.get("sheet_name"))
         panel, mapping, issues = _normalize(raw, mapping, overrides, sheet, path)
+    # Allow an enclosed missing score only after all selected sheets have been
+    # matched. The immutable source panel is not the filled scenario series.
+    completed, interpolations = history_interpolation.interpolate(panel, mapping=mapping, sheets=confirmed)
+    _require_rows(completed, ["pci_standard_t"], "检测记录")
     years = sorted(panel.as_of_year.unique().tolist())
-    units = panel[panel.as_of_year.eq(years[-1])] if years else panel
-    tier, missing = _tier(units, years)
+    units = panel[panel.as_of_year.eq(years[-1])]
+    effective = pricing_geometry(units, params.width_m)
+    if purpose == "portfolio":
+        _require_rows(effective, GEOMETRY, f"{years[-1]} 年项目库")
+    tier, missing = _tier(effective, years)
     markers = sum(i["reason"] == "missing_marker" for i in issues)
-    audit = dict(count=len(issues) - markers, excluded_observations=sum(
-        i["action"] == "exclude_observation" for i in issues))
+    audit = dict(count=len(issues) - markers, excluded_observations=0)
     if markers:
         audit["missing_markers"] = markers
     meta = ProjectMetadata(project_id=project_id, data_source="project_parquet", data_version=uuid4().hex,
                            years=years, route_ids=sorted(panel.route_id.unique()), unit_count=len(units),
-                           input_coverage=input_coverage(units),
+                           input_coverage=input_coverage(effective), parameters=params,
+                           estimated_area_count=int(effective.area_estimated.sum()),
                            import_issues=audit,
                            completeness_tier=tier, missing_fields=missing, columns=list(units),
                            overrides=overrides, mapping=mapping, source_file=path.name, source_sha256=sha256(path),
-                           sheets=confirmed, history_coverage=history_coverage(panel) if years else {})
+                           sheets=confirmed, history_coverage=history_coverage(panel) | {
+                               "interpolation": history_interpolation.summary(interpolations)}, import_purpose=purpose)
+    meta.parameter_version = version(meta, params)
     root.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=root.parent) as tmp:
         out = Path(tmp)
@@ -496,6 +578,8 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
                 json.dumps(i, ensure_ascii=False, allow_nan=False) + "\n" for i in issues))
         if len(years) > 1:
             panel.to_parquet(out / "panel.parquet", index=False)
+        if not interpolations.empty:
+            interpolations.to_parquet(out / "interpolations.parquet", index=False)
         (out / "metadata.json").write_text(meta.model_dump_json(indent=2))
         out.rename(root)
     return meta

@@ -97,6 +97,59 @@ details pre { font: 12px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: 
 .material-entry .btn,.material-evidence .btn { font-size: 12px; min-height: 30px }
 .material-entry details { min-width: 0 }
 .material-entry code { overflow-wrap: anywhere; font-size: 11px }
+#import-error,.execution-issue { white-space: pre-wrap; overflow-wrap: anywhere }
+.execution-issue { margin: 9px 0; border-inline-start: 3px solid #d29843; background: var(--amber); padding: 10px 13px; font-size: 13px }
+.purpose-row,.inherit-fields { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin: 12px 0 }
+.purpose-row label,.inherit-fields label { flex: 1 1 200px; min-width: 0 }
+#drawer:has(.parameter-form) { width: min(750px,98vw); overflow: hidden }
+#drawer[open]:has(.parameter-form) { display: flex; flex-direction: column }
+#drawer:has(.parameter-form) #drawer-body { padding-block: 0; min-height: 0 }
+.parameter-form { display: flex; flex-direction: column; min-height: calc(100dvh - 75px) }
+.parameter-tabs,.parameter-footer { position: sticky; z-index: 2; background: white; padding-block: 12px }
+.parameter-tabs { top: 0; display: flex; gap: 5px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin }
+.parameter-tabs button { flex: 1 0 auto; background: transparent; color: var(--muted); font-size: 13px; border: 0 }
+.parameter-tabs button[aria-pressed=true] { background: var(--soft); color: var(--brand); font-weight: 650 }
+.parameter-section { display: grid; gap: 14px; padding-block: 18px; grid-template-columns: minmax(0,1fr) }
+.parameter-section label { min-width: 0 }
+.parameter-section h3 { margin-top: 8px; font-size: 15px }
+.parameter-section :is(input,select) { scroll-margin-block: 90px; font-variant-numeric: tabular-nums }
+.parameter-section details { border-block-end: 1px solid var(--line); padding-block-end: 10px }
+.parameter-section details details { border: 0; padding: 0; margin-top: 8px }
+.parameter-section summary { color: var(--brand); font-weight: 550; padding-block: 3px }
+.parameter-section summary + *,.matrix-row .grid { margin-top: 9px }
+.parameter-section .scroll,.inherit-fields { margin-block: 0 }
+.inherit,.matrix-row { padding: 12px; background: var(--canvas); border-radius: 10px }
+.matrix-row + .matrix-row { margin-top: 8px }
+.matrix-row .flex { justify-content: space-between; font-size: 13px }
+.annual-grid,.library-options { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(min(100%,115px),1fr)) }
+.price-fields { grid-template-columns: repeat(auto-fit,minmax(min(100%,132px),1fr)) }
+.check-line { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 13px }
+.parameter-footer { bottom: 0; margin-top: auto; border-top: 1px solid var(--line); padding-bottom: max(14px,env(safe-area-inset-bottom)) }
+.parameter-footer .flex { justify-content: end }
+.library-options { grid-template-columns: repeat(auto-fit,minmax(min(100%,148px),1fr)) }
+.library-options label,.library-actions label { min-width: 0 }
+.library-actions { display: flex; flex-wrap: wrap; align-items: end; justify-content: end; gap: 8px; margin-block: 12px }
+.library-actions .fine { margin-right: auto; align-self: center }
+.library-results,.quality-rates { margin-top: 14px; scroll-margin-top: 12px }
+.library-results .scroll { max-height: min(56dvh,520px) }
+.library-results table,.quality-rates table { font-variant-numeric: tabular-nums }
+.library-results :is(td,th):first-child { position: sticky; left: 0; background-color: white; box-shadow: 1px 0 var(--line) }
+.library-results th:first-child { background: #f3f7f5; z-index: 2 }
+.library-results .fine + .fine,.inherit .fine:not(:empty) { margin-top: 7px }
+#library-rows { scroll-margin-top: 12px }
+.library-results .metrics strong { color: var(--brand) }
+.library-results .diagnostic { margin-block: 10px }
+.library-results details { margin-block: 8px }
+.library-options + div .tagline { margin-top: 12px }
+@media (max-width:800px) {
+  .library-options,.annual-grid { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .library-actions,.purpose-row { justify-content: start }
+  .parameter-tabs button { padding-inline: 5px; min-height: 33px; font-size: 12px }
+  .parameter-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 2px; padding-block: 6px }
+  .parameter-section { gap: 10px }
+  .parameter-section .price-fields { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .library-actions .fine { flex-basis: 100% }
+}
 @media (max-width:600px) {
   .area-filters { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .sheet-list { grid-template-columns: repeat(2,minmax(0,1fr)); max-height: 124px }

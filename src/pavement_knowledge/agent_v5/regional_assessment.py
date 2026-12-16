@@ -3,11 +3,14 @@ from datetime import date
 
 import pandas as pd
 
-from .import_fields import LABELS
+from .data_onboarding import GEOMETRY, field_presence, input_coverage
+from .import_fields import LABELS, label
+from .project_parameters import pricing_geometry
+from .quality_targets import observed_rates
 from .regional_materials import TOPICS, materials
 from .workspace_manager import json_value, records, select_rows
 
-SCORES = {"pci_standard_t": "PCI", "pqi_t": "PQI", "rqi_t": "RQI", "rdi_t": "RDI",
+SCORES = {"pci_standard_t": "PCI", "pqi_t": "PQI", "mqi_t": "MQI", "rqi_t": "RQI", "rdi_t": "RDI",
           "pbi_t": "PBI", "sri_t": "SRI", "pwi_t": "PWI", "pssi": "PSSI"}
 # Retrieval terms locate passages for human review. They are not assertions
 # about whether the factor is present, nor inputs to any engineering model.
@@ -61,8 +64,23 @@ def _review(manager, meta, frame, year, review_year):
     return evidence
 
 
+def _readiness(frame, width):
+    frame = pricing_geometry(frame, width)
+    present = field_presence(frame)
+    missing = {}
+    for key in GEOMETRY:
+        gap = ~present[key]
+        if gap.any():
+            examples = frame.loc[gap, "source_locator"].dropna().head(3).tolist() if "source_locator" in frame else []
+            missing[key] = dict(label=label(key), count=int(gap.sum()), examples=examples)
+    optional = {name: len(frame) - int(frame[key].count()) if key in frame else len(frame)
+                for key, name in SCORES.items() if key != "pci_standard_t"}
+    return dict(**input_coverage(frame, present=present), missing=missing, optional_missing=optional,
+                estimated_area_count=int(frame.area_estimated.sum()), default_width_m=width)
+
+
 def assessment(manager, meta, *, route_id=None, segment_id=None, as_of_year=None, region=None, direction_code=None,
-               source_detail=False, current_review=False):
+               source_detail=False, current_review=False, readiness=False):
     """Count every in-scope observation. Do not extrapolate a facts preview."""
     if meta.data_source != "project_parquet":
         raise ValueError("请先选择已导入的地区项目。")
@@ -73,7 +91,10 @@ def assessment(manager, meta, *, route_id=None, segment_id=None, as_of_year=None
         raise ValueError("回看历史路况时只使用当年已有的资料。")
     review_year = max(year, date.today().year) if current_review else year
     fields = {"route_id", "segment_id", "source_sheet", "source_locator", "start_m", "end_m", "lane_code",
-              "direction_code", "region_name", "pci_grade", "pqi_grade", *SCORES}
+              "direction_code", "region_name", "pci_grade", "pqi_grade", "mqi_t", "segment_length_m", *SCORES}
+    if readiness:
+        fields.update(GEOMETRY)
+        fields.add("width_m")
     detail = source_detail and segment_id is not None
     columns = None if detail or not meta.columns else [k for k in meta.columns if k in fields]
     filters = [("as_of_year", "=", year)]
@@ -91,11 +112,17 @@ def assessment(manager, meta, *, route_id=None, segment_id=None, as_of_year=None
             raise ValueError("当前项目没有行车方向列。")
         frame = frame[frame.direction_code.eq(direction_code)]
     scope = dict(route_id=route_id, segment_id=segment_id, region=region, direction_code=direction_code)
-    result = dict(as_of_year=year, review_year=review_year, scope=scope, unit_count=len(frame), route_count=frame.route_id.nunique(),
-                  available_years=meta.years, indicators={}, grades={}, directions=[], materials=[], lowest=[],
+    result = dict(as_of_year=year, scope=scope, unit_count=len(frame), route_count=frame.route_id.nunique(),
+                  available_years=meta.years,
                   source_sheets=sorted(frame.source_sheet.dropna().unique()) if "source_sheet" in frame else [])
+    if readiness:
+        width = meta.parameters.width_m if meta.parameters and year == max(meta.years) else None
+        return dict(**result, readiness=_readiness(frame, width))
+    result.update(review_year=review_year, indicators={}, grades={}, directions=[], materials=[], lowest=[])
     if frame.empty:
         return result
+    result["quality_rates"] = observed_rates(
+        frame, mqi_same_unit=bool(meta.parameters and meta.parameters.planning.mqi_same_unit))
     if detail:
         row = frame.iloc[0]
         mapping = next((sheet.mapping for sheet in meta.sheets if sheet.sheet_name == row.get("source_sheet")), meta.mapping)

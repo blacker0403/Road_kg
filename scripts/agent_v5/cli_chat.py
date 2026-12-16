@@ -33,6 +33,8 @@ def _run(agent, args):
         turn = agent.chat(message, session_id=sid, export_dir=args.export_report)
         evidence = "无工程回执" if not turn.receipts else "工程回执已核验" if turn.verification.ok else "回执未通过"
         print(f"[{turn.final_source} · {turn.draft_status} · {turn.evidence_status} · {evidence}] {turn.answer}")
+        for issue in turn.execution_issues:
+            print(f"[{issue.stage} · {issue.tool or issue.code}] {issue.message}{issue.next_step}", file=sys.stderr)
         if turn.draft_rejections or turn.diagnostics:
             print(" · ".join([*turn.draft_rejections, *turn.diagnostics]), file=sys.stderr)
         if turn.delivery:
@@ -41,7 +43,7 @@ def _run(agent, args):
 
     turn = ask(args.prompt) if args.prompt is not None else None
     if args.export_report and not (turn and turn.delivery):
-        if turn and (not turn.verification.ok or turn.stop_reason in ("solve_failed", "export_failed")):
+        if turn and (not turn.verification.ok or turn.execution_issues):
             return 2
         files = agent.export_report(sid, args.export_report)
         print(files["markdown"], files["html"], sep="\n")
@@ -55,7 +57,7 @@ def _run(agent, args):
                 break
             if message:
                 turn = ask(message)
-    return 0 if not turn or turn.verification.ok else 1
+    return 0 if not turn or turn.verification.ok and not turn.execution_issues else 1
 
 
 def main(argv=None):

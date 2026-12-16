@@ -176,7 +176,7 @@ def test_static_ui_and_http_boundaries(client):
     assert page.url.path == "/agent_v5/" and page.history and "对话配置" in page.text
     assert all(tab in page.text for tab in ["路况与预测", "规范与补测", "排序与优化", "多方案对比", "台账与报告"])
     assert "unsafe-" not in page.headers["content-security-policy"]
-    for path in ("styles.css", "base.css", "app.js"):
+    for path in ("styles.css", "base.css", "app.js", "planning_ui.js"):
         assert client.get("/agent_v5/"+path).status_code == 200
     script = client.get("/agent_v5/app.js").text
     assert "innerHTML" not in script and "/api/v4" not in script
@@ -205,13 +205,15 @@ def test_timeout_then_exhausted_budget_is_atomic(client, tmp_path):
     live.client.transport = httpx.MockTransport(timeout)
     body = dict(message="只查单元 BS01 的工程事实", profile="pro")
     first = client.post(url+"/chat", json=body).raise_for_status().json()
-    assert first["llm_usage"][0]["outcome"] == "timeout" and first["final_source"] == "local_fallback"
-    assert first["has_engineering_receipts"] and "private upstream response" not in str(first)
+    assert first["llm_usage"][0]["outcome"] == "timeout" and first["final_source"] == "execution_failed"
+    assert not first["has_engineering_receipts"] and "private upstream response" not in str(first)
+    assert first["execution_issues"][0]["code"] == "timeout" and not first["tool_calls"]
     before = client.get(url).json()
     response = client.post(url+"/chat", json=body)
     assert response.status_code == 429 and client.get(url).json() == before
     direct = live.chat("你好", session_id=before["session_id"])
-    assert direct.answer and not direct.llm_usage and direct.final_source == "local_fallback"
+    assert direct.answer and not direct.llm_usage and direct.final_source == "execution_failed"
+    assert direct.execution_issues[0].code == "budget_exhausted"
     assert timeout.call_count == 1 and live.client.ledger.calls == 1
     assert client.post(url+"/chat", json=dict(body, profile="offline")).status_code == 200
 
@@ -374,7 +376,13 @@ def test_evaluation_modes_and_review_are_separate(tmp_path, monkeypatch):
         assert rows["v5", "D06"]["turns"][1]["checks"]["leading_unit"]
         assert rows["v5", "D13"]["status"] == "pending_human_review"
         assert all(t["review_status"] == "pending_human_review" for t in rows["v5", "D13"]["turns"])
+        denial = rows["v5", "H12"]
+        assert denial["status"] == "pass"
+        assert denial["turns"][1]["issues"] == ["invalid_parameters"]
+        assert not denial["turns"][1]["verified"] and denial["turns"][1]["checks"]["rejection_reported"]
         if mode == "mock":
+            assert denial["turns"][0]["issues"] == ["unavailable_tool"]
+            assert not denial["turns"][0]["verified"] and denial["turns"][0]["checks"]["rejection_reported"]
             assert "field_dispatch" in rows["v5", "H12"]["turns"][0]["requests"][0]["proposed_tools"]
             assert rows["v5", "H02"]["turns"][0]["draft_rejections"]
         summary = json.loads((out/"comparison_summary.json").read_text())
@@ -491,7 +499,8 @@ def test_live_cap_on_final_turn_cannot_be_scored_as_local_success(tmp_path, monk
                             "--split", "dev", "--scenarios", "D07", "--out", str(batch)]) == 0
     case = json.loads((batch/"live-probe/runs.jsonl").read_text())
     assert case["status"] == case["turns"][0]["status"] == "incomplete_budget"
-    assert len(case["turns"][0]["requests"]) == 1 and case["turns"][0]["source"] == "local_fallback"
+    assert len(case["turns"][0]["requests"]) == 1 and case["turns"][0]["source"] == "partial_results"
+    assert case["turns"][0]["issues"] == ["budget_exhausted"]
 
 
 def test_mock_transport_replans_from_the_actual_ranked_receipt(tmp_path):
@@ -569,7 +578,7 @@ def _workbench_js(probe):
     subprocess.run([node, "--check", str(script)], check=True)
     source = script.read_text().split('importStep($("upload")', 1)[0]
     result = subprocess.run([node, "--input-type=module", "-"], input=source + probe,
-                            text=True, capture_output=True, check=True)
+                            cwd=script.parent, text=True, capture_output=True, check=True)
     return json.loads(result.stdout)
 
 

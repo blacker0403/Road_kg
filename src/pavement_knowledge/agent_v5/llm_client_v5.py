@@ -11,10 +11,11 @@ from time import perf_counter
 from unicodedata import normalize
 
 import httpx
+from pydantic import ValidationError
 
 from .data_onboarding import GEOMETRY, L1_KEYS, RANK_FIELDS
 from .model_projection import LLMBudgetExceeded, LLMError, PrivacyError, _decode, receipt_summary, validate_text
-from .planning_inputs import ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI
+from .planning_inputs import ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, LIBRARY, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI
 from .registry import parameter_model
 from ..config import load_llm_settings
 from . import tracing_v5 as tracing
@@ -25,6 +26,10 @@ from .workspace_v5 import WorkspaceManagerV5, project_scope, scope_inputs
 _USAGE = CONFIG["llm_usage"]
 DEFAULT_LEDGER = ROOT/_USAGE["database"]
 EVAL_LEDGER = ROOT/_USAGE["evaluation_database"]
+
+
+class UnavailableTool(LLMError):
+    """A model proposed an operation outside the registered advisory tools."""
 
 
 def interactive_ledger_path(db_dir=None, ledger_path=None):
@@ -209,6 +214,8 @@ def _contract(fn):
 
 def compact_tool_contracts(registry, meta):
     available = set(registry.tools)
+    if meta.data_source != "project_parquet":
+        available.discard(LIBRARY)
     if meta.project_id == EMPTY or meta.completeness_tier == "empty":
         available &= {SEARCH}
     elif meta.project_id != ROAD:
@@ -274,7 +281,7 @@ def _context(session, meta, turn):
 
 TOOL_GUIDANCE = {
     SEARCH: "说明病害、工法或规范主题，检索条文及适用范围。",
-    FACTS: "查询历年检测与养护记录。导入项目评价路况或地区养护需求时用 assessment=true 统计指定年份和范围的全部单元，未指定路段时取当前范围。",
+    FACTS: "查询历年检测与养护记录。对导入项目，检查数据是否齐全、能否建库时用 readiness=true，评价路况或地区养护需求时用 assessment=true。两种查询互斥，均统计指定年份和范围的全部单元。",
     SCREEN: "给出路线、单元或候选工法，筛查适用性并列出待补测项。",
     VOI: "给出补测预算，在资料齐全的单元中优化补测组合。补测预算独立于施工预算。",
     ARCHIVE: "指定目标年与交通增长情景，查归档预测和单元降幅排名。scenario 仅表示交通增长。",
@@ -284,6 +291,7 @@ TOOL_GUIDANCE = {
     SOLVE: "给出施工预算与约束，试排连续施工方案或修改已有方案。",
     INSPECT: "指定已有方案版本和台账，核对施工区段与费用等明细。",
     COMPARE: "指定两个已保存的方案版本，比较单元增减与费用变化。",
+    LIBRARY: "预览当前地区项目的年度或五年养护项目库，按项目资金和 PQI 或 MQI 目标试排，不保存。",
 }
 _DECIDE = """你是公路养护助手。以本轮 message 为准，仅在追问时承接历史。只返回一个符合 schema 的 JSON 对象。
 direct_reply 填 direct_answer。直接回答交流、方法讨论与写作，不编造工程结论或引用。
@@ -458,8 +466,12 @@ class DeepSeekClientV5:
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 outcome = "timeout" if isinstance(exc, httpx.TimeoutException) else "transport_error"
                 raise LLMError("模型连接失败。") from None
-            except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+            except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
                 metrics["response_issue"] = issue
+                if (schema is TurnDecisionV5 and isinstance(exc, ValidationError)
+                        and any(e["loc"][:1] == ("actions",) and e["loc"][-1] == "tool"
+                                and e["type"] == "value_error" for e in exc.errors(include_input=False))):
+                    raise UnavailableTool("模型提出了未注册的工具。") from None
                 raise LLMError("模型输出结构无效。") from None
             finally:
                 event = self.ledger.complete(seq, latency_ms=(perf_counter()-started)*1000, outcome=outcome, usage=usage)

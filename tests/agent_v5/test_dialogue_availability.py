@@ -66,7 +66,7 @@ def test_organizational_counts_do_not_justify_unbound_costs(mock_agent):
     a, _ = mock_agent(raw(intro), raw(cost), raw(intro + cost))
     t = a.chat("简述初步调查流程")
     assert t.final_source == "model_raw" and t.answer == intro
-    assert a.chat("项目支出是多少").final_source == "local_fallback"
+    assert a.chat("项目支出是多少").final_source == "execution_failed"
     partial = a.chat("说明调查流程及支出")
     assert partial.final_source == "model_partial" and intro in partial.answer and "500" not in partial.answer
     assert not verify_answer("分 2 步，PCI 为 98。", model_direct=True).ok

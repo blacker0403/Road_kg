@@ -56,6 +56,7 @@ def save_plan(manager, meta, params, metrics, pool, options, snapshot, cfg, cata
             version = 1 + max((int(m[1]) for p in root.iterdir()
                                if (m := _PLAN.fullmatch(p.name.removeprefix(".pending-")))), default=0)
             plan = PlanSnapshot(project_id=meta.project_id, plan_id=f"plan_v{version}",
+                                  project_parameters=meta.parameters,
                                   input_data_version=meta.data_version, params=params, metrics=metrics, ledgers=ledgers)
             (out/"snapshot.json").write_text(plan.model_dump_json(indent=2))
             destination = root / plan.plan_id

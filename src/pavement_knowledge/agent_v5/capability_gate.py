@@ -17,6 +17,7 @@ CAPABILITIES = {
     "solve_sectional_portfolio": ("A4", "live_optimization"),
     "inspect_engineering_ledger": ("A5", "archived_query"),
     "compare_portfolio_plans": ("A5", "live_inference"),
+    "preview_maintenance_library": ("A4", "live_optimization"),
 }
 
 
@@ -41,6 +42,8 @@ class CapabilityGate:
         if {"action", "sql", "write_back", "approve", "sign_off", "dispatch", "submit", "mutate_db",
                 "projects_root", "cache_path", "output_dir"} & params.keys():
             raise CapabilityViolationError("Operation or file access outside the tool contract")
+        if params.get("investment_yuan") is not None:
+            _number(params["investment_yuan"], "investment_yuan")
         for k in ("budget_yuan", "voi_budget_yuan", "cost_scale"):
             if k in params and (k != "voi_budget_yuan" or params[k] is not None):
                 _number(params[k], k, zero=k == "voi_budget_yuan" or

@@ -25,8 +25,9 @@ from scripts.agent_v5.evaluation_support import prepare_project
 def ingest(tmp_path, frame, name="mixed"):
     source = tmp_path/f"{name}.csv"
     frame.to_csv(source, index=False)
+    # These fixtures specifically exercise the opt-out from project width estimates.
     return confirm_and_ingest(name, source, propose_schema_mapping(source).mapping,
-                              projects_root=tmp_path/"projects")
+                              projects_root=tmp_path/"projects", parameters={"width_m": None})
 
 
 @pytest.fixture
@@ -72,17 +73,21 @@ def test_row_audit_keeps_source_and_valid_data(agent, tmp_path, network):
     network.loc[3, "highway_grade"] = "未识别等级"
     network["rdi_t"] = network.rdi_t.astype(object)
     network.loc[4, "rdi_t"] = "未检测"
+    with pytest.raises(ValueError, match="标准 PCI.*mixed.csv!R4"):
+        ingest(tmp_path, network)
+    assert not (tmp_path/"projects/mixed").exists()
+    network.loc[2, "pci_standard_t"] = 83
     meta = ingest(tmp_path, network)
-    assert meta.unit_count == 7 and meta.import_issues == {"count": 5, "excluded_observations": 1}
+    assert meta.unit_count == 8 and meta.import_issues == {"count": 4, "excluded_observations": 0}
     units = agent.manager.units("mixed").set_index("segment_id")
     assert pd.isna(units.at["BS00", "sri_t"]) and pd.isna(units.at["BS01", "service_age_years"])
-    assert "BS02" not in units.index and pd.isna(units.at["BS04", "rdi_t"])
+    assert units.at["BS02", "pci_standard_t"] == 83 and pd.isna(units.at["BS04", "rdi_t"])
     path = tmp_path/"projects/mixed/import_issues.jsonl"
     issues = {i["field"]: i for i in map(json.loads, path.read_text().splitlines())}
     assert issues["sri_t"]["source_locator"] == "mixed.csv!R2" and float(issues["sri_t"]["original_value"]) == 101
-    assert issues["pci_standard_t"]["action"] == "exclude_observation"
+    assert "pci_standard_t" not in issues
     assert issues["rdi_t"]["original_value"] == "未检测" and "未检测" not in meta.model_dump_json()
-    assert call(agent, PREDICT).result["unit_count"] == 7
+    assert call(agent, PREDICT).result["unit_count"] == 8
     assert call(agent, SCREEN).result["partial_l1"]
     assert call(agent, LCCA).result["priced_unit_count"] > 0
 
@@ -116,7 +121,7 @@ def test_coverage_in_infeasible_and_ranked_answers(agent, tmp_path, network):
 
 def test_no_silent_backdating_or_masked_key_conflicts(tmp_path, network):
     invalid = network.assign(as_of_year=2027, pci_standard_t=None)
-    with pytest.raises(ValueError, match="最新检测年份"):
+    with pytest.raises(ValueError, match="标准 PCI.*8 条.*mixed.csv!R10"):
         ingest(tmp_path, pd.concat([network, invalid]))
     with pytest.raises(ValueError, match="单元编号与年份重复"):
         ingest(tmp_path, pd.concat([network, network.iloc[:1].assign(pci_standard_t=None)]))
@@ -170,10 +175,11 @@ def test_missing_inputs_do_not_cancel_independent_reads(agent, tmp_path, network
     available = compact_tool_contracts(agent.registry, meta)
     assert SMAA in available and LCCA not in available
     t = agent.chat("请同时做 SMAA 排序和 LCCA 计价", project_id="mixed")
-    assert t.verification.ok and t.stop_reason == "partial_results" and "area_m2" in t.answer
+    assert t.verification.ok and t.stop_reason == "partial_results" and "检测面积" in t.answer
+    assert t.execution_issues[0].tool == LCCA and t.final_source == "partial_results"
     assert [r.tool_name for r in t.receipts] == [SMAA] and len(t.receipts[0].result["rankings"]) == 8
     only = agent.chat("只做 LCCA 计价", project_id="mixed")
-    assert only.stop_reason == "missing_inputs" and not only.tool_calls and "area_m2" in only.answer
+    assert only.stop_reason == "missing_inputs" and not only.tool_calls and "检测面积" in only.answer
     failed = agent.chat("请按42万元试排", project_id="mixed")
     assert failed.stop_reason == "missing_inputs" and not failed.plan_events and "尚未判断可行性" in failed.answer
     assert not agent.get_session(failed.session_id).budget_yuan

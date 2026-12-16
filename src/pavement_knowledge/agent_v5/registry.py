@@ -12,7 +12,7 @@ from pavement_knowledge.prediction_v3_1 import CFG
 
 from . import EMPTY, WORKSPACE
 from .capability_gate import CAPABILITIES, CapabilityGate, CapabilityViolationError
-from .schemas import ToolReceipt
+from .schemas import Strategy, ToolReceipt
 from .workspace_manager import WorkspaceManager
 from .engineering_state import Constraints
 
@@ -25,13 +25,15 @@ _PARAMETERS = {
     "query": Annotated[str, Field(min_length=1)], "route_id": str, "segment_id": str, "treatment_id": str,
     "top_k": PositiveInt, "limit": PositiveInt, "char_budget": PositiveInt, "budget_yuan": PositiveFloat,
     "execution_mode": Literal[*CAPABILITIES["run_deontic_screening"][1:]], "overrides": dict,
-    "traffic_scenario": Literal[*CFG["markov"]["growth"]], "assessment": bool, "region": str,
+    "traffic_scenario": Literal[*CFG["markov"]["growth"]], "assessment": bool, "readiness": bool, "region": str,
     "horizon_years": Annotated[int, Field(ge=1, le=CFG["markov"]["horizons"])],
     "allowed_packages": list[str], "cost_scale": PositiveFloat, "pass_prob_overrides": dict[str, _PROBABILITY],
     "discount_rate": NonNegativeFloat, "gamma_green": _PROBABILITY, "life_case": Literal["lo", "hi"],
     "plan_id": str, "plan_a": str, "plan_b": str, "sheet_name": str,
     "ledger_id": Annotated[str, Field(pattern="^0?[1-6]$")] | Annotated[int, Field(ge=1, le=6)],
     "direction_code": str, "rapid_decay_threshold": NonNegativeFloat,
+    "library_years": Literal[1, 5], "metric": Literal["PQI", "MQI"], "strategy": Strategy,
+    "investment_yuan": PositiveFloat,
     "target_year": _TARGET,
     "target_years": Annotated[list[_TARGET], Field(min_length=1)],
     "scenarios": Annotated[list[Literal[*CFG["markov"]["growth"]]], Field(min_length=1)],
@@ -90,6 +92,18 @@ def tool(fn):
             scope["scenarios"] = params["scenarios"]
         if meta:
             scope["completeness_tier"] = meta.completeness_tier
+            if meta.parameters and (params.get("readiness") or params.get("assessment") or name in {
+                    "preview_maintenance_library",
+                    "compute_smaa_ranking", "analyze_treatment_lcca", "solve_sectional_portfolio"}):
+                if WorkspaceManager(manager_root).get_project(meta.project_id).parameter_version != meta.parameter_version:
+                    raise ValueError("计算期间项目参数已变更，请按新参数重试。")
+                scope["parameter_version"] = meta.parameter_version
+                if params.get("readiness"):
+                    values["uncertainty"]["width_m"] = meta.parameters.width_m
+                elif params.get("assessment"):
+                    values["uncertainty"]["mqi_same_unit"] = meta.parameters.planning.mqi_same_unit
+                else:
+                    values["uncertainty"]["project_parameters"] = meta.parameters.model_dump()
         return ToolReceipt(receipt_id=uuid4().hex, tool_name=name, params=params, reproducible_params=params,
                              input_data_version=meta.data_version if meta else "local_corpus_v4_1",
                              applicable_scope=scope, project_id=params.get("project_id", EMPTY),

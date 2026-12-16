@@ -9,7 +9,7 @@ from pavement_knowledge.knowledge_v4_1 import load_config
 from . import EMPTY
 from .data_onboarding import RANK_FIELDS
 from .import_fields import label
-from .planning_inputs import (ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
+from .planning_inputs import (ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, LIBRARY, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
                       treatment_names)
 from .schemas import TypedClaim
 from .engineering_state import Reply
@@ -292,11 +292,63 @@ def _condition(d, value, message):
     if not d["unit_count"]:
         years = "、".join(str(value(f"available_years.{i}")) for i in range(len(d["available_years"])))
         return f"{scope}在 {year} 年没有检测记录。项目已登记的检测年份有 {years}，请核对路线和年份。"
+    if "readiness" in d:
+        check = d["readiness"]
+        full = check["pricing"] == d["unit_count"]
+        status = ("排序与计价的基础字段齐全。" if full else
+                  "部分单元可以进入排序与计价，尚不能覆盖全部单元。" if check["pricing"] else
+                  "目前无法生成可排序、可计价的完整项目库。")
+        lines = [f"{year} 年{scope}共检查 {value('unit_count')} 个检测单元。{status}",
+                 f"按同一行同时满足全部要求统计，具备初筛基础字段的有 {value('readiness.l1')} 条，"
+                 f"具备排序基础字段的有 {value('readiness.ranking')} 条，"
+                 f"同时具备计价基础字段的有 {value('readiness.pricing')} 条。"]
+        if missing := check["missing"]:
+            lines.append("请补齐" + "、".join(
+                f"{info['label']}（缺 {value('readiness.missing.' + key + '.count')} 条）"
+                for key, info in missing.items()) + "。原表位置示例见证据与声明。")
+            if "area_m2" in missing:
+                lines.append("检测面积也可用有效的起终点桩号和对应路面宽度计算。")
+        if check["estimated_area_count"]:
+            lines.append(f"其中 {value('readiness.estimated_area_count')} 条面积按桩号长度和项目宽度 "
+                         f"{value('readiness.default_width_m', '米'):g} 米估算，计价前请核对实际宽度。")
+        if year != max(d["available_years"]):
+            lines.append("这是历史年度核查，项目试排使用最新检测年。")
+        lines.append("本次只检查数据，尚未生成项目库。可先预览需求储备，实际入选还需核查工法适用性和预算。")
+        return "".join(lines)
+    if "MQI" in message.upper() and "PQI" not in message.upper():
+        mqi = d["quality_rates"]["MQI"]
+        if not mqi["confirmed"] and mqi["supplied"]:
+            return (f"{year} 年{scope}有 {value('quality_rates.MQI.supplied')} 条数值型 MQI。"
+                    "请在项目参数的优化目标中确认它与 PQI 处于同一评定单元和统计范围，再核算路率。")
+        if not mqi["confirmed"] or not d["indicators"].get("MQI", {}).get("count"):
+            return (f"{year} 年{scope}没有有效的数值型 MQI，无法核算 MQI 均值或优良路率。"
+                    "请补充对应评定单元的公路技术状况指数。仅有等级、路面分项或路线均值不能代替该指标。")
+        item = "excellent" if "优等" in message else "good"
+        mean = value("indicators.MQI.mean", "分")
+        text = f"{year} 年{scope}的 MQI 实测均值为 {mean:.2f} 分。"
+        if mqi[item]["share"] is None:
+            return text + "缺少对应的有效评定长度，无法计算路率。"
+        share = value("quality_rates.MQI."+item+".share")
+        title = "优等路率" if item == "excellent" else "优良路率"
+        return text + f"按有效评定长度计算，{title}为 {share:.2%}。"
     scores = [f"{key} 均值为 {value(f'indicators.{key}.mean','分'):.2f} 分"
               for key in ("PQI", "PCI", "RQI", "RDI", "PBI", "SRI", "PWI", "PSSI")
               if d["indicators"].get(key, {}).get("count") and (key in ("PQI", "PCI", "RQI") or key in message.upper())]
-    lines = [f"{year} 年{scope}覆盖 {value('route_count')} 条路线、{value('unit_count')} 个检测单元。"
-             f"各指标按有实测值的单元等权计算，{'，'.join(scores)}。"]
+    lines = [f"{year} 年{scope}覆盖 {value('route_count')} 条路线、{value('unit_count')} 个检测单元。"]
+    if scores:
+        lines.append(f"各指标按有实测值的单元等权计算，{'，'.join(scores)}。")
+    if not d["indicators"].get("PCI", {}).get("count"):
+        lines.append("该年缺少 PCI 实测，不使用之后的检测值补算当时路况。")
+    for code, data in d.get("quality_rates", {}).items():
+        if code == "MQI" and code not in message.upper():
+            continue
+        if not data["confirmed"] or code == "MQI" and not data["good"]["evaluated_m"]:
+            lines.append("未具备同口径 MQI 和有效评定长度，无法核算 MQI 优良路率。")
+            continue
+        for name, title in (("good", "优良路率"), ("excellent", "优等路率")):
+            if data[name]["percent"] is not None and (name == "good" or "优等" in message):
+                share = value(f"quality_rates.{code}.{name}.share")
+                lines.append(f"按有分值和长度的评定单元计算，{code} {title}为 {share:.2%}。")
     for code in ("PQI", "PCI"):
         if code in d["grades"]:
             prefix = "grades." + code
@@ -313,7 +365,7 @@ def _condition(d, value, message):
             lines.append("路面综合状况以优、良为主，路面损坏状况的次差占比更高。")
     if pci and pci["poor"]:
         lines.append("建议先核查原表 PCI 为次、差的路段，再结合病害和结构检测判断养护需求。")
-    if len(d["directions"]) > 1:
+    if len(d["directions"]) > 1 and all(row["pci_mean"] is not None for row in d["directions"]):
         lines.append("分方向看，" + "，".join(
             f"{row['direction']}的损坏状况指数均值为 {value(f'directions.{i}.pci_mean', '分'):.2f} 分"
             for i, row in enumerate(d["directions"][:4])) + "。")
@@ -337,6 +389,31 @@ def _condition(d, value, message):
 
 def _finding_body(r, state, value, message):
     d, name = r.result, r.tool_name
+    if name == LIBRARY:
+        scope = d["route_id"] or "全项目"
+        text = (f"{scope}以 {value('origin')} 年为起点，预览未来 {value('horizon')} 年的 {d['metric']} 目标方案。"
+                f"首次触发需求 {value('demand_count')} 条，其中待核 {value('pending_count')} 条。")
+        if d["investment_yuan"] is not None:
+            text += f"本次试算总额 {value('investment_yuan', '元'):,.2f} 元，未改动项目设置。"
+        text += d["solver_status"] + "。"
+        if not d["selected_available"]:
+            text += "".join(d["limitations"]) + "当前只列需求，不计入拟安排支出。"
+        else:
+            i, chosen = next((i, x) for i, x in enumerate(d["alternatives"]) if x["strategy"] == d["strategy"])
+            def result(key, unit):
+                return value(f"alternatives.{i}.{key}", unit)
+            text += (f"{chosen['name']}拟安排 {value('scheduled_sections')} 个施工段，"
+                     f"支出 {value('spend_yuan', '元'):,.2f} 元，养护费用现值 {result('pv_yuan', '元'):,.2f} 元。"
+                     f"各组逐年合计的达标里程缺口为 {result('shortfall_km_year','公里·年'):.3f} 公里·年。")
+            if chosen["improvement_per_wan"] is not None:
+                text += f"每万元现值带来 {result('improvement_per_wan','分·公里·年/万元'):.3f} 分·公里·年的情景改善。"
+            if chosen["sections"]:
+                text += (f"材料生产、运输与施工合计 {result('carbon_t','吨'):.3f} 吨 CO₂e。"
+                         if chosen["carbon_t"] is not None else "入选工法的碳因子不全，排放总量待核。")
+                text += (f"规划期净收益现值 {result('net_benefit_yuan','元'):,.2f} 元。"
+                         if chosen["net_benefit_yuan"] is not None else "通行节约或施工干扰费未齐，未计算净收益。")
+            text += "".join(d["limitations"])
+        return "养护项目库预览", text + "可在养护项目库查看年度缺口和明细，确认后另存版本。"
     if name == SEARCH:
         card = next((c for c in d["cards"] if c["anchor_verified"] and c.get("standard")
                      and c.get("review_status") in ("active", "approved")), None)
@@ -344,6 +421,8 @@ def _finding_body(r, state, value, message):
             return "规范要求", "本次没有可直接引用的已审核条文，需核对版本与适用范围。"
         return "规范要求", f"可回查《{card['standard']}》{card.get('clause_number') or ''}，原文位置见本地核验锚点。"
     if name == FACTS:
+        if "readiness" in d:
+            return "建库条件检查", _condition(d, value, message)
         if "indicators" in d:
             return "实测路况", _condition(d, value, message)
         if d.get("v3_2_evidence") and any(w in message for w in ("为什么", "为何", "原因", "修补", "横裂", "纵裂", "回升", "升到", "只升", "核查", "冲突")):
@@ -369,13 +448,21 @@ def _finding_body(r, state, value, message):
             last = len(d["annual_observations"]) - 1
             return "实测路况", (f"{value('as_of_year')} 年有 {value('unit_count')} 个检测单元，"
                                f"实测 PCI 均值为 {value(f'annual_observations.{last}.pci_mean', '分'):.2f} 分。"
-                               + d["projection_note"] + "该起报年也没有可用的独立次年模型。")
+                               + d["projection_note"])
         if d.get("model_source") == "regional_markov":
             points = [f"{value(f'envelope.{i}.target_year')} 年 {value(f'envelope.{i}.pci_stabilized_ipcw','分'):.2f}"
                       for i in range(len(d["envelope"]))]
-            answer = (f"以 {value('as_of_year')} 年的 {value('unit_count')} 个单元为起点，"
-                      f"本项目有 {value('history_support.eligible_pairs')} 对可用相邻年观测。"
+            support = d["history_support"]
+            answer = (f"{value('as_of_year')} 年实测 {value('unit_count')} 个单元，"
+                      f"其中 {value('history_support.projected_units')} 个可作多年预测，"
+                      f"本项目有 {value('history_support.measured_pairs')} 对相邻年实测，"
+                      f"{value('history_support.interpolated_pairs')} 对年度转移含插值。"
                       f"无新增养护情景下，各年 PCI 期望均值为 {'、'.join(points)} 分。")
+            if d["unit_count"] == 1 and not support["current_with_history"]:
+                answer += "当前单元只有起报年同口径记录，预测采用项目样本外推。"
+            if support["low_origins"] and support["lowest_band"]["training_pairs"]:
+                answer += (f"项目最低分档有 {value('history_support.lowest_band.training_pairs')} 对训练样本，"
+                           f"估计年损失比例为 {value('history_support.lowest_band.annual_loss'):.2%}。")
             if d.get("rapid_decay") and any(k in message for k in ("最快", "靠前", "排名", "排序", "哪些")):
                 top = [f"{row['segment_id']} 下降 {value(f'rapid_decay.{i}.drop_points','分'):.2f} 分"
                        for i, row in enumerate(d["rapid_decay"][:3])]

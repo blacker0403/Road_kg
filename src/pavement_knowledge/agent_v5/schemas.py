@@ -1,5 +1,5 @@
 """Public, JSON-serializable contracts for the advisory tool boundary."""
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
@@ -57,6 +57,61 @@ class SheetMapping(Contract):
     highway_grade: str | None = None
 
 
+class TreatmentRate(Contract):
+    price_lo: float = Field(gt=0, strict=True)
+    price_mid: float = Field(gt=0, strict=True)
+    price_hi: float = Field(gt=0, strict=True)
+    setup_yuan: float = Field(ge=0, strict=True)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if not self.price_lo <= self.price_mid <= self.price_hi:
+            raise ValueError("工法单价需满足下限价 ≤ 中位价 ≤ 上限价。")
+        return self
+
+
+Score = Annotated[float, Field(ge=0, le=100, strict=True)]
+Allowance = Annotated[float, Field(ge=0, strict=True)]
+Indicator = Literal["pci", "rqi", "rdi", "sri", "pwi"]
+Strategy = Literal["quality", "performance", "economy", "low_carbon", "net_benefit"]
+
+
+class ImpactInputs(Contract):
+    construction_kg_m2: Allowance | None = None
+    annual_user_saving_yuan_m2: Allowance | None = None
+    disruption_yuan_m2: Allowance | None = None
+    source: str = Field(default="项目设置", max_length=160)
+
+
+class LibraryPolicy(Contract):
+    metric: Literal["PQI", "MQI"] = "PQI"
+    strategy: Strategy = "quality"
+    discount_rate: float = Field(.04, ge=0, le=1, strict=True)
+    retention_percent: float = Field(80., gt=0, le=100, strict=True)
+    carbon_cap_t: Allowance | None = None
+    use_published_carbon: bool = True
+    impacts: dict[str, ImpactInputs] = {}
+    # Null uses the road-class-specific threshold and target, not a global average.
+    cutoff: Score | None = None
+    target_percent: Score | None = None
+    enforce_targets: bool = False
+    mqi_same_unit: bool = False
+    total_yuan: Allowance | None = None
+    annual_yuan: list[Allowance | None] = Field(default_factory=lambda: [None]*5, min_length=5, max_length=5)
+    repair: dict[Literal["pci", "rqi", "rdi"], Annotated[float, Field(ge=70, lt=80, strict=True)]] = {}
+    preventive: dict[str, dict[str, list[Score] | Score]] = {}
+    method_limits: dict[str, dict[Indicator, Score]] = {}
+    cost_basis: Literal["lo", "mid", "hi"] = "hi"
+
+
+class ProjectParameters(Contract):
+    width_m: float | None = Field(3.75, gt=0, strict=True)
+    budget_yuan: float | None = Field(None, gt=0, strict=True)
+    voi_budget_yuan: float | None = Field(None, ge=0, strict=True)
+    rates: dict[str, TreatmentRate] = {}
+    planning: LibraryPolicy = Field(default_factory=LibraryPolicy)
+
+
 class ProjectMetadata(Contract):
     project_id: str
     data_source: Literal["empty", "read_only_mount", "project_parquet"]
@@ -75,6 +130,10 @@ class ProjectMetadata(Contract):
     sheets: list[SheetMapping] = []
     history_coverage: dict[str, JsonValue] = {}
     source_sha256: str | None = None
+    import_purpose: Literal["assessment", "portfolio"] = "assessment"
+    parameters: ProjectParameters | None = None
+    parameter_version: str = ""
+    estimated_area_count: int = 0
 
 
 class SchemaMappingProposal(Contract):
@@ -108,6 +167,7 @@ class PlanSnapshot(Contract):
     params: dict[str, JsonValue]
     metrics: dict[str, JsonValue]
     ledgers: list[str] = Field(min_length=6, max_length=6)
+    project_parameters: ProjectParameters | None = None
 
 
 class TypedClaim(Contract):

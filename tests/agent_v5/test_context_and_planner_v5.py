@@ -118,11 +118,11 @@ def test_compact_contracts_and_single_tool_no_replan(mock_agent):
     def size(data):
         return len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode())
 
-    assert set(compact) == set(schemas)
+    assert set(compact) == set(schemas) - {"preview_maintenance_library"}
     assert size(compact) < size(schemas) * .4
     assert "Scenario-Full" not in str(compact[ARCHIVE]) and "medium" in str(compact[ARCHIVE])
-    for name, schema in schemas.items():
-        assert set(compact[name]) == set(schema["properties"])
+    for name in compact:
+        assert set(compact[name]) == set(schemas[name]["properties"])
     t = agent.chat("只查广云的工程事实。", project_id=ROAD)
     assert calls[0][1]["tools"] == compact and "tools" not in calls[1][1]
     assert calls[0][0]["thinking"] == {"type": "enabled"} and calls[0][0]["reasoning_effort"] == "high"
@@ -162,7 +162,8 @@ def test_live_dependency_uses_receipt_and_duplicate_stops(mock_agent):
     agent, calls = mock_agent(tools(ARCHIVE, True, target_year=2030), followup, followup,
                              {"answer": "预测降幅与历史记录需要分开解释。[E1]"})
     t = agent.chat("预测五年衰减并说明首位单元的工程事实", project_id=ROAD)
-    assert len(calls) == 4 and t.tool_rounds == 2 and t.stop_reason == "duplicate_call"
+    assert len(calls) == 3 and t.tool_rounds == 2 and t.stop_reason == "duplicate_call"
+    assert t.final_source == "partial_results" and t.execution_issues[0].code == "duplicate_call"
     assert t.receipts[0].result["rapid_decay"][0]["segment_id"] == t.receipts[1].params["segment_id"]
 
 
@@ -207,7 +208,11 @@ def test_failed_solve_and_rejected_receipt_rollback_atomic(agent, tmp_path, monk
         monkeypatch.setattr(agent.registry, "execute", fn)
         t = agent.chat(message, session_id=sid)
         assert not t.plan_events and not t.delivery and t.latest_plan_id == before.latest_plan_id
-        assert not t.verification.ok if fn is tamper else t.stop_reason == "solve_failed"
+        if fn is fault:
+            assert t.stop_reason == "tool_failed" and not t.verification.ok
+            assert [a.tool for a in t.tool_calls] == [SOLVE] and not t.receipts
+        else:
+            assert not t.verification.ok if fn is tamper else t.stop_reason == "solve_failed"
         after = agent.get_session(sid)
         assert after.constraints() == before.constraints() and after.plan_registry == before.plan_registry
         assert after.upstream_cache == before.upstream_cache and not t.invalidated
@@ -331,7 +336,8 @@ def test_max_rounds_and_cache_guard(mock_agent):
     a, requests = mock_agent(*(tools(FACTS, True, limit=i) for i in (1, 2, 3)),
                              {"answer": "先核对各批抽样范围。"})
     t = a.chat("分批查询广云工程事实", project_id=ROAD)
-    assert t.tool_rounds == CONFIG["max_tool_rounds"] == 3 and len(requests) == 4
+    assert t.tool_rounds == CONFIG["max_tool_rounds"] == 3 and len(requests) == 3
+    assert t.execution_issues[0].code == "max_tool_rounds"
     assert t.stop_reason == "max_tool_rounds" and t.verification.ok
 
 
@@ -414,7 +420,7 @@ def test_historical_cutoff_survives_dependency_round(mock_agent):
     a, calls = mock_agent(tools(FACTS, True), tools(ARCHIVE), {"answer": "按历史检测记录核查 [E1]。"})
     t = a.chat("截至2024年，查广云工程事实和预测。", project_id=ROAD)
     assert [x.tool for x in t.tool_calls] == [FACTS] and t.receipts[0].params["as_of_year"] == 2024
-    assert t.stop_reason == "invalid_parameters" and len(calls) == 3
+    assert t.stop_reason == "invalid_parameters" and len(calls) == 2 and t.execution_issues
     assert a.get_session(t.session_id).as_of_year == 2024
 
 
