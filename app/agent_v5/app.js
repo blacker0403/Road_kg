@@ -1,5 +1,6 @@
 // All text, including imported column names, model prose and evidence, stays in text nodes.
 import {planningUI} from "./planning_ui.js";
+import {projectName, projectUI} from "./project_ui.js";
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
 const API = "/api/v5";
@@ -138,7 +139,7 @@ async function health() {
 }
 function setBusy(locked) {
   busy = locked;
-  for (const id of ["profile", "sessions", "project", "new-session", "import-button", "region-button","parameter-button","library-button"]) $(id).disabled = busy;
+  for (const id of ["profile", "sessions", "project", "new-session", "import-button", "manage-projects", "region-button","parameter-button","library-button"]) $(id).disabled = busy;
   $("send").disabled = busy || !state.sid || !$("message").value.trim();
   all("[data-task], [data-view=science], #solve button[type=submit]").forEach(b => b.disabled = busy || !state.sid);
 }
@@ -184,9 +185,10 @@ function renderProject() {
   const regional = regionalEnabled && m.data_source === "project_parquet";
   $("region-button").hidden = $("tab-region").hidden = !regional;
   $("parameter-button").hidden = $("library-button").hidden = $("tab-library").hidden = !(regional && planningEnabled);
-  $("project-badge").textContent = m.project_id === ROAD ? "默认路网" : m.project_id === "empty" ? "空项目" : m.project_id;
+  $("project-badge").textContent = $("project-badge").title = projectName(m);
   $("tier").textContent = regional && m.input_coverage?.pricing < m.unit_count ? "建库有待补项" : label(tiers, m.completeness_tier);
-  options($("project"), projects.map(p => [p.project_id, p.project_id === ROAD ? "默认路网" : p.project_id === "empty" ? "空项目" : p.project_id]), m.project_id);
+  options($("project"), projects.map(p => [p.project_id, projectName(p)]), m.project_id);
+  $("project").title = projectName(m);
   $("quick-tasks").replaceChildren(...tasks(m).map(([symbol, title, text]) => {
     const b = button(title, () => send(text), "", symbol);
     b.dataset.task = title;
@@ -237,7 +239,16 @@ function welcome() {
 const routeName = id => label(state.catalog.route_names, id);
 const methodName = id => label(state.catalog.treatments, id);
 const currentRoutes = meta => meta.history_coverage?.current_routes || meta.route_ids;
-const planning = planningUI({$,el,tag,button,select,input,table,note,panel,disclosure,details,metrics,number,api,query,
+const management = projectUI({$,el,button,note,number,api,query,drawer,projects:()=>projects,current:()=>state.meta.project_id,
+  async sync(active) {
+    projects=active;
+    const selected=projects.find(p=>p.project_id===state.meta.project_id);
+    if (!selected) return chooseProject(projects.find(p=>p.project_id===ROAD)?.project_id || "empty");
+    state.meta.display_name=selected.display_name;
+    state.meta.management_version=selected.management_version;
+    renderProject();
+  }});
+const planning = planningUI({$,el,tag,button,select,input,table,note,panel,disclosure,details,metrics,number,api,query,projectName,
   projectURL,drawer,wan,extent,importedValue,currentRoutes,toast,openTab,routeName,loading,
   state:()=>state,projects:()=>projects,revision:()=>revision,update(s,meta) {
     s.meta = meta;
@@ -1524,16 +1535,18 @@ function renderMapping(data, p, book) {
   const name = info.sheet_name, names = info.sheet_names;
   book ||= {drafts:new Map([[name,sheetDraft(p)]]),selected:[name],overrides:"",purpose:"assessment"};
   const draft = book.drafts.get(name);
-  const defaultName = (p.file_path.replace(/\.[^.]+$/,"") + (multi && book.selected.length===1 ? "_" + name : ""))
-    .replace(/[^\p{L}\p{N}_-]/gu,"_").slice(0,96);
-  const id = Object.assign(el("input"),{name:"project",required:true,maxLength:96,value:book.project ?? defaultName});
+  const defaultName = p.file_path.replace(/\.[^.]+$/,"") + (multi && book.selected.length===1 ? "_" + name : "");
+  const project = management.nameField(defaultName,{draft:book.project,onEdit:value=>{
+    book.project=value;
+    $("import-error").textContent="";
+    create.disabled=!project.input.validity.valid || book.selected.some(mapIncomplete);
+  }});
   const overrides = Object.assign(el("textarea"),{rows:4,placeholder:"{}",value:book.overrides});
   const progress = el("span","fine");
   progress.setAttribute("role","status");
   function changeSheets(chosen,focus) {
     const next = names.filter(n=>chosen.includes(n));
     if (!next.length) return;
-    book.project = id.value === defaultName ? null : id.value;
     book.overrides = overrides.value;
     return importAction(form,"正在读取工作表…",async()=>{
       try {
@@ -1693,7 +1706,7 @@ function renderMapping(data, p, book) {
     draft.spec = spec;
     draft.invalid = checked.errors.length > 0 || !$("import-year").validity.valid || rows.some(r=>!r.date.validity.valid);
     const pending = book.selected.filter(mapIncomplete);
-    create.disabled = pending.length>0;
+    create.disabled = pending.length>0 || !project.input.validity.valid;
     create.textContent = book.selected.length>1 ? `合并 ${book.selected.length} 张表并创建项目` : "确认匹配并创建项目";
     if (multi && regionalEnabled) {
       sheetList();
@@ -1707,9 +1720,10 @@ function renderMapping(data, p, book) {
   search.onkeydown = e => { if (e.key === "Enter") e.preventDefault(); };
   year.querySelector("input").oninput = refresh;
   grade.querySelector("select").onchange = refresh;
-  form.replaceChildren(el("div","map-file",el("h3","",p.file_path),`${number(info.row_count)} 行，${info.columns.length} 列`),
+  form.replaceChildren(el("div","import-identity",project.box,
+    el("div","map-file",el("h3","",p.file_path),`${number(info.row_count)} 行，${info.columns.length} 列`)),
     selection,planningEnabled && el("div","purpose-row",purpose,preset),planningEnabled && requirements,
-    el("div","map-settings",sheet,el("label","","新项目编号",id),year,grade),feedback,
+    el("div","map-settings",sheet,year,grade),feedback,
     el("div","map-tools",summary,search,filter),grid,empty,
     disclosure("高级设置 · 自定义目录、寿命与来源",el("label","","项目参数 JSON",overrides)),
     el("div","options",button("重新选表",showImport),create));
@@ -1735,15 +1749,24 @@ function renderMapping(data, p, book) {
       if (sheet_name) meta.sheet_name=sheet_name;
       Object.assign(meta,settings);
     }
-    if (!/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u.test(id.value.trim())) throw new Error("项目编号可用中文、字母、数字、下划线和短横线，不能以点开头。");
-    const result = await api(query(`/projects/${enc(id.value.trim())}/confirm_mapping`),payload);
+    payload.display_name=project.input.value.trim();
+    let result;
+    try {
+      result = await api(query("/projects/confirm_mapping"),payload);
+    } catch (err) {
+      if (err.status!==409) throw err;
+      projects=(await api(query("/projects"))).projects;
+      create.disabled=!project.validate();
+      $("onboard").scrollTop=0;
+      return;
+    }
     $("onboard").close();
     projects = (await api(query("/projects"))).projects;
     await chooseProject(result.project_id);
     if (result.years.length>1 && regionalEnabled) {
       toast(`已合并 ${result.years.length} 个实测年份、${number(result.history_coverage.observations)} 条记录。另有 ${number(result.history_coverage.interpolation?.cells || 0)} 项线性插值。`);
       await openTab("region");
-    } else toast(`已导入 ${result.project_id}，共 ${number(result.unit_count)} 个单元。`);
+    } else toast(`已导入 ${projectName(result)}，共 ${number(result.unit_count)} 个单元。`);
   });
 }
 importStep($("upload"),async()=>{
@@ -1751,7 +1774,8 @@ importStep($("upload"),async()=>{
   if (!file) return;
   const payload = new FormData();
   payload.append("file",file);
-  const data = await api(query("/projects/upload"),payload);
+  const [data,inventory] = await Promise.all([api(query("/projects/upload"),payload),api(query("/projects"))]);
+  projects = inventory.projects;
   if (!data.field_options) throw new Error("服务仍在使用旧版字段表，请重启 V5.2 工作台后重试。");
   renderMapping(data,data.proposal);
 });
@@ -1760,6 +1784,7 @@ $("project").onchange = e => chooseProject(e.target.value);
 $("sessions").onchange = e => chooseProject(state.meta.project_id,false,e.target.value);
 $("new-session").onclick = () => chooseProject(state.meta.project_id,true);
 $("import-button").onclick = showImport;
+$("manage-projects").onclick = () => {sidebar(false); management.manage().catch(e=>toast(e.message));};
 $("region-button").onclick = () => { sidebar(false); openTab("region"); };
 $("parameter-button").onclick = () => { sidebar(false);planning.edit(state).catch(e=>toast(e.message)); };
 $("library-button").onclick = () => { sidebar(false);openTab("library"); };

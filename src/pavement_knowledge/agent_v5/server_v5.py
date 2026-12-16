@@ -7,6 +7,7 @@ import sqlite3
 from threading import RLock
 from typing import Literal
 from urllib.parse import quote
+from uuid import uuid4
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -14,7 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import history_interpolation, library_store, project_parameters, quality_targets, regional_materials, server_uploads
+from . import (history_interpolation, library_store, project_management, project_parameters, quality_targets,
+               regional_materials, server_uploads)
 from .regional_assessment import assessment
 from .regional_forecast import hindcast, regional_projection
 from .decision_inputs import settings
@@ -158,6 +160,8 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     @app.exception_handler(KeyError)
     @app.exception_handler(LLMBudgetExceeded)
     async def error(_, exc):
+        if isinstance(exc, project_management.ProjectConflict):
+            return JSONResponse({"detail": str(exc)}, status_code=409)
         if isinstance(exc, LLMBudgetExceeded):
             return JSONResponse({"detail": "对话调用额度已用完，可切换到 Offline。"}, status_code=429)
         missing = isinstance(exc, KeyError) or str(exc).startswith("Unknown project:")
@@ -165,14 +169,18 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
         return JSONResponse({"detail": detail}, status_code=404 if missing else 422)
 
     def inventory():
-        with lock:
-            custom = sorted(p.parent.name for p in manager.projects_root.glob("*/metadata.json")
-                            if p.parent.name not in (ROAD, EMPTY, "_staging") and not p.parent.is_symlink()
-                            and p.is_file() and not p.is_symlink())
         projects = [manager.get_project(EMPTY)]
         if default := manager.available_default():
             projects.append(default)
-        return projects + [manager.get_project(pid) for pid in custom]
+        trash = []
+        with lock:
+            for meta in project_management.imported(manager):
+                if meta.deleted_at:
+                    trash.append(meta.model_dump(include={"project_id", "display_name", "management_version",
+                                                          "deleted_at", "years", "unit_count", "source_file"}))
+                else:
+                    projects.append(project_parameters.effective_metadata(manager.project_dir(meta.project_id), meta))
+        return dict(projects=projects, trash=trash)
 
     def session_project(sid):
         if not (project := agent.store.project_id(sid)):
@@ -186,7 +194,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     @app.get(API + "/health")
     def health():
         config = llm_client_v5.load_llm_settings(ROOT)
-        return dict(status="ok", agent_version="5.2", project_count=len(inventory()), capabilities=defaults.public(),
+        return dict(status="ok", agent_version="5.2", project_count=len(inventory()["projects"]), capabilities=defaults.public(),
                     regional_workbench=True, planning_workbench=True,
                     forecast_bundle_available=WORKSPACE["forecast_bundle"].is_file(),
                     llm=dict(used=_usage(ledger), max_calls=MAX_CALLS, default_mode=defaults.mode,
@@ -194,7 +202,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
 
     @app.get(API + "/projects")
     def projects():
-        return dict(projects=inventory())
+        return inventory()
 
     @app.post(API + "/projects/upload")
     async def upload(request: Request):
@@ -227,6 +235,26 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     def confirm_mapping(project_id: str, body: server_uploads.Confirmation):
         with lock:
             return server_uploads.confirm(manager, project_id, body)
+
+    @app.post(API + "/projects/confirm_mapping")
+    def import_named(body: server_uploads.NamedImport):
+        with lock:
+            return server_uploads.confirm(manager, "p_" + uuid4().hex, body)
+
+    @app.post(PROJECT + "/rename")
+    def rename_project(project_id: str, body: project_management.Rename):
+        with lock:
+            return project_management.change(manager, project_id, "rename", body)
+
+    @app.post(PROJECT + "/delete")
+    def delete_project(project_id: str, body: project_management.Change):
+        with lock:
+            return project_management.change(manager, project_id, "delete", body)
+
+    @app.post(PROJECT + "/restore")
+    def restore_project(project_id: str, body: project_management.Rename):
+        with lock:
+            return project_management.change(manager, project_id, "restore", body)
 
     @app.get(API + "/project_parameters")
     def parameter_catalog():
@@ -337,7 +365,10 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
 
     @app.get(API + "/sessions")
     def sessions(project_id: str | None = None):
-        return dict(sessions=[s for s in agent.list_sessions() if project_id is None or s["project_id"] == project_id])
+        with lock:
+            deleted = {p.project_id for p in project_management.imported(manager) if p.deleted_at}
+        return dict(sessions=[s for s in agent.list_sessions() if s["project_id"] not in deleted
+                              and (project_id is None or s["project_id"] == project_id)])
 
     @app.post(API + "/sessions")
     def create_session(body: NewSession):

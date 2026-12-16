@@ -87,7 +87,7 @@ export function planningUI(ui) {
     const catalog = result.catalog, defaults=result.planning_defaults, plan=p.planning || {};
     const annual = plan.annual_yuan || Array(5).fill(null);
     const others = ui.projects().filter(x=>x.data_source==="project_parquet" && (creating || x.project_id!==s.meta.project_id));
-    const from = select("copy-source","沿用其他项目",[["","选择已有项目"],...others.map(m=>[m.project_id,m.project_id])],"");
+    const from = select("copy-source","沿用其他项目",[["","选择已有项目"],...others.map(m=>[m.project_id,ui.projectName(m)])],"");
     const width = input("width_m","默认计价宽度 / 米",p.width_m,{min:.01,placeholder:"留空即停用估算"});
     const prices = new Map(Object.entries(catalog).map(([id,spec])=>[id,priceRow(id,spec,p.rates[id] || spec,plan.method_limits?.[id] || {})]));
     const message = el("p","fine");
@@ -222,7 +222,7 @@ export function planningUI(ui) {
       } catch(e) {error.textContent=e.message;error.hidden=false;}
       finally {form.inert=false;}
     };
-    drawer(creating ? "新项目参数" : "参数与预算 · "+s.meta.project_id,form);
+    drawer(creating ? "新项目参数" : "参数与预算 · "+ui.projectName(s.meta),form);
   }
 
   function rates(data) {

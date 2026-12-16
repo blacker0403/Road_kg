@@ -58,8 +58,11 @@ class CapabilityGate:
             if params.get(k) is not None and (type(params[k]) is not int or params[k] <= 0):
                 raise CapabilityViolationError(f"Expected positive integer {k}")
         if tool_name == "search_domain_knowledge":
-            if project not in (EMPTY, ROAD) and not (self.manager.project_dir(project)/"metadata.json").is_file():
-                raise CapabilityViolationError("Unknown project")
+            if project not in (EMPTY, ROAD):
+                try:
+                    self.manager.get_project(project)
+                except (ValueError, KeyError) as exc:
+                    raise CapabilityViolationError("Unknown project") from exc
             return None
         if tool_name == "query_archived_forecast" and project != ROAD:
             raise CapabilityViolationError("Forecast archive is only mounted on road_kg_default")

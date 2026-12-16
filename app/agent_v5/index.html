@@ -42,7 +42,8 @@
   <main>
     <aside id="sidebar" aria-label="项目与会话">
       <section>
-        <label for="project" class="caption"><svg><use href="#icon-folder"/></svg>当前项目</label>
+        <div class="caption project-heading"><label for="project"><svg><use href="#icon-folder"/></svg>当前项目</label>
+          <button class="link" id="manage-projects" type="button" aria-haspopup="dialog" disabled>管理项目</button></div>
         <select id="project" aria-label="切换项目"></select>
         <button id="import-button" class="wide"><svg><use href="#icon-upload"/></svg>导入地区数据</button>
         <button id="region-button" class="wide" hidden><svg><use href="#icon-folder"/></svg>地区资料与分析</button>

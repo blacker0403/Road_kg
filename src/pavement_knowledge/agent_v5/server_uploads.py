@@ -40,6 +40,10 @@ class Confirmation(StagedFile):
     metadata_overrides: dict[str, JsonValue] = {}
 
 
+class NamedImport(Confirmation):
+    display_name: str
+
+
 def multipart_file(content_type, body, *, with_scope=False):
     # The frozen agent environment has no python-multipart. Parse MIME boundaries
     # with the standard library so binary Excel/Parquet bytes remain untouched.
@@ -150,14 +154,13 @@ def preview_sheet(manager, body):
 
 def confirm(manager, project_id, body):
     path = staged_file(manager, body)
-    if project_id.casefold() == "_staging":
-        raise ValueError("请选择其他项目编号。")
     _check_overrides(project_id, body.metadata_overrides)
     for sheet in body.sheets:
         if sheet.highway_grade:
             _check_overrides(project_id, {"highway_grade": sheet.highway_grade})
     with _input(path) as local:
         meta = confirm_and_ingest(project_id, local, body.mapping, body.metadata_overrides, manager.projects_root,
-                                  sheets=body.sheets, purpose=body.purpose, parameters=body.parameters)
+                                  sheets=body.sheets, purpose=body.purpose, parameters=body.parameters,
+                                  display_name=body.display_name if isinstance(body, NamedImport) else None)
     rmtree(path.parent)
     return meta

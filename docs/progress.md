@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-16）
 
-> **阅读提示**　按时间正序追加。最新记录见 [V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)，此前为 [V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [V5.2 项目命名与回收站](#agent-v5-projects-20261216)，此前为 [V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -23,6 +23,7 @@
 | **Phase F 地区导入** | 2026-12-16 | Agent V5.2 中文字段匹配 | 5 张年度表分别导入，缺测与零值分开保留，支持查看原表分级 | [操作和回归](#agent-v5-import-20261216) |
 | **Phase F 地区分析** | 2026-12-16 | Agent V5.2 多年路况与本地资料 | 5 张年度表合并复核，按范围查询全量实测和五年 PCI 情景，按资料来源定位复核单元 | [操作、模型边界与核验](#agent-v5-regional-20261216) |
 | **Phase F 地区规划** | 2026-12-16 | Agent V5.2 项目参数、插值审计与多期优化 | 单年空缺按原实测补值，逐年预测轨迹用于年度或五年规划，核验分年预算、路率、成本与碳排放 | [方法](agent_v5_five_year_planning.md) · [验收](#agent-v5-planning-20261216) |
+| **Phase F 项目管理** | 2026-12-16 | Agent V5.2 地区项目命名、重复导入与回收站 | 保留内部编号，改名或恢复时核对版本，已删除项目名称可复用 | [操作与验收](#agent-v5-projects-20261216) |
 
 ---
 
@@ -2124,4 +2125,33 @@ uv run --no-sync --frozen --offline --no-env-file python -B scripts/prediction_v
 uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --split all --agents v5 --out "$workdir/replay" --mode offline
 uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --split all --agents v5 --out "$workdir/replay" --mode mock
 uv run --locked --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+<a id="agent-v5-projects-20261216"></a>
+## 2026-12-16　Phase F · 项目命名、重复导入与回收站
+
+**使用方法**　[导入和管理地区项目](agent_v5_five_year_planning.md#从检测表到项目库)。匹配页把名称移到顶部。自动推荐的名称随单表或合并范围调整，手动命名跨工作表保留。重名可直接选用下一个未占用的序号。已选文件、参数和字段匹配在名称冲突后保留。侧栏「管理项目」提供重命名、确认删除和恢复。内置空项目和默认路网受保护。
+
+**数据处理**　[名称与回收站状态](../src/pavement_knowledge/agent_v5/project_management.py)独立于原始检测和会话绑定。新导入由服务端生成内部编号，旧项目在首次操作前沿用原编号显示。重命名和回收站操作以管理版本核对并原子替换项目目录下的 `management.json`，不修改原导入元数据、工程数据、预算和已保存方案。回收站保留本地文件，项目与会话在恢复前从工作台的可用列表移除，关联接口拒绝访问。恢复时可另选名称。旧接口仍能按原项目编号创建项目。
+
+**验证结果**
+
+- [项目管理测试](../tests/agent_v5/test_project_management.py)覆盖并发同名、名称校验、跨站拒绝、链接检查、过期修改、回收站重启恢复、原名称重用、预算与历史会话、保存的项目库及文件一致性。测试发现无车道列的单表在项目库预览时会对空计价集合按缺少的列排序。修复后可列待核需求，不安排资金。
+- 两次从同一份外部五年度工作簿在临时目录独立导入。重名冲突后复用暂存凭据，缺少建库字段时严格模式仍会拦截。两份项目的映射、年表、行数、原表摘要与覆盖一致，移除其中一份不影响另一份。工作簿未改动。Chrome 桌面及 390 像素窄屏、macOS 独立 WebKit 视图均用合成数据验证。没有操作用户的 Safari 标签页。
+- 隔离候选副本七目录 **694 项通过**（204.03 秒），主工作区切换后相关六个测试文件 **108 项通过**（22.08 秒）。[旧清单与核验代码](../archive/pre_agent_v5_projects_20261216/SHA256SUMS)已原样保留。主线 201 项中修改 11 项、新增 3 项。旧有 153 项受控资产摘要保持不变，新增 3 个快照文件。新清单 SHA-256 为 `a1db4b59237f46dc49017ae417f8bd878d44f5ce953bcd9951760218e878fc97`。候选与主工作区核验输出逐字节一致，主线 204 项、Phase E 376 项、F0 九份 830 项及未暴露基准 74 项无漂移。
+- 8782 在无活动连接时按原 live / Pro 配置正常重启，约 3.8 秒就绪。只读比较重启前后项目、暂存及项目文件、会话与消息摘要、模型配置和调用数，一致。六个前端文件与工作区内容一致。未代用户导入、改名或删除任何正式项目，未调用外部模型。
+
+### 复现
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+workdir="$(mktemp -d /private/tmp/roadkg-projects.XXXXXX)"
+node --check app/agent_v5/app.js
+node --check app/agent_v5/project_ui.js
+node --check app/agent_v5/planning_ui.js
+(cd archive/pre_agent_v5_projects_20261216 && shasum -a 256 -c SHA256SUMS)
+uv run --no-sync --frozen --offline --no-env-file python -B -m pytest -p no:cacheprovider --tb=short -W error::FutureWarning -q -o addopts='' -ra --basetemp="$workdir/full" tests/knowledge_v4_1 tests/prediction_v3_1 tests/prediction_v3_2 tests/decision_v3 tests/research_v3_ui tests/thesis_evaluation_v3 tests/agent_v5
+uv run --no-sync --frozen --offline --no-env-file python -B -m pytest -p no:cacheprovider --tb=short -W error::FutureWarning -q -o addopts='' -ra --basetemp="$workdir/related" tests/agent_v5/test_project_management.py tests/agent_v5/test_regional_import.py tests/agent_v5/test_regional_library.py tests/agent_v5/test_regional_workflow.py tests/agent_v5/test_tracing_server_cli_v5.py tests/agent_v5/test_isolation_and_security_v5.py
+uv run --no-sync --frozen --offline --no-env-file python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
 ```

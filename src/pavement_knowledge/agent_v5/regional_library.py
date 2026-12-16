@@ -71,10 +71,12 @@ def _needs(df, paths, meta, cfg, catalog):
     price = present.all(axis=1) & roadbed & ~safety
     # Overlapping observations on one lane may be repeated measures. Do not budget either twice.
     lane = ["route_id", "direction_code", "lane_code"]
-    ordered = df.loc[price].sort_values([*lane, "start_m", "end_m"])
+    # Assessment-only imports may have no lane column and no priceable rows.
+    position = [*lane, "start_m", "end_m"]
+    ordered = df.loc[price].reindex(columns=position).sort_values(position)
     collisions = set()
     last, last_end, last_index = None, None, None
-    for idx, *values in ordered[[*lane, "start_m", "end_m"]].itertuples(name=None):
+    for idx, *values in ordered.itertuples(name=None):
         key, start, end = tuple(values[:3]), *values[3:]
         if last == key and start < last_end - 1e-6:
             collisions.update((last_index, idx))

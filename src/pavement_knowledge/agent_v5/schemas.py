@@ -114,6 +114,9 @@ class ProjectParameters(Contract):
 
 class ProjectMetadata(Contract):
     project_id: str
+    display_name: str | None = None
+    management_version: str = ""
+    deleted_at: str | None = None
     data_source: Literal["empty", "read_only_mount", "project_parquet"]
     data_version: str
     completeness_tier: CompletenessTier

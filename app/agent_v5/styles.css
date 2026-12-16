@@ -69,6 +69,39 @@ details pre { font: 12px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: 
 #drawer-body > .panel { margin-block: 12px; padding: 14px }
 #drawer-body > button { float: right }
 #drawer-body > b { overflow-wrap: anywhere }
+.project-heading { justify-content: space-between; margin-block: -5px 6px }
+.project-heading label { display: flex; align-items: center; gap: 7px }
+.project-heading .link { font-weight: 600 }
+.import-identity { display: grid; grid-template-columns: 1.2fr 1fr; align-items: center; gap: 12px 22px }
+.import-identity .map-file { min-width: 0; justify-content: flex-end; font-size: 12px }
+.import-identity .map-file h3 { font-size: 13px; font-weight: 540 }
+#mapping .options { position: sticky; bottom: 0; z-index: 2; background: white; padding-block: 10px; border-top: 1px solid var(--line) }
+#onboard:has(#mapping:not([hidden])) { scroll-padding-block: 72px }
+.name-field { min-width: 0 }
+.name-label { color: var(--brand); font-weight: 620; font-size: 13px }
+.name-label input[name=project] { font-size: 15px; font-weight: 560; border-color: #85b6a8; min-height: 39px }
+.name-label input[aria-invalid=true] { border-color: #bb541f }
+.name-hint { margin-top: 4px; color: var(--brand); font-size: 12px; overflow-wrap: anywhere }
+.name-hint .link { padding-block: 0; min-height: 22px; white-space: normal; text-align: left; overflow-wrap: anywhere }
+.name-hint.invalid,.project-error { color: var(--warn) }
+.project-list h3:not(:first-of-type) { margin-top: 30px }
+.project-list h3 { margin-bottom: 7px }
+.project-status { color: var(--brand); background: var(--soft); border-radius: 8px; margin-bottom: 15px; padding: 8px 12px }
+.project-status:empty,.project-error:empty,.name-hint:empty,.map-settings:not(:has(> label:not([hidden]))) { display: none }
+.managed-project { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding-block: 16px; border-bottom: 1px solid var(--line) }
+.project-description { flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere }
+.project-description .tag { margin-left: 8px; vertical-align: middle }
+.project-description .fine { margin-top: 3px }
+.project-actions { display: flex; justify-content: flex-end; gap: 8px }
+.project-edit { display: grid; flex-basis: 100%; min-width: 0; gap: 12px; grid-template-columns: minmax(0,1fr) }
+button.danger-link { color: #a43726 }
+button.danger,button.danger-link:hover:not(:disabled) { background: #a43726; color: white; border-color: #a43726 }
+button.danger:hover:not(:disabled) { background: #842616; border-color: #842616; color: white }
+@media (max-width: 640px) {
+  .import-identity { grid-template-columns: minmax(0,1fr); gap: 8px }
+  .import-identity .map-file { justify-content: flex-start }
+  .managed-project .project-actions { flex: 1 1 100% }
+}
 .sheet-selection { display: grid; gap: 7px }
 .sheet-selection strong { color: var(--ink) }
 .sheet-selection .fine { margin-left: auto }

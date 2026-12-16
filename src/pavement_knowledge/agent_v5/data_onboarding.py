@@ -14,6 +14,7 @@ from pavement_knowledge.knowledge_v4_1 import load_config
 from . import EMPTY, ROAD, ROOT
 from .import_fields import DISTANCES, INDICATORS, REFERENCE_FIELDS, YEAR, field_options, label, normalized
 from . import history_interpolation
+from .project_management import available_name
 from .schemas import ProjectMetadata, ProjectParameters, SchemaMappingProposal, SheetMapping
 from .project_parameters import pricing_geometry, validate_methods, version
 from .workspace_manager import WorkspaceManager, json_value
@@ -521,11 +522,12 @@ def _tier(units, years):
 
 
 def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, projects_root=None, *, sheets=(),
-                       purpose="assessment", parameters=None):
+                       purpose="assessment", parameters=None, display_name=None):
     manager = WorkspaceManager(projects_root)
     root = manager.project_dir(project_id)
-    if project_id in (EMPTY, ROAD) or root.exists():
+    if project_id in (EMPTY, ROAD) or project_id.casefold() == "_staging" or root.exists():
         raise ValueError("该项目编号已存在或被保留，请换一个新编号。")
+    name = available_name(manager, project_id if display_name is None else display_name)
     if purpose not in ("assessment", "portfolio"):
         raise ValueError("请选择路况分析或项目库。")
     overrides = dict(metadata_overrides or {})
@@ -559,7 +561,7 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
     audit = dict(count=len(issues) - markers, excluded_observations=0)
     if markers:
         audit["missing_markers"] = markers
-    meta = ProjectMetadata(project_id=project_id, data_source="project_parquet", data_version=uuid4().hex,
+    meta = ProjectMetadata(project_id=project_id, display_name=name, data_source="project_parquet", data_version=uuid4().hex,
                            years=years, route_ids=sorted(panel.route_id.unique()), unit_count=len(units),
                            input_coverage=input_coverage(effective), parameters=params,
                            estimated_area_count=int(effective.area_estimated.sum()),
@@ -569,6 +571,7 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
                            sheets=confirmed, history_coverage=history_coverage(panel) | {
                                "interpolation": history_interpolation.summary(interpolations)}, import_purpose=purpose)
     meta.parameter_version = version(meta, params)
+    meta.management_version = meta.data_version
     root.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=root.parent) as tmp:
         out = Path(tmp)

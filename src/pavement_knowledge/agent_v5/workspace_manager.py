@@ -13,6 +13,7 @@ from pavement_knowledge.core.manifests import mainline_lock
 
 from . import EMPTY, MOUNT, ROAD, ROOT, WORKSPACE, mounted_database
 from .schemas import ProjectMetadata
+from .project_management import apply_identity
 from .project_parameters import effective_metadata
 from .config_v5 import local_db_path_v5
 
@@ -120,14 +121,23 @@ class WorkspaceManager:
                                    data_version=_road_version(),
                                    completeness_tier="no_fwd", route_ids=sorted(set(index.values())),
                                    years=years, unit_count=len(index))
+        meta = self.imported_metadata(project_id)
+        if meta.deleted_at:
+            raise KeyError("项目已移至回收站，请先在「管理项目」中恢复。")
+        return effective_metadata(self.project_dir(project_id), meta)
+
+    def imported_metadata(self, project_id):
+        """Read original import metadata plus the mutable name and bin status."""
         root = self.project_dir(project_id)
+        if project_id.casefold() in (EMPTY, ROAD, "_staging"):
+            raise ValueError("只能管理已导入的地区项目。")
         path = root / "metadata.json"
         if not path.is_file() or path.is_symlink():
             raise ValueError(f"Unknown project: {project_id}")
         meta = ProjectMetadata.model_validate_json(path.read_text())
         if meta.project_id != project_id or meta.data_source != "project_parquet":
             raise ValueError("Project binding mismatch")
-        return effective_metadata(root, meta)
+        return apply_identity(root, meta)
 
     def units(self, project_id, *, history=False, columns=None, filters=None):
         if project_id in (EMPTY, ROAD):
