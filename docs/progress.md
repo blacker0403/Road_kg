@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-17）
 
-> **阅读提示**　按时间正序追加。最新记录见 [V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)，此前为 [V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [V5.2 对话快捷命令](#agent-v5-slash-20261217)，此前为 [V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -2266,3 +2266,12 @@ uv run --locked --no-sync python -B results/research/agent_v5/decision_loop_v1/s
 **验收结果**　Agent V5 单独回归 488 项全部通过（143.58 秒），其中新增闭环测试 46 项。5 个前端脚本语法检查通过。七目录联合回归共 774 项，771 项通过、1 项失败、2 项准备阶段出错（206.91 秒）。三项均为原有盲评表工具依赖，见下文。Phase E 核验 376 项，主线 232 项、诊断 170 项、历史 Agent 28 项、客户端校验 751 项、9 份 F0 清单共 830 项和 74 项未暴露材料均无漂移。[上一版清单与校验代码](../archive/pre_agent_v5_decision_loop_v1_20261217/SHA256SUMS)按原件保留并核对。本次登记更新 25 项、新增 15 项，主线清单 SHA-256 为 `38271da78d66830df969cde696ba6847067d4c118f1de4c64c6643cf96321dd5`。后续工程核验需要有出处的地区工法报价、调查及效益参数，暂不具备将情景结果认定为实际工程效益的条件。
 
 **联合回归的环境差异**　宿主电子表格插件版本 `26.1216.10124` 缺少旧版 `container_tools`，Phase E 的三项合成盲评表测试在 [sheet_tools](../src/pavement_knowledge/thesis_evaluation_v3/blind_pack.py#L115) 定位格式化和检查脚本时中断。在本次修改前的 `3a12de4` 独立副本中复现了相同的三项错误。以此前已生成的纯合成表重新核对顺序反转、一致性统计、缺项及重复文件拒绝逻辑均通过。新版宿主上的格式化步骤仍未通过，未替换工具或修改已冻结盲评包。
+
+<a id="agent-v5-slash-20261217"></a>
+## V5.2 对话快捷命令（2026-12-17）
+
+侧栏移除快捷任务。在「决策对话」输入 `/`、`／` 或点击输入框左下角的 `/` 按钮。输入关键词按任务名称筛选，名称无匹配时再查完整问句。方向键选择，回车执行，Esc 收起。普通问句中的日期和规范编号仍按原文处理。菜单和新会话示例沿用同一份项目任务清单。地区项目的 `/自主决策` 先打开目标设置，其他命令按当前对话配置发送对应问题。
+
+用临时项目和离线服务在系统 WebKit、Chrome 核对地区项目的 8 项任务、全角斜杠、方向键和自主决策表单。Chrome 另核对切换项目、输入法选字、未知命令、单次发送路况评价，以及 320、390、760 像素宽的窗口。测试没有调用外部模型。旧主线清单和校验代码保存在 [版本快照](../archive/pre_agent_v5_slash_commands_20261217/SHA256SUMS)。
+
+`node --check app/agent_v5/app.js` 通过。用 `uv run --locked --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$OUT/agent" --tb=short -W error::FutureWarning tests/agent_v5` 在独立临时目录运行，489 项通过。登记前后运行 `uv run --locked --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only`，232 个活动文件及历史校验均无漂移。8782 正常重载后逐一核对 8 个静态文件，3 个项目、5 个会话、保存版本及调用额度均未变化。

@@ -55,7 +55,6 @@
         <select id="sessions" aria-label="切换会话"></select>
         <button id="new-session" class="wide"><svg><use href="#icon-plus"/></svg>新建会话</button>
       </section>
-      <section class="quick"><h2 class="caption"><svg><use href="#icon-spark"/></svg>快捷任务</h2><div id="quick-tasks"></div></section>
       <div id="project-stats"></div>
     </aside>
     <button hidden id="scrim" aria-label="收起侧栏"></button>
@@ -68,8 +67,14 @@
       <div class="compose">
         <div id="constraints" aria-label="当前约束"></div>
         <form id="composer">
-          <textarea id="message" rows="2" maxlength="600" aria-label="输入问题" placeholder="询问路况、规范或养护方案，也可以接着上一轮调整预算…"></textarea>
+          <section id="task-menu" hidden aria-label="快捷任务">
+            <div class="head"><strong>快捷任务</strong><span class="key-hint">↑ ↓ 选择　Enter 执行　Esc 收起</span></div>
+            <div id="task-list" role="listbox" aria-label="可用任务"></div>
+            <p id="task-empty" role="status" hidden>没有匹配的任务，删除关键词可查看全部。</p>
+          </section>
+          <textarea id="message" rows="2" maxlength="600" aria-label="输入问题" aria-autocomplete="list" aria-controls="task-list" placeholder="询问路况、规范或养护方案，输入 / 查看快捷任务"></textarea>
           <div class="compose-tools">
+            <button id="task-toggle" type="button" aria-label="快捷任务" aria-haspopup="listbox" aria-controls="task-list" aria-expanded="false" title="快捷任务（/）" disabled>/</button>
             <label class="profile-control"><svg aria-hidden="true"><use href="#icon-spark"/></svg>
               <select id="profile" aria-label="对话配置" disabled><option value="">读取配置…</option></select>
             </label>

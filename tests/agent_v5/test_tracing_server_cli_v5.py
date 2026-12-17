@@ -174,6 +174,9 @@ def test_v5_owns_the_runtime_and_tool_implementations(client):
 def test_static_ui_and_http_boundaries(client):
     page = client.get("/").raise_for_status()
     assert page.url.path == "/agent_v5/" and page.history and "对话配置" in page.text
+    assert 'id="quick-tasks"' not in page.text
+    composer = page.text.split('<form id="composer">')[1].split("</form>")[0]
+    assert 'id="task-toggle"' in composer and 'id="task-list" role="listbox"' in composer
     assert all(tab in page.text for tab in ["路况与预测", "规范与补测", "排序与优化", "多方案对比", "台账与报告"])
     assert "unsafe-" not in page.headers["content-security-policy"]
     for path in ("styles.css", "base.css", "app.js", "planning_ui.js"):
@@ -580,6 +583,26 @@ def _workbench_js(probe):
     result = subprocess.run([node, "--input-type=module", "-"], input=source + probe,
                             cwd=script.parent, text=True, capture_output=True, check=True)
     return json.loads(result.stdout)
+
+
+def test_slash_commands_follow_project_tasks_and_keep_ordinary_questions():
+    result = _workbench_js("""
+    planningEnabled = true;
+    const region = {unit_count:20, years:[2024,2025], history_coverage:{consecutive_pairs:10},
+                    input_coverage:{ranking:20,pricing:0}};
+    const titles = (value, meta=region) => commandTasks(value, meta)?.map(row=>row[1]) ?? null;
+    console.log(JSON.stringify([
+      titles("/"), titles("／预测"), titles("/smaa"), titles("/自主决策"),
+      titles("/预测", {...region, history_coverage:{}}), titles("/自主决策", {...region, project_id:ROAD}),
+      titles("/", {unit_count:0}), titles("/无此任务"), titles("查 JTG/T 5142-01"), titles("2025/12 的路况"),
+      commandTasks("/评价项目路况", region)[0][2]
+    ]));
+    """)
+    assert result[0] == ["评价项目路况", "自主决策", "检查建库条件", "五年衰退预测", "结合地区资料分析",
+                         "查阅养护规范", "五年项目库预览", "候选单元排序"]
+    assert result[1:6] == [["五年衰退预测"], ["候选单元排序"], ["自主决策"], ["次年路况预测"], []]
+    assert result[6:] == [["查阅养护规范", "讨论车辙成因", "准备项目资料"], [], None, None,
+                          "评价一下全项目 2025 年的路况怎么样。"]
 
 
 def test_workbench_renders_inspection_gaps_and_forecast_bands(client, tmp_path):

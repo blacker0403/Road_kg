@@ -60,7 +60,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(204px
 #sidebar,#feed,#bench,#drawer-body,dialog,.scroll { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #bdcec6 transparent }
 #sidebar { grid-row: 1 / -1; display: flex; flex-direction: column; padding: 0 17px; gap: 0; border-right: 1px solid var(--line); background: var(--side) }
 #sidebar section { padding: 22px 0 20px; border-bottom: 1px solid var(--line) }
-#sidebar .quick { border-bottom: 0 }
+#sidebar section:last-of-type { border-bottom: 0 }
 .caption { color: var(--muted); font-weight: 580; font-size: 12px; gap: 7px; margin: 0 0 11px 1px }
 .caption svg { width: 16px; height: 16px }
 #sidebar select,.wide { display: flex; width: 100%; min-height: 37px; font-weight: 560; color: var(--ink) }
@@ -68,10 +68,6 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(204px
 #sidebar .wide { margin-top: 9px; background: transparent; color: var(--brand); border-color: #c5d8cf }
 #sidebar #new-session { background: #e4f2eb; border-color: #d4e8dd }
 #sidebar .wide:hover { background: #d7ece1 }
-#quick-tasks { display: grid; gap: 3px; margin-inline: -6px }
-#quick-tasks button { background: transparent; border: 0; padding: 10px 8px; white-space: normal; text-align: left; justify-content: start; gap: 10px; font-size: 13px; line-height: 1.45 }
-#quick-tasks svg { color: #47776b }
-#quick-tasks button:hover { background: #e2f0e9 }
 #profile { margin-top: auto; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding: 18px 1px 21px }
 #profile .row { justify-content: space-between; margin-top: 6px }
 #profile b { color: var(--ink); font-weight: 550 }

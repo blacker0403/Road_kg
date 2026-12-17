@@ -143,7 +143,7 @@ async function health() {
 function setBusy(locked) {
   busy = locked;
   for (const id of ["profile", "sessions", "project", "new-session", "import-button", "manage-projects", "region-button","parameter-button","library-button"]) $(id).disabled = busy;
-  $("send").disabled = busy || !state.sid || !$("message").value.trim();
+  updateComposer(!busy && document.activeElement === $("message"));
   all("[data-task], [data-view=science], #solve button[type=submit]").forEach(b => b.disabled = busy || !state.sid);
 }
 function sidebar(open) {
@@ -152,6 +152,7 @@ function sidebar(open) {
   $("scrim").hidden = !open;
 }
 function showView(name) {
+  closeTasks();
   $("dialogue").hidden = name !== "dialogue";
   $("science").hidden = name !== "science";
   all("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(name === b.dataset.view)));
@@ -184,6 +185,59 @@ function tasks(meta) {
   }
   return rows;
 }
+function commandTasks(value, meta) {
+  const input = value.trimStart();
+  if (!input.startsWith("/") && !input.startsWith("／")) return null;
+  const term = input.slice(1).trim().toLowerCase();
+  const rows = tasks(meta);
+  const named = rows.filter(([, title]) => title.toLowerCase().includes(term));
+  return named.length ? named : rows.filter(([, , text]) => text.toLowerCase().includes(term));
+}
+function runTask(title, text) {
+  return title === "自主决策" ? review.setup() : send(text);
+}
+function closeTasks() {
+  $("task-menu").hidden = true;
+  $("task-toggle").setAttribute("aria-expanded", "false");
+  $("message").removeAttribute("aria-activedescendant");
+}
+function dismissTasks() {
+  if (["/", "／"].includes($("message").value.trim())) $("message").value = "";
+  updateComposer(false);
+}
+function selectTask(index) {
+  const items = $("task-list").children;
+  if (!items.length) return;
+  const selected = items[(index + items.length) % items.length];
+  for (const item of items) item.setAttribute("aria-selected", String(item === selected));
+  $("message").setAttribute("aria-activedescendant", selected.id);
+  selected.scrollIntoView({block:"nearest"});
+}
+function updateComposer(open = true) {
+  const field = $("message"), ready = !busy && state.sid;
+  const rows = ready ? commandTasks(field.value, state.meta) : null;
+  $("task-toggle").disabled = !ready || (!!field.value.trim() && !rows);
+  $("send").disabled = !ready || !field.value.trim() || rows?.length === 0;
+  closeTasks();
+  if (!open || !rows) return;
+  $("task-list").replaceChildren(...rows.map(([symbol, title, text], index) => {
+    const item = button("/" + title, () => {
+      field.value = "";
+      field.style.height = "";
+      updateComposer();
+      return runTask(title, text);
+    }, "", symbol);
+    item.id = "task-" + index;
+    item.tabIndex = -1;
+    item.setAttribute("role", "option");
+    item.append(el("small", "", text));
+    return item;
+  }));
+  $("task-empty").hidden = rows.length > 0;
+  $("task-menu").hidden = false;
+  $("task-toggle").setAttribute("aria-expanded", "true");
+  selectTask(0);
+}
 function renderProject() {
   const m = state.meta;
   const regional = regionalEnabled && m.data_source === "project_parquet";
@@ -193,11 +247,6 @@ function renderProject() {
   $("tier").textContent = regional && m.input_coverage?.pricing < m.unit_count ? "建库有待补项" : label(tiers, m.completeness_tier);
   options($("project"), projects.map(p => [p.project_id, projectName(p)]), m.project_id);
   $("project").title = projectName(m);
-  $("quick-tasks").replaceChildren(...tasks(m).map(([symbol, title, text]) => {
-    const b = button(title, () => title==="自主决策"?review.setup():send(text), "", symbol);
-    b.dataset.task = title;
-    return b;
-  }));
   const stats = m.unit_count ? [[regional ? "当年路线" : "路线", currentRoutes(m).length + " 条"], [regional ? "当年单元" : "登记单元", number(m.unit_count) + " 个"],
     ["检测年份", [...new Set([m.years[0], m.years.at(-1)])].join(" – ")]] : [["资料范围", "规范与工法"]];
   if (m.years.length > 1 && m.history_coverage?.observations) stats.push(["历年检测",number(m.history_coverage.observations)+" 条"],
@@ -239,7 +288,7 @@ function constraints() {
 function welcome() {
   const m = state.meta;
   const starters = tasks(m).slice(0,3).map(([symbol, title, text]) => {
-    const b = button(text, () => title==="自主决策"?review.setup():send(text), "", symbol);
+    const b = button(text, () => runTask(title, text), "", symbol);
     b.dataset.task = title;
     b.append(icon("arrow"));
     return b;
@@ -1908,18 +1957,42 @@ $("tabs").onkeydown = e => {
   tabs[next].focus();
   tabs[next].click();
 };
+$("task-toggle").onclick = () => {
+  const field = $("message");
+  field.focus();
+  if (!$("task-menu").hidden) return dismissTasks();
+  if (!field.value.trim()) field.value = "/";
+  updateComposer();
+};
+$("task-list").onmousedown = e => e.preventDefault();
+for (const event of ["pointerdown", "focusin"]) document.addEventListener(event, e => {
+  if (!e.target.closest("#message, #task-menu, #task-toggle, #send")) closeTasks();
+});
 $("message").oninput = e => {
   e.target.style.height = "auto";
   e.target.style.height = Math.min(140,e.target.scrollHeight) + "px";
-  $("send").disabled = busy || !state.sid || !e.target.value.trim();
+  updateComposer();
 };
 $("message").onkeydown = e => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (!$("task-menu").hidden && ["ArrowDown", "ArrowUp", "Escape"].includes(e.key)) {
+    e.preventDefault();
+    if (e.key === "Escape") return dismissTasks();
+    const index = all("#task-list [role=option]").findIndex(item => item.getAttribute("aria-selected") === "true");
+    selectTask(index + (e.key === "ArrowDown" ? 1 : -1));
+  } else if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     $("composer").requestSubmit();
   }
 };
-$("composer").onsubmit = e => { e.preventDefault(); send($("message").value.trim()); };
+$("composer").onsubmit = e => {
+  e.preventDefault();
+  if (busy || !state.sid) return;
+  const value = $("message").value.trim();
+  if (commandTasks(value, state.meta) === null) return send(value);
+  if ($("task-menu").hidden) return updateComposer();
+  $("task-list").querySelector('[aria-selected="true"]')?.click();
+};
 try {
   const [data] = await Promise.all([api(query("/projects")),health()]);
   projects = data.projects;

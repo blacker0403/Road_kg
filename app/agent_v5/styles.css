@@ -21,7 +21,18 @@
 .starters { max-width: 427px; margin-top: 22px }
 .starters button { line-height: 1.55; padding: 12px 15px }
 .starters button:hover { transform: translateY(-1px); box-shadow: 0 3px 10px #1a583f0a }
-#composer { padding: 14px 15px 11px; border-radius: 17px; background: white; box-shadow: 0 4px 20px #174a3d0c }
+#composer { position: relative; padding: 14px 15px 11px; border-radius: 17px; background: white; box-shadow: 0 4px 20px #174a3d0c }
+#task-toggle { flex: none; width: 32px; min-height: 32px; padding: 0; color: var(--brand); font: 600 16px var(--mono) }
+#task-toggle[aria-expanded=true] { background: var(--soft); border-color: var(--teal) }
+#task-menu { position: absolute; inset: auto 0 calc(100% + 8px); z-index: 2; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: white; box-shadow: 0 6px 26px #163e3521 }
+#task-menu .head { margin: 0; padding: 5px 10px 7px; color: var(--muted); font-size: 12px }
+#task-list { max-height: clamp(88px, 100dvh - 310px, 378px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin }
+#task-list button { display: flex; width: 100%; gap: 10px; justify-content: start; border: 0; min-height: 42px; text-align: left }
+#task-list svg { color: var(--teal) }
+#task-list small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis }
+#task-list button[aria-selected=true] { background: var(--soft); color: var(--brand) }
+#task-list button[aria-selected=true]::after { content: "↵"; margin-left: auto }
+#task-empty { padding: 10px; color: var(--muted); font-size: 13px }
 #message { font-size: 15px; min-height: 53px }
 .profile-control { display: flex; align-items: center; gap: 2px; color: var(--brand); margin-right: auto; border-radius: 8px; padding-left: 8px; background: var(--soft) }
 .profile-control svg { width: 15px }
@@ -212,7 +223,8 @@ button.danger:hover:not(:disabled) { background: #842616; border-color: #842616;
   .mast .brand { min-width: calc(100% - 48px) }
   .project-badges code { max-width: 31vw }
   #composer { padding: 10px }
-  #composer .profile-control { max-width: calc(100% - 45px) }
+  #composer .profile-control { max-width: calc(100% - 82px) }
+  #task-list small { display: none }
   #feed { gap: 16px }
   .byline { gap: 5px }
   .byline small { margin-left: 0 }
@@ -270,8 +282,6 @@ button.danger:hover:not(:disabled) { background: #842616; border-color: #842616;
 .rule-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 13px; }
 
 /* Regional decision report */
-#quick-tasks button[data-task="自主决策"] { color:var(--brand); font-weight:650; background:#e2f1ea }
-#quick-tasks button[data-task="自主决策"]:hover { background:#d5eae1 }
 .review-form { display:grid; gap:18px }
 .review-intro { line-height:1.8; margin:0 }
 .review-form .review-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 20px }
