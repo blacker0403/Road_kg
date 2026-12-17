@@ -20,6 +20,9 @@ from . import (history_interpolation, library_store, project_management, project
 from .regional_assessment import assessment
 from .regional_forecast import hindcast, regional_projection
 from .decision_inputs import settings
+from .decision_loop_v1 import REVIEW
+from .decision_loop_v1.goal import Goal
+from .decision_loop_v1.runtime import Run, active
 from .delivery import STYLE
 from .planning_inputs import (ARCHIVE, COMPARE, INSPECT, LCCA, LIBRARY, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
                               _mounted_aliases, treatment_names)
@@ -51,6 +54,8 @@ class Chat(Contract):
     message: str = Field(min_length=1)
     mode: Literal["offline", "live"] | None = None
     profile: Profile | None = None
+    review_goal: Goal | None = None
+    expected_version: str | None = None
 
 
 class Solve(Contract):
@@ -77,7 +82,7 @@ def _public_turn(turn):
     tools = {call.tool for call in turn.tool_calls}
     if not turn.receipts and not turn.delivery or any(r.params.get("readiness") for r in turn.receipts):
         hint = None
-    elif LIBRARY in tools:
+    elif LIBRARY in tools or REVIEW in tools:
         hint = "library"
     elif turn.intent == "delivery" or turn.delivery or INSPECT in tools:
         hint = "ledgers"
@@ -129,6 +134,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     manager = agent.manager
     research = Workbench(manager)
     libraries = library_store.Libraries(manager)
+    current_runs = {}
 
     @asynccontextmanager
     async def lifespan(_):
@@ -195,7 +201,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     def health():
         config = llm_client_v5.load_llm_settings(ROOT)
         return dict(status="ok", agent_version="5.2", project_count=len(inventory()["projects"]), capabilities=defaults.public(),
-                    regional_workbench=True, planning_workbench=True,
+                    regional_workbench=True, planning_workbench=True, decision_review=True,
                     forecast_bundle_available=WORKSPACE["forecast_bundle"].is_file(),
                     llm=dict(used=_usage(ledger), max_calls=MAX_CALLS, default_mode=defaults.mode,
                              default_profile=defaults.profile, ready=bool(config.get("api_key") and config.get("base_url"))))
@@ -416,8 +422,34 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             session_project(session_id)
             # The shared ledger reserves each paid call atomically. Local tools
             # and privacy clarifications need no quota, including under Pro.
-            turn = selected.chat(body.message, session_id=session_id, raise_on_budget=True)
+            run = Run()
+            current_runs[session_id] = run
+            token = active.set(run)
+            try:
+                turn = selected.chat(body.message, session_id=session_id, raise_on_budget=True,
+                                     review_goal=body.review_goal, expected_version=body.expected_version)
+                if run.preview and turn.verification.ok:
+                    libraries.remember_review(*run.preview)
+            finally:
+                active.reset(token)
+                current_runs.pop(session_id, None)
             return _public_turn(turn) | {"constraints": selected.get_session(session_id).constraints()}
+
+    @app.get(SESSION + "/decision-status")
+    def decision_status(session_id: str):
+        run = current_runs.get(session_id)
+        return dict(stage=run.stage if run else "")
+
+    @app.post(SESSION + "/reviews/{turn_idx}/preview")
+    def decision_preview(session_id: str, turn_idx: int):
+        with session_lock(agent.store.path,session_id):
+            project = session_project(session_id)
+            for turn in agent.get_session_history(session_id):
+                if turn.turn_idx == turn_idx and turn.review_goal and not turn.review_plan and turn.verification.ok:
+                    for receipt in turn.receipts:
+                        if receipt.tool_name == REVIEW:
+                            return libraries.open_review(project, receipt)
+            raise KeyError("该会话本轮没有已核验的自主决策建议。")
 
     @app.post(PROJECT + "/solve_portfolio")
     def solve(project_id: str, body: Solve, session_id: str | None = Query(None, min_length=1)) -> ToolReceipt:

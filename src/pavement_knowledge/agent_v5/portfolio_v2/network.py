@@ -42,20 +42,22 @@ class NetworkSearch:
                                        known("score_km_year"), credit, known("pv_yuan")+program.setup_pv[j],
                                        carbon, None if net is None else net-program.setup_pv[j], known("service")))
 
-    def solve(self, goal, floor, improvement, minimize):
+    def solve(self, goal, floor, improvement, minimize, priority_groups=()):
         # Unit benefit and benefit per yuan can order the same options very
         # differently under loose and tight budgets. Verify both constructions.
         for efficiency in (True, False):
-            self.construct(goal, floor, improvement, minimize, efficiency)
+            self.construct(goal, floor, improvement, minimize, efficiency, priority_groups)
         key = "closed_km_year" if goal == "credit" else goal
         candidates = [(ids,r) for ids,r in self.feasible if r[key] is not None
                       and r["closed_km_year"]*1000+1e-6 >= floor and r["score_km_year"]+1e-6 >= improvement]
         if not candidates:
             return None
-        return min(candidates, key=lambda x: (x[1][key] if minimize else -x[1][key],
+        return min(candidates, key=lambda x: (
+                   -self.p.priority_credit(x[0], priority_groups) if priority_groups else 0.,
+                   x[1][key] if minimize else -x[1][key],
                    x[1]["mean_gap_score_km_year"] if goal == "credit" else 0., x[1]["pv_yuan"]))[0]
 
-    def construct(self, goal, floor, improvement, minimize, efficiency):
+    def construct(self, goal, floor, improvement, minimize, efficiency, priority_groups=()):
         p = self.p
         chosen, units = set(), set()
         money = [round((v or 0)*100) for v in p.caps]
@@ -100,7 +102,8 @@ class NetworkSearch:
         quota = sum(p.credit.values()) if goal == "credit" else floor
         if quota > 0:
             order = sorted((w for w in pool if w.credit),
-                           key=lambda w: (-sum(min(p.credit[k],v) for k,v in w.credit)/cost(w), w.pv))
+                           key=lambda w: (p.options[w.start].group not in priority_groups,
+                                          -sum(min(p.credit[k],v) for k,v in w.credit)/cost(w), w.pv))
             for w in order:
                 if closed+1e-7 >= quota:
                     break

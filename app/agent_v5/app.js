@@ -1,5 +1,6 @@
 // All text, including imported column names, model prose and evidence, stays in text nodes.
 import {planningUI} from "./planning_ui.js";
+import {decisionReviewUI, reviewTool} from "./decision_review_ui.js";
 import {countermeasuresUI, decayModels} from "./countermeasures_ui.js";
 import {projectName, projectUI} from "./project_ui.js";
 const $ = id => document.getElementById(id);
@@ -27,7 +28,8 @@ const directReasons = {runtime_facts:"补充当前配置或工具信息", clarif
 const tools = {query_engineering_facts:"工程事实", search_domain_knowledge:"规范检索", run_deontic_screening:"工法筛查",
   optimize_combinatorial_voi:"补测组合", predict_pavement_performance:"实时预测", query_archived_forecast:"归档预测",
   compute_smaa_ranking:"SMAA-2 排序", analyze_treatment_lcca:"寿命周期费用", solve_sectional_portfolio:"连片优化",
-  compare_portfolio_plans:"方案对比", inspect_engineering_ledger:"台账查阅",preview_maintenance_library:"多目标项目库试排"};
+  compare_portfolio_plans:"方案对比", inspect_engineering_ledger:"台账查阅",preview_maintenance_library:"多目标项目库试排",
+  review_forecast_models:"模型回看",adapt_maintenance_program:"缺口诊断与方案重排",investigate_treatment_gap:"单元及规范复核"};
 const modes = {live_inference:"实时推理", archived_query:"归档查询", live_optimization:"实时优化", counterfactual:"反事实情景"};
 const reasons = {unknown_receipt:"引用了不存在的回执", numeric_mismatch:"数值与依据不符", invalid_claim_binding:"声明无法定位",
   execution_mode_mismatch:"执行方式不符", mixed_plan_versions:"混用了方案版本", ood_warning_missing:"缺少外推提示",
@@ -172,6 +174,7 @@ function tasks(meta) {
     ["book","结合地区资料分析",`结合地区资料，分析全项目 ${year} 年的养护需求。`], general[0]];
   if (planningEnabled && !road) {
     rows.splice(1,0,["filter","检查建库条件",`检查全项目 ${year} 年的建库条件，检测数据是否齐全？`]);
+    rows.splice(1,0,["spark","自主决策","按项目目标自主决策，查找缺口并调整方案"]);
     rows.push(["stack","五年项目库预览","预览全项目未来五年养护规划项目库"]);
   }
   if (meta.completeness_tier !== "pci_only") {
@@ -191,7 +194,7 @@ function renderProject() {
   options($("project"), projects.map(p => [p.project_id, projectName(p)]), m.project_id);
   $("project").title = projectName(m);
   $("quick-tasks").replaceChildren(...tasks(m).map(([symbol, title, text]) => {
-    const b = button(title, () => send(text), "", symbol);
+    const b = button(title, () => title==="自主决策"?review.setup():send(text), "", symbol);
     b.dataset.task = title;
     return b;
   }));
@@ -209,7 +212,18 @@ function renderProject() {
 }
 function constraints() {
   const c = state.constraints;
-  const analysis = state.turns.length && regionalResult(state.turns.at(-1));
+  const last=state.turns.at(-1);
+  const prior=last?.review_source_turn ? state.turns.find(t=>t.turn_idx===last.review_source_turn) : last;
+  const advice=prior?.verification.ok && prior?.review_goal && prior.receipts.find(r=>r.tool_name===reviewTool)?.result;
+  if (advice) {
+    const funds=advice.decision_review.budget_yuan;
+    $("constraints").replaceChildren(...[
+      "上次决策 · "+(advice.route_id || "全项目")+" · "+(advice.horizon===1?"年度":"五年"),
+      advice.parameter_version!==state.meta.parameter_version?"参数已更新":funds==null?"未设资金上限":"有效上限 "+wan(funds)
+    ].map(text=>el("span","",text)));
+    return;
+  }
+  const analysis = last && regionalResult(last);
   const scope = analysis?.scope;
   const roads = scope ? (scope.route_ids || (scope.route_id ? [scope.route_id] : [])) : c.route_ids;
   const count = scope ? scope.segment_ids?.length || (scope.segment_id ? 1 : 0) : c.segment_ids.length;
@@ -225,7 +239,7 @@ function constraints() {
 function welcome() {
   const m = state.meta;
   const starters = tasks(m).slice(0,3).map(([symbol, title, text]) => {
-    const b = button(text, () => send(text), "", symbol);
+    const b = button(text, () => title==="自主决策"?review.setup():send(text), "", symbol);
     b.dataset.task = title;
     b.append(icon("arrow"));
     return b;
@@ -252,8 +266,11 @@ const management = projectUI({$,el,button,note,number,api,query,drawer,projects:
 const methods = countermeasuresUI({$,el,tag,note,panel,disclosure,details,button,table,select,number,wan,extent,
   view,drawer,openTab,grid,chart,scale:(...args)=>scale(...args),svgNode,txt:(...args)=>txt(...args),loading,legend,
   revision:()=>revision,state:()=>state,importedValue,comparePriorYear,edit:(s,i)=>planning.edit(s,null,null,i)});
+const review=decisionReviewUI({$,el,button,select,input,note,table,disclosure,number,drawer,extent,api,sessionURL,
+  openTab,state:()=>state,currentRoutes,routeName,methods,send,projectName,inspect,
+  edit:(i,id)=>planning.edit(state,null,null,i,id)});
 const planning = planningUI({$,el,tag,button,select,input,table,note,panel,disclosure,details,metrics,number,api,query,projectName,methods,
-  projectURL,drawer,wan,extent,importedValue,currentRoutes,toast,openTab,routeName,loading,
+  projectURL,drawer,wan,extent,importedValue,currentRoutes,toast,openTab,routeName,loading,review,
   state:()=>state,projects:()=>projects,revision:()=>revision,update(s,meta) {
     s.meta = meta;
     projects = projects.map(m=>m.project_id===meta.project_id ? meta : m);
@@ -263,6 +280,7 @@ const planning = planningUI({$,el,tag,button,select,input,table,note,panel,discl
     s.useParameterBudget=true;
     if (!s.latest) s.constraints.budget_yuan=meta.parameters.budget_yuan;
     renderProject();constraints();
+    if (s.turns.some(t=>t.review_goal)) renderFeed();
   }});
 const routes = (history = false) => (history ? state.meta.route_ids : currentRoutes(state.meta)).map(id => [id, routeName(id)]);
 const plans = () => [...(state.catalog.archived_available ? [["archived", "归档方案"]] : []),
@@ -353,7 +371,9 @@ function renderTurn(t) {
   const verified = t.receipts.length > 0 && t.verification.ok;
   const status = !t.receipts.length ? "无工程回执" : verified ? "工程回执已核验" : "工程回执未通过";
   const local = failed || t.final_source === "local_fallback" || t.final_source === "model_partial";
-  const source = tag(label(sources,t.final_source), local ? "warn" : "source");
+  const decision=verified && t.review_goal && t.receipts.find(r=>r.tool_name===reviewTool);
+  const originLabel=decision?"自主决策":t.review_source_turn?"建议追问":label(sources,t.final_source);
+  const source = tag(originLabel, local ? "warn" : "source");
   const origin = el("div", "byline", el("span","avatar",icon("road")), "养护助手", source,
     el("small", "", `${profiles[t.profile]} · ${number(t.latency_ms/1000,2)} 秒`));
   const checks = el("div", "checks", tag(status, failed ? "warn" : verified ? "verified" : t.receipts.length ? "warn" : "neutral"),
@@ -399,10 +419,12 @@ function renderTurn(t) {
   const timeline = disclosure(`证据与声明 · ${t.receipts.length} 份回执，${t.claims.length} 项声明`, trace);
   timeline.className = "timeline";
   timeline.open = failed || t.receipts.some(r=>r.result.readiness);
-  const article = el("article", "answer", origin, prose(t), checks);
+  const article = el("article", "answer", origin, decision?review.render(t,decision.result):prose(t), checks);
+  if (decision) trace.prepend(disclosure("对话原文与引用",prose(t)));
   if (t.execution_batches?.length && t.tool_calls.length > 1)
     article.insertBefore(note("执行顺序 · " + t.execution_batches.map(batch =>
-      batch.map(k => label(tools,k)).join(" + ")).join(" → "), "fine"), checks);
+      batch.length>1 && new Set(batch).size===1 ? label(tools,batch[0])+" × "+batch.length :
+        batch.map(k => label(tools,k)).join(" + ")).join(" → "), "fine"), checks);
   if (t.draft_rejections.length || t.repair_outcome !== "not_needed") {
     const codes = t.draft_rejections.map(code => `${label(reasons,code)} (${code})`);
     trace.append(note([`修复结果 ${t.repair_outcome} · 模型修复 ${t.repair_attempts} 次`, ...codes].join(" · "), "diagnostic"));
@@ -412,6 +434,14 @@ function renderTurn(t) {
   article.append(timeline);
   const regional = regionalResult(t);
   const preview=t.receipts.find(r=>r.tool_name==="preview_maintenance_library");
+  if (t.review_plan && t.review_goal && t.verification.ok)
+    article.append(button("核对目标并开始分析",()=>review.setup(t.review_goal),"","spark"));
+  if (t.review_source_turn) {
+    article.append(button("回到第 "+t.review_source_turn+" 轮建议",()=>{
+      $("feed").querySelector('[data-decision="'+t.review_source_turn+'"]')?.scrollIntoView({block:"start"});
+    },"link","arrow"));
+  }
+  if (decision) return [el("div", "user", t.message), article];
   if (preview && planningEnabled) {
     article.append(button("按当前参数查看年度计划和方案比较",()=>{
       const d=preview.result;
@@ -451,7 +481,7 @@ function renderFeed() {
   const feed = $("feed");
   feed.replaceChildren(...(state.turns.length ? state.turns.flatMap(renderTurn) : [welcome()]));
   feed.scrollTop = state.turns.length ? feed.scrollHeight : 0;
-  if (state.turns.at(-1)?.execution_issues?.length || state.turns.at(-1)?.receipts.some(r=>r.result.readiness))
+  if (state.turns.at(-1)?.review_goal || state.turns.at(-1)?.execution_issues?.length || state.turns.at(-1)?.receipts.some(r=>r.result.readiness))
     feed.querySelector("article.answer:last-child")?.scrollIntoView({block:"start"});
   if (state.transportFailure) {
     const problem=state.transportFailure;
@@ -464,6 +494,14 @@ function renderFeed() {
 }
 function syncContext(t) {
   state.tab = t.active_tab_hint || state.tab;
+  const advice=t.review_goal && t.verification.ok && t.receipts.find(r=>r.tool_name===reviewTool)?.result;
+  if (advice && advice.parameter_version===state.meta.parameter_version) {
+    state.libraryPage=null;
+    state.previewFromChat=false;
+    state.libraryChoice={horizon:advice.horizon,metric:advice.metric,route_id:advice.route_id,strategy:advice.strategy,
+      decay_model:advice.decay_model,investment_yuan:advice.investment_yuan};
+    state.libraryFilters={};
+  }
   const regional = regionalResult(t);
   if (regional && !showReceiptPlot(regional)) {
     const scope = regional.scope;
@@ -510,7 +548,7 @@ function syncContext(t) {
     }
   }
 }
-async function send(message) {
+async function send(message,goal=null) {
   if (busy || !state.sid || !message.trim()) return;
   const s = state, profile = $("profile").value;
   s.transportFailure=null;
@@ -521,10 +559,24 @@ async function send(message) {
   $("message").value = "";
   $("message").style.height = "";
   $("feed").querySelector(".welcome")?.remove();
-  $("feed").append(el("div", "user", message), loading("正在准备回答…"));
+  const waiting=loading(goal?"正在核对分析目标和项目版本…":"正在准备回答…");
+  waiting.setAttribute("role","status");
+  $("feed").append(el("div", "user", message), waiting);
   $("feed").scrollTop = $("feed").scrollHeight;
+  let progress;
+  async function updateProgress() {
+    if (!waiting.isConnected) return;
+    const {stage}=await api(sessionURL("/decision-status")).catch(()=>({}));
+    if (stage && waiting.isConnected) {
+      waiting.textContent=stage;
+      progress=setTimeout(updateProgress,1200);
+    }
+  }
+  if (s.meta.data_source==="project_parquet") progress=setTimeout(updateProgress,1000);
   try {
-    const t = await api(sessionURL("/chat"), {message, profile, mode});
+    const request = {message, profile, mode};
+    if (goal) Object.assign(request,{review_goal:goal,expected_version:s.meta.parameter_version});
+    const t = await api(sessionURL("/chat"), request);
     if (state !== s) return;
     s.turns.push(t);
     s.latest = t.latest_plan_id;
@@ -548,6 +600,7 @@ async function send(message) {
       error.status ? error.message : "未收到服务响应，请检查工作台连接。系统未自动重发请求。";
     s.transportFailure={message,reason};
   } finally {
+    clearTimeout(progress);
     renderFeed();
     setBusy(false);
     $("message").focus();
@@ -1384,7 +1437,8 @@ async function regionTab(s, version) {
     library.directions.length>0 && select("area-dir","方向",[["","全部方向"],...library.directions.map(n=>[n,n])],area.direction_code,v=>refresh("direction_code",v)));
   const action = button("添加地区资料",()=>addMaterial(s,library),"primary","upload");
   const summary = panel("database","实测路况",controls);
-  summary.querySelector(".head").append(action);
+  summary.querySelector(".head").append(el("div","flex",action,button("自主决策",()=>
+    review.setup({route_id:currentRoutes(s.meta).includes(area.route_id)?area.route_id:null}),"","spark")));
   if (area.segment_id) summary.append(el("div","flex",tag("单元 "+area.segment_id),button("清除单元限定",()=>refresh("segment_id",null),"link")));
   const plot = panel("chart","五年 PCI 衰退预测",loading("正在按起报年份拟合本项目的衰减模型…"));
   plot.querySelector(".head").append(select("area-model","衰减模型",decayModels,

@@ -4,6 +4,7 @@ from contextlib import closing
 import pytest
 from pydantic import ValidationError
 
+from pavement_knowledge.agent_v5.decision_loop_v1 import TOOLS as REVIEW_TOOLS
 from pavement_knowledge.agent_v5.planning_inputs import FACTS, SEARCH, SMAA, SOLVE
 from pavement_knowledge.agent_v5.registry import parameter_model
 from pavement_knowledge.agent_v5 import EMPTY, ROAD, tracing_v5
@@ -54,7 +55,7 @@ def test_catalog_to_implicit_focus_survives_restart(tmp_path, mock_agent):
 def test_all_tool_parameters_come_from_the_public_schema(agent, tmp_path):
     prepare_project(tmp_path, "ridge_no_fwd")
     for tool, fn in agent.registry.tools.items():
-        project = "ridge_no_fwd" if tool == "preview_maintenance_library" else ROAD
+        project = "ridge_no_fwd" if tool in ("preview_maintenance_library", *REVIEW_TOOLS) else ROAD
         t = agent.chat(f"{tool} 的参数和默认值是什么？", project_id=project)
         assert not t.tool_calls and t.help_tool == tool and t.verification.ok
         spec = parameter_model(fn).model_json_schema()
@@ -137,7 +138,7 @@ def test_explicit_plan_only_blocks_misrouted_actions_and_offline_tools(mock_agen
 
 
 def test_complete_catalog_deduplicates_mixed_topics_and_keeps_display_order(mock_agent):
-    order = [k for k in reversed(TOOL_GUIDANCE) if k != "preview_maintenance_library"]
+    order = [k for k in reversed(TOOL_GUIDANCE) if k not in ("preview_maintenance_library", *REVIEW_TOOLS)]
     answer = "建议按目标选择。\n" + "、".join(order)
     a, _ = mock_agent(direct(answer, ["tools", "overview", "usage", "identity"]))
     t = a.chat("你是什么模型，有哪些工具？", project_id=ROAD)

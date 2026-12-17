@@ -1,5 +1,6 @@
 // The editor writes only the current project's assumptions. Pricing can be copied as a snapshot.
 import {decayModels, modelName} from "./countermeasures_ui.js";
+import {strategies} from "./decision_review_ui.js";
 
 export function planningUI(ui) {
   const { $, el, tag, button, select, input, table, note, panel, disclosure, details, metrics, number,
@@ -7,7 +8,6 @@ export function planningUI(ui) {
   const pct = n => n == null ? "—" : number(n,2)+"%";
   const funds = n => Math.abs(n)>=1e8 ? number(n/1e8,2)+" 亿元" : wan(n);
   const metricChoices = [["PQI","PQI · 路面技术状况"],["MQI","MQI · 公路技术状况"]];
-  const strategies = [["quality","优先达标"],["performance","路况改善优先"],["economy","节约资金"],["low_carbon","低碳方案"],["net_benefit","净收益优先"],["service","交通服务优先"]];
   const strategyName = key=>strategies.find(([k])=>k===key)?.[1] || key;
   const priceKeys = ["price_lo","price_mid","price_hi","setup_yuan"];
   const money = n => n == null ? "" : n / 10000;
@@ -167,7 +167,7 @@ export function planningUI(ui) {
         recovery:Object.fromEntries(rho.map(([k,v])=>[k,read(v.lastChild)/100]))} : null};
   }
 
-  async function edit(s, book, done, startIndex=0) {
+  async function edit(s, book, done, startIndex=0, treatmentId=null) {
     const creating = Boolean(book);
     const [result,knowledge] = await Promise.all([api(creating ? query("/project_parameters") : byProject(s.meta.project_id,"parameters")),
       creating ? null : ui.methods.book(s)]);
@@ -345,6 +345,14 @@ export function planningUI(ui) {
       finally {form.inert=false;}
     };
     drawer(creating ? "新项目参数" : "参数与预算 · "+ui.projectName(s.meta),form);
+    const focused=(supplements.get(treatmentId) || prices.get(treatmentId))?.block;
+    if (focused) {
+      focused.open=true;
+      const effects=effectFields.get(treatmentId)?.block;
+      if (effects) effects.open=true;
+      focused.scrollIntoView({block:"start"});
+      focused.querySelector("summary").focus({preventScroll:true});
+    }
   }
 
   function rates(data) {
@@ -427,7 +435,8 @@ export function planningUI(ui) {
     override.lastChild.placeholder="沿用项目参数";
     const property=el("div","library-options",horizon,route,metric,model,strategy,override);
     const error=el("div","error");error.hidden=true;
-    const top=panel("stack","养护项目库",property,tip,el("div","library-actions",editor,generate),error,savedList);
+    const autonomous=button("自主决策",()=>{if (override.lastChild.reportValidity()) ui.review.setup(request());},"","spark");
+    const top=panel("stack","养护项目库",property,tip,el("div","library-actions",editor,autonomous,generate),error,savedList);
     $("bench").replaceChildren(top,result);
     function updateTip() {
       const five=horizon.lastChild.value==="5", origin=s.meta.years.at(-1);
@@ -497,6 +506,12 @@ export function planningUI(ui) {
         metrics([["首次需求",number(d.demand_count)+" 条"],["待核",number(d.counts["待核"]||0)+" 条"],
           ["拟安排",number(d.scheduled_sections)+" 段"],["资金占用",d.selected_available ? funds(d.spend_yuan) : "未试排"]]),
         note(d.solver_status,d.scheduled_sections ? "notice" : "diagnostic"),actions);
+      if (d.decision_review) {
+        const r=d.decision_review;
+        overview.querySelector(".head").after(note("自主决策建议 · "+r.diagnosis.summary+
+          (r.hold_spending?"本轮以原支出封顶。":"")+(r.priority==="expressway"?"高速公路优先。":"")+
+          "上方“生成预览”可重新运行普通试排。","review-library-note"));
+      }
       if (d.comparison) {
         const c=d.comparison;
         overview.append(el("div","comparison-strip",

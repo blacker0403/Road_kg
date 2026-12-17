@@ -32,10 +32,10 @@ def benefit(paths, t, spec, weights):
     return dict(component_paths=series, benefits=components, pbi_benefit=pbi)
 
 
-def compare(manager, meta, segment_id, *, year=None, decay_model=None, traffic_scenario="medium"):
+def compare(manager, meta, segment_id, *, year=None, decay_model=None, traffic_scenario="medium", horizon=5):
     origin = max(meta.years)
     year = origin+1 if year is None else year
-    if not origin < year <= origin+5:
+    if not origin < year <= origin+horizon:
         raise ValueError("请选择起报年之后五年内的实施年份。")
     policy = meta.parameters.planning
     if decay_model:
@@ -49,7 +49,7 @@ def compare(manager, meta, segment_id, *, year=None, decay_model=None, traffic_s
     engine = screening_engine(meta)
     graph = graph_catalog(meta)
     cfg, catalog = regional_catalog(meta,engine)
-    paths = scenario(manager,meta,frame,5,cfg,policy,traffic_scenario)
+    paths = scenario(manager,meta,frame,horizon,cfg,policy,traffic_scenario)
     trace = {}
     rows, demands, _ = _needs(frame, paths, meta, cfg, catalog, graph, trace=trace)
     row, demand, t = rows[0], demands.get(0,{}), year-origin-1

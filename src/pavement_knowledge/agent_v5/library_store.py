@@ -73,6 +73,7 @@ class Libraries:
     def __init__(self, manager):
         self.manager = manager
         self.previews = OrderedDict()
+        self.reviews = OrderedDict()
         self.lock = RLock()
 
     def index(self, project):
@@ -91,8 +92,37 @@ class Libraries:
                               strategy=request.strategy, investment_yuan=request.investment_yuan,
                               decay_model=request.decay_model)
         _version(self.manager.get_project(project), request.expected_version)
+        return self._stage(project, summary, rows)
+
+    def remember_review(self, summary, rows):
+        """Keep only the newest computed network in RAM. Do not evict the user's manual drafts."""
+        with self.lock:
+            self.reviews.clear()
+            self.reviews[summary["selection_digest"]] = summary, rows
+
+    def open_review(self, project, receipt):
+        from .decision_loop_v1.tools import calculate
+        meta = self.manager.get_project(project)
+        data = receipt.result
+        if receipt.project_id != project or receipt.input_data_version != meta.data_version:
+            raise ValueError("本轮建议与当前项目数据版本不一致。")
+        _version(meta, data["parameter_version"])
+        key = data["selection_digest"]
+        with self.lock:
+            pair = self.reviews.get(key)
+        if pair is None:
+            params = {k:v for k,v in receipt.params.items() if k != "project_id"}
+            pair = calculate(self.manager, meta, **params)
+        summary, rows = pair
+        if (summary["selection_digest"] != key or summary["project_id"] != project
+                or summary["data_version"] != meta.data_version or summary["parameter_version"] != meta.parameter_version):
+            raise ValueError("复算结果与原建议不一致，请按当前条件重新分析。")
+        _version(self.manager.get_project(project), data["parameter_version"])
+        return self._stage(project,summary,rows)
+
+    def _stage(self, project, summary, rows):
         key = "draft_" + uuid4().hex
-        summary["id"] = key
+        summary = summary | {"id":key}
         frame = pd.DataFrame(rows)
         with self.lock:
             self.previews[project, key] = summary, frame
@@ -178,9 +208,13 @@ def export(summary, frame):
     fields = {"need_path": "无新增养护需求", "pci_path": "PCI 基线", "baseline_path": "目标指标基线",
               "plan_path": "目标指标方案情景", "pci_plan_path": "PCI 方案情景"}
     paths = {(k, j): f"{y['year']} {title}" for j, y in enumerate(summary["years"]) for k, title in fields.items()}
-    writer.writerow(["项目", "起报年", "规划年数", "指标", "偏好", "折现率", "衰减模型", *COLUMNS.values(), *paths.values()])
+    columns = COLUMNS
+    if summary.get("decision_review"):
+        columns = columns | {"original_method_id":"原试排工法编号","original_method":"原试排工法",
+                             "original_year":"原试排年份","method_id":"本轮工法编号","decision_change":"自主调整"}
+    writer.writerow(["项目", "起报年", "规划年数", "指标", "偏好", "折现率", "衰减模型", *columns.values(), *paths.values()])
     values = {title: frame[k].str[j] for (k, j), title in paths.items() if k in frame}
-    data = frame.reindex(columns=list(COLUMNS)).assign(**values).astype(object)
+    data = frame.reindex(columns=list(columns)).assign(**values).astype(object)
     prefix = [csv_cell(summary["project_id"]), summary["origin"], summary["horizon"], summary["metric"],
               summary["strategy"], summary["parameters"]["planning"]["discount_rate"], summary.get("support",{}).get("model_name","马尔可夫链")]
     for row in data.where(data.notna(), None).itertuples(index=False, name=None):

@@ -292,7 +292,7 @@ def _score_hindcast(part, prediction):
                 increased_percent=float(100*(observed>initial).mean()))
 
 
-def hindcast(manager, meta, through, decay_model=None, *, compare_models=False):
+def hindcast(manager, meta, through, decay_model=None, *, compare_models=False, route_id=None):
     """Compare last year's frozen-in-time scenario with matched, observed outcomes only."""
     if meta.data_source != "project_parquet" or through not in meta.years:
         raise ValueError("请选择地区项目中的实测年份。")
@@ -302,12 +302,17 @@ def hindcast(manager, meta, through, decay_model=None, *, compare_models=False):
                   decay_model=kind, model_name=decay.NAMES[kind],
                   scope="全项目", note="全项目同口径实测配对，按单元等权。以已导入的年度为截断，资料当时是否已可用未知。"
                                     "实测变化可能包含养护、检测和样本差异，不能由此验证无新增养护的因果效果或五年精度。")
+    if route_id:
+        result.update(scope=route_id, note="以项目历年数据拟合，仅在所选路线同口径实测单元上等权回看。"
+                      "按年度截断，资料当时是否已可用未知。次年误差不能验证五年精度或养护因果效果。")
     if origin not in meta.years or min(meta.years) >= origin:
         return result | {"reason": "需要上一年、所选年以及更早的实测记录，才能独立回看一期。"}
     keys = ["route_id", "segment_id", *[k for k in ALIGN if k in meta.columns]]
     cols = [*keys, "pci_standard_t", "as_of_year"]
     raw = manager.units(meta.project_id, history=True, columns=cols,
                         filters=[("as_of_year", "in", [origin, through])]).dropna(subset=["pci_standard_t"])
+    if route_id:
+        raw = raw.loc[raw.route_id.eq(route_id)]
     base = raw.loc[raw.as_of_year.eq(origin), [*keys, "pci_standard_t"]]
     if base.empty:
         return result | {"reason": "上一年没有有效实测 PCI，不能把插值当作预测起点。"}
@@ -323,6 +328,8 @@ def hindcast(manager, meta, through, decay_model=None, *, compare_models=False):
         forecast = paths.loc[paths.scenario.eq(scenario) & paths.horizon.eq(1),
                              ["segment_id", "route_id", "pci_stabilized_ipcw"]].dropna().rename(
                                  columns={"pci_stabilized_ipcw":model})
+        if route_id:
+            forecast = forecast.loc[forecast.route_id.eq(route_id)]
         common = common.merge(forecast, on=["segment_id","route_id"], validate="1:1")
         models.append(model)
         if model == kind:

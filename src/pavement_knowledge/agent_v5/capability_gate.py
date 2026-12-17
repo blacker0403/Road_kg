@@ -2,6 +2,7 @@
 from math import isfinite
 
 from . import EMPTY, ROAD
+from .decision_loop_v1 import AUDIT, REVIEW, TRACE, TOOLS
 from .workspace_manager import WorkspaceManager
 
 # Group and permitted execution modes. A hypothetical input is a separate flag.
@@ -18,6 +19,9 @@ CAPABILITIES = {
     "inspect_engineering_ledger": ("A5", "archived_query"),
     "compare_portfolio_plans": ("A5", "live_inference"),
     "preview_maintenance_library": ("A4", "live_optimization"),
+    AUDIT: ("A3", "live_inference"),
+    REVIEW: ("A4", "live_optimization"),
+    TRACE: ("A2", "live_inference"),
 }
 
 
@@ -67,6 +71,8 @@ class CapabilityGate:
         if tool_name == "query_archived_forecast" and project != ROAD:
             raise CapabilityViolationError("Forecast archive is only mounted on road_kg_default")
         meta = self.manager.get_project(project)
+        if tool_name in TOOLS and meta.data_source != "project_parquet":
+            raise CapabilityViolationError("自主决策仅用于已导入的地区项目。")
         if meta.completeness_tier == "empty":
             raise CapabilityViolationError("No engineering data. Use search_domain_knowledge or import a dataset.")
         selected = {}

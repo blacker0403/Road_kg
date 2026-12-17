@@ -31,7 +31,8 @@ DIFFS = {"scope_bound", "invalid_parameters", "duplicate_call", "followup_blocke
          "tool_failed", "forecast_parameters", "incomplete_inputs", "unavailable_tool", "evidence_rejected",
          "dependency_deferred"}
 ROUTES = {"identity", "capabilities", "plan_mode", "clarify", "discussion", "writing", "chat", "analysis",
-          "portfolio", "compare", "delivery", "onboard", "domain", "trace", "forecast", "screening", "facts"}
+          "portfolio", "compare", "delivery", "onboard", "domain", "trace", "forecast", "screening", "facts",
+          "decision_review"}
 TOPICS = get_args(CapabilityTopic)
 _CATEGORIES = {
     "profile": CONFIG["profiles"].keys(), "route_kind": ROUTES,

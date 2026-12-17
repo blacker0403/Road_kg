@@ -213,21 +213,22 @@ export function countermeasuresUI(ui) {
     const score=key==="score", label=score?d.metric:key.toUpperCase();
     const base=score?d.score_path:key==="pci"?d.pci_path:d.components[key].slice(1);
     const first=score?d.current_score:key==="pci"?d.current_pci:d.components[key][0];
-    const picks=options.filter(Boolean).map(o=>({name:o.name,values:score?o.score_path:key==="pci"?o.pci_path:o.component_paths[key]}));
+    const picks=options.filter(Boolean).map(o=>({name:o.name,year:o.year??d.year,values:score?o.score_path:key==="pci"?o.pci_path:o.component_paths[key]}));
     if (!base?.length || base.some(x=>x==null)) return note("没有可用的同口径衰减轨迹。仍可查阅工法适用条件和所需调查资料。","diagnostic");
     const rows=[{name:"不新增养护",values:base},...picks];
     const steps=[d.origin,...d.years], values=[first,...rows.flatMap(r=>r.values)].filter(v=>v!=null);
     const low=Math.max(0,Math.floor(Math.min(...values)-3)),high=Math.min(100,Math.ceil(Math.max(...values)+3));
     const x=scale(0,d.years.length,65,594),y=scale(low,high,184,31);
     const svg=chart(218,"各工法实施前后 "+label+"，灰色虚线为不新增养护");
-    const j=steps.indexOf(d.year);
     grid(svg,low,high,y);
-    if (j>0 && picks.length) {
+    for (const year of new Set(picks.map(o=>o.year))) {
+      const j=steps.indexOf(year);
+      if (j<=0) continue;
       svg.append(svgNode("rect",{x:x(j)-7,width:14,y:23,height:168,fill:"#dbeee6"}),txt(x(j),14,"实施年"));
     }
     const colors=["#526c69","#007968","#ae5819"];
     for (let i=0;i<rows.length;i++) {
-      const line=rows[i], series=[first,...line.values];
+      const line=rows[i], series=[first,...line.values], j=steps.indexOf(line.year);
       const trace=series.map((value,k)=>[x(k),y(value)]);
       if (i>0 && j>0) trace.splice(j,0,[x(j),y(base[j-1])]);
       svg.append(svgNode("polyline",{points:trace.slice(i && j>0?j:0).map(p=>p.join(",")).join(" "),
@@ -359,5 +360,5 @@ export function countermeasuresUI(ui) {
     },"link","chart"));
     return saved;
   }
-  return {book,tab,damage,compare,snapshot,evidence};
+  return {book,tab,damage,compare,snapshot,evidence,curves};
 }

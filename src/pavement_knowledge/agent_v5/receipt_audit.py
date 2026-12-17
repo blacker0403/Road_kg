@@ -6,6 +6,7 @@ import re
 from pydantic import ValidationError
 
 from .capability_gate import CAPABILITIES
+from .decision_loop_v1 import TOOLS as REVIEW_TOOLS
 from .plan_ledgers import read_ledger
 from .planning_inputs import STAGES
 from .schemas import ToolReceipt, TypedClaim
@@ -149,12 +150,19 @@ def verify_answer(answer, receipts=(), claims=(), *, active_plan_id=None, projec
             errors.append("invalid_receipt")
             continue
         eid, d = r.receipt_id, r.result
+        if r.tool_name in REVIEW_TOOLS:
+            from .decision_loop_v1.audit import valid
+            try:
+                if not valid(r, evidence.values()):
+                    errors.append(f"{eid}:receipt_binding")
+            except (KeyError, IndexError, TypeError, ValueError):
+                errors.append(f"{eid}:invalid_receipt")
         if eid in evidence or (project_id and project_id != r.project_id) or r.params.get("project_id", r.project_id) != r.project_id:
             errors.append(f"{eid}:receipt_binding")
         evidence[eid] = r
         # Tool capabilities describe production of the result. Claims describe the current read.
         original = r.source_execution_mode or r.execution_mode
-        if ((r.reused and (r.tool_name not in STAGES or r.params.get("overrides"))) or
+        if ((r.reused and (r.tool_name not in STAGES and r.tool_name not in REVIEW_TOOLS or r.params.get("overrides"))) or
                 original not in CAPABILITIES.get(r.tool_name, ())[1:] or
                 original != SOURCE_MODES.get(r.data_source, original) or
                 (d.get("solver_status") == "skipped_empty_pool" and original != "live_inference") or

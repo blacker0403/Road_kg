@@ -88,6 +88,15 @@ def _numeric_fields(data):
 
 def _targets(label, unit, data):
     """Avoid accepting a section count as a length or a budget as actual expenditure."""
+    if unit == "公里·年" and "decision_review" in data:
+        review = data["decision_review"]
+        return [(review["base"] or {}).get("passed_km_year"), (review["final"] or {}).get("passed_km_year"),
+                (review["final"] or {}).get("shortfall_km_year"), review["envelope"]["min_gap_km_year"],
+                review["delta"].get("shortfall_km_year"), *(q.get("at_stake_km_year") for q in review["requests"])]
+    if unit == "分·公里·年" and "decision_review" in data:
+        review = data["decision_review"]
+        return [review["delta"].get("mean_gap_score_km_year"),review["delta"].get("score_km_year"),
+                (review.get("recovery_test") or {}).get("fixed_gain")]
     if unit in ("公里·年", "分·公里·年") and "alternatives" in data:
         row = next((x for x in data["alternatives"] if x["strategy"] == data["strategy"]), {})
         return [row.get("shortfall_km_year")] if unit == "公里·年" else [
@@ -107,6 +116,11 @@ def _targets(label, unit, data):
         counts = [data[k] for k in ("unit_count", "scope_unit_count", "candidate_pool_size", "tested_units",
                                       "l1_inspection_count", "located_unit_count", "priced_unit_count") if k in data]
         counts.extend(len(data[k]) for k in ("added_units", "removed_units") if k in data)
+        if "decision_review" in data:
+            counts.extend(q["units"] for q in data["decision_review"]["requests"])
+            changes = data["decision_review"].get("changes") or {}
+            counts.append(changes.get("total"))
+            counts.extend(x["units"] for x in changes.get("examples",[]))
         return counts or None
     if unit in {"km", "m", "米", "千米", "公里"}:
         if "readiness" in data:

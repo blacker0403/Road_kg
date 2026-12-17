@@ -13,6 +13,7 @@ from langgraph.runtime import Runtime
 from langsmith import tracing_context
 
 from . import decision_inputs
+from .decision_loop_v1 import AUDIT, REVIEW, TOOLS as REVIEW_TOOLS, feedback, workflow
 from .plan_ledgers import PendingPlan, _folder, pending_plan
 from .planning_inputs import (ARCHIVE, FACTS, INSPECT, PREDICT, SCREEN, SEARCH, SOLVE, STAGES, YEARS, _leading_unit,
                               bind_call, call, condition_request, readiness_request, library_request, LIBRARY, LCCA, SMAA)
@@ -100,6 +101,11 @@ def _tool_summary(receipt):
 
 def _remember(session, turn, workflow):
     memory = session.memory
+    if not turn.review_plan:
+        session.proposed_review = None
+    if (turn.review_goal and turn.verification.ok
+            and any(r.tool_name == REVIEW for r in turn.receipts)):
+        session.last_review = turn.review_goal
     if turn.final_source == "execution_failed":
         # Do not replace the last successful scope, topic or referents with an unsuccessful proposal.
         memory.append(DialogueTurn(user=memory_summary(turn.message), assistant="该请求未完成，不能引用为已取得的结果。",
@@ -220,7 +226,7 @@ class AgentV5:
     def _next_node(state):
         if state["decision"].actions:
             return "execute_tools"
-        return "synthesize_and_verify" if state["turn"].tool_rounds else "direct_finalize"
+        return "synthesize_and_verify" if state["turn"].tool_rounds or state["turn"].receipts else "direct_finalize"
 
     def close(self):
         self.store.close()
@@ -306,13 +312,21 @@ class AgentV5:
             session = self.session_snapshot(session_id)
             return export_report(session.engineering_state, self.manager, output_dir)
 
-    def chat(self, message, *, session_id=None, project_id=None, export_dir=None, raise_on_budget=False):
+    def chat(self, message, *, session_id=None, project_id=None, export_dir=None, raise_on_budget=False,
+             review_goal=None, expected_version=None):
         if not isinstance(message, str) or not message.strip():
             raise ValueError("请输入问题。")
         project = project_id or (self.store.project_id(session_id) if session_id else None) or EMPTY
         meta = self.manager.get_project(project)
+        if review_goal is not None:
+            if meta.data_source != "project_parquet" or meta.parameter_version != expected_version:
+                raise ValueError("当前项目或参数已更新，请重新打开自主决策。")
+            if review_goal.route_id and review_goal.route_id not in meta.history_coverage.get("current_routes",meta.route_ids):
+                raise ValueError("本次选择的路线在当前项目起报年没有记录。")
+            message = review_goal.describe()
         sid = self.store.create_session(project, session_id, meta.data_version)
-        turn = TurnV5(session_id=sid, project_id=project, turn_idx=1, message=message, profile=self.client.profile)
+        turn = TurnV5(session_id=sid, project_id=project, turn_idx=1, message=message, profile=self.client.profile,
+                      review_goal=review_goal)
         with session_lock(self.store.path, sid), tracing_context(enabled=False), closing(PendingPlan()) as pending:
             with tracing.trace_turn(self.tracer, sid, self.trace_tags) as metrics:
                 with ExitStack() as completion:
@@ -391,6 +405,20 @@ class AgentV5:
         if not turn.tool_rounds and standalone_config(turn.message):
             turn.capability_topics = turn.local_fact_topics = ["identity"]
             return direct("identity", self.client.identity_reply())
+        if req.meta.data_source == "project_parquet" and (turn.review_goal or not turn.tool_rounds):
+            if (not turn.review_goal and session.last_review and session.memory.active_topic == "decision_review"
+                    and (topic := workflow.followup(turn.message)) and (past := self.store.last_review(turn.session_id))):
+                req.use_model = False
+                if any(r.applicable_scope["parameter_version"] != req.meta.parameter_version for r in past.receipts):
+                    return direct("decision_review", "项目参数已更新。请回复“按上次目标复算”，再比较补录前后的结果。")
+                if topic == "models" and not any(r.tool_name == AUDIT for r in past.receipts):
+                    return direct("decision_review", "可配对的历史不足，本轮沿用指定或项目默认模型，没有可独立回看的误差。")
+                feedback.recall(turn, past, topic)
+                return direct("decision_review", "已读取上次核验结果。")
+            decision = workflow.decide(session, req.meta, turn, self.manager, plan_only(turn.message))
+            if decision:
+                req.use_model = False
+                return decision
         if (not turn.tool_rounds and req.meta.data_source == "project_parquet"
                 and (readiness_request(turn.message) or library_request(turn.message))):
             req.use_model = False
@@ -415,6 +443,11 @@ class AgentV5:
             try:
                 proposal = self.client.decide_turn(session, req.meta, turn, self.registry)
                 decision, req.capability_supplement = guard_decision(proposal, session, turn, req.meta, self.registry)
+                if not turn.tool_rounds and req.meta.data_source == "project_parquet" and decision.actions:
+                    suggested = workflow.propose(session, req.meta, turn, self.manager, decision)
+                    if suggested:
+                        req.use_model = False
+                        return suggested
                 req.model_direct = decision is proposal and not proposal.actions
                 return decision
             except LLMError as exc:
@@ -525,6 +558,10 @@ class AgentV5:
         turn.reused.extend(k for k in reused if k not in turn.reused)
         if (stage := STAGES.get(r.tool_name)) and not r.reused and not r.params.get("overrides"):
             engine.upstream_cache.receipts[stage] = r
+        if r.tool_name == REVIEW and session.last_review and (past := self.store.last_review(turn.session_id)):
+            if pair := feedback.previous_turn(past, r.result):
+                r.result["previous_review"] = pair
+                r.upstream_dependencies.append("verified_review:" + pair["source_digest"])
         refs = session.memory.referents
         if r.tool_name == LIBRARY and r.result.get("issue"):
             reason = r.result["solver_status"]
@@ -785,7 +822,7 @@ class AgentV5:
         # Render a standalone lookup from the complete local receipt. Keep cross-tool synthesis.
         archive_lookup = (len(turn.receipts) == 1 and turn.receipts[0].tool_name == ARCHIVE
                           and turn.receipts[0].result.get("envelope") and not turn.receipts[0].result.get("v3_2_preview"))
-        project_analysis = any(r.params.get("assessment") or r.params.get("readiness") or r.tool_name == LIBRARY
+        project_analysis = any(r.params.get("assessment") or r.params.get("readiness") or r.tool_name in (LIBRARY,*REVIEW_TOOLS)
                                or r.result.get("model_source") in ("regional_markov", "regional_curves")
                                for r in turn.receipts)
         if (check.ok and req.use_model and not turn.execution_issues and not archive_lookup and not project_analysis

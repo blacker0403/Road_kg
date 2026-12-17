@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from .data_onboarding import GEOMETRY, L1_KEYS, RANK_FIELDS
 from .model_projection import LLMBudgetExceeded, LLMError, PrivacyError, _decode, receipt_summary, validate_text
 from .planning_inputs import ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, LIBRARY, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI
+from .decision_loop_v1 import AUDIT, REVIEW, TRACE, TOOLS as REVIEW_TOOLS
 from .registry import parameter_model
 from ..config import load_llm_settings
 from . import tracing_v5 as tracing
@@ -215,7 +216,7 @@ def _contract(fn):
 def compact_tool_contracts(registry, meta):
     available = set(registry.tools)
     if meta.data_source != "project_parquet":
-        available.discard(LIBRARY)
+        available.difference_update((LIBRARY, *REVIEW_TOOLS))
     if meta.project_id == EMPTY or meta.completeness_tier == "empty":
         available &= {SEARCH}
     elif meta.project_id != ROAD:
@@ -292,6 +293,9 @@ TOOL_GUIDANCE = {
     INSPECT: "指定已有方案版本和台账，核对施工区段与费用等明细。",
     COMPARE: "指定两个已保存的方案版本，比较单元增减与费用变化。",
     LIBRARY: "预览当前地区项目的年度或五年养护项目库，按项目资金和 PQI 或 MQI 目标试排，不保存。",
+    AUDIT: "自主决策时，按同口径实测配对回看各衰减模型，选择规划情景。",
+    REVIEW: "自主决策时，诊断目标缺口、尝试调整工法和年度并复核预算，保留采纳或放弃的依据。",
+    TRACE: "从本轮分析定位待核单元，查验同年候选工法、原表位置和已审核的规范证据。",
 }
 _DECIDE = """你是公路养护助手。以本轮 message 为准，仅在追问时承接历史。只返回一个符合 schema 的 JSON 对象。
 direct_reply 填 direct_answer。直接回答交流、方法讨论与写作，不编造工程结论或引用。
@@ -307,6 +311,9 @@ execute_tools 只填非空 actions，每项为 {"tool":"工具名","params":{}}�
 若用户要求先排序再追溯首位（含确认执行上轮计划），在同一次决策中依次列出排序工具和 query_engineering_facts，
 设置 needs_followup=true，省略 segment_id。
 程序会分批执行，并从本轮排序结果绑定首位单元。仅在本轮要求实际执行时使用 actions。
+地区项目需要综合权衡、检验缺口并调整方案时，若工具可用，可用 decision_review 路由，仅提出一项 adapt_maintenance_program。
+只建议主要目标 strategy、高速优先 priority 或原支出封顶 hold_spending。范围、模型、预算由本地从用户要求绑定。
+程序先展示可修改的任务计划，确认后自行选择回看及追查工具。不要直接指定回看结果或待核单元。
 项目计算以可用 tools 为准，能完成部分工作就先取证，不能用口头猜测代替。独立动作同批执行，试排须明确授权。只传明确变更，其余继承 engineering_state 中的方案，query_scope 仅供查询。求解后无需后续规划。
 ! 为必填。仅传必填和用户明确指定的参数，省略空值、默认项和本地绑定的项目、范围与约束。"""
 _DRAFT = """返回中文 JSON。程序将另附已核验的数值、依据和条文。简洁解释结论、局限与下一步，不重复罗列结果。

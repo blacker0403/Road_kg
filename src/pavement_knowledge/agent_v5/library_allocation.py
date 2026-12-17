@@ -145,6 +145,10 @@ def _impact(section, rows, catalog, policy, paths):
                 user_source=user_source, user_saving_pv_yuan=benefits, net_benefit_yuan=benefits-cost if benefits is not None else None)
 
 
+class PlanningTimeout(ValueError):
+    """The optimizer reached its time limit without proving the requested optimum."""
+
+
 class Program:
     """One MILP matrix, several objectives. No arbitrary sum of yuan, tonnes and scores."""
     def __init__(self, options, paths, total, caps, policy, impacts):
@@ -157,7 +161,8 @@ class Program:
             goal = row["target_percent"]
             if row["evaluated_units"] < row["units"] or goal is None:
                 self.limited = True
-            deficit = (1. if goal is None else goal/100) * row["evaluated_m"] - row["passed_m"]
+            # Missing group requirements must not silently turn into a 100% target.
+            deficit = goal/100 * row["evaluated_m"] - row["passed_m"] if goal is not None else 0.
             if row.get("mean_gap"):
                 self.mean_floor[row["group"], paths.years.index(row["year"])] = row["mean_gap"]*row["evaluated_m"]
             if deficit > 1e-7:
@@ -233,14 +238,23 @@ class Program:
             sign = {"pv_yuan": 1., "net_benefit_yuan": -1.}.get(k, 0.)
             self.vectors[k] = np.r_[value, sign*self.setup_pv, np.zeros(m)]
 
-    def solve(self, goal, floor=0., improvement=0., *, minimize=False):
+    def priority_credit(self, chosen, groups):
+        gains = defaultdict(float)
+        for j in chosen:
+            option = self.options[j]
+            if option.group in groups:
+                for t, gain in enumerate(option.gain):
+                    gains[option.group, t] += gain
+        return sum(min(gains[k], v) for k, v in self.credit.items() if k[0] in groups)
+
+    def solve(self, goal, floor=0., improvement=0., *, minimize=False, priority_groups=()):
         """Unknown coefficients make a column unavailable for that objective, never zero-cost."""
         if self.policy.enforce_targets:
             if self.limited:
                 return None
             floor = sum(self.credit.values())
         if self.network:
-            return self.network.solve(goal, floor, improvement, minimize)
+            return self.network.solve(goal, floor, improvement, minimize, priority_groups)
         upper = self.bounds.copy()
         for i, x in enumerate(self.impacts):
             if goal != "credit" and x[goal] is None:
@@ -262,9 +276,19 @@ class Program:
             if res.status == 2:
                 return None
             if not res.success:
-                raise ValueError("规划求解未完成，未写入项目库。请缩小路线范围后重试。")
+                error = PlanningTimeout if res.status == 1 else ValueError
+                raise error("规划求解未完成，未写入项目库。请缩小路线范围后重试。")
             return res.x
 
+        if priority_groups:
+            priority = self.vectors["credit"].copy()
+            for j, (group, _) in enumerate(self.credit, 2*self.n):
+                if group not in priority_groups:
+                    priority[j] = 0.
+            first = solve_one(-priority)
+            if first is None:
+                return None
+            limits.append(LinearConstraint(priority, lb=float(priority @ first)-1.e-7))
         c = objective if minimize else -objective
         x = solve_one(c)
         if x is None:
@@ -329,7 +353,7 @@ class Program:
                     sections=len(starts), funded_units=len(seen), annual_spend_yuan=[c/100 for c in spending])
 
 
-def optimize(pool, paths, total, caps, params, rows, catalog):
+def optimize(pool, paths, total, caps, params, rows, catalog, *, review=None):
     """Explore simultaneous quality, benefit, carbon and cost constraints on the same project."""
     policy = params.planning
     def empty(reason, **data):
@@ -388,6 +412,10 @@ def optimize(pool, paths, total, caps, params, rows, catalog):
                                "缺少可比工法参数，或未找到满足同一改善下限的组合")
         alternatives.append(entry)
     selected = solutions[policy.strategy]
+    if review is not None and selected is not None:
+        selected = review.refine(problem, selected, floor, required)
+        entry = next(a for a in alternatives if a["strategy"] == policy.strategy)
+        entry.update(problem.summarize(selected))
     description = ("缺少相应工法参数或未达到改善下限，未替换为其他方案" if selected is None else
                    "已按资金、技术目标和可用影响因子联合试排" if selected else
                    "当前目标和约束下无新增安排，请比较备选方案或检查输入")

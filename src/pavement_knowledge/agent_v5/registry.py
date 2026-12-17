@@ -15,6 +15,7 @@ from .capability_gate import CAPABILITIES, CapabilityGate, CapabilityViolationEr
 from .schemas import DecayModel, Strategy, ToolReceipt
 from .workspace_manager import WorkspaceManager
 from .engineering_state import Constraints
+from .decision_loop_v1 import TOOLS as REVIEW_TOOLS
 
 
 _ORIGIN = CFG["operational_origin"]
@@ -34,6 +35,7 @@ _PARAMETERS = {
     "direction_code": str, "rapid_decay_threshold": NonNegativeFloat,
     "library_years": Literal[1, 5], "metric": Literal["PQI", "MQI"], "strategy": Strategy,
     "investment_yuan": PositiveFloat, "decay_model": DecayModel,
+    "priority": Literal["network", "expressway"], "hold_spending": bool, "evaluation_year": PositiveInt,
     "target_year": _TARGET,
     "target_years": Annotated[list[_TARGET], Field(min_length=1)],
     "scenarios": Annotated[list[Literal[*CFG["markov"]["growth"]]], Field(min_length=1)],
@@ -81,6 +83,8 @@ def tool(fn):
         params = dict(bound.arguments)
         manager_root = params.pop("projects_root", None)
         meta = CapabilityGate(manager_root).validate(name, params)
+        if name in REVIEW_TOOLS:
+            parameter_model(fn).model_validate({k:v for k,v in params.items() if k != "project_id"})
         values = fn(*bound.args, **bound.kwargs)
         if values["execution_mode"] not in CAPABILITIES[name][1:]:
             raise ValueError(f"Unexpected execution mode for {name}")
@@ -95,7 +99,7 @@ def tool(fn):
         if meta:
             scope["completeness_tier"] = meta.completeness_tier
             if meta.parameters and (params.get("decay_model") or params.get("horizon_years", 1) > 1
-                                    or params.get("readiness") or params.get("assessment") or name in {
+                                    or params.get("readiness") or params.get("assessment") or name in REVIEW_TOOLS or name in {
                     "preview_maintenance_library",
                     "compute_smaa_ranking", "analyze_treatment_lcca", "solve_sectional_portfolio"}):
                 if WorkspaceManager(manager_root).get_project(meta.project_id).parameter_version != meta.parameter_version:
@@ -117,11 +121,13 @@ def tool(fn):
 class ToolRegistryV5:
     def __init__(self, projects_root=None):
         from . import tools_decision, tools_knowledge, tools_prediction
+        from .decision_loop_v1 import tools as review_tools
 
         self.projects_root = WorkspaceManager(projects_root).projects_root
         modules = {"A1": tools_knowledge, "A2": tools_knowledge, "A3": tools_prediction,
                    "A4": tools_decision, "A5": tools_decision}
-        self.tools = {name: getattr(modules[spec[0]], name) for name, spec in CAPABILITIES.items()}
+        self.tools = {name: getattr(review_tools if name in REVIEW_TOOLS else modules[spec[0]], name)
+                      for name, spec in CAPABILITIES.items()}
 
     def execute(self, tool_name, params):
         if tool_name not in self.tools or "projects_root" in params:

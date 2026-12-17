@@ -6,6 +6,7 @@ import re
 from pydantic import ValidationError
 
 from . import planning_inputs as inputs
+from .decision_loop_v1 import TOOLS as REVIEW_TOOLS, workflow
 from .data_onboarding import GEOMETRY, L1_KEYS, RANK_FIELDS
 from .decision_inputs import settings
 from .import_fields import label as field_label
@@ -428,6 +429,14 @@ def bind_actions(decision, session, meta, turn, registry, gate, manager, *, defe
         if not callable(registry.tools.get(action.tool)):
             turn.issue("binding", "unavailable_tool", "工作台未加载此工具。", "请检查服务配置后重试。", tool=action.tool)
             raise ValueError("工具未加载。")
+    if any(a.tool in REVIEW_TOOLS for a in decision.actions):
+        if (not turn.review_goal or decision.updates or
+                decision.actions != workflow.next_calls(turn.review_goal, meta, turn.receipts)):
+            raise ValueError("自主决策需要已确认的目标和本轮上游回执。")
+        for action in decision.actions:
+            _checked_params(action, registry, turn)
+            gate.validate(action.tool, action.params)
+        return decision
     solving = any(a.tool == SOLVE for a in decision.actions)
     if solving and turn.tool_rounds:
         raise ValueError("求解必须在首次决策明确授权。")

@@ -9,6 +9,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 import pytest
 
 from pavement_knowledge.agent_v5.plan_ledgers import PendingPlan
+from pavement_knowledge.agent_v5.decision_loop_v1 import TOOLS as REVIEW_TOOLS
 from pavement_knowledge.agent_v5.planning_inputs import ARCHIVE, COMPARE, FACTS, SCREEN, SEARCH, SOLVE
 from pavement_knowledge.agent_v5.registry import parameter_model
 from pavement_knowledge.agent_v5 import CONFIG, EMPTY, ROAD
@@ -118,7 +119,7 @@ def test_compact_contracts_and_single_tool_no_replan(mock_agent):
     def size(data):
         return len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode())
 
-    assert set(compact) == set(schemas) - {"preview_maintenance_library"}
+    assert set(compact) == set(schemas) - {"preview_maintenance_library", *REVIEW_TOOLS}
     assert size(compact) < size(schemas) * .4
     assert "Scenario-Full" not in str(compact[ARCHIVE]) and "medium" in str(compact[ARCHIVE])
     for name in compact:

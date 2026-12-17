@@ -16,6 +16,8 @@ from .schemas import Contract, TypedClaim
 from .engineering_state import (Constraints, EngineeringState, ToolCall,
                                       TurnBase, UpstreamCache, thread_config)
 from .receipt_audit import resolve_path
+from .decision_loop_v1 import REVIEW
+from .decision_loop_v1.goal import Goal
 from .config_v5 import CONFIG, EMPTY, WORKSPACE, Profile, local_db_path_v5
 
 # local_fallback is retained only for reading earlier checkpoints.
@@ -166,6 +168,10 @@ class ExecutionIssue(Contract):
 
 
 class TurnV5(TurnBase):
+    review_goal: Goal | None = None
+    review_plan: bool = False
+    review_focus: Literal["funding","models","requests","changes","previous","actions","mileage","recovery"] | None = None
+    review_source_turn: int | None = None
     profile: Profile = "offline"
     route_kind: str = ""
     proposed_route: str = "none"
@@ -208,12 +214,17 @@ class SessionStateV5(Contract):
     memory: ConversationMemoryV5 = ConversationMemoryV5()
     turn_count: int = 0
     parameter_version: str = ""
+    last_review: Goal | None = None
+    proposed_review: Goal | None = None
 
     def sync_parameters(self, meta):
         """Update defaults for future calculations without editing historical plans or imported measurements."""
         if not meta.parameters or self.parameter_version == meta.parameter_version:
             return
         self.parameter_version = meta.parameter_version
+        # Keep the user's previous mandate for an explicit rerun after supplementation.
+        # Never execute a proposal that was issued under a different parameter version.
+        self.proposed_review = None
         engine = self.engineering_state
         for cache in [engine.upstream_cache, *([self.query_context.upstream_cache] if self.query_context else [])]:
             for stage in ("smaa", "lcca"):
@@ -394,6 +405,15 @@ class SessionStoreV5:
         checkpoint = self.saver.get(thread_config(session_id))
         if checkpoint and (data := checkpoint["channel_values"].get("session")):
             return SessionStateV5.model_validate(data)
+
+    def last_review(self, session_id):
+        """Return only an executed, verified decision from this session, newest checkpoint first."""
+        for item in self.saver.list(thread_config(session_id)):
+            if raw := item.checkpoint["channel_values"].get("turn"):
+                turn = TurnV5.model_validate(raw)
+                if (turn.review_goal and turn.verification.ok and turn.session_id == session_id
+                        and any(r.tool_name == REVIEW for r in turn.receipts)):
+                    return turn
 
     def get_session_history(self, session_id):
         turns = {}

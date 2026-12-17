@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from pavement_knowledge.agent_v5.decision_loop_v1 import TOOLS as REVIEW_TOOLS
 from pavement_knowledge.agent_v5.planning_inputs import ARCHIVE, FACTS, LCCA, SCREEN, SEARCH, SMAA, SOLVE, VOI
 from pavement_knowledge.agent_v5 import EMPTY, ROAD, tracing_v5
 from pavement_knowledge.agent_v5.llm_client_v5 import compact_tool_contracts
@@ -185,7 +186,7 @@ def test_topics_are_closed_and_only_for_direct_replies():
 def test_complete_model_catalog_is_not_duplicated_or_reordered(mock_agent):
     from pavement_knowledge.agent_v5.llm_client_v5 import TOOL_GUIDANCE
 
-    order = [k for k in reversed(TOOL_GUIDANCE) if k != "preview_maintenance_library"]
+    order = [k for k in reversed(TOOL_GUIDANCE) if k not in ("preview_maintenance_library", *REVIEW_TOOLS)]
     text = "\n".join(f"{i}. {k} {TOOL_GUIDANCE[k]}" for i, k in enumerate(order, 1))
     a, _ = mock_agent(reply(text), reply("要提供两个已保存的版本。"))
     t = a.chat("有哪些可调用的工具？", project_id=ROAD)
@@ -204,7 +205,7 @@ def test_named_tool_help_and_ordinal_are_bound_to_visible_tools(agent):
 def test_correct_catalog_count_does_not_authorize_an_engineering_quantity(mock_agent):
     from pavement_knowledge.agent_v5.llm_client_v5 import TOOL_GUIDANCE
 
-    count = f"当前有 {len(TOOL_GUIDANCE.keys() - {'preview_maintenance_library'})} 个工具，建议先查检测记录。"
+    count = f"当前有 {len(TOOL_GUIDANCE.keys() - {'preview_maintenance_library', *REVIEW_TOOLS})} 个工具，建议先查检测记录。"
     a, _ = mock_agent(reply(count), reply(count+"预算 123 万元。"))
     first = a.chat("有多少个工具？", project_id=ROAD)
     assert first.direct_answer_outcome == "supplemented" and count in first.answer

@@ -212,10 +212,15 @@ def _needs(df, paths, meta, cfg, catalog, graph, *, trace=None):
     return rows, demands, offers
 
 
-def _schedule(paths, catalog, rows, demands, offers, params, graph):
+def _schedule(paths, catalog, rows, demands, offers, params, graph, review=None):
     pool = list(sections(offers, rows, catalog, paths))
     total, caps = allowances(params, len(paths.years))
-    chosen, impacts, result = optimize(pool, paths, total, caps, params, rows, catalog)
+    if review is not None:
+        review.observe(paths, pool)
+    chosen, impacts, result = optimize(pool, paths, total, caps, params, rows, catalog, review=review)
+    if review and review.final and any(step["accepted"] for step in review.steps):
+        from .decision_loop_v1.review import recovery_test
+        review.sensitivity = recovery_test(review,chosen,paths,offers,rows,catalog,params,total,caps)
     adjusted = paths.scores[:, 1:].copy()
     yearly = [dict(year=y, cap_yuan=cap, spend_yuan=0., sections=0, funded_units=0, new_demands=0,
                    pv_yuan=0., carbon_t=0., reserve=0, pending=0, open_reserve=0, open_pending=0) for y, cap in zip(paths.years, caps)]
@@ -333,7 +338,8 @@ def _schedule(paths, catalog, rows, demands, offers, params, graph):
                 available_sections=sum(o.required is not None for o in pool), scheduled_sections=len(chosen))
 
 
-def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None, investment_yuan=None, decay_model=None):
+def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None, investment_yuan=None,
+          decay_model=None, review=None):
     if meta.data_source != "project_parquet" or horizon not in (1, 5):
         raise ValueError("请选择已导入的地区项目和年度或五年规划。")
     if metric or strategy or decay_model or investment_yuan is not None:
@@ -354,7 +360,7 @@ def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None
     df = pricing_geometry(df, params.width_m)
     paths = scenario(manager, meta, df, horizon, cfg, params.planning)
     rows, demands, offers = _needs(df, paths, meta, cfg, catalog, graph)
-    schedule = _schedule(paths, catalog, rows, demands, offers, params, graph)
+    schedule = _schedule(paths, catalog, rows, demands, offers, params, graph, review)
     paired = sum(r["comparable_count"] >= 2 for r in demands.values())
     estimated = sum(r["estimate_level"] == "网级估算" and r["status"] == "拟安排" for r in demands.values())
     single_gaps = Counter(tid for r in demands.values() if r["comparable_count"] == 1 for tid in r["unpriced_ids"])
@@ -417,6 +423,8 @@ def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None
         constraints.append("未获预测支持的单元只列现有需求，不计未来目标，不跨年复制。")
     notes = constraints + notes
     ordered = _prioritize(demands.values())
+    if review is not None:
+        schedule["decision_review"] = review.finish(schedule, ordered, graph, demands, paths, comparison, catalog)
     return json_value(dict(project_id=meta.project_id, data_version=meta.data_version,
                            parameter_version=meta.parameter_version, parameters=params.model_dump(),
                            created_at=datetime.now(timezone.utc).isoformat(), knowledge_kind="decision_analysis",

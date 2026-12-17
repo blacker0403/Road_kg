@@ -268,3 +268,62 @@ button.danger:hover:not(:disabled) { background: #842616; border-color: #842616;
   #bench .scenario-chart .chart text,#drawer-body .scenario-chart .chart text { font-size: 16px }
 }
 .rule-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 13px; }
+
+/* Regional decision report */
+#quick-tasks button[data-task="自主决策"] { color:var(--brand); font-weight:650; background:#e2f1ea }
+#quick-tasks button[data-task="自主决策"]:hover { background:#d5eae1 }
+.review-form { display:grid; gap:18px }
+.review-intro { line-height:1.8; margin:0 }
+.review-form .review-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 20px }
+.review-form .review-fields label, .review-form select { min-width:0; width:100% }
+.review-bounds, .review-library-note { padding:12px 14px; border-left:3px solid var(--teal); background:var(--side); line-height:1.7; font-size:13px }
+.review-bounds p, .review-summary p { margin:4px 0 }
+.review-summary { margin-block:13px 5px; font-size:14px; line-height:1.72; font-variant-numeric:tabular-nums }
+.review-summary .review-scope { font-size:12px; font-weight:550; color:var(--muted) }
+.review-summary h3 { font-size:18px; margin:6px 0 9px; line-height:1.48; color:var(--brand) }
+.review-summary h4 { margin:12px 0 3px; font-size:14px }
+.review-summary .review-activity { color:var(--brand); margin:4px 0 8px; font-size:13px }
+.review-summary .scroll { max-height:350px; margin-block:12px 7px; border:1px solid var(--line); border-radius:9px }
+.review-summary table { width:100%; font-size:13px; min-width:0 }
+.review-summary th, .review-summary td { padding:8px 12px; white-space:nowrap; text-align:right }
+.review-summary th:first-child, .review-summary td:first-child { text-align:left }
+.review-summary > .scroll td:nth-child(3) { background:#edf7f2; color:#075646; font-weight:650 }
+.review-summary .review-tradeoff { color:#834718; background:#fff6e8; padding:7px 12px; border-radius:7px; margin-top:10px; font-size:13px }
+.review-actions, .review-next, .review-step { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px }
+.review-actions { margin:14px 0 16px }
+.review-form .review-actions { justify-content:flex-end; margin:0 }
+.review-next { margin-top:12px; padding:10px 14px; border-radius:8px; background:var(--side); font-size:13px }
+.review-next strong, .review-summary strong, .review-window b { color:var(--brand) }
+.review-next button { margin-left:auto }
+.review-summary > details { border-top:1px solid var(--line) }
+.review-summary > details > summary { font-size:13px; padding:9px 2px }
+.review-summary > details[open] { padding-bottom:10px }
+.review-summary > .fine { margin-top:12px }
+.review-step { justify-content:space-between; font-size:13px }
+.review-step span { color:var(--muted) }
+.review-step .adopted { color:var(--teal); font-weight:650 }
+.review-steps { list-style:none; margin:0; padding:0 0 0 7px }
+.review-steps li { position:relative; margin:0; padding:0 0 13px 17px; border-left:1px solid #b7d7cf; font-size:13px }
+.review-steps li::before { content:""; position:absolute; top:6px; left:-4px; width:7px; height:7px; border-radius:50%; background:var(--teal) }
+.review-steps li:last-child { border-color:transparent }
+.review-evidence .scroll td { text-align:left; vertical-align:top }
+.review-evidence .scroll td:last-child { white-space:normal; min-width:180px; line-height:1.7 }
+.review-window { margin-top:12px; font-size:13px }
+@media (max-width:600px) {
+  .review-form .review-fields { grid-template-columns:1fr; gap:12px }
+  .review-summary h3 { font-size:16px }
+  .review-summary th,.review-summary td { padding:8px 9px; font-size:12px }
+  .review-next button { margin-left:0 }
+  .review-actions { gap:7px }
+  .review-actions button { padding-inline:10px; font-size:12px }
+}
+
+@media (max-width:600px) {
+  .review-summary > .review-compare { max-height:none }
+  .review-compare :is(table,thead,tbody) { display:block }
+  .review-compare tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:stretch }
+  .review-compare :is(th,td) { padding:5px 6px; overflow-wrap:anywhere; white-space:normal; line-height:1.5 }
+  .review-compare :is(th,td):first-child { grid-column:1/-1; border-bottom:none; padding-bottom:2px; color:var(--muted) }
+  .review-compare th:first-child { display:none }
+  .review-compare td:not(:first-child) { padding-bottom:8px }
+}

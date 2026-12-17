@@ -8,6 +8,7 @@ from pavement_knowledge.knowledge_v4_1 import load_config
 
 from . import EMPTY
 from .data_onboarding import RANK_FIELDS
+from .decision_loop_v1 import REVIEW, TOOLS as REVIEW_TOOLS
 from .import_fields import label
 from .planning_inputs import (ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, LIBRARY, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
                       treatment_names)
@@ -258,7 +259,7 @@ def _render_v3_2_forecast(d, value, is_intervention=False, target_year=None):
     )
 
 
-def _finding(r, state, claims, message=""):
+def _finding(r, state, claims, message="", review_focus=None):
     d, name = r.result, r.tool_name
 
     def value(path, unit=None):
@@ -268,6 +269,9 @@ def _finding(r, state, claims, message=""):
                                    evidence_refs=r.evidence_refs[:2]))
         return v
 
+    if review_focus and name == REVIEW:
+        from .decision_loop_v1.feedback import explain
+        return explain(review_focus, d, value)
     kind, body = _finding_body(r, state, value, message)
     gaps = d.get("input_gaps", {})
     if name == SMAA:
@@ -392,6 +396,9 @@ def _condition(d, value, message):
 
 def _finding_body(r, state, value, message):
     d, name = r.result, r.tool_name
+    if name in REVIEW_TOOLS:
+        from .decision_loop_v1.findings import finding
+        return finding(name, d, value)
     if name == LIBRARY:
         scope = d["route_id"] or "全项目"
         text = (f"{scope}以 {value('origin')} 年为起点，预览未来 {value('horizon')} 年的 {d['metric']} 目标方案。"
@@ -554,7 +561,7 @@ def render_answer(state, meta, turn):
     elif turn.intent == "onboard":
         lines.append(guidance(meta))
     for r in turn.receipts:
-        kind, body = _finding(r, state, claims, turn.message)
+        kind, body = _finding(r, state, claims, turn.message, getattr(turn,"review_focus",None))
         scenario = " · 反事实" if r.is_counterfactual else ""
         reuse = " · 缓存复用" if r.cached_reuse else ""
         lines.append(f"**{kind}** [{r.receipt_id}] {r.execution_mode}{reuse}{scenario}  {body}")

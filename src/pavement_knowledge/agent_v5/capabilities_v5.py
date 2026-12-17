@@ -5,13 +5,14 @@ from zoneinfo import ZoneInfo
 
 from .planning_inputs import (FACTS, LCCA, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI, is_identity_question)
 from .registry import parameter_model
+from .decision_loop_v1 import REVIEW
 from .config_v5 import CONFIG, RuntimeCapabilities
 from .llm_client_v5 import TOOL_GUIDANCE, _spec, identity_reply, scoped_tool_contracts
 from .verifier_v5 import _UNIT
 
 _OVERVIEW = {SEARCH: "检索规范和工法依据", FACTS: "核对检测与养护记录", SCREEN: "筛查工法适用性",
              VOI: "安排补测", PREDICT: "预测路况", SMAA: "比较养护优先级", LCCA: "估算全寿命周期费用",
-             SOLVE: "按预算试排并比较方案"}
+             SOLVE: "按预算试排并比较方案", REVIEW: "自主分析养护目标、调整方案并追查缺口"}
 _ORDINAL = re.compile(r"第\s*(\d+|[一二三四五六七八九十]+)\s*(?:个|项|种)")
 _DIGITS = "零一二三四五六七八九"
 _IDENTIFIER = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", re.ASCII)
