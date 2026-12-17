@@ -117,6 +117,12 @@ def _public_turn(turn):
     return dict(**turn.model_dump(mode="json"), active_tab_hint=hint, has_engineering_receipts=bool(turn.receipts))
 
 
+def _mission_state(state):
+    """The committed session may differ from the attempted turn after a rollback."""
+    return dict(hitl=state.v5_3_mission.checkpoint if state.v5_3_mission else None,
+                candidates=state.v5_3_candidates)
+
+
 def _usage(path):
     if not path.is_file():
         return 0
@@ -431,8 +437,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             state = agent.session_snapshot(session_id)
             return dict(session_id=session_id, project_id=state.project_id, constraints=state.constraints(),
                         latest_plan_id=state.latest_plan_id, previous_plan_id=state.previous_plan_id,
-                        hitl=state.v5_3_mission.checkpoint if state.v5_3_mission else None,
-                        candidates=state.v5_3_candidates,
+                        **_mission_state(state),
                         turns=[_public_turn(t) for t in agent.get_session_history(session_id)])
 
     @app.post(SESSION + "/chat")
@@ -462,21 +467,21 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             finally:
                 active.reset(token)
                 current_runs.pop(session_id, None)
-            return _public_turn(turn) | {"constraints": selected.get_session(session_id).constraints()}
+            state = selected.get_session(session_id)
+            return _public_turn(turn) | dict(constraints=state.constraints(), **_mission_state(state))
 
     @app.get(SESSION + "/decision-status")
     def decision_status(session_id: str):
+        state = agent.session_snapshot(session_id)
         run = current_runs.get(session_id)
         if run:
             return dict(stage=run.stage, steps=run.steps, active_skills=run.active_skills,
                         hitl=run.hitl, candidates=run.candidates)
-        session_project(session_id)
-        state = agent.get_session(session_id)
-        m = state.v5_3_mission if state else None
+        m = state.v5_3_mission
         turn = agent.store.latest_turn(session_id)
         return dict(stage=m.checkpoint.hitl_id if m and m.checkpoint else "",
                     steps=turn.thinking_trace if turn else [], active_skills=m.active_skills if m else [],
-                    hitl=m.checkpoint if m else None, candidates=state.v5_3_candidates if state else [])
+                    **_mission_state(state))
 
     @app.post(SESSION + "/hitl/resume")
     def resume_hitl(session_id: str, body: ResumeChat):
@@ -486,11 +491,16 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             if body.choice in ("adopt", "preview"):
                 return candidate_preview(session_id, body.candidate_id or cp.candidate_id,
                                          CandidatePreview(expected_version=body.expected_version))
-            if not body.mode and not body.profile:
-                prior = agent.store.latest_turn(session_id)
-                if prior:
-                    body = body.model_copy(update={"profile": prior.profile})
-            return run_chat(session_id, body)
+            origin = next(agent.store.mission_turns(state.v5_3_mission), None)
+            if not origin or origin.hitl_checkpoint != cp:
+                raise ValueError("找不到原确认轮次，请重新规划。")
+            # A user can opt out of model requests. Continuing cannot authorize a paid upgrade.
+            profile = origin.profile
+            if body.mode == "offline" or body.profile == "offline":
+                profile = "offline"
+            elif body.profile not in (None, profile) or (profile == "offline" and body.mode == "live"):
+                raise ValueError("继续规划须沿用原确认轮次的模型，或明确选择离线模式。")
+            return run_chat(session_id, body.model_copy(update={"profile": profile}))
 
     @app.post(SESSION + "/candidates/{candidate_id}/preview")
     def candidate_preview(session_id: str, candidate_id: str, body: CandidatePreview | None = None):

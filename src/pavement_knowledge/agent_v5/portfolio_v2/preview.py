@@ -32,7 +32,8 @@ def benefit(paths, t, spec, weights):
     return dict(component_paths=series, benefits=components, pbi_benefit=pbi)
 
 
-def compare(manager, meta, segment_id, *, year=None, decay_model=None, traffic_scenario="medium", horizon=5):
+def compare(manager, meta, segment_id, *, year=None, decay_model=None, traffic_scenario="medium", horizon=5,
+            excluded_treatments=()):
     origin = max(meta.years)
     year = origin+1 if year is None else year
     if not origin < year <= origin+horizon:
@@ -51,7 +52,8 @@ def compare(manager, meta, segment_id, *, year=None, decay_model=None, traffic_s
     cfg, catalog = regional_catalog(meta,engine)
     paths = scenario(manager,meta,frame,horizon,cfg,policy,traffic_scenario)
     trace = {}
-    rows, demands, _ = _needs(frame, paths, meta, cfg, catalog, graph, trace=trace)
+    rows, demands, _ = _needs(frame, paths, meta, cfg, catalog, graph, trace=trace,
+                              excluded_treatments=excluded_treatments)
     row, demand, t = rows[0], demands.get(0,{}), year-origin-1
     base = paths.components["pci"][0]
     event, facts, checks = trace.get(t, ({},{},[]))

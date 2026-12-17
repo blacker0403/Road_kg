@@ -19,6 +19,7 @@ from .receipt_audit import resolve_path
 from .decision_loop_v1 import REVIEW
 from .decision_loop_v1.goal import Goal
 from .agentic_v5_3.schemas import CandidateSummary, HitlCheckpoint, PlanningMission, RecommendationPackage, StepTrace
+from .agentic_v5_3.verifier import bound_receipt
 from .config_v5 import CONFIG, EMPTY, WORKSPACE, Profile, local_db_path_v5
 
 # local_fallback is retained only for reading earlier checkpoints.
@@ -417,6 +418,32 @@ class SessionStoreV5:
         checkpoint = self.saver.get(thread_config(session_id))
         if checkpoint and (raw := checkpoint["channel_values"].get("turn")):
             return TurnV5.model_validate(raw)
+
+    def mission_turns(self, mission: PlanningMission):
+        """Only original verified pauses in this mission, newest first. Ignore unrelated later chat."""
+        for item in self.saver.list(thread_config(mission.session_id)):
+            values = item.checkpoint["channel_values"]
+            if not values.get("session") or not values.get("turn"):
+                continue
+            state = SessionStateV5.model_validate(values["session"])
+            saved = state.v5_3_mission
+            if not saved or saved.mission_id != mission.mission_id:
+                break
+            turn = TurnV5.model_validate(values["turn"])
+            cp = saved.checkpoint
+            if (not cp or turn.hitl_checkpoint != cp or cp.turn_idx != turn.turn_idx
+                    or turn.route_kind != "agentic_v5_3" or turn.review_source_turn is not None
+                    or not turn.verification.ok or turn.execution_issues or not turn.receipts
+                    or not mission.session_id == saved.session_id == state.session_id == turn.session_id
+                    or not mission.project_id == saved.project_id == state.project_id == turn.project_id
+                    or not mission.data_version == saved.data_version == state.input_data_version
+                    or not mission.parameter_version == saved.parameter_version == cp.parameter_version
+                    or not mission.goal == saved.goal == turn.review_goal
+                    or turn.candidate_summaries != state.v5_3_candidates):
+                continue
+            if len(turn.receipts) == len(turn.tool_calls) and all(
+                    bound_receipt(r, mission, a) for r, a in zip(turn.receipts, turn.tool_calls, strict=True)):
+                yield turn
 
     def last_review(self, session_id):
         """Return only an executed, verified decision from this session, newest checkpoint first."""

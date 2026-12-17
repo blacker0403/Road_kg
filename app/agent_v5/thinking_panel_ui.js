@@ -12,6 +12,23 @@ const statuses={running:"执行中", completed:"已完成", paused:"待确认", 
 const actions={load_skill:"载入技能",call_tools:"执行工具",request_human_checkpoint:"人工确认",submit_recommendation:"提交建议"};
 const numeric=field=>field.value===""?null:field.valueAsNumber;
 const references=reason=>[...new Set(reason.claims.map(claim=>claim.receipt_id))];
+const objectives={
+  low_carbon:["carbon_t","施工碳排放"], net_benefit:["net_benefit_yuan","净收益现值"], service:["service","交通服务改善量"]
+};
+
+export function syncMission(s,committed) {
+  // An error may mean a committed partial run or a rollback. The session snapshot decides.
+  if ("hitl" in committed) s.hitl=committed.hitl;
+  if ("candidates" in committed) s.candidates=committed.candidates;
+  const draft=s.libraryPage?.summary;
+  if (!draft?.candidate_id || draft.id?.startsWith("lib_") || !s.candidates) return;
+  if (!s.candidates.some(c=>c.candidate_id===draft.candidate_id &&
+      c.selection_digest===draft.selection_digest && c.parameter_version===draft.parameter_version)) {
+    s.libraryPage=s.libraryChoice=null;
+    s.libraryFilters={};
+    s.previewFromChat=false;
+  }
+}
 
 export function thinkingPanelUI(ui) {
   const {$,el,button,tag,note,input,icon,table,disclosure,details,reference,tools,number,wan,
@@ -64,7 +81,7 @@ export function thinkingPanelUI(ui) {
     if (s.skill_name) item.append(tag(s.skill_name,"skill"));
     s.tool_calls.forEach((call,index)=>{
       const id=s.receipt_ids[index], receipt=turn?.receipts.find(r=>r.receipt_id===id);
-      const detail=disclosure((tools[call.tool] || call.tool)+(id?"  ["+id+"]":""),
+      const detail=disclosure((tools[call.tool] || call.tool)+(id?"  ["+id+"]":id===null?" · 未返回有效回执":""),
         el("code","",call.tool),details("调用输入",call.params),
         id && el("div","step-receipt",receipt?reference(turn,id):tag(id),s.receipt_summaries[index]),
         receipt && details("返回数据",receipt.result));
@@ -96,7 +113,9 @@ export function thinkingPanelUI(ui) {
     $("parameter-button").classList.toggle("needs-confirmation",waiting);
     $("parameter-button").title=waiting?"规划已暂停，等待确认预算、目标和宽度":"";
     toggle.classList.toggle("pending",!!s.hitl);
-    trace({steps:turn?.thinking_trace,hitl:turn?.hitl_checkpoint,candidates:turn?.candidate_summaries},turn);
+    const current=turn?.route_kind==="agentic_v5_3" && turn===s.turns.at(-1);
+    trace({steps:turn?.thinking_trace,hitl:current?s.hitl:turn?.hitl_checkpoint,
+           candidates:current?s.candidates:turn?.candidate_summaries},turn);
   }
   function inspect(turn) {
     display(turn);
@@ -183,10 +202,13 @@ export function thinkingPanelUI(ui) {
     if (p.warnings.length) card.append(note(p.warnings.join(" "),"diagnostic"));
     card.append(el("h4","","推荐理由"),el("ol","mission-reasons",p.reasons.map(r=>el("li","",reason(r)))));
     const alternatives=cards.filter(c=>c.candidate_id!==cid);
-    const comparison=table(["方案","支出 / 万元","达标 / 公里·年","缺口 / 公里·年","每万元改善量"],
+    const [field,label]=objectives[chosen.strategy] || [], unit=chosen.metric_units?.[field];
+    const comparison=table(["方案","支出 / 万元","达标 / 公里·年","缺口 / 公里·年","每万元改善量",
+      ...(unit?[label+" / "+unit]:[])],
       cards.map(c=>[el("span","",el("strong","",c.candidate_id+" "+c.title),c.candidate_id===cid && tag("主推")),
         c.selected_available?number(c.spend_yuan/1e4,4):"未试排",
-        c.selected_available?number(c.passed_km_year,3):"—",number(c.shortfall_km_year,3),number(c.improvement_per_wan,3)]));
+        ...["passed_km_year","shortfall_km_year","improvement_per_wan",...(unit?[field]:[])].map(k=>
+          c.selected_available && c[k]!=null?number(c[k],3):"—")]));
     comparison.setAttribute("aria-label","候选方案对比");
     card.append(el("h4","","候选方案对比"),comparison,note("改善量按每万元费用现值对应的分·公里·年计算。","fine"));
     if (p.rejected_alternatives.length) card.append(disclosure("备选取舍",...p.rejected_alternatives.map(a=>
@@ -212,6 +234,13 @@ export function thinkingPanelUI(ui) {
     const active=cp && cp.checkpoint_id===state().hitl?.checkpoint_id;
     if (turn.recommendation) return recommendation(turn,cp,active);
     if (cp) return checkpoint(turn,cp,active);
+    if (turn.stop_reason==="max_steps" && turn.candidate_summaries.length) {
+      const s=state();
+      const available=turn.candidate_summaries.filter(c=>c.parameter_version===s.meta.parameter_version &&
+        s.candidates?.some(x=>x.candidate_id===c.candidate_id && x.selection_digest===c.selection_digest));
+      if (available.length) return el("section","mission-card",note(turn.answer,"diagnostic"),
+        el("div","mission-actions",available.map(c=>previewButton(c,"查看候选 "+c.candidate_id,""))));
+    }
     return null;
   }
   return {render,trace,display,inspect};

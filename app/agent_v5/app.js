@@ -1,6 +1,6 @@
 // All text, including imported column names, model prose and evidence, stays in text nodes.
 import {planningUI} from "./planning_ui.js";
-import {thinkingPanelUI, planningTools} from "./thinking_panel_ui.js";
+import {thinkingPanelUI, planningTools, syncMission} from "./thinking_panel_ui.js";
 import {decisionReviewUI, reviewTool} from "./decision_review_ui.js";
 import {countermeasuresUI, decayModels} from "./countermeasures_ui.js";
 import {projectName, projectUI} from "./project_ui.js";
@@ -265,7 +265,8 @@ function constraints() {
   const c = state.constraints;
   const last=state.turns.at(-1);
   if (last?.route_kind==="agentic_v5_3" && last.review_goal) {
-    const g=last.review_goal, p=state.meta.parameters;
+    const origin=state.hitl && state.turns.find(t=>t.hitl_checkpoint?.checkpoint_id===state.hitl.checkpoint_id);
+    const g=origin?.review_goal || last.review_goal, p=state.meta.parameters;
     const funds=g.investment_yuan ?? (g.library_years===1?p.budget_yuan:p.planning.total_yuan);
     const labels=[g.route_id || "全项目",g.library_years===1?"年度":"五年",g.metric,
       funds==null?(g.library_years===5 && p.planning.annual_yuan.some(v=>v!=null)?"按逐年上限":"预算待确认"):"预算 "+wan(funds),
@@ -370,7 +371,7 @@ async function chooseProject(id, fresh = false, sid = null) {
     const history = await api(sessionURL());
     if (s !== state) return;
     s.turns = history.turns;
-    s.hitl = history.hitl;
+    syncMission(s,history);
     s.constraints = history.constraints;
     if (s.meta.parameters?.voi_budget_yuan!=null) s.voiBudget=s.meta.parameters.voi_budget_yuan/10000;
     s.latest = history.latest_plan_id;
@@ -437,7 +438,7 @@ function renderTurn(t) {
   const status = !t.receipts.length ? "无工程回执" : verified ? "工程回执已核验" : "工程回执未通过";
   const local = failed || t.final_source === "local_fallback" || t.final_source === "model_partial";
   const decision=verified && t.review_goal && t.receipts.find(r=>r.tool_name===reviewTool);
-  const originLabel=decision || agentic?"自主决策":t.review_source_turn?"建议追问":label(sources,t.final_source);
+  const originLabel=t.review_source_turn?"建议追问":decision || agentic?"自主决策":label(sources,t.final_source);
   const source = tag(originLabel, local ? "warn" : "source");
   const origin = el("div", "byline", el("span","avatar",icon("road")), "养护助手", source,
     el("small", "", `${profiles[t.profile]} · ${number(t.latency_ms/1000,2)} 秒`));
@@ -487,6 +488,7 @@ function renderTurn(t) {
   timeline.open = failed || !agentic && t.receipts.some(r=>r.result.readiness);
   const card=agentic && verified && thinking.render(t);
   const article = el("article", "answer", origin, card || (decision?review.render(t,decision.result):prose(t)), checks);
+  if (agentic && !t.review_source_turn) article.dataset.decision=t.turn_idx;
   if (decision || card) trace.prepend(disclosure("对话原文与引用",prose(t)));
   if (!agentic && t.execution_batches?.length && t.tool_calls.length > 1)
     article.insertBefore(note("执行顺序 · " + t.execution_batches.map(batch =>
@@ -647,13 +649,14 @@ async function send(message,goal=null,resume=null,parameters=null) {
       if (state!==s) return;
       updateProjectParameters(s,meta,false);
     }
-    const request = resume?{...resume,profile,mode,expected_version:s.meta.parameter_version}:{message,profile,mode};
+    const request = resume?{...resume,expected_version:s.meta.parameter_version}:{message,profile,mode};
+    if (resume && mode==="offline") request.mode=mode;
     if (goal) Object.assign(request,{review_goal:goal,expected_version:s.meta.parameter_version});
     if (!$("thinking-toggle").hidden || s.meta.data_source==="project_parquet") progress=setTimeout(updateProgress,350);
     const t = await api(sessionURL(resume?"/hitl/resume":"/chat"), request);
     if (state !== s) return;
     s.turns.push(t);
-    if (t.route_kind==="agentic_v5_3" && !t.execution_issues?.length) s.hitl=t.hitl_checkpoint;
+    syncMission(s,t);
     s.latest = t.latest_plan_id;
     if (t.invalidated.length || t.plan_events.length) s.edits = s.solveResult = null;
     s.constraints = t.constraints;

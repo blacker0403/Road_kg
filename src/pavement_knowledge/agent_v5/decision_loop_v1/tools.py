@@ -85,12 +85,18 @@ def investigate_treatment_gap(project_id, segment_id, evaluation_year, library_y
     """Re-screen the selected example from its original row, not from the aggregated count."""
     manager = WorkspaceManager(projects_root)
     meta = manager.get_project(project_id)
+    return treatment_gap(manager, meta, segment_id, evaluation_year, library_years, metric, decay_model, treatment_id)
+
+
+def treatment_gap(manager, meta, segment_id, evaluation_year, library_years, metric, decay_model,
+                  treatment_id=None, *, excluded_treatments=()):
     report("正在回查待核单元的原表位置、病害记录和工法适用条款…")
     if metric:
         params = meta.parameters
         policy = params.planning.model_copy(update={"metric":metric})
         meta = meta.model_copy(update={"parameters":params.model_copy(update={"planning":policy})})
-    view = compare(manager, meta, segment_id, year=evaluation_year, decay_model=decay_model, horizon=library_years)
+    view = compare(manager, meta, segment_id, year=evaluation_year, decay_model=decay_model, horizon=library_years,
+                   excluded_treatments=excluded_treatments)
     graph = graph_catalog(meta)
     methods = [m for m in view["methods"] if m["state"] not in ("仅作假设", "已排除")]
     if treatment_id and not any(m["id"] == treatment_id and m["state"] == "待补参数" for m in methods):

@@ -40,9 +40,13 @@ def previous_turn(previous, data):
 
 def recall(turn, previous, topic):
     """Bind the explanation to the exact earlier tool output. Do not create or promote a new plan."""
-    turn.review_focus, turn.review_source_turn = topic, previous.turn_idx
     tools = {AUDIT, REVIEW, TRACE} if topic=="actions" else {AUDIT} if topic=="models" else (
         {REVIEW, TRACE} if topic=="requests" else {REVIEW})
+    reuse_receipts(turn, previous, topic, tools)
+
+
+def reuse_receipts(turn, previous, topic, tools):
+    turn.review_focus, turn.review_source_turn = topic, previous.turn_idx
     for r in previous.receipts:
         if r.tool_name in tools:
             turn.receipts.append(r.model_copy(update=dict(execution_mode="archived_query", cached_reuse=True,

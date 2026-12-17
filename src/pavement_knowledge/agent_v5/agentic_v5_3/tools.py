@@ -7,7 +7,7 @@ from pavement_knowledge.decision_v3 import load_catalog
 from ..decision_loop_v1.diagnosis import evidence_requests, exposure, supply
 from ..decision_loop_v1.models import audit
 from ..decision_loop_v1.review import Review, _budget_test, recovery_reference, recovery_test
-from ..decision_loop_v1.tools import investigate_treatment_gap
+from ..decision_loop_v1.tools import treatment_gap
 from ..evidence_selector import search
 from ..library_allocation import allowances, materialize, optimize, sections
 from ..library_scenarios import scenario
@@ -19,6 +19,7 @@ from ..registry import output, tool
 from ..tools_knowledge import optimize_combinatorial_voi, screening_engine
 from ..workspace_manager import WorkspaceManager, json_value, select_rows
 from .candidate_store import CandidateStore
+from .schemas import DELTA_UNITS, IMPACT_METRICS, IMPACT_UNITS
 
 
 def _project(project_id, root):
@@ -145,11 +146,12 @@ class _Trial:
     required: float = 0.
     chosen: list | None = None
     result: dict | None = None
+    hold_spending: bool = False
 
     def refine(self, problem, ids, floor, required):
         self.problem, self.floor, self.required = problem, floor, required
         if self.priority == "expressway":
-            review = Review(self.priority, funding_check=False)
+            review = Review(self.priority, self.hold_spending, funding_check=False)
             review.observe(problem.paths, problem.options)
             ids = review.refine(problem, ids, floor, required, exchange=False)
         self.ids = ids
@@ -174,7 +176,7 @@ def _record(store, trial, allocation, kind, *, base_candidate_id=None, excluded_
     summary["candidate_constraints"] = constraints
     row = next((a for a in summary["alternatives"] if a["strategy"] == summary["strategy"] and a["available"]), {})
     metrics = {k: row.get(k) for k in ("pv_yuan", "score_km_year", "shortfall_km_year",
-                                       "mean_gap_score_km_year", "improvement_per_wan")}
+                                       "mean_gap_score_km_year", "improvement_per_wan", *IMPACT_UNITS)}
     passed = [a["passed_m"] for a in summary["assessments"] if a["evaluated_m"]]
     counts = Counter(k for k, _ in _selection(rows).values())
     refs = load_catalog()["treatments"]
@@ -188,7 +190,8 @@ def _record(store, trial, allocation, kind, *, base_candidate_id=None, excluded_
                  "高速优先" if trial.priority == "expressway" else "投资额对照")
     card = store.put(summary, rows, kind=kind, title=title, pending_count=summary["counts"].get("待核", 0),
                      funded_units=sum(counts.values()), passed_km_year=sum(passed)/1000 if passed else None,
-                     treatment_counts=dict(counts), probe_treatments=probe, **constraints, **fields, **metrics)
+                     treatment_counts=dict(counts), probe_treatments=probe, metric_units=IMPACT_UNITS,
+                     **constraints, **fields, **metrics)
     store.trials[card.candidate_id] = trial
     return card
 
@@ -208,7 +211,7 @@ def _solve(store, manager, meta, kind, *, base_candidate_id=None, investment_yua
         raise ValueError("排除的工法不在本项目对策库中。")
     params = prepared.meta.parameters
     pool = list(sections(prepared.offers, prepared.rows, prepared.catalog, prepared.paths))
-    trial = _Trial(prepared, pool, priority)
+    trial = _Trial(prepared, pool, priority, hold_spending=goal.hold_spending)
     total, caps = allowances(params, goal.library_years)
     if hold_spending_of:
         limit = store.get(hold_spending_of).card.spend_yuan
@@ -257,6 +260,9 @@ def restore(store, manager, card):
         restored = _solve(store, manager, meta, card.kind, base_candidate_id=card.base_candidate_id,
                           priority=card.priority, investment_yuan=card.investment_yuan,
                           hold_spending_of=card.hold_spending_of, excluded_treatments=card.excluded_treatments)
+    # V5.3 checkpoints sealed before impact metrics were carried on the card.
+    if not card.metric_units:
+        restored = restored.model_copy(update={"metric_units": {}, **dict.fromkeys(IMPACT_UNITS)})
     if restored != card:
         raise ValueError("复算与已核验的候选不一致，请重新规划。")
 
@@ -313,18 +319,26 @@ def _comparison(base, alternative):
     before, after = groups(base), groups(alternative)
     if before.keys() != after.keys():
         raise ValueError("分组或年份不同，不能合并比较。")
+    a, b = base.card, alternative.card
+    comparable = a.selected_available and b.selected_available
     annual = []
-    for (group, year), a in before.items():
-        b = after[group, year]
-        if (a["evaluated_m"], a["cutoff"]) != (b["evaluated_m"], b["cutoff"]):
+    for (group, year), prior in before.items():
+        following = after[group, year]
+        if (prior["evaluated_m"], prior["cutoff"]) != (following["evaluated_m"], following["cutoff"]):
             raise ValueError("有效里程或评价口径不同。")
-        annual.append(dict(group=group, year=year, evaluated_m=a["evaluated_m"],
-                           passed_m_delta=b["passed_m"]-a["passed_m"] if a["evaluated_m"] else None))
+        delta = following["passed_m"]-prior["passed_m"] if comparable and prior["evaluated_m"] else None
+        annual.append(dict(group=group, year=year, evaluated_m=prior["evaluated_m"], passed_m_delta=delta))
+    result = dict(candidate_id=b.candidate_id, annual_passed_mileage_delta=annual, metric_units=DELTA_UNITS)
+    if not comparable:
+        # An unpriced demand register has no financial, engineering or treatment baseline.
+        return result | dict.fromkeys(("spend_delta_yuan", "passed_delta_km_year", "efficiency_delta",
+            "score_delta_km_year", "changed_group_years", "changed_units", "treatment_switches", *DELTA_UNITS))
     old, new = _selection(base.preview[1]), _selection(alternative.preview[1])
     switches = Counter((old.get(k, (None, None)), new.get(k, (None, None))) for k in old.keys() | new.keys()
                        if old.get(k) != new.get(k))
-    a, b = base.card, alternative.card
-    return dict(candidate_id=b.candidate_id, annual_passed_mileage_delta=annual,
+    for field, delta, _, _ in IMPACT_METRICS.values():
+        result[delta] = _delta(getattr(a, field), getattr(b, field))
+    return dict(**result,
                 changed_group_years=sum(bool(row["passed_m_delta"]) for row in annual),
                 spend_delta_yuan=round(b.spend_yuan-a.spend_yuan, 2),
                 passed_delta_km_year=_delta(a.passed_km_year, b.passed_km_year),
@@ -335,16 +349,24 @@ def _comparison(base, alternative):
                     for ((source, y), (target, t)), n in sorted(switches.items(), key=lambda pair: (-pair[1], str(pair[0])))])
 
 
-@tool
-def compare_candidate_plans(project_id, candidate_ids, *, projects_root=None):
-    _, meta = _project(project_id, projects_root)
-    store = CandidateStore.current(meta)
+def comparison_result(store, candidate_ids, candidate_id=None):
+    if (candidate_id is None) == (candidate_ids is None):
+        raise ValueError("请选择单个候选复核或多个候选对照。")
+    if candidate_id is not None:
+        candidate_ids = [candidate_id]
     if len(set(candidate_ids)) != len(candidate_ids):
         raise ValueError("请对照不同候选。")
     group = [store.get(cid) for cid in candidate_ids]
-    data = dict(base_candidate_id=candidate_ids[0], candidates=[item.card.model_dump() for item in group],
+    return dict(base_candidate_id=candidate_ids[0], candidates=[item.card.model_dump() for item in group],
                 comparisons=[_comparison(group[0], item) for item in group[1:]])
-    return _result(meta, data, f"已按道路组和年度对照 {len(group)} 个候选。",
+
+
+@tool
+def compare_candidate_plans(project_id, candidate_ids=None, candidate_id=None, *, projects_root=None):
+    _, meta = _project(project_id, projects_root)
+    data = comparison_result(CandidateStore.current(meta), candidate_ids, candidate_id)
+    message = f"已复核候选 {candidate_id} 的原始摘要。" if candidate_id else f"已按道路组和年度对照 {len(candidate_ids)} 个候选。"
+    return _result(meta, data, message,
                    "后者减首个候选。达标里程为米，费用为元，效率为每万元现值的分·公里·年。", "regional_library_v2")
 
 
@@ -353,6 +375,8 @@ def compute_gap_lower_bound(project_id, candidate_id, include_budget_counterfact
     manager, meta = _project(project_id, projects_root)
     store = CandidateStore.current(meta)
     candidate = store.get(candidate_id)
+    if include_budget_counterfactual and candidate.card.strategy != "quality":
+        raise ValueError("放宽预算的对照仅适用于优先达标目标。")
     summary, rows = candidate.preview
     trial = _trial(store, manager, candidate_id)
     prepared, p = trial.prepared, trial.problem
@@ -415,7 +439,7 @@ def run_sensitivity_probe(project_id, candidate_id, treatment_id, assumption="re
 
 @tool
 def trace_unit_samples(project_id, candidate_id, focus, sample_count=1, base_candidate_id=None, *, projects_root=None):
-    _, meta = _project(project_id, projects_root)
+    manager, meta = _project(project_id, projects_root)
     store = CandidateStore.current(meta)
     candidate = store.get(candidate_id)
     summary, rows = candidate.preview
@@ -433,13 +457,13 @@ def trace_unit_samples(project_id, candidate_id, focus, sample_count=1, base_can
     for row in selected[:sample_count]:
         sid = row["segment_id"]
         year = row["year"] if row["status"] == "拟安排" else row["comparison_year"] or row["demand_year"]
-        receipt = investigate_treatment_gap(project_id, sid, year, summary["horizon"], summary["metric"],
-                                             summary["decay_model"], projects_root=projects_root)
-        item = receipt.result | dict(original_distress=row["distress_quantities"], pending=row["pending"])
+        receipt = treatment_gap(manager, meta, sid, year, summary["horizon"], summary["metric"],
+                                summary["decay_model"], excluded_treatments=candidate.card.excluded_treatments)
+        item = receipt["result"] | dict(original_distress=row["distress_quantities"], pending=row["pending"])
         if focus == "changed_unit":
             item.update(before=original.get(sid), after=proposed.get(sid))
         samples.append(item)
-        refs.extend(receipt.evidence_refs)
+        refs.extend(receipt["evidence_refs"])
     return _result(meta, dict(candidate_id=candidate_id, focus=focus, sample_count=len(samples), samples=samples),
                    f"已回查 {len(samples)} 个符合条件的原表单元。", "单元原表位置、病害量、规则与条件性调查项。",
                    "portfolio_v2.preview", "check_span", refs=list(dict.fromkeys(refs)))

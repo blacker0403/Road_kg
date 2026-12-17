@@ -90,7 +90,7 @@ class CandidateCache:
             if len(self.previews) > 2:
                 self.previews.popitem(last=False)
 
-    def open(self, session, manager):
+    def open(self, session, manager, *, rebuild=True):
         from .tools import restore
         m = session.v5_3_mission
         if not m or m.session_id != session.session_id or m.project_id != session.project_id:
@@ -102,6 +102,8 @@ class CandidateCache:
             if saved and saved[0] == m.mission_id:
                 store.entries = saved[1].copy()
         if store.summaries() != session.v5_3_candidates:
+            if not rebuild:
+                return None
             store.entries.clear()
             for card in session.v5_3_candidates:
                 restore(store, manager, card)

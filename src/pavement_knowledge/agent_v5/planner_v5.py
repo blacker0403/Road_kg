@@ -82,7 +82,8 @@ def ranked_segment(session, turn):
 
 
 def plan_only(text):
-    return any(term in text for term in ("不执行", "不要执行", "只给计划", "只给步骤", "只讨论", "仅规划"))
+    return any(term in text for term in ("不执行", "不要执行", "只给计划", "只给步骤", "只讨论", "仅规划",
+                                         "不要计算", "暂不计算", "不要运行", "先别执行", "不做试排"))
 
 
 def prior_leader(session, turn):

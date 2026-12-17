@@ -16,6 +16,13 @@ CheckpointKind = Literal["confirm_parameters", "mid_course_branch", "final_appro
 Action = Literal["load_skill", "call_tools", "request_human_checkpoint", "submit_recommendation"]
 DecisionMode = Literal["agentic_v5_3", "decision_loop_v1"]
 CHECKPOINTS = {"confirm_parameters": "HITL-1", "mid_course_branch": "HITL-2", "final_approval": "HITL-3"}
+IMPACT_METRICS = {
+    "low_carbon": ("carbon_t", "carbon_delta_t", "施工碳排放", "吨 CO₂e"),
+    "net_benefit": ("net_benefit_yuan", "net_benefit_delta_yuan", "净收益现值", "元"),
+    "service": ("service", "service_delta", "交通服务改善量", "分·车公里"),
+}
+IMPACT_UNITS = {field: unit for field, _, _, unit in IMPACT_METRICS.values()}
+DELTA_UNITS = {delta: unit for _, delta, _, unit in IMPACT_METRICS.values()}
 
 
 class HitlCheckpoint(Contract):
@@ -81,6 +88,10 @@ class CandidateSummary(Contract):
     mean_gap_score_km_year: float | None = None
     score_km_year: float | None = None
     improvement_per_wan: float | None = None
+    carbon_t: float | None = None
+    net_benefit_yuan: float | None = None
+    service: float | None = None
+    metric_units: dict[str, str] = {}
     treatment_counts: dict[str, int] = {}
     probe_treatments: list[TreatmentId] = []
     limitations: list[str] = []
@@ -146,9 +157,14 @@ class StepTrace(Contract):
     skill_id: str | None = None
     skill_name: str | None = None
     tool_calls: list[ToolCall] = []
-    receipt_ids: list[str] = []
+    receipt_ids: list[str | None] = []
     receipt_summaries: list[str] = []
     hitl: Literal["HITL-1", "HITL-2", "HITL-3"] | None = None
+
+    def record(self, receipt):
+        """Keep one slot per completed call, including missing or invalid results."""
+        self.receipt_ids.append(receipt.receipt_id if receipt else None)
+        self.receipt_summaries.append(receipt.summary if receipt else "未返回有效回执")
 
 
 class Resume(Contract):

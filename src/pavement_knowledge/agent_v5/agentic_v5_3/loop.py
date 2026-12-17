@@ -6,11 +6,11 @@ from ..decision_loop_v1.runtime import active
 from ..engineering_state import ToolCall
 from ..planning_inputs import library_request
 from ..registry import parameter_model
-from . import CAPABILITIES, CANDIDATE_TOOLS, MAX_CANDIDATES, MAX_STEPS
+from . import CANDIDATE_TOOLS, MAX_CANDIDATES, MAX_STEPS
 from .candidate_store import CandidateStore
-from .schemas import AgentStepDecision, CHECKPOINTS, HitlCheckpoint, PlanningMission, StepTrace
+from .schemas import AgentStepDecision, CHECKPOINTS, HitlCheckpoint, IMPACT_UNITS, PlanningMission, StepTrace
 from .skills import load_skill
-from .verifier import sensitive, synthesize, verify_recommendation
+from .verifier import bound_receipt, sensitive, synthesize, verify_recommendation
 
 PURPOSES = {
     "read_project_parameters": "核对已保存的预算、目标和参数版本",
@@ -35,9 +35,10 @@ PROMPTS = {
 }
 
 
-def planning_request(text):
+def planning_request(text, preview=False):
     """Keep explicit library previews and short observation queries on the original fast path."""
-    if any(k in text for k in ("预览", "项目库", "怎么", "如何", "能否", "方法", "原理", "介绍", "不要")):
+    if ("不要" in text and not preview
+            or any(k in text for k in ("预览", "项目库", "怎么", "如何", "能否", "方法", "原理", "介绍"))):
         return False
     return (library_request(text) or any(k in text for k in ("地区规划", "区域规划", "养护规划", "全网规划",
                                                           "五年规划", "年度规划", "自主规划", "养护决策方案")))
@@ -61,29 +62,31 @@ def _publish(turn, store=None):
             run.candidates = store.summaries()
 
 
-def lightweight(turn, actions=()):
-    """Expose at most two actual tool batches. Never include generated model reasoning."""
-    if turn.route_kind == "agentic_v5_3":
+def start_batch(turn, actions):
+    """Coalesce later batches into the second step without losing earlier call bindings."""
+    steps = turn.thinking_trace
+    if len(steps) < 2:
+        steps.append(StepTrace(step=len(steps)+1, action="call_tools", status="running",
+                               thought_summary="正在查询本地工程工具"))
+    step = steps[-1]
+    step.status, step.thought_summary = "running", "正在查询本地工程工具"
+    step.tool_calls.extend(actions)
+    _publish(turn)
+    return step
+
+
+def lightweight(turn):
+    if turn.route_kind == "agentic_v5_3" and turn.review_goal and not turn.review_focus:
         return
-    if actions:
-        completed = turn.thinking_trace[:1]
-        step = StepTrace(step=len(completed)+1, action="call_tools", status="running",
-                         thought_summary="正在查询本地工程工具", tool_calls=actions)
-        turn.thinking_trace = [*completed, step]
-    elif turn.receipts or turn.tool_calls:
-        calls = turn.tool_calls or [_call(r.tool_name, **r.params) for r in turn.receipts]
-        split = len(turn.execution_batches[0]) if len(turn.execution_batches) > 1 else len(calls)
-        steps = []
-        for group in (calls[:split], calls[split:]):
-            if not group:
-                continue
-            receipts = turn.receipts[len(steps) * split:len(steps) * split + len(group)]
-            failed = len(receipts) != len(group) or not turn.verification.ok
-            steps.append(StepTrace(step=len(steps)+1, action="call_tools", status="failed" if failed else "completed",
-                thought_summary="已读取本地工具回执" if not failed else "工具执行或回执核验未完成",
-                tool_calls=group, receipt_ids=[r.receipt_id for r in receipts],
-                receipt_summaries=[r.summary for r in receipts]))
-        turn.thinking_trace = steps
+    if turn.receipts and not turn.tool_calls and not turn.thinking_trace:
+        step = start_batch(turn, [_call(r.tool_name, **r.params) for r in turn.receipts])
+        for receipt in turn.receipts:
+            step.record(receipt)
+    for step in turn.thinking_trace:
+        failed = None in step.receipt_ids or not turn.verification.ok
+        step.status = "failed" if failed else "completed"
+        step.thought_summary = "工具执行或回执核验未完成" if failed else (
+            "已读取历史核验回执" if turn.review_source_turn else "已读取本地工具回执")
     _publish(turn)
 
 
@@ -142,10 +145,9 @@ def _primary(store):
     last = cards[-1]
     if last.kind == "exchange":
         base = store.get(last.base_candidate_id).card
-        if (last.spend_yuan, last.pv_yuan, last.mean_gap_score_km_year, last.shortfall_km_year,
-                last.score_km_year, last.treatment_counts) == (
-                base.spend_yuan, base.pv_yuan, base.mean_gap_score_km_year, base.shortfall_km_year,
-                base.score_km_year, base.treatment_counts):
+        fields = {"spend_yuan", "pv_yuan", "mean_gap_score_km_year", "shortfall_km_year",
+                  "score_km_year", "treatment_counts", *IMPACT_UNITS}
+        if last.model_dump(include=fields) == base.model_dump(include=fields):
             return base
     return last
 
@@ -173,6 +175,8 @@ def _offline(turn, store, branch):
     cid = card.candidate_id
     if "compute_gap_lower_bound" not in observed:
         compare = [_call("compare_candidate_plans", candidate_ids=list(store.entries))] if len(store) > 1 else []
+        if not compare and branch == "continue" and "generate_baseline_program" not in observed:
+            compare = [_call("compare_candidate_plans", candidate_id=cid)]
         return _batch(*compare, _call("compute_gap_lower_bound", candidate_id=cid,
                                      include_budget_counterfactual=m.goal.strategy == "quality"))
     gap = observed["compute_gap_lower_bound"]
@@ -252,17 +256,12 @@ def _execute(decision, turn, store, agent, meta, *, manual=False):
             turn.tool_calls.append(action)
             turn.execution_batches[-1].append(action.tool)
             receipt = agent.planning_registry.execute(action.tool, action.params)
-            if (receipt.tool_name != action.tool or receipt.project_id != meta.project_id
-                    or receipt.input_data_version != m.data_version or receipt.is_counterfactual != (
-                        CAPABILITIES[action.tool][1] == "counterfactual")
-                    or receipt.applicable_scope.get("parameter_version") != m.parameter_version
-                    or any(receipt.params.get(k) != v for k, v in action.params.items())):
+            if not bound_receipt(receipt, m, action):
                 raise ValueError("工具回执与本轮任务不匹配。")
             eid = f"E{len(turn.receipts)+1}"
             receipt = receipt.model_copy(update={"receipt_id": eid})
             turn.receipts.append(receipt)
-            step.receipt_ids.append(eid)
-            step.receipt_summaries.append(receipt.summary)
+            step.record(receipt)
             turn.execution_modes[eid] = receipt.execution_mode
             if action.tool == "benchmark_decay_models":
                 m.selected_model = receipt.result["selected"]
@@ -293,6 +292,7 @@ def run(agent, session, turn, req):
     """One invocation has at most eight decisions including the mandatory local version read."""
     meta, resume = req.meta, req.resume
     branch = None
+    human_branch = {"choice": resume.choice, "candidate_id": resume.candidate_id} if resume else None
     if resume:
         cp = validate_resume(session, meta, resume)
         m = session.v5_3_mission
@@ -329,10 +329,14 @@ def run(agent, session, turn, req):
                 args["hold_spending_of"] = resume.hold_spending_of or base
             _execute(_batch(_call("solve_constrained_variant", base_candidate_id=base, **args)),
                      turn, store, agent, meta, manual=True)
+            # Only the explicitly submitted branch is human input. Later model trials are observations.
+            card = store.get(turn.receipts[-1].result["candidate_id"]).card
+            human_branch.update(card.model_dump(include={"base_candidate_id", *args}))
         while not turn.hitl_checkpoint and len(turn.thinking_trace) < MAX_STEPS:
             if req.use_model:
                 turn.llm_mode = "live"
-                decision = agent.client.decide_v5_3_step(m, turn, agent.planning_registry, store.summaries())
+                decision = agent.client.decide_v5_3_step(m, turn, agent.planning_registry, store.summaries(),
+                                                         human_branch=human_branch)
             else:
                 decision = _offline(turn, store, branch)
             _execute(decision, turn, store, agent, meta)

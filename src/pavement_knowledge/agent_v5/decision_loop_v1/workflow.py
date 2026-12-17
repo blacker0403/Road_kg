@@ -1,4 +1,6 @@
 """Route a regional objective, then bind later tools exclusively to observations from this turn."""
+import re
+
 from pydantic import ValidationError
 
 from .. import planning_inputs as inputs
@@ -68,8 +70,11 @@ def resolve(session, meta, text, manager, kind):
         raise ValueError("该路线在最新检测年没有记录，请选择当前年度的路线。")
     if inputs.RESTRICTION.search(scoped) or _contains(scoped, ("最小施工长度","最短施工长度","禁用工法")):
         raise ValueError("请先在项目参数中核对工法及连续施工条件。自主决策不会改写项目约束。")
-    years = (5 if _contains(text, ("五年","5年","中期"))
-             else 1 if _contains(text, ("年度","一年","1年","明年","下一年"))
+    # A known route code immediately before 年度 (e.g. R01 年度) is not a duration.
+    if routes and routes[0].isascii():
+        scoped = re.sub(r"(?<![A-Z0-9_])" + re.escape(routes[0].upper()) + r"(?![A-Z0-9_])", " ", scoped)
+    years = (5 if _contains(scoped, ("五年","5年","中期"))
+             else 1 if _contains(scoped, ("年度","一年","1年","明年","下一年"))
              else previous.library_years if previous else 5)
     info = inputs.library_parameters(scoped + (" 五年" if years==5 else " 一年"))
     policy = meta.parameters.planning
@@ -168,9 +173,9 @@ def decide(session, meta, turn, manager, plan_only):
                                   clarify_question="请核对分析目标和规划期，试算总额需为正数。")
         except ValueError as exc:
             return TurnDecisionV5(action_kind="clarify",route_kind="clarify",clarify_question=str(exc))
-        if plan_only or _contains(turn.message, ("不执行","不要计算","暂不计算","不要运行","先别执行","不做试排")):
-            return plan(session, meta, turn, goal)
         turn.review_goal = goal
+    if plan_only:
+        return plan(session, meta, turn, turn.review_goal)
     actions = next_calls(turn.review_goal, meta, turn.receipts)
     if not actions:
         return TurnDecisionV5(action_kind="direct_reply",route_kind="decision_review",direct_answer="已完成本轮取证。")

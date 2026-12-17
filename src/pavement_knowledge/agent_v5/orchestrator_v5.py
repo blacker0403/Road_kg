@@ -13,7 +13,7 @@ from langgraph.runtime import Runtime
 from langsmith import tracing_context
 
 from . import decision_inputs
-from .agentic_v5_3 import LIMITS, loop as agentic
+from .agentic_v5_3 import LIMITS, feedback as mission_feedback, loop as agentic
 from .agentic_v5_3.candidate_store import CandidateCache
 from .agentic_v5_3.schemas import DecisionMode, Resume
 from .decision_loop_v1 import AUDIT, REVIEW, TOOLS as REVIEW_TOOLS, feedback, workflow
@@ -235,7 +235,8 @@ class AgentV5:
 
     @staticmethod
     def _next_node(state):
-        if state["turn"].route_kind == "agentic_v5_3" and state["turn"].review_goal:
+        turn = state["turn"]
+        if turn.route_kind == "agentic_v5_3" and turn.review_goal and not turn.review_plan:
             return "agentic_decision"
         if state["decision"].actions:
             return "execute_tools"
@@ -354,7 +355,8 @@ class AgentV5:
                 raise ValueError("当前项目或参数已更新，请重新打开自主决策。")
             if review_goal.route_id and review_goal.route_id not in meta.history_coverage.get("current_routes",meta.route_ids):
                 raise ValueError("本次选择的路线在当前项目起报年没有记录。")
-            message = review_goal.describe()
+            if not (plan_only(message) or readiness_request(message)):
+                message = review_goal.describe()
         sid = self.store.create_session(project, session_id, meta.data_version)
         turn = TurnV5(session_id=sid, project_id=project, turn_idx=1, message=message, profile=self.client.profile,
                       review_goal=review_goal)
@@ -442,6 +444,17 @@ class AgentV5:
             if req.resume:
                 turn.review_goal = session.v5_3_mission.goal
                 return direct("agentic_v5_3", "按已核对的任务继续。")
+            if not turn.tool_rounds and readiness_request(turn.message):
+                req.use_model = False
+                turn.review_goal = None
+                return offline_decision(session, req.meta, turn, self.manager, self.registry)
+            preview = plan_only(turn.message)
+            if (not preview and not turn.review_goal and req.decision_mode != "decision_loop_v1"
+                    and session.memory.active_topic == "agentic_v5_3" and session.v5_3_mission
+                    and (topic := workflow.followup(turn.message))):
+                req.use_model = False
+                turn.review_goal, turn.review_focus = session.v5_3_mission.goal, topic
+                return direct("agentic_v5_3", "回查当前任务的核验依据。")
             if (not turn.review_goal and session.last_review and session.memory.active_topic == "decision_review"
                     and (topic := workflow.followup(turn.message)) and (past := self.store.last_review(turn.session_id))):
                 req.use_model = False
@@ -454,22 +467,18 @@ class AgentV5:
             kind = workflow.request_kind(session, turn.message)
             legacy = req.decision_mode == "decision_loop_v1" or (
                 not req.decision_mode and not session.v5_3_mission and kind == "resume")
-            if not legacy and not turn.review_goal and not kind and agentic.planning_request(turn.message):
+            if not legacy and not turn.review_goal and not kind and agentic.planning_request(turn.message, preview):
                 try:
-                    goal = workflow.resolve(session, req.meta, turn.message, self.manager, "new")
+                    turn.review_goal = workflow.resolve(session, req.meta, turn.message, self.manager, "new")
                 except ValueError:
                     return clarify("请核对当前项目、规划期、目标或投资额。")
-                if plan_only(turn.message):
-                    return workflow.plan(session, req.meta, turn, goal)
-                turn.review_goal = goal
-            decision = workflow.decide(session, req.meta, turn, self.manager, plan_only(turn.message))
+            decision = workflow.decide(session, req.meta, turn, self.manager, preview)
             if decision:
-                if not legacy and turn.review_goal and decision.actions and not turn.tool_rounds:
+                if not legacy and not preview and turn.review_goal and decision.actions and not turn.tool_rounds:
                     return direct("agentic_v5_3", "已绑定地区规划任务。")
                 req.use_model = False
                 return decision
-        if (not turn.tool_rounds and req.meta.data_source == "project_parquet"
-                and (readiness_request(turn.message) or library_request(turn.message))):
+        if not turn.tool_rounds and req.meta.data_source == "project_parquet" and library_request(turn.message):
             req.use_model = False
             return offline_decision(session, req.meta, turn, self.manager, self.registry)
         if reference := prior_leader(session, turn):
@@ -549,7 +558,10 @@ class AgentV5:
     def agentic_decision(self, state: GraphState, runtime: Runtime[Request]):
         session, turn, req = state["session"], state["turn"], runtime.context
         try:
-            agentic.run(self, session, turn, req)
+            if turn.review_focus:
+                mission_feedback.recall(self, session, turn, req.meta)
+            else:
+                agentic.run(self, session, turn, req)
             return dict(session=session, turn=turn)
         except LLMError as exc:
             if req.raise_on_budget and isinstance(exc, LLMBudgetExceeded):
@@ -562,7 +574,10 @@ class AgentV5:
             turn.issue("verification", turn.stop_reason, "本步操作、数据版本或推荐依据未通过核对。",
                        "请核对任务范围、候选与回执后重新分析。")
         if turn.thinking_trace and turn.thinking_trace[-1].status == "running":
-            turn.thinking_trace[-1].status = "failed"
+            step = turn.thinking_trace[-1]
+            step.status = "failed"
+            if len(step.tool_calls) > len(step.receipt_ids):
+                step.record(None)
         turn.answer = "本轮规划未完成，已保留原项目与上轮候选。请查看证据与声明。"
         turn.incomplete(partial=bool(turn.receipts))
         turn.verification = Verification(ok=False, errors=[turn.stop_reason])
@@ -679,7 +694,7 @@ class AgentV5:
                 turn.issue("execution", "missing_inputs" if missing else "solve_failed",
                            "缺少必要输入，尚未判断可行性。" if missing else "求解没有生成可用的新方案。",
                            "请核对回执中的缺项或调整预算和约束。", tool=SOLVE)
-                return
+                return r
             if not req.pending.path or req.pending.path.name != pid:
                 req.invalid_receipt = True
                 return
@@ -691,6 +706,7 @@ class AgentV5:
             engine.previous_plan_id, engine.latest_plan_id = engine.latest_plan_id, pid
             turn.plan_events.append(dict(plan_id=pid, previous_plan_id=engine.previous_plan_id,
                                          invalidated=turn.invalidated, reused=reused))
+        return r
 
     def execute_tools(self, state: GraphState, runtime: Runtime[Request]):
         session, turn, decision, req = state["session"], state["turn"], state["decision"], runtime.context
@@ -711,7 +727,7 @@ class AgentV5:
                     return None, []
 
         actions = decision.actions
-        agentic.lightweight(turn, actions)
+        step = agentic.start_batch(turn, actions)
         turn.tool_rounds += 1
         turn.execution_batches.append([a.tool for a in actions])
         if len(actions) == 1:
@@ -722,9 +738,12 @@ class AgentV5:
         for action, (receipt, reused) in zip(actions, results, strict=True):
             turn.tool_calls.append(action)
             try:
-                self._collect(session, turn, req, action, receipt, reused)
+                bound = self._collect(session, turn, req, action, receipt, reused)
             except (ValueError, KeyError, TypeError, AttributeError, OSError):
                 req.invalid_receipt = True
+                bound = None
+            step.record(bound)
+        agentic.lightweight(turn)
         follow = decision.needs_followup and not (req.invalid_receipt or req.tool_failed or req.solve_failed)
         # A staged solve is private until verification and publication. No further planner
         # can consume it or authorize a second solve. Preserve already bound dependencies.

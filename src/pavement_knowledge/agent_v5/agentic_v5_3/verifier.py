@@ -5,7 +5,8 @@ from ..engineering_state import Verification
 from ..receipt_audit import resolve_path
 from ..schemas import TypedClaim
 from . import CAPABILITIES, CANDIDATE_TOOLS
-from .schemas import AgentStepDecision, GroundedReason, NextEngineeringAction, RecommendationPackage, RejectedAlternative
+from .schemas import (DELTA_UNITS, IMPACT_METRICS, IMPACT_UNITS, AgentStepDecision, GroundedReason,
+                      NextEngineeringAction, RecommendationPackage, RejectedAlternative)
 from .skills import load_skill
 
 UNITS = {"spend_yuan": "元", "funded_units": "个单元", "pending_count": "个单元", "demand_count": "个单元",
@@ -14,8 +15,21 @@ UNITS = {"spend_yuan": "元", "funded_units": "个单元", "pending_count": "个
          "gain_drop_fraction": "比例", "latest_count": "个单元", "sample_count": "个单元",
          "gap_reduction_km_year": "公里·年", "mean_reduction_score_km_year": "分·公里·年",
          "reselection_count": "个单元", "spend_delta_yuan": "元", "passed_delta_km_year": "公里·年",
-         "changed_group_years": "组次", "anchor_count": "处", "tested_units": "个单元"}
+         "changed_group_years": "组次", "anchor_count": "处", "tested_units": "个单元",
+         **IMPACT_UNITS, **DELTA_UNITS}
 WARNING = "高敏感性：按恢复区间下限复算，固定计划改善增量缩水超过 50%。请核对地区养护前后实测。"
+
+
+def bound_receipt(r, mission, action=None):
+    """One scope and provenance check for execution, recommendation and later recall."""
+    return (r.tool_name in CAPABILITIES and r.execution_mode in CAPABILITIES[r.tool_name][1:]
+            and not r.reused and r.is_counterfactual == (r.execution_mode == "counterfactual")
+            and r.project_id == r.params.get("project_id") == mission.project_id
+            and r.input_data_version == r.applicable_scope.get("data_version") == mission.data_version
+            and r.applicable_scope.get("parameter_version") == mission.parameter_version
+            and r.params.get("route_id", mission.goal.route_id) == mission.goal.route_id
+            and r.params.get("library_years", mission.goal.library_years) == mission.goal.library_years
+            and (action is None or r.tool_name == action.tool and action.params.items() <= r.params.items()))
 
 
 def _claim(receipt, path):
@@ -69,10 +83,42 @@ def _candidate_reason(card, binding):
     if card.selected_available:
         text = f"试排覆盖 {card.funded_units:,} 个单元，支出 {card.spend_yuan:,.2f} 元。"
         paths = ["funded_units", "spend_yuan"]
+        if metric := IMPACT_METRICS.get(card.strategy):
+            field, _, label, unit = metric
+            value = getattr(card, field)
+            if value is not None:
+                text += f"{label}为 {value:,.3f} {unit}。"
+                paths.append(field)
+            elif card.funded_units:
+                raise ValueError("已安排的方案缺少所选目标的核算结果。")
     else:
         text = f"保留 {card.demand_count:,} 个网级需求，{card.solver_status}。"
         paths = ["demand_count"]
     return GroundedReason(summary=text, claims=[_claim(r, prefix + k) for k in paths])
+
+
+def model_reason(receipt):
+    d = receipt.result
+    sample = f"最近一期回看有 {d['latest_count']:,} 个共同实测单元。" if d["latest_count"] else "没有可回看的共同实测样本。"
+    return GroundedReason(summary=f"选用{d['model_name']}。{sample}{d['reason']}",
+                          claims=[_claim(receipt, "latest_count")])
+
+
+def gap_reasons(receipt):
+    reasons, d = [], receipt.result
+    trial = d.get("budget_counterfactual") or {}
+    if trial.get("status") == "tested":
+        gap, mean = trial["gap_reduction_km_year"], trial["mean_reduction_score_km_year"]
+        text = (f"仅放宽资金限制时，路率缺口减少量为 {gap:,.3f} 公里·年，均值缺口减少量为 "
+                f"{mean:,.3f} 分·公里·年。")
+        text += "该对照超出原限额，仅用于诊断。" if trial["identified"] else "该对照未证实资金是瓶颈。"
+        reasons.append(GroundedReason(summary=text, claims=[_claim(receipt, "budget_counterfactual."+key)
+            for key in ("gap_reduction_km_year", "mean_reduction_score_km_year")]))
+    if d.get("min_gap_km_year") is not None:
+        reasons.append(GroundedReason(summary=f"当前工法和有效里程下，路率缺口的乐观下界为 "
+            f"{d['min_gap_km_year']:,.3f} 公里·年。实际施工还受跨年互斥等约束。",
+            claims=[_claim(receipt, "min_gap_km_year")]))
+    return reasons
 
 
 def synthesize(decision, store, receipts):
@@ -98,11 +144,13 @@ def synthesize(decision, store, receipts):
             raise ValueError("备选缺少本轮可核验回执，请先比较。")
         reason = _candidate_reason(other, bindings[other.candidate_id])
         if other.selected_available and card.selected_available:
-            if (card.shortfall_km_year, card.mean_gap_score_km_year, card.spend_yuan) == (
+            if other.excluded_treatments != card.excluded_treatments:
+                reason.summary += "两版采用的工法限制不同。"
+            elif metric := IMPACT_METRICS.get(card.strategy):
+                reason.summary += f"本轮按{metric[2]}对照两版试排。"
+            elif (card.shortfall_km_year, card.mean_gap_score_km_year, card.spend_yuan) == (
                     other.shortfall_km_year, other.mean_gap_score_km_year, other.spend_yuan):
                 reason.summary += "路率、均值缺口和名义支出相同，保留作对照。"
-            elif other.excluded_treatments != card.excluded_treatments:
-                reason.summary += "两版采用的工法限制不同。"
             elif other.spend_yuan > card.spend_yuan:
                 reason.summary += "这版需要更多名义支出。"
             else:
@@ -115,27 +163,14 @@ def synthesize(decision, store, receipts):
     for receipt in sorted(receipts, key=lambda item: item.receipt_id not in requested):
         d, name = receipt.result, receipt.tool_name
         if name == "compute_gap_lower_bound" and d["candidate_id"] == cid:
-            trial = d.get("budget_counterfactual") or {}
-            if trial.get("status") == "tested":
-                gap, mean = trial["gap_reduction_km_year"], trial["mean_reduction_score_km_year"]
-                text = (f"仅放宽资金限制时，路率缺口减少量为 {gap:,.3f} 公里·年，均值缺口减少量为 "
-                        f"{mean:,.3f} 分·公里·年。")
-                text += "该对照超出原限额，仅用于诊断。" if trial["identified"] else "该对照未证实资金是瓶颈。"
-                reasons.append(GroundedReason(summary=text, claims=[_claim(receipt, "budget_counterfactual."+key)
-                    for key in ("gap_reduction_km_year", "mean_reduction_score_km_year")]))
-            if d.get("min_gap_km_year") is not None:
-                reasons.append(GroundedReason(summary=f"当前工法和有效里程下，路率缺口的乐观下界为 "
-                    f"{d['min_gap_km_year']:,.3f} 公里·年。实际施工还受跨年互斥等约束。",
-                    claims=[_claim(receipt, "min_gap_km_year")]))
+            reasons.extend(gap_reasons(receipt))
             for kind in ("missing_price", "survey_gap"):
                 if items := d.get(kind):
                     first = items[0]
                     actions.append(NextEngineeringAction(level="L2", receipt_id=receipt.receipt_id,
                         action=f"核查{first['name']}涉及的单元，优先补齐" + "、".join(first["fields"]) + "。"))
         elif name == "benchmark_decay_models":
-            sample = f"最近一期回看有 {d['latest_count']:,} 个共同实测单元。" if d["latest_count"] else "没有可回看的共同实测样本。"
-            reasons.append(GroundedReason(summary=f"选用{d['model_name']}。{sample}{d['reason']}",
-                                          claims=[_claim(receipt, "latest_count")]))
+            reasons.append(model_reason(receipt))
         elif name == "run_sensitivity_probe" and d.get("gain_drop_fraction") is not None:
             text = f"{d['candidate_id']} 的{d['name']}按恢复下限复算，固定计划改善增量的降幅为 {d['gain_drop_fraction']:.1%}。"
             claims = [_claim(receipt, "gain_drop_fraction")]
@@ -148,6 +183,11 @@ def synthesize(decision, store, receipts):
                 if cid not in {change["candidate_id"], d["base_candidate_id"]}:
                     continue
                 path = f"comparisons.{i}."
+                if change["spend_delta_yuan"] is None:
+                    text = f"{change['candidate_id']} 与 {d['base_candidate_id']} 中有方案仅列需求，无法比较支出或改善量。"
+                    reasons.append(GroundedReason(summary=text, claims=[
+                        _claim(receipt, f"candidates.{j}.demand_count") for j in (0, i+1)]))
+                    continue
                 text = (f"{change['candidate_id']} 相比 {d['base_candidate_id']}，支出变化 "
                         f"{change['spend_delta_yuan']:+,.2f} 元。")
                 claims = [_claim(receipt, path+"spend_delta_yuan")]
@@ -155,6 +195,11 @@ def synthesize(decision, store, receipts):
                     text += (f"达标里程合计变化 {change['passed_delta_km_year']:+,.3f} 公里·年，"
                              f"涉及 {change['changed_group_years']} 个分组年度。")
                     claims.extend(_claim(receipt, path+k) for k in ("passed_delta_km_year","changed_group_years"))
+                if metric := IMPACT_METRICS.get(card.strategy):
+                    _, delta, label, unit = metric
+                    if change[delta] is not None:
+                        text += f"{label}变化 {change[delta]:+,.3f} {unit}。"
+                        claims.append(_claim(receipt, path+delta))
                 reasons.append(GroundedReason(summary=text, claims=claims))
         elif name in {"trace_unit_samples", "query_normative_evidence", "plan_investigation_voi"}:
             key = {"trace_unit_samples": "sample_count", "query_normative_evidence": "anchor_count",
@@ -183,16 +228,15 @@ def verify_recommendation(package, receipts, store, meta):
         if len(evidence) != len(receipts):
             errors.append("duplicate_receipt")
         for r in receipts:
-            if (r.tool_name not in CAPABILITIES or r.execution_mode not in CAPABILITIES[r.tool_name][1:]
-                    or r.is_counterfactual != (r.execution_mode == "counterfactual")
-                    or r.project_id != meta.project_id or r.input_data_version != meta.data_version
-                    or r.applicable_scope.get("parameter_version") != meta.parameter_version
-                    or r.params.get("project_id") != meta.project_id or r.reused):
+            if not bound_receipt(r, store.mission):
                 errors.append("receipt_binding")
-            if r.tool_name in CANDIDATE_TOOLS or r.tool_name == "compare_candidate_plans":
-                cards = [r.result] if r.tool_name in CANDIDATE_TOOLS else r.result["candidates"]
-                if any(c != store.get(c["candidate_id"]).card.model_dump() for c in cards):
+            if r.tool_name in CANDIDATE_TOOLS:
+                if r.result != store.get(r.result["candidate_id"]).card.model_dump():
                     errors.append("candidate_binding")
+            elif r.tool_name == "compare_candidate_plans":
+                from .tools import comparison_result
+                if r.result != comparison_result(store, r.params.get("candidate_ids"), r.params.get("candidate_id")):
+                    errors.append("comparison_binding")
         cid = package.recommended_candidate_id
         picked = store.get(cid)
         if (picked.card.is_counterfactual or picked.preview[0].get("is_counterfactual")

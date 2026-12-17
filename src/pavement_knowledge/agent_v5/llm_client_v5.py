@@ -17,8 +17,8 @@ from .data_onboarding import GEOMETRY, L1_KEYS, RANK_FIELDS
 from .model_projection import LLMBudgetExceeded, LLMError, PrivacyError, _decode, receipt_summary, validate_text
 from .planning_inputs import ARCHIVE, COMPARE, FACTS, INSPECT, LCCA, LIBRARY, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI
 from .decision_loop_v1 import AUDIT, REVIEW, TRACE, TOOLS as REVIEW_TOOLS
-from .agentic_v5_3 import CAPABILITIES as REGIONAL_TOOLS, MAX_STEPS, MAX_CANDIDATES
-from .agentic_v5_3.schemas import AgentStepDecision
+from .agentic_v5_3 import CAPABILITIES as REGIONAL_TOOLS, CANDIDATE_TOOLS, MAX_STEPS, MAX_CANDIDATES
+from .agentic_v5_3.schemas import DELTA_UNITS, IMPACT_UNITS, AgentStepDecision, CandidateSummary
 from .agentic_v5_3.skills import catalogue
 from .registry import parameter_model
 from ..config import load_llm_settings
@@ -188,6 +188,19 @@ def compact_receipt(receipt):
     return _compact(card)
 
 
+def _candidate_projection(candidate):
+    visible = {"candidate_id", "kind", "base_candidate_id", "selected_available", "strategy", "priority",
+               "hold_spending_of", "excluded_treatments", "investment_yuan", "demand_count", "pending_count",
+               "funded_units", "probe_treatments"}
+    measured = {"spend_yuan", "pv_yuan", "shortfall_km_year", "passed_km_year", "mean_gap_score_km_year",
+                "score_km_year", "improvement_per_wan", *IMPACT_UNITS}
+    card = CandidateSummary.model_validate(candidate)
+    values = card.model_dump(include=visible | measured)
+    if not card.selected_available:
+        values.update(dict.fromkeys(measured))
+    return values | {"metric_units": IMPACT_UNITS}
+
+
 def _planning_observation(receipt):
     """Positive projection. A new field in a local receipt never expands model access."""
     data = receipt.result
@@ -196,6 +209,8 @@ def _planning_observation(receipt):
                "min_gap_km_year", "min_mean_gap_score_km_year", "gain_drop_fraction", "reselection_count",
                "original_gain", "fixed_gain", "spend_yuan", "pending_count", "selected_available")
     facts = {k: data[k] for k in allowed if type(data.get(k)) in (int, float, bool)}
+    if receipt.tool_name in CANDIDATE_TOOLS:
+        facts.update(_candidate_projection(data))
     for key in ("candidate_id","base_candidate_id"):
         if re.fullmatch(r"C[1-9][0-9]*", str(data.get(key))):
             facts[key] = data[key]
@@ -210,9 +225,12 @@ def _planning_observation(receipt):
         nested = data.get(section) or {}
         facts.update({k: nested[k] for k in keys if type(nested.get(k)) in (int, float, bool)})
     if "comparisons" in data:
+        facts["candidates"] = [_candidate_projection(c) for c in data["candidates"]]
+        facts["metric_units"] = DELTA_UNITS
         facts["changes"] = [{k: row[k] for k in ("changed_units", "changed_group_years", "spend_delta_yuan",
-                                                 "passed_delta_km_year", "efficiency_delta", "score_delta_km_year")
-                            if type(row.get(k)) in (int, float)} for row in data["comparisons"]]
+                                                 "passed_delta_km_year", "efficiency_delta", "score_delta_km_year",
+                                                 *DELTA_UNITS)
+                            if k in row and (row[k] is None or type(row[k]) in (int, float))} for row in data["comparisons"]]
         for row, change in zip(data["comparisons"], facts["changes"]):
             if re.fullmatch(r"C[1-9][0-9]*", str(row.get("candidate_id"))):
                 change["candidate_id"] = row["candidate_id"]
@@ -411,7 +429,7 @@ class DeepSeekClientV5:
     def identity_reply(self, profile=None):
         return identity_reply(profile or self.profile)
 
-    def decide_v5_3_step(self, mission, turn, registry, candidates):
+    def decide_v5_3_step(self, mission, turn, registry, candidates, *, human_branch=None):
         """Transmit only a typed goal, public skill cards and aggregate observations."""
         pinned = {"route_id", "library_years", "metric", "decay_model", "as_of_year", "voi_budget_yuan", "investment_yuan"}
         def argument(spec):
@@ -422,21 +440,21 @@ class DeepSeekClientV5:
                  for k in REGIONAL_TOOLS}
         cards = {k: v.model_dump() if k in mission.active_skills else
                  v.model_dump(include={"name", "stage", "trigger_summary"}) for k, v in catalogue().items()}
-        visible = {"candidate_id", "kind", "base_candidate_id", "selected_available", "spend_yuan",
-                   "shortfall_km_year", "passed_km_year", "mean_gap_score_km_year", "score_km_year",
-                   "improvement_per_wan", "pending_count", "funded_units", "probe_treatments"}
+        if mission.goal.strategy != "quality":
+            tools["compute_gap_lower_bound"].pop("include_budget_counterfactual", None)
         card = dict(goal=mission.goal.model_dump(exclude={"route_id"}), single_route=bool(mission.goal.route_id),
                     focus=mission.focus, selected_model=mission.selected_model, confirmed=mission.confirmed,
                     remaining_steps=MAX_STEPS-len(turn.thinking_trace), max_candidates=MAX_CANDIDATES,
                     active_skills=mission.active_skills, skills=cards, tools=tools,
-                    candidates=[c.model_dump(include=visible) for c in candidates],
+                    human_branch=human_branch, candidates=[_candidate_projection(c) for c in candidates],
                     observations=[_planning_observation(r) for r in turn.receipts])
         prompt = """你是地区养护规划调度员。只返回符合 schema 的下一步 JSON，不输出推理过程。
 每步只填一个动作所需字段。load_skill 指定 skill_id。call_tools 的 tool_calls 是至多四个 {tool,params}。
 按回执决定下一步，范围和已确认参数由本机绑定，不得猜测金额。先核查数据、回看选模，再试排基准和局部调整。
 对照达标里程、支出与效率，按需要检验缺口、追查样例或对一个有区间依据的工法做恢复下限检验。
 需人工选择时 request_human_checkpoint 指定 mid_course_branch。反事实不得推荐。
-复用上轮候选时先用 compare_candidate_plans 对照全部候选。保留最后一步 submit_recommendation，
+沿用人工选择的约束。仅有需求清单时不计算节约额。复用上轮候选时先用 compare_candidate_plans，
+单个用 candidate_id 复核，多个用 candidate_ids 对照。保留最后一步 submit_recommendation，
 指定已有的 recommended_candidate_id 和本轮 reason_receipt_ids。
 本机将逐项绑定实际值、复核版本并等待人工选择，不能保存或签发。"""
         return self._request("decide_v5_3_step", prompt, AgentStepDecision, _compact(card), turn)
