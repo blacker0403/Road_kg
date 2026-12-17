@@ -2275,3 +2275,25 @@ uv run --locked --no-sync python -B results/research/agent_v5/decision_loop_v1/s
 用临时项目和离线服务在系统 WebKit、Chrome 核对地区项目的 8 项任务、全角斜杠、方向键和自主决策表单。Chrome 另核对切换项目、输入法选字、未知命令、单次发送路况评价，以及 320、390、760 像素宽的窗口。测试没有调用外部模型。旧主线清单和校验代码保存在 [版本快照](../archive/pre_agent_v5_slash_commands_20261217/SHA256SUMS)。
 
 `node --check app/agent_v5/app.js` 通过。用 `uv run --locked --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$OUT/agent" --tb=short -W error::FutureWarning tests/agent_v5` 在独立临时目录运行，489 项通过。登记前后运行 `uv run --locked --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only`，232 个活动文件及历史校验均无漂移。8782 正常重载后逐一核对 8 个静态文件，3 个项目、5 个会话、保存版本及调用额度均未变化。
+
+<a id="agent-v53-20261217"></a>
+## Agent V5.3 地区规划与人工确认（2026-12-17）
+
+地区规划默认进入[有步数上限的决策循环](../src/pavement_knowledge/agent_v5/agentic_v5_3/loop.py)。14 个工具与 6 个技能共用已有计算引擎。参数保存后复读版本，中途可选约束，推荐理由逐项绑定本轮回执。反事实不入候选池，候选须人工预览后另存。固定计划改善增量降幅超过 50% 时强制预警。缺少匹配的恢复区间时保留原试排，拒绝将虚构降幅或零值当成试验结果。
+
+Agent 回归 **520 项全部通过**（153.80 秒），含 [V5.3 专项 31 项](../tests/agent_v5/test_agentic_v5_3.py)。6 个前端模块通过 `node --check`。用 FastAPI TestClient 和临时离线服务的 DOM 测试核对参数卡、实时进度、证据链接、主备选预览、排除高敏工法生成 C3、CSV 下载及普通查询。
+
+离线和模拟 HTTP 回放各 30 题、53 轮，均为 19 通过、0 失败、11 题（15 轮）待人工复核。逐题状态及逐轮检查与 V5.2 地区规划回放一致。模拟请求 72 次，真实外部调用均为 0。报告仅写入各自临时目录，未重启正式 8782 服务。
+
+[升级前快照](../archive/pre_agent_v5_3_20261217/SHA256SUMS)与升级前两份原件逐字节一致。主线更新 29 项、新增 15 项，共 247 个活动文件。保留原 169 条归档摘要，新增 3 条快照摘要。清单 SHA-256 为 `854fafc3a8f326d1fb90889cc30bed05c2d9965fccde73977b1f503c252e2545`。Phase E 核验 376 项，主线和 Phase E 均为 `drift=[]`。9 份 F0 清单共 830 项及 74 项未暴露材料通过核验。
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="$(mktemp -d)/v5_3" --tb=short -W error::FutureWarning tests/agent_v5
+for mode in offline mock
+do
+  uv run --no-sync --frozen --offline --no-env-file python -B scripts/agent_v5/run_agent_v5_evaluation.py --split all --agents v5 --out "$(mktemp -d)/replay" --mode "$mode"
+done
+.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```

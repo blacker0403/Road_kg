@@ -38,7 +38,7 @@ def request_kind(session, text):
         return "new"
     if session.last_review and _contains(text, ("按原目标复算","按上次目标复算")):
         return "resume"
-    if session.last_review and session.memory.active_topic == "decision_review":
+    if session.last_review and session.memory.active_topic in {"decision_review", "agentic_v5_3"}:
         change = _contains(text, ("改为","改成","换成","改用","换用","改到","降到","调到","试试","再用","换回"))
         axis = (inputs.MONEY.search(text) or inputs.requested_model(text) or _contains(text, (
             *inputs.LIBRARY_STRATEGIES.values(), *STRATEGIES.values(), "自动选模","项目预算","全网优先","PQI","MQI","年度","五年")))

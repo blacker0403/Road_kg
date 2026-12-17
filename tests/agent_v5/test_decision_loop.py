@@ -250,7 +250,7 @@ def test_each_objective_has_a_funded_same_basis_control(strategy):
 
 
 def ask(agent,sid,text):
-    t = agent.chat(text,session_id=sid)
+    t = agent.chat(text,session_id=sid,decision_mode="decision_loop_v1")
     assert t.verification.ok, (t.answer,t.verification.errors,t.execution_issues)
     assert not t.llm_usage
     return t
@@ -398,7 +398,8 @@ def test_invalid_goal_and_historical_facts_do_not_silently_expand_to_a_network_r
 def test_verified_advice_is_ephemeral_until_opened_then_saved_by_the_user(tmp_path):
     meta = ingest(tmp_path)
     goal = Goal(library_years=1,metric="PQI",strategy="quality",route_id="R01",investment_yuan=160_000)
-    body = dict(message="自主决策",review_goal=goal.model_dump(),expected_version=meta.parameter_version)
+    body = dict(message="自主决策",review_goal=goal.model_dump(),expected_version=meta.parameter_version,
+                decision_mode="decision_loop_v1")
     with TestClient(create_agent_v5_app(db_dir=tmp_path,mode="offline",enable_tracing=False)) as client:
         def new():
             return API+"/sessions/"+client.post(API+"/sessions",json={"project_id":"north"}).json()["session_id"]

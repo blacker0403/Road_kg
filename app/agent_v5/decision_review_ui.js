@@ -40,7 +40,7 @@ export function decisionReviewUI(ui) {
         caps?"保留 "+caps+" 个年度上限":null,policy.enforce_targets?"逐年硬目标":null,
         policy.carbon_cap_t==null?null:"排放上限 "+number(policy.carbon_cap_t,3)+" 吨"].filter(Boolean);
       config.replaceChildren(el("strong","",limits.join(" · ")),
-        note(!caps && money==null?"尚无资金限额。本轮先给需求、缺口和补项依据，录入预算后再试排。":
+        note(!caps && money==null?"尚无资金限额。开始分析后可在对话中确认预算，也可先在项目库查看需求。":
           choice(priority)==="expressway"?"先保留全网达标里程改善量的 "+number(policy.retention_percent,2)+"%，再优先补足高速公路缺口。":
           "项目的规范下限、已录入规划和施工约束保持不变。","fine"));
     };
@@ -51,7 +51,7 @@ export function decisionReviewUI(ui) {
     form.append(note("由 Agent 回看模型、核查目标缺口，尝试调整工法和年度。对照结果保留在本次会话。","review-intro"),
       el("div","grid review-fields",scope,horizon,metric,goal,priority,model),budget,
       el("label","check-line",hold,"调整后的总支出不超过同条件下的原试排"),
-      config,note("本轮仅在本机试算。参数和项目库由你另行保存。","fine"),
+      config,note("工程计算在本机完成。在线模式仅发送脱敏的任务和汇总信息。项目库需在预览页手动保存。","fine"),
       el("div","review-actions",button("取消",()=>$("drawer").close()),start));
     form.onsubmit=event=>{
       event.preventDefault();

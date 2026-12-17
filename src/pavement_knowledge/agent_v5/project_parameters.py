@@ -18,8 +18,12 @@ class ParameterChange(Contract):
     parameters: ProjectParameters
 
 
-def version(meta, parameters):
-    return digest(json.dumps([meta.data_version, parameters.model_dump()], sort_keys=True, allow_nan=False))
+def version(meta, parameters, revision=0):
+    # Imported and previously saved parameters keep their original content hash.
+    fields = [meta.data_version, parameters.model_dump()]
+    if revision:
+        fields.append(revision)
+    return digest(json.dumps(fields, sort_keys=True, allow_nan=False))
 
 
 def validate_methods(parameters, overrides):
@@ -82,12 +86,12 @@ def _coverage(root, data_version, columns, width):
 
 
 def effective_metadata(root, meta):
-    params = read_parameters(root, meta)
+    params, revision = _snapshot(root, meta)
     counts, estimated, area_missing = _coverage(root, meta.data_version, tuple(meta.columns), params.width_m)
     missing = [k for k in meta.missing_fields if k != "area_m2"]
     if area_missing:
         missing.append("area_m2")
-    return meta.model_copy(update=dict(parameters=params, parameter_version=version(meta, params),
+    return meta.model_copy(update=dict(parameters=params, parameter_version=version(meta, params, revision),
                                        estimated_area_count=estimated, missing_fields=missing,
                                        input_coverage=counts.copy()))
 
@@ -104,15 +108,23 @@ def catalogue(meta=None):
 
 
 def read_parameters(root, meta):
+    return _snapshot(root, meta)[0]
+
+
+def _snapshot(root, meta):
     path = root / "parameters.json"
     if path.is_symlink():
         raise ValueError("项目参数文件必须位于本地项目目录。")
     if path.exists():
-        return ProjectParameters.model_validate_json(path.read_text())
+        values = json.loads(path.read_text())
+        revision = values.pop("_revision", 0)
+        if type(revision) is not int or revision < 0:
+            raise ValueError("项目参数版本无效。")
+        return ProjectParameters.model_validate(values), revision
     if meta.parameters is not None:
-        return meta.parameters
+        return meta.parameters, 0
     # Compatibility for imports created before the parameter editor.
-    return ProjectParameters(width_m=meta.overrides.get("width_m", 3.75))
+    return ProjectParameters(width_m=meta.overrides.get("width_m", 3.75)), 0
 
 
 def save_parameters(manager, meta, change):
@@ -123,8 +135,13 @@ def save_parameters(manager, meta, change):
     params = change.parameters
     validate_methods(params, meta.overrides)
     root = manager.project_dir(meta.project_id)
+    current, revision = _snapshot(root, meta)
+    if version(meta, current, revision) != change.expected_version:
+        raise ValueError("项目参数已变更，请刷新后重新核对。")
     with TemporaryDirectory(dir=root) as tmp:
         pending = Path(tmp) / "parameters.json"
-        pending.write_text(params.model_dump_json(indent=2))
+        # One atomic file, one human revision, even when defaults were explicitly retained.
+        pending.write_text(json.dumps(params.model_dump() | {"_revision": revision+1},
+                                      ensure_ascii=False, indent=2, allow_nan=False))
         pending.replace(root / "parameters.json")
     return manager.get_project(meta.project_id)

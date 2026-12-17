@@ -1,0 +1,11 @@
+skill_id: policy_priority_tradeoff
+name: 优先顺序与约束取舍
+stage: comparison
+version: "5.3"
+trigger_summary: 比较高速优先、原支出封顶、排除工法或指定投资额的影响。
+required_tools: [solve_constrained_variant, compare_candidate_plans, query_normative_evidence]
+decision_heuristics:
+  - 仅调整明确选择的情景条件，保留原有技术底线和年度约束。
+  - 对照不同道路组的里程变化，逐字复核条文锚点。
+mandatory_disclosures:
+  - 情景约束只作用于本次试算，项目参数保持原值。

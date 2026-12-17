@@ -13,6 +13,9 @@ from langgraph.runtime import Runtime
 from langsmith import tracing_context
 
 from . import decision_inputs
+from .agentic_v5_3 import LIMITS, loop as agentic
+from .agentic_v5_3.candidate_store import CandidateCache
+from .agentic_v5_3.schemas import DecisionMode, Resume
 from .decision_loop_v1 import AUDIT, REVIEW, TOOLS as REVIEW_TOOLS, feedback, workflow
 from .plan_ledgers import PendingPlan, _folder, pending_plan
 from .planning_inputs import (ARCHIVE, FACTS, INSPECT, PREDICT, SCREEN, SEARCH, SOLVE, STAGES, YEARS, _leading_unit,
@@ -58,6 +61,10 @@ class Request:
     invalid_receipt: bool = False
     deferred: TurnDecisionV5 | None = None
     raise_on_budget: bool = False
+    decision_mode: DecisionMode | None = None
+    expected_version: str | None = None
+    skip_hitl_if_confirmed: bool = LIMITS["skip_hitl_if_confirmed"]
+    resume: Resume | None = None
 
 
 def _model_issue(turn, error, stage):
@@ -193,11 +200,13 @@ def _local_findings(session, turn, meta):
 
 class AgentV5:
     def __init__(self, *, db_dir=None, projects_root=None, mode="offline", profile=None, ledger_path=None,
-                 client=None, enable_tracing=False, trace_tags=()):
+                 client=None, enable_tracing=False, trace_tags=(), candidate_cache=None):
         root = projects_root or (Path(db_dir)/"projects" if db_dir else WORKSPACE["projects_root"])
         self.manager = WorkspaceManagerV5(root)
-        self.registry = ToolRegistryV5(root)
+        self.registry = ToolRegistryV5(root, task="dialogue")
+        self.planning_registry = ToolRegistryV5(root, task="agentic_v5_3")
         self.gate = CapabilityGateV5(root)
+        self.candidates = candidate_cache if candidate_cache is not None else CandidateCache()
         self.client = client or DeepSeekClientV5(mode=mode, profile=profile,
                                                   ledger_path=interactive_ledger_path(db_dir, ledger_path))
         self.store = SessionStoreV5(db_dir)
@@ -210,20 +219,24 @@ class AgentV5:
                 self.tracer = tracing.open_tracer()
 
         graph = StateGraph(GraphState, context_schema=Request)
-        for name in ("load_context", "decide_turn", "execute_tools", "synthesize_and_verify", "direct_finalize", "persist_turn"):
+        for name in ("load_context", "decide_turn", "execute_tools", "synthesize_and_verify", "direct_finalize",
+                     "agentic_decision", "persist_turn"):
             graph.add_node(name, tracing.trace_node(getattr(self, name)))
         graph.add_edge(START, "load_context")
         graph.add_edge("load_context", "decide_turn")
-        graph.add_conditional_edges("decide_turn", self._next_node, ["execute_tools", "direct_finalize", "synthesize_and_verify"])
+        graph.add_conditional_edges("decide_turn", self._next_node, ["execute_tools", "direct_finalize",
+                                                                      "synthesize_and_verify", "agentic_decision"])
         graph.add_conditional_edges("execute_tools", lambda s: "decide_turn" if s["decision"].needs_followup
                                     else "synthesize_and_verify", ["decide_turn", "synthesize_and_verify"])
-        for name in ("direct_finalize", "synthesize_and_verify"):
+        for name in ("direct_finalize", "synthesize_and_verify", "agentic_decision"):
             graph.add_edge(name, "persist_turn")
         graph.add_edge("persist_turn", END)
         self.graph = graph.compile(checkpointer=self.store.saver)
 
     @staticmethod
     def _next_node(state):
+        if state["turn"].route_kind == "agentic_v5_3" and state["turn"].review_goal:
+            return "agentic_decision"
         if state["decision"].actions:
             return "execute_tools"
         return "synthesize_and_verify" if state["turn"].tool_rounds or state["turn"].receipts else "direct_finalize"
@@ -312,12 +325,30 @@ class AgentV5:
             session = self.session_snapshot(session_id)
             return export_report(session.engineering_state, self.manager, output_dir)
 
+    def resume_hitl(self, session_id, body: Resume, *, raise_on_budget=False):
+        with session_lock(self.store.path, session_id):
+            session = self.session_snapshot(session_id)
+            meta = self.manager.get_project(session.project_id)
+            cp = agentic.validate_resume(session, meta, body)
+            if body.choice in ("adopt", "preview"):
+                raise ValueError("请从候选预览入口打开项目库。")
+            message = {"confirm_parameters": "保存参数后继续规划", "continue": "继续当前规划",
+                       "hold_spending": "按原支出封顶再算一版", "exclude_treatment": "排除选定工法再算一版",
+                       "solve_constrained_variant": "按指定约束再算一版"}[body.choice]
+            if cp.kind == "confirm_parameters" and not (self.manager.project_dir(meta.project_id) / "parameters.json").is_file():
+                raise ValueError("请先保存项目参数。")
+            return self.chat(message, session_id=session_id, expected_version=body.expected_version,
+                             raise_on_budget=raise_on_budget, resume=body)
+
     def chat(self, message, *, session_id=None, project_id=None, export_dir=None, raise_on_budget=False,
-             review_goal=None, expected_version=None):
+             review_goal=None, expected_version=None, decision_mode: DecisionMode | None = None,
+             skip_hitl_if_confirmed=LIMITS["skip_hitl_if_confirmed"], resume=None):
         if not isinstance(message, str) or not message.strip():
             raise ValueError("请输入问题。")
         project = project_id or (self.store.project_id(session_id) if session_id else None) or EMPTY
         meta = self.manager.get_project(project)
+        if expected_version is not None and expected_version != meta.parameter_version:
+            raise ValueError("项目参数版本已更新，请刷新后核对。")
         if review_goal is not None:
             if meta.data_source != "project_parquet" or meta.parameter_version != expected_version:
                 raise ValueError("当前项目或参数已更新，请重新打开自主决策。")
@@ -331,7 +362,9 @@ class AgentV5:
             with tracing.trace_turn(self.tracer, sid, self.trace_tags) as metrics:
                 with ExitStack() as completion:
                     req = Request(meta, pending, completion, Path(export_dir or self.reports),
-                                  perf_counter(), self.client.mode == "live", raise_on_budget=raise_on_budget)
+                                  perf_counter(), self.client.mode == "live", raise_on_budget=raise_on_budget,
+                                  decision_mode=decision_mode, expected_version=expected_version,
+                                  skip_hitl_if_confirmed=skip_hitl_if_confirmed, resume=resume)
                     result = self.graph.invoke({"turn": turn, "finalized": False}, thread_config(sid),
                                                context=req, durability="exit")
                 turn = result["turn"]
@@ -406,6 +439,9 @@ class AgentV5:
             turn.capability_topics = turn.local_fact_topics = ["identity"]
             return direct("identity", self.client.identity_reply())
         if req.meta.data_source == "project_parquet" and (turn.review_goal or not turn.tool_rounds):
+            if req.resume:
+                turn.review_goal = session.v5_3_mission.goal
+                return direct("agentic_v5_3", "按已核对的任务继续。")
             if (not turn.review_goal and session.last_review and session.memory.active_topic == "decision_review"
                     and (topic := workflow.followup(turn.message)) and (past := self.store.last_review(turn.session_id))):
                 req.use_model = False
@@ -415,8 +451,21 @@ class AgentV5:
                     return direct("decision_review", "可配对的历史不足，本轮沿用指定或项目默认模型，没有可独立回看的误差。")
                 feedback.recall(turn, past, topic)
                 return direct("decision_review", "已读取上次核验结果。")
+            kind = workflow.request_kind(session, turn.message)
+            legacy = req.decision_mode == "decision_loop_v1" or (
+                not req.decision_mode and not session.v5_3_mission and kind == "resume")
+            if not legacy and not turn.review_goal and not kind and agentic.planning_request(turn.message):
+                try:
+                    goal = workflow.resolve(session, req.meta, turn.message, self.manager, "new")
+                except ValueError:
+                    return clarify("请核对当前项目、规划期、目标或投资额。")
+                if plan_only(turn.message):
+                    return workflow.plan(session, req.meta, turn, goal)
+                turn.review_goal = goal
             decision = workflow.decide(session, req.meta, turn, self.manager, plan_only(turn.message))
             if decision:
+                if not legacy and turn.review_goal and decision.actions and not turn.tool_rounds:
+                    return direct("agentic_v5_3", "已绑定地区规划任务。")
                 req.use_model = False
                 return decision
         if (not turn.tool_rounds and req.meta.data_source == "project_parquet"
@@ -496,6 +545,28 @@ class AgentV5:
             if any(a.tool == SOLVE for a in decision.actions):
                 turn.intent = turn.route_kind = "portfolio"
         return dict(session=session, turn=turn, decision=decision)
+
+    def agentic_decision(self, state: GraphState, runtime: Runtime[Request]):
+        session, turn, req = state["session"], state["turn"], runtime.context
+        try:
+            agentic.run(self, session, turn, req)
+            return dict(session=session, turn=turn)
+        except LLMError as exc:
+            if req.raise_on_budget and isinstance(exc, LLMBudgetExceeded):
+                raise
+            _model_issue(turn, exc, "planning")
+        except (ValueError, KeyError, TypeError, OSError, ArithmeticError, RuntimeError):
+            if self.manager.get_project(turn.project_id).parameter_version != req.meta.parameter_version:
+                raise ValueError("分析期间参数已更新，请按新版本重新规划。") from None
+            turn.stop_reason = "verification_failed" if not turn.verification.ok else "invalid_parameters"
+            turn.issue("verification", turn.stop_reason, "本步操作、数据版本或推荐依据未通过核对。",
+                       "请核对任务范围、候选与回执后重新分析。")
+        if turn.thinking_trace and turn.thinking_trace[-1].status == "running":
+            turn.thinking_trace[-1].status = "failed"
+        turn.answer = "本轮规划未完成，已保留原项目与上轮候选。请查看证据与声明。"
+        turn.incomplete(partial=bool(turn.receipts))
+        turn.verification = Verification(ok=False, errors=[turn.stop_reason])
+        return dict(session=req.original.model_copy(deep=True), turn=turn)
 
     def _run(self, action, engine, pending):
         name, params = action.tool, action.params
@@ -640,6 +711,7 @@ class AgentV5:
                     return None, []
 
         actions = decision.actions
+        agentic.lightweight(turn, actions)
         turn.tool_rounds += 1
         turn.execution_batches.append([a.tool for a in actions])
         if len(actions) == 1:
@@ -879,6 +951,7 @@ class AgentV5:
 
     def persist_turn(self, state: GraphState, runtime: Runtime[Request]):
         session, turn, req = state["session"], state["turn"], runtime.context
+        agentic.lightweight(turn)
         if turn.plan_events:
             req.completion.enter_context(self.store.publish(self.manager, req.pending, turn.session_id))
         _remember(session, turn, state["decision"].workflow)

@@ -1,0 +1,11 @@
+skill_id: marginal_and_sensitivity
+name: 边际改善与敏感性
+stage: comparison
+version: "5.3"
+trigger_summary: 换工法或年份后，核实额外支出的收益和效果区间。
+required_tools: [optimize_program_exchange, compare_candidate_plans, run_sensitivity_probe]
+decision_heuristics:
+  - 比较各组逐年达标里程、总支出和每万元费用现值的改善量，避免只比较均值。
+  - 每次仅改变一个有区间依据的工法，分开报告固定计划和重新比选的结果。
+mandatory_disclosures:
+  - 固定计划改善增量缩水超过一半时必须提示高敏感性，并说明需核查的工法。

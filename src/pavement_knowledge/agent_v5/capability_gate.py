@@ -2,6 +2,7 @@
 from math import isfinite
 
 from . import EMPTY, ROAD
+from .agentic_v5_3 import CAPABILITIES as REGIONAL_TOOLS
 from .decision_loop_v1 import AUDIT, REVIEW, TRACE, TOOLS
 from .workspace_manager import WorkspaceManager
 
@@ -22,6 +23,7 @@ CAPABILITIES = {
     AUDIT: ("A3", "live_inference"),
     REVIEW: ("A4", "live_optimization"),
     TRACE: ("A2", "live_inference"),
+    **REGIONAL_TOOLS,
 }
 
 
@@ -71,7 +73,7 @@ class CapabilityGate:
         if tool_name == "query_archived_forecast" and project != ROAD:
             raise CapabilityViolationError("Forecast archive is only mounted on road_kg_default")
         meta = self.manager.get_project(project)
-        if tool_name in TOOLS and meta.data_source != "project_parquet":
+        if (tool_name in TOOLS or tool_name in REGIONAL_TOOLS) and meta.data_source != "project_parquet":
             raise CapabilityViolationError("自主决策仅用于已导入的地区项目。")
         if meta.completeness_tier == "empty":
             raise CapabilityViolationError("No engineering data. Use search_domain_knowledge or import a dataset.")

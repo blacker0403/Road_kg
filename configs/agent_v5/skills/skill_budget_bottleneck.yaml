@@ -1,0 +1,11 @@
+skill_id: budget_bottleneck
+name: 预算与缺口诊断
+stage: diagnosis
+version: "5.3"
+trigger_summary: 路率有缺口、预算有剩余，或需要区分资金与工法限制。
+required_tools: [generate_baseline_program, compute_gap_lower_bound, trace_unit_samples]
+decision_heuristics:
+  - 先按现有限额试排，再按道路组和年度核算有效里程与乐观缺口下界。
+  - 仅当放宽资金得到超出原限额且缺口更小的组合时，才有资金受限的证据。
+mandatory_disclosures:
+  - 下界只适用于当前候选与有效里程，放宽预算的结果只供诊断。

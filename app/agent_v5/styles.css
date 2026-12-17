@@ -337,3 +337,86 @@ button.danger:hover:not(:disabled) { background: #842616; border-color: #842616;
   .review-compare th:first-child { display:none }
   .review-compare td:not(:first-child) { padding-bottom:8px }
 }
+
+/* V5.3 — public execution history */
+#message { field-sizing: content }
+#thinking-toggle { color: var(--brand); border-color: #c1d8cd; font-weight: 600; flex: none }
+#thinking-toggle[aria-expanded=true] { background: var(--soft); border-color: #89b9aa }
+#thinking-toggle.pending::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #ac5d17 }
+#thinking-count,#thinking-status { color: var(--muted); font-size: 12px }
+#thinking-status { margin-bottom: 19px; line-height: 1.8 }
+#thinking-pane h2 { font-size: 15px }
+#thinking-body { padding: 18px 19px 30px }
+#thinking-steps { padding: 0; margin: 0; list-style: none }
+.thinking-step { position: relative; padding: 0 0 23px 29px; overflow-wrap: anywhere; font-size: 13px; line-height: 1.7 }
+.thinking-step:not(:last-child)::before { content: ""; position: absolute; top: 16px; bottom: 0; left: 8px; width: 1px; background: #c1d8ce }
+.step-marker { display: grid; place-items: center; position: absolute; top: 2px; left: 0; width: 17px; height: 17px; border-radius: 50%; color: var(--teal); background: var(--side); font: 700 11px var(--mono) }
+.thinking-step:is(.failed,.paused) .step-marker { color: var(--warn); background: var(--amber); border: 1px solid #c48238 }
+.running .step-marker { width: 15px; height: 15px; left: 1px; border: 2px solid #c5ddd3; border-top-color: var(--teal); animation: spin 1s linear infinite }
+.step-kicker { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px }
+.step-kicker b { color: var(--brand); margin-right: auto }
+.thinking-step p { margin: 4px 0 5px }
+.thinking-step .skill { padding: 2px 6px; margin: 1px 0 5px; background: #dfeee8 }
+.thinking-step > details { border-bottom: 1px solid var(--line); font-size: 12px }
+.thinking-step summary { padding: 5px 0; overflow-wrap: anywhere }
+.thinking-step code { color: var(--muted); font-size: 11px }
+.thinking-step details pre { background: white; font-size: 11px; max-height: 220px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere }
+.step-receipt { padding: 7px 9px; background: white; border-radius: 7px }
+.step-receipt :is(button,.tag) { margin-right: 6px }
+#sidebar #parameter-button.needs-confirmation { background: var(--amber); border-color: #d29759; color: var(--warn) }
+#parameter-button.needs-confirmation::after { content: "待确认"; font-size: 11px; font-weight: 650 }
+
+/* The dialogue contains the decision, evidence links and human choices only. */
+.mission-card { margin-top: 14px; padding: 17px 19px; border: 1px solid #c8ded4; border-radius: 13px; background: #fff; line-height: 1.75 }
+.mission-card > :is(.fine,.diagnostic) { margin-top: 10px }
+.mission-card h3 { font-size: 17px; line-height: 1.5 }
+.mission-card h4 { font-size: 14px; margin: 15px 0 5px }
+.mission-heading,.mission-actions,.mission-next { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
+.mission-heading .tag { font-weight: 630 }
+.mission-scope { margin: 5px 0 0; font-size: 13px; color: var(--muted) }
+.hitl-card:has(form) { border-color: #ddc4a1; background: #fffdfa }
+.mission-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 13px; margin: 16px 0 8px }
+.mission-fields input { font-size: 14px; min-height: 38px }
+.mission-actions { margin-top: 15px; gap: 8px }
+.mission-actions .link { margin-left: auto }
+.mission-reasons { margin: 5px 0 11px; padding-left: 23px }
+.mission-reasons li { margin: 5px 0; padding-left: 2px }
+.mission-reasons li::marker { color: var(--brand); font-weight: 650 }
+.mission-card button.evidence { margin-inline: 4px }
+.mission-card .scroll { margin: 6px 0 }
+.mission-card table { font-size: 12px; font-variant-numeric: tabular-nums }
+.mission-card :is(td,th) { padding: 9px 10px; text-align: right }
+.mission-card :is(td,th):first-child { text-align: left }
+.mission-card td .tag { margin-left: 6px; padding: 1px 6px }
+.mission-card tr:has(td .tag) { background: #f0f8f5 }
+.mission-card > details { font-size: 13px }
+.mission-next { flex-wrap: nowrap; align-items: baseline; margin-top: 7px; font-size: 13px }
+.mission-next .tag { flex: none }
+@media (max-width: 800px) {
+  .mast:has(#thinking-toggle:not([hidden])) .brand { min-width: 0; flex: 1 }
+  #thinking-toggle { order: 1; font-size: 12px; padding: 6px 8px; gap: 4px }
+  .mast:has(#thinking-toggle:not([hidden])) :is(.project-badges,.model) { order: 2 }
+  .mast:has(#thinking-toggle:not([hidden])) .project-badges { flex: 1 1 47%; margin-left: 0 }
+  .mast .project-badges code { flex-shrink: 1 }
+}
+@media (max-width: 640px) {
+  .mission-card { padding: 14px 13px }
+  .mission-card h3 { font-size: 15px }
+  .mission-fields { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px }
+  .mission-fields label:first-child { grid-column: 1 / -1 }
+  .mission-actions button { min-height: 38px }
+  .mission-actions .link { margin-left: 0 }
+  .mission-actions .primary { width: 100% }
+  .recommendation-card .scroll { border-radius: 7px }
+}
+@media (max-width: 415px) {
+  #thinking-toggle svg { display: none }
+  .mast:has(#thinking-toggle:not([hidden])) .brand { gap: 5px }
+  .mast .brand h1 { font-size: 14px }
+  .mast .brand h1 b { font-size: 12px; margin-left: 0 }
+}
+@media (max-width: 365px) {
+  .mast:has(#thinking-toggle:not([hidden])) .mark { display: none }
+  .mast:has(#thinking-toggle:not([hidden])) #tier { display: none }
+}
+@media (prefers-reduced-motion:reduce) { .running .step-marker { animation: none } }

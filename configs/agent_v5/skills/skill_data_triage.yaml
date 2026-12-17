@@ -1,0 +1,11 @@
+skill_id: data_triage
+name: 数据与参数核查
+stage: preparation
+version: "5.3"
+trigger_summary: 开始地区规划、补录参数后复算或发现检测缺项。
+required_tools: [read_project_parameters, audit_data_readiness, profile_network_condition, plan_investigation_voi]
+decision_heuristics:
+  - 先复读项目版本，核对规划期预算和计量依据，再看同一行内可排序、可计价的覆盖率。
+  - 排序保留方向级有效单元。分别列出五指标补检和有成本依据的项目级补测。
+mandatory_disclosures:
+  - 网级估算须复核计量依据。未检测与实测零值分开处理。

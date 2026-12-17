@@ -16,6 +16,8 @@ from .schemas import DecayModel, Strategy, ToolReceipt
 from .workspace_manager import WorkspaceManager
 from .engineering_state import Constraints
 from .decision_loop_v1 import TOOLS as REVIEW_TOOLS
+from .agentic_v5_3 import CAPABILITIES as REGIONAL_TOOLS
+from .agentic_v5_3.schemas import CandidateId, TreatmentId
 
 
 _ORIGIN = CFG["operational_origin"]
@@ -36,6 +38,11 @@ _PARAMETERS = {
     "library_years": Literal[1, 5], "metric": Literal["PQI", "MQI"], "strategy": Strategy,
     "investment_yuan": PositiveFloat, "decay_model": DecayModel,
     "priority": Literal["network", "expressway"], "hold_spending": bool, "evaluation_year": PositiveInt,
+    "candidate_id": CandidateId, "base_candidate_id": CandidateId, "hold_spending_of": CandidateId,
+    "candidate_ids": Annotated[list[CandidateId], Field(min_length=2, max_length=4)],
+    "include_budget_counterfactual": bool, "assumption": Literal["recovery_lower"],
+    "focus": Literal["changed_unit", "missing_price", "survey_gap"],
+    "sample_count": Annotated[int, Field(ge=1, le=3)],
     "target_year": _TARGET,
     "target_years": Annotated[list[_TARGET], Field(min_length=1)],
     "scenarios": Annotated[list[Literal[*CFG["markov"]["growth"]]], Field(min_length=1)],
@@ -56,6 +63,10 @@ def parameter_model(fn):
         kind = _TRAFFIC if fn.__name__ == "query_archived_forecast" and name == "scenario" else _PARAMETERS[name]
         if fn.__name__ == "optimize_combinatorial_voi" and name == "budget_yuan":
             kind = NonNegativeFloat
+        if fn.__name__ in REGIONAL_TOOLS:
+            kind = {"treatment_id": TreatmentId, "excluded_treatments": Annotated[list[TreatmentId], Field(max_length=24)],
+                    "query": Annotated[str, Field(min_length=1, max_length=180)],
+                    "top_k": Annotated[int, Field(ge=1, le=8)]}.get(name, kind)
         fields[name] = (kind | None if p.default is None else kind, ... if p.default is p.empty else p.default)
     return create_model(fn.__name__, __config__=ConfigDict(extra="forbid", strict=True, allow_inf_nan=False),
                         **fields)
@@ -83,7 +94,7 @@ def tool(fn):
         params = dict(bound.arguments)
         manager_root = params.pop("projects_root", None)
         meta = CapabilityGate(manager_root).validate(name, params)
-        if name in REVIEW_TOOLS:
+        if name in REVIEW_TOOLS or name in REGIONAL_TOOLS:
             parameter_model(fn).model_validate({k:v for k,v in params.items() if k != "project_id"})
         values = fn(*bound.args, **bound.kwargs)
         if values["execution_mode"] not in CAPABILITIES[name][1:]:
@@ -99,13 +110,17 @@ def tool(fn):
         if meta:
             scope["completeness_tier"] = meta.completeness_tier
             if meta.parameters and (params.get("decay_model") or params.get("horizon_years", 1) > 1
-                                    or params.get("readiness") or params.get("assessment") or name in REVIEW_TOOLS or name in {
+                                    or params.get("readiness") or params.get("assessment") or name in REVIEW_TOOLS
+                                    or name in REGIONAL_TOOLS or name in {
                     "preview_maintenance_library",
                     "compute_smaa_ranking", "analyze_treatment_lcca", "solve_sectional_portfolio"}):
                 if WorkspaceManager(manager_root).get_project(meta.project_id).parameter_version != meta.parameter_version:
                     raise ValueError("计算期间项目参数已变更，请按新参数重试。")
                 scope["parameter_version"] = meta.parameter_version
-                if params.get("readiness"):
+                if name in REGIONAL_TOOLS:
+                    # Local source notes and rate tables are not copied into every atomic receipt.
+                    scope["data_version"] = meta.data_version
+                elif params.get("readiness"):
                     values["uncertainty"]["width_m"] = meta.parameters.width_m
                 elif params.get("assessment"):
                     values["uncertainty"]["mqi_same_unit"] = meta.parameters.planning.mqi_same_unit
@@ -119,15 +134,20 @@ def tool(fn):
 
 
 class ToolRegistryV5:
-    def __init__(self, projects_root=None):
+    """Expose the full catalogue for inspection, or an isolated executor for one planner."""
+    def __init__(self, projects_root=None, *, task: Literal["dialogue", "agentic_v5_3", "all"] = "all"):
         from . import tools_decision, tools_knowledge, tools_prediction
         from .decision_loop_v1 import tools as review_tools
+        from .agentic_v5_3 import tools as regional_tools
 
         self.projects_root = WorkspaceManager(projects_root).projects_root
         modules = {"A1": tools_knowledge, "A2": tools_knowledge, "A3": tools_prediction,
                    "A4": tools_decision, "A5": tools_decision}
-        self.tools = {name: getattr(review_tools if name in REVIEW_TOOLS else modules[spec[0]], name)
-                      for name, spec in CAPABILITIES.items()}
+        allowed = {"all": CAPABILITIES.keys(), "dialogue": CAPABILITIES.keys() - REGIONAL_TOOLS.keys(),
+                   "agentic_v5_3": REGIONAL_TOOLS.keys()}[task]
+        self.tools = {name: getattr(regional_tools if name in REGIONAL_TOOLS else
+                                    review_tools if name in REVIEW_TOOLS else modules[spec[0]], name)
+                      for name, spec in CAPABILITIES.items() if name in allowed}
 
     def execute(self, tool_name, params):
         if tool_name not in self.tools or "projects_root" in params:

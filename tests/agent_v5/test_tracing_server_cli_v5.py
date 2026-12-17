@@ -161,8 +161,8 @@ def test_v5_owns_the_runtime_and_tool_implementations(client):
     assert find_spec("pavement_knowledge.agent_v4") is None
     assert client.get("/api/v4/health").status_code == 404
     assert client.get("/agent_v4/").status_code == 404
-    assert client.get(API + "/health").raise_for_status().json()["agent_version"] == "5.2"
-    assert "V5.2" in client.get("/agent_v5/").raise_for_status().text
+    assert client.get(API + "/health").raise_for_status().json()["agent_version"] == "5.3"
+    assert "V5.3" in client.get("/agent_v5/").raise_for_status().text
     runtime = client.app.state.runtimes[("offline", "offline")]
     assert runtime.registry.tools
     for name, tool in runtime.registry.tools.items():

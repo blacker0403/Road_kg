@@ -1,5 +1,6 @@
 // All text, including imported column names, model prose and evidence, stays in text nodes.
 import {planningUI} from "./planning_ui.js";
+import {thinkingPanelUI, planningTools} from "./thinking_panel_ui.js";
 import {decisionReviewUI, reviewTool} from "./decision_review_ui.js";
 import {countermeasuresUI, decayModels} from "./countermeasures_ui.js";
 import {projectName, projectUI} from "./project_ui.js";
@@ -25,7 +26,7 @@ const outcomes = {preserved:"保留原答", supplemented:"保留并补充", repa
 const directReasons = {runtime_facts:"补充当前配置或工具信息", clarification_required:"需澄清指代",
   plan_guard:"按已保存的方案核对", verification_failed:"存在未核实的说法", delivery_guard:"尚未确认导出",
   delivery_result:"按实际导出结果答复"};
-const tools = {query_engineering_facts:"工程事实", search_domain_knowledge:"规范检索", run_deontic_screening:"工法筛查",
+const tools = {...planningTools,query_engineering_facts:"工程事实", search_domain_knowledge:"规范检索", run_deontic_screening:"工法筛查",
   optimize_combinatorial_voi:"补测组合", predict_pavement_performance:"实时预测", query_archived_forecast:"归档预测",
   compute_smaa_ranking:"SMAA-2 排序", analyze_treatment_lcca:"寿命周期费用", solve_sectional_portfolio:"连片优化",
   compare_portfolio_plans:"方案对比", inspect_engineering_ledger:"台账查阅",preview_maintenance_library:"多目标项目库试排",
@@ -61,7 +62,7 @@ function icon(name) {
 function button(title, fn, cls = "", symbol) {
   const b = el("button", cls, symbol && icon(symbol), title);
   b.type = "button";
-  b.onclick = () => Promise.resolve().then(fn).catch(error => toast(error.message));
+  b.addEventListener("click", () => Promise.resolve().then(fn).catch(error => toast(error.message)));
   return b;
 }
 const note = (message, cls = "notice") => el("p", cls, message);
@@ -135,6 +136,7 @@ async function health() {
   capabilities = response.capabilities;
   regionalEnabled = response.regional_workbench === true;
   planningEnabled = response.planning_workbench === true;
+  $("thinking-toggle").hidden = !response.agentic_v5_3;
   const chosen = $("profile").value || llm.default_profile;
   options($("profile"), Object.entries(capabilities.profiles).map(([key, spec]) =>
     [key, spec.model ? `${profiles[key]} (${spec.model})` : profiles[key]]), chosen);
@@ -142,6 +144,7 @@ async function health() {
 }
 function setBusy(locked) {
   busy = locked;
+  for (const card of all(".mission-card")) card.inert=busy;
   for (const id of ["profile", "sessions", "project", "new-session", "import-button", "manage-projects", "region-button","parameter-button","library-button"]) $(id).disabled = busy;
   updateComposer(!busy && document.activeElement === $("message"));
   all("[data-task], [data-view=science], #solve button[type=submit]").forEach(b => b.disabled = busy || !state.sid);
@@ -223,7 +226,6 @@ function updateComposer(open = true) {
   $("task-list").replaceChildren(...rows.map(([symbol, title, text], index) => {
     const item = button("/" + title, () => {
       field.value = "";
-      field.style.height = "";
       updateComposer();
       return runTask(title, text);
     }, "", symbol);
@@ -262,6 +264,15 @@ function renderProject() {
 function constraints() {
   const c = state.constraints;
   const last=state.turns.at(-1);
+  if (last?.route_kind==="agentic_v5_3" && last.review_goal) {
+    const g=last.review_goal, p=state.meta.parameters;
+    const funds=g.investment_yuan ?? (g.library_years===1?p.budget_yuan:p.planning.total_yuan);
+    const labels=[g.route_id || "全项目",g.library_years===1?"年度":"五年",g.metric,
+      funds==null?(g.library_years===5 && p.planning.annual_yuan.some(v=>v!=null)?"按逐年上限":"预算待确认"):"预算 "+wan(funds),
+      state.hitl?.parameter_version && state.hitl.parameter_version!==state.meta.parameter_version?"参数已更新":state.hitl?.hitl_id];
+    $("constraints").replaceChildren(...labels.filter(Boolean).map(text=>el("span","",text)));
+    return;
+  }
   const prior=last?.review_source_turn ? state.turns.find(t=>t.turn_idx===last.review_source_turn) : last;
   const advice=prior?.verification.ok && prior?.review_goal && prior.receipts.find(r=>r.tool_name===reviewTool)?.result;
   if (advice) {
@@ -320,7 +331,9 @@ const review=decisionReviewUI({$,el,button,select,input,note,table,disclosure,nu
   edit:(i,id)=>planning.edit(state,null,null,i,id)});
 const planning = planningUI({$,el,tag,button,select,input,table,note,panel,disclosure,details,metrics,number,api,query,projectName,methods,
   projectURL,drawer,wan,extent,importedValue,currentRoutes,toast,openTab,routeName,loading,review,
-  state:()=>state,projects:()=>projects,revision:()=>revision,update(s,meta) {
+  state:()=>state,projects:()=>projects,revision:()=>revision,update:updateProjectParameters});
+function updateProjectParameters(s,meta,refresh=true) {
+    if (state!==s) return;
     s.meta = meta;
     projects = projects.map(m=>m.project_id===meta.project_id ? meta : m);
     s.libraryPage=s.libraryChoice=s.edits=s.solveResult=s.voi=null;
@@ -329,8 +342,8 @@ const planning = planningUI({$,el,tag,button,select,input,table,note,panel,discl
     s.useParameterBudget=true;
     if (!s.latest) s.constraints.budget_yuan=meta.parameters.budget_yuan;
     renderProject();constraints();
-    if (s.turns.some(t=>t.review_goal)) renderFeed();
-  }});
+    if (refresh && s.turns.some(t=>t.review_goal)) renderFeed();
+}
 const routes = (history = false) => (history ? state.meta.route_ids : currentRoutes(state.meta)).map(id => [id, routeName(id)]);
 const plans = () => [...(state.catalog.archived_available ? [["archived", "归档方案"]] : []),
   ...state.catalog.plans.map(p => [p.plan_id, `${p.plan_id} · ${wan(p.budget_yuan)}`])];
@@ -338,6 +351,7 @@ async function chooseProject(id, fresh = false, sid = null) {
   sidebar(false);
   showView("dialogue");
   const s = state = {meta:projects.find(p => p.project_id === id), tab:"forecast", turns:[], constraints:{}};
+  thinking.display();
   ++revision;
   setBusy(true);
   $("feed").replaceChildren(loading("正在打开项目…"));
@@ -356,6 +370,7 @@ async function chooseProject(id, fresh = false, sid = null) {
     const history = await api(sessionURL());
     if (s !== state) return;
     s.turns = history.turns;
+    s.hitl = history.hitl;
     s.constraints = history.constraints;
     if (s.meta.parameters?.voi_budget_yuan!=null) s.voiBudget=s.meta.parameters.voi_budget_yuan/10000;
     s.latest = history.latest_plan_id;
@@ -415,18 +430,20 @@ function prose(t) {
   return body;
 }
 function renderTurn(t) {
+  const agentic=t.route_kind==="agentic_v5_3";
   const issues=t.execution_issues || [];
   const failed=issues.length>0;
   const verified = t.receipts.length > 0 && t.verification.ok;
   const status = !t.receipts.length ? "无工程回执" : verified ? "工程回执已核验" : "工程回执未通过";
   const local = failed || t.final_source === "local_fallback" || t.final_source === "model_partial";
   const decision=verified && t.review_goal && t.receipts.find(r=>r.tool_name===reviewTool);
-  const originLabel=decision?"自主决策":t.review_source_turn?"建议追问":label(sources,t.final_source);
+  const originLabel=decision || agentic?"自主决策":t.review_source_turn?"建议追问":label(sources,t.final_source);
   const source = tag(originLabel, local ? "warn" : "source");
   const origin = el("div", "byline", el("span","avatar",icon("road")), "养护助手", source,
     el("small", "", `${profiles[t.profile]} · ${number(t.latency_ms/1000,2)} 秒`));
   const checks = el("div", "checks", tag(status, failed ? "warn" : verified ? "verified" : t.receipts.length ? "warn" : "neutral"),
-    verified && !t.llm_usage.length && el("span","","本地计算 · 未请求外部模型"));
+    verified && !t.llm_usage.length && el("span","","本地计算 · 未请求外部模型"),
+    t.thinking_trace?.length>0 && button("查看本轮 "+t.thinking_trace.length+" 步",()=>thinking.inspect(t),"link","split"));
   const trace = el("div", "trace", note(`${t.route_kind} · ${t.stop_reason} · 模型请求 ${t.llm_usage.length} 次 · 工具执行 ${t.tool_calls.length} 次`, "fine"));
   const stages={planning:"任务规划",binding:"参数与范围",execution:"工具执行",synthesis:"综合回答",verification:"证据核验",delivery:"交付"};
   if (failed) trace.prepend(...issues.map(i=>el("section","execution-issue",
@@ -467,10 +484,11 @@ function renderTurn(t) {
   trace.append(note("答复相关性尚未经独立评估。", "fine"));
   const timeline = disclosure(`证据与声明 · ${t.receipts.length} 份回执，${t.claims.length} 项声明`, trace);
   timeline.className = "timeline";
-  timeline.open = failed || t.receipts.some(r=>r.result.readiness);
-  const article = el("article", "answer", origin, decision?review.render(t,decision.result):prose(t), checks);
-  if (decision) trace.prepend(disclosure("对话原文与引用",prose(t)));
-  if (t.execution_batches?.length && t.tool_calls.length > 1)
+  timeline.open = failed || !agentic && t.receipts.some(r=>r.result.readiness);
+  const card=agentic && verified && thinking.render(t);
+  const article = el("article", "answer", origin, card || (decision?review.render(t,decision.result):prose(t)), checks);
+  if (decision || card) trace.prepend(disclosure("对话原文与引用",prose(t)));
+  if (!agentic && t.execution_batches?.length && t.tool_calls.length > 1)
     article.insertBefore(note("执行顺序 · " + t.execution_batches.map(batch =>
       batch.length>1 && new Set(batch).size===1 ? label(tools,batch[0])+" × "+batch.length :
         batch.map(k => label(tools,k)).join(" + ")).join(" → "), "fine"), checks);
@@ -490,7 +508,7 @@ function renderTurn(t) {
       $("feed").querySelector('[data-decision="'+t.review_source_turn+'"]')?.scrollIntoView({block:"start"});
     },"link","arrow"));
   }
-  if (decision) return [el("div", "user", t.message), article];
+  if (decision || agentic) return [el("div", "user", t.message), article];
   if (preview && planningEnabled) {
     article.append(button("按当前参数查看年度计划和方案比较",()=>{
       const d=preview.result;
@@ -517,7 +535,7 @@ function renderTurn(t) {
   return [el("div", "user", t.message), article];
 }
 function regionalResult(t) {
-  if (!regionalEnabled || state.meta.data_source !== "project_parquet") return;
+  if (t.route_kind==="agentic_v5_3" || !regionalEnabled || state.meta.data_source !== "project_parquet") return;
   return t.receipts.find(r=>r.result.indicators || ["regional_markov","regional_curves"].includes(r.result.model_source))?.result;
 }
 // A one-route selector cannot represent a multi-route result. Present its
@@ -528,6 +546,7 @@ function showReceiptPlot(result) {
 }
 function renderFeed() {
   const feed = $("feed");
+  thinking.display(state.turns.at(-1));
   feed.replaceChildren(...(state.turns.length ? state.turns.flatMap(renderTurn) : [welcome()]));
   feed.scrollTop = state.turns.length ? feed.scrollHeight : 0;
   if (state.turns.at(-1)?.review_goal || state.turns.at(-1)?.execution_issues?.length || state.turns.at(-1)?.receipts.some(r=>r.result.readiness))
@@ -543,6 +562,7 @@ function renderFeed() {
 }
 function syncContext(t) {
   state.tab = t.active_tab_hint || state.tab;
+  if (t.route_kind==="agentic_v5_3") return;
   const advice=t.review_goal && t.verification.ok && t.receipts.find(r=>r.tool_name===reviewTool)?.result;
   if (advice && advice.parameter_version===state.meta.parameter_version) {
     state.libraryPage=null;
@@ -597,7 +617,7 @@ function syncContext(t) {
     }
   }
 }
-async function send(message,goal=null) {
+async function send(message,goal=null,resume=null,parameters=null) {
   if (busy || !state.sid || !message.trim()) return;
   const s = state, profile = $("profile").value;
   s.transportFailure=null;
@@ -605,8 +625,8 @@ async function send(message,goal=null) {
   setBusy(true);
   sidebar(false);
   showView("dialogue");
-  $("message").value = "";
-  $("message").style.height = "";
+  if (!resume) $("message").value = "";
+  thinking.trace({stage:parameters?"正在保存人工确认的参数…":"正在准备本轮任务…"});
   $("feed").querySelector(".welcome")?.remove();
   const waiting=loading(goal?"正在核对分析目标和项目版本…":"正在准备回答…");
   waiting.setAttribute("role","status");
@@ -615,19 +635,25 @@ async function send(message,goal=null) {
   let progress;
   async function updateProgress() {
     if (!waiting.isConnected) return;
-    const {stage}=await api(sessionURL("/decision-status")).catch(()=>({}));
-    if (stage && waiting.isConnected) {
-      waiting.textContent=stage;
-      progress=setTimeout(updateProgress,1200);
-    }
+    const run=await api(sessionURL("/decision-status")).catch(()=>null);
+    if (!waiting.isConnected || state!==s) return;
+    if (run?.stage) waiting.textContent=run.stage;
+    if (run?.steps?.length) thinking.trace(run);
+    progress=setTimeout(updateProgress,650);
   }
-  if (s.meta.data_source==="project_parquet") progress=setTimeout(updateProgress,1000);
   try {
-    const request = {message, profile, mode};
+    if (parameters) {
+      const meta=await api(projectURL("parameters"),{expected_version:s.meta.parameter_version,parameters});
+      if (state!==s) return;
+      updateProjectParameters(s,meta,false);
+    }
+    const request = resume?{...resume,profile,mode,expected_version:s.meta.parameter_version}:{message,profile,mode};
     if (goal) Object.assign(request,{review_goal:goal,expected_version:s.meta.parameter_version});
-    const t = await api(sessionURL("/chat"), request);
+    if (!$("thinking-toggle").hidden || s.meta.data_source==="project_parquet") progress=setTimeout(updateProgress,350);
+    const t = await api(sessionURL(resume?"/hitl/resume":"/chat"), request);
     if (state !== s) return;
     s.turns.push(t);
+    if (t.route_kind==="agentic_v5_3" && !t.execution_issues?.length) s.hitl=t.hitl_checkpoint;
     s.latest = t.latest_plan_id;
     if (t.invalidated.length || t.plan_events.length) s.edits = s.solveResult = null;
     s.constraints = t.constraints;
@@ -644,7 +670,7 @@ async function send(message,goal=null) {
     ++revision;
     $("bench").replaceChildren();
   } catch (error) {
-    $("message").value = message;
+    if (!resume) $("message").value = message;
     const reason=error.status===429 ? "模型调用额度已用完，未自动切换模式。可主动选择 Offline 后重试。" :
       error.status ? error.message : "未收到服务响应，请检查工作台连接。系统未自动重发请求。";
     s.transportFailure={message,reason};
@@ -721,8 +747,8 @@ function grid(svg, lo, hi, y) {
 }
 function legend(entries) {
   return el("div", "legend", entries.map(([title, color]) => {
-    const mark = el("i", "key");
-    mark.style.setProperty("--color", color);
+    const mark = svgNode("svg",{class:"key",viewBox:"0 0 10 10","aria-hidden":"true"});
+    mark.append(svgNode("rect",{width:10,height:10,rx:3,fill:color}));
     return el("span", "", mark, title);
   }));
 }
@@ -1931,9 +1957,11 @@ importStep($("upload"),async()=>{
   payload.append("file",file);
   const [data,inventory] = await Promise.all([api(query("/projects/upload"),payload),api(query("/projects"))]);
   projects = inventory.projects;
-  if (!data.field_options) throw new Error("服务仍在使用旧版字段表，请重启 V5.2 工作台后重试。");
+  if (!data.field_options) throw new Error("服务仍在使用旧版字段表，请重启 V5.3 工作台后重试。");
   renderMapping(data,data.proposal);
 });
+const thinking=thinkingPanelUI({$,el,button,tag,note,input,icon,table,disclosure,details,reference,tools,number,wan,
+  state:()=>state,edit:()=>planning.edit(state),api,sessionURL,openTab,send});
 $("profile").onchange = updateMode;
 $("project").onchange = e => chooseProject(e.target.value);
 $("sessions").onchange = e => chooseProject(state.meta.project_id,false,e.target.value);
@@ -1968,11 +1996,7 @@ $("task-list").onmousedown = e => e.preventDefault();
 for (const event of ["pointerdown", "focusin"]) document.addEventListener(event, e => {
   if (!e.target.closest("#message, #task-menu, #task-toggle, #send")) closeTasks();
 });
-$("message").oninput = e => {
-  e.target.style.height = "auto";
-  e.target.style.height = Math.min(140,e.target.scrollHeight) + "px";
-  updateComposer();
-};
+$("message").oninput = () => updateComposer();
 $("message").onkeydown = e => {
   if (e.isComposing || e.keyCode === 229) return;
   if (!$("task-menu").hidden && ["ArrowDown", "ArrowUp", "Escape"].includes(e.key)) {

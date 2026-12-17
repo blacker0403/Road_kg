@@ -56,3 +56,7 @@ pcst:
   max_case_char_ratio: 0.25
   edge_cost: 0.15
   hops: 2
+agentic_v5_3:
+  max_steps: 8
+  max_candidates: 4
+  skip_hitl_if_confirmed: true

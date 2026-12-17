@@ -1,0 +1,11 @@
+skill_id: recommendation_synthesis
+name: 推荐与工程复核
+stage: recommendation
+version: "5.3"
+trigger_summary: 已取得可对照的候选和工程回执，准备提交主推方案。
+required_tools: [compare_candidate_plans, trace_unit_samples, query_normative_evidence]
+decision_heuristics:
+  - 仅从当前版本的正式候选中选择主推，逐条绑定本轮回执，解释备选取舍。
+  - 只具备网级需求时说明限制，优先列出能改变筛查或计价结果的复核任务。
+mandatory_disclosures:
+  - 参考价格和恢复效果用于研究试算。项目库由人工预览后另存。

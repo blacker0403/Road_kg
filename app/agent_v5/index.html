@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#075c4d">
-  <title>公路养护决策助手 V5.2</title>
+  <title>公路养护决策助手 V5.3</title>
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -34,10 +34,11 @@
   </svg>
   <header class="mast">
     <button id="menu-button" class="icon-only" aria-label="项目与会话" aria-expanded="false"><svg><use href="#icon-menu"/></svg></button>
-    <div class="brand"><span class="mark"><svg><use href="#icon-road"/></svg></span><h1>公路养护决策助手 <b>V5.2</b></h1></div>
+    <div class="brand"><span class="mark"><svg><use href="#icon-road"/></svg></span><h1>公路养护决策助手 <b>V5.3</b></h1></div>
     <div class="project-badges" aria-label="当前数据范围"><code id="project-badge"></code><span class="pill" id="tier"></span></div>
     <span class="authority">道路养护研究工作台</span>
     <div class="model"><span class="pill" id="ai-badge">正在连接</span><span id="quota" aria-label="DeepSeek 交互调用额度">— / —</span></div>
+    <button hidden type="button" id="thinking-toggle" aria-controls="thinking-pane" aria-expanded="false"><svg aria-hidden="true"><use href="#icon-split"/></svg>思考过程</button>
   </header>
   <main>
     <aside id="sidebar" aria-label="项目与会话">
@@ -96,6 +97,16 @@
       </nav>
       <div id="bench" role="tabpanel" aria-labelledby="tab-forecast" tabindex="0"></div>
     </section>
+    <button hidden type="button" id="thinking-scrim" aria-label="收起思考过程" tabindex="-1"></button>
+    <aside hidden id="thinking-pane" aria-labelledby="thinking-title">
+      <header><h2 id="thinking-title">思考过程</h2><span id="thinking-count"></span>
+        <button type="button" id="thinking-close" class="icon-only" aria-label="关闭思考过程"><svg aria-hidden="true"><use href="#icon-close"/></svg></button>
+      </header>
+      <div id="thinking-body" tabindex="0">
+        <p id="thinking-status" role="status"></p>
+        <ol id="thinking-steps"></ol>
+      </div>
+    </aside>
   </main>
   <template id="landscape">
     <svg class="landscape" viewBox="0 0 480 155" aria-hidden="true">

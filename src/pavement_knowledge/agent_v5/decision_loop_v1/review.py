@@ -51,19 +51,28 @@ def _fixed_effects(paths, offers):
                 mean_gap_score_km_year=sum((r["mean_gap"] or 0.)*r["evaluated_m"]/1000 for r in targets))
 
 
-def recovery_test(review, chosen, paths, offers, rows, catalog, params, total, caps):
+def recovery_reference(tid, catalog, policy, references):
+    """Only use the interval associated with the exact effect used by the solver."""
+    spec = catalog["treatments"][tid]
+    local = policy.effects.get(tid)
+    reference = references.get(tid, {})
+    if (reference.get("recovery_ci") and not (local and "pci" in local.recovery)
+            and tid not in policy.scenarios and spec.get("recovery_ci") == reference["recovery_ci"]
+            and reference["recovery_ci"][0] < spec["recovery"]["pci"] == reference["recovery"]["pci"]):
+        return reference
+
+
+def recovery_test(review, chosen, paths, offers, rows, catalog, params, total, caps, *, treatment_id=None):
     """Stress the largest net increase with a catalog interval, then let the same objective reselect."""
     before = Counter(o.method for o in review.original.values())
     after = Counter(o.method for s in chosen for o in s.members)
     policy = params.planning
     references = load_catalog()["treatments"]
     for tid, extra in (after-before).most_common():
-        spec = catalog["treatments"][tid]
-        local = policy.effects.get(tid)
-        reference = references.get(tid, {})
-        if (reference.get("recovery_ci") and not (local and "pci" in local.recovery)
-                and tid not in policy.scenarios and spec.get("recovery_ci") == reference["recovery_ci"]
-                and reference["recovery_ci"][0] < spec["recovery"]["pci"] == reference["recovery"]["pci"]):
+        if treatment_id is not None and tid != treatment_id:
+            continue
+        if reference := recovery_reference(tid, catalog, policy, references):
+            spec = catalog["treatments"][tid]
             break
     else:
         return None
@@ -160,7 +169,7 @@ class Review:
         report("正在核算每个分组能补足的里程，生成同约束试排…")
         self.envelope = supply(paths, options)
 
-    def refine(self, p, ids, floor, required):
+    def refine(self, p, ids, floor, required, *, exchange=True, reprioritize=True):
         strategy = p.policy.strategy
         self.cost_basis = p.policy.cost_basis
         report("正在复核目标缺口，比较不同工法与施工年份…")
@@ -181,7 +190,7 @@ class Review:
             self.steps.append(_step(action, reason, accepted, tested, **details))
             return accepted
 
-        if self.priority == "expressway":
+        if self.priority == "expressway" and reprioritize:
             if strategy != "quality":
                 raise ValueError("分级优先与达标目标配合使用。")
             if groups:
@@ -204,14 +213,16 @@ class Review:
 
         credit_floor = floor if strategy != "quality" or groups else 0.
         score_floor = required if strategy not in ("quality","performance") else 0.
-        if not p.network:
+        if not exchange:
+            self.stop = "仅执行本轮指定的优先顺序，不做局部调整。"
+        elif not p.network:
             self.stop = "本次整数规划已按选定目标求解，无需用同一组条件重复搜索。"
         elif not ids:
             self.stop = "本轮没有可调整的施工段。"
         else:
-            exchange = Exchange(p, credit_floor, score_floor, groups)
-            if not self.hold_spending and strategy in ("quality","performance") and not groups and base["spend_yuan"] < exchange.total/100:
-                proposed, moves, tested, added = exchange.sweep(ids, base, spending_cap=base["spend_yuan"])
+            search = Exchange(p, credit_floor, score_floor, groups)
+            if not self.hold_spending and strategy in ("quality","performance") and not groups and base["spend_yuan"] < search.total/100:
+                proposed, moves, tested, added = search.sweep(ids, base, spending_cap=base["spend_yuan"])
                 attempt("same_spend", "先把总支出封顶在原试排金额，检验不增加投资还能改善多少。", proposed,
                         moves=moves, tested=tested, reserve_units=added)
             for _ in range(MAX_SWEEPS):
@@ -219,7 +230,7 @@ class Review:
                           if strategy == "quality" and base["shortfall_km_year"] > (self.envelope["min_gap_km_year"] or 0.)+1e-7
                           else "保持路率缺口不扩大，复核均值缺口和进场费用。" if strategy == "quality"
                           else "保持项目改善下限，按本轮效益目标复核工法与实施年。")
-                proposed, moves, tested, added = exchange.sweep(ids, base,
+                proposed, moves, tested, added = search.sweep(ids, base,
                     spending_cap=self.base["spend_yuan"] if self.hold_spending else None)
                 if not attempt("exchange", reason, proposed, moves=moves, tested=tested, reserve_units=added):
                     self.stop = "再换工法或施工年未得到更优的可行组合，保留已核验结果。"
@@ -313,10 +324,13 @@ def signature(summary, rows):
     """Bind any later workbench preview to the exact project, objectives, and per-unit decisions."""
     fields = ("project_id","parameter_version","data_version","horizon","route_id","metric","decay_model",
               "strategy","investment_yuan","origin","counts","scheduled_sections","spend_yuan")
-    data = [summary.get(k) for k in fields] + [summary["decision_review"][k] for k in ("priority","hold_spending")]
-    data.extend([summary["parameters"], summary["assessments"], summary["years"], summary["decision_review"]["changes"]])
-    if summary["decision_review"].get("recovery_test"):
-        data.append(summary["decision_review"]["recovery_test"])
+    review = summary.get("decision_review") or {}
+    data = [summary.get(k) for k in fields] + [review.get(k) for k in ("priority","hold_spending")]
+    data.extend([summary["parameters"], summary["assessments"], summary["years"], review.get("changes")])
+    if review.get("recovery_test"):
+        data.append(review["recovery_test"])
+    if "candidate_constraints" in summary:
+        data.append(summary["candidate_constraints"])
     data.append([(r["segment_id"],r["year"],r["status"],r.get("method_id"),r.get("section"),
                   r.get("original_year"),r.get("original_method_id"),round(100*(r.get("allocated_yuan") or 0.))) for r in rows])
     return digest(json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",",":")))

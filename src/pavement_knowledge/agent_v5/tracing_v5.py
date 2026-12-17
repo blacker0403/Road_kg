@@ -17,7 +17,8 @@ from .config_v5 import CONFIG, ROOT
 from .state_v5 import CapabilityTopic, DirectOutcome, DirectReason, FinalSource
 
 current = ContextVar("agent_v5_run", default=None)
-STAGES = {"load_context", "decide_turn", "execute_tools", "synthesize_and_verify", "direct_finalize", "persist_turn"}
+STAGES = {"load_context", "decide_turn", "execute_tools", "synthesize_and_verify", "direct_finalize",
+          "agentic_decision", "persist_turn"}
 REJECTIONS = {
     "invalid_receipt", "receipt_binding", "execution_mode", "execution_mode_mismatch", "unknown_receipt",
     "pci_fallback_pqi", "ungrounded_sparse_intervention_effect", "advisory_not_negative", "ood_warning_missing",

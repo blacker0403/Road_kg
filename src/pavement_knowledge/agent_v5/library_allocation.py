@@ -420,9 +420,14 @@ def optimize(pool, paths, total, caps, params, rows, catalog, *, review=None):
                    "已按资金、技术目标和可用影响因子联合试排" if selected else
                    "当前目标和约束下无新增安排，请比较备选方案或检查输入")
     ids = selected or []
-    merged = _combine(options, ids)
-    return (merged, {id(s): _impact(s, rows, catalog, policy, paths) for s in merged},
+    return (*materialize(options, ids, rows, catalog, policy, paths),
             dict(strategy=policy.strategy, solver_status=description, alternatives=alternatives, algorithm=algorithm,
                  issue="strategy_unavailable" if selected is None else None,
                  missing_factors=missing, minimum_closed_km_year=floor/1000,
                  minimum_improvement=required, selected_available=selected is not None))
+
+
+def materialize(options, ids, rows, catalog, policy, paths):
+    """Apply the same physical section reconstruction and accounting to any verified selection."""
+    merged = _combine(options, ids)
+    return merged, {id(s): _impact(s, rows, catalog, policy, paths) for s in merged}

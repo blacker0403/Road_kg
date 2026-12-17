@@ -390,7 +390,8 @@ def test_pro_routes_new_question_to_distinct_tool_parameters_and_keeps_preview_l
     assert q1.answer != q2.answer and q1.receipts[0].params["assessment"] and "实测路况" in q1.answer
     assert q2.receipts[0].tool_name == FACTS and q2.receipts[0].params["readiness"] and "建库条件" in q2.answer
     assert not q2.receipts[0].reused and "indicators" not in q2.receipts[0].result
-    q3 = agent.chat("请帮我规划全项目未来五年的养护项目，预算50万元",session_id=sid)
+    q3 = agent.chat("请帮我规划全项目未来五年的养护项目，预算50万元",session_id=sid,
+                    decision_mode="decision_loop_v1")
     assert q3.verification.ok and q3.receipts[0].tool_name == LIBRARY
     assert "每万元" in q3.answer and "现值" in q3.answer and "未计算净收益" in q3.answer
     assert q3.receipts[0].result["total_yuan"] == 500_000

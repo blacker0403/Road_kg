@@ -1,4 +1,4 @@
-"""Replay the sealed conversation suite with Agent V5.2."""
+"""Replay the sealed conversation suite with Agent V5.3."""
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -399,7 +399,7 @@ def summarize(cases):
 
 def _report(report, cases):
     title = {"offline": "本地离线", "mock": "模拟 HTTP", "live-probe": "受限在线探针"}[report["mode"]]
-    lines = [f"# Agent V5.2 评测 · {title}", "", f"本批使用 `{report['profile']}` 配置，随机种子 42。"
+    lines = [f"# Agent V5.3 评测 · {title}", "", f"本批使用 `{report['profile']}` 配置，随机种子 42。"
              f"实际外部模型请求 {report['real_calls']} 次。模拟结果只用于检查编排与核验，不能推断在线质量。",
              "", "| 版本 | 通过 / 场景 | 失败 | 待人工复核 | 额度中断 | 轮次 | 请求 | 总 token | P50 / P95 (ms) |",
              "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]

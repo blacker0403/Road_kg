@@ -121,6 +121,8 @@ class Libraries:
         return self._stage(project,summary,rows)
 
     def _stage(self, project, summary, rows):
+        if summary.get("is_counterfactual") or summary.get("execution_mode") == "counterfactual":
+            raise ValueError("反事实对照不能进入项目库。")
         key = "draft_" + uuid4().hex
         summary = summary | {"id":key}
         frame = pd.DataFrame(rows)
@@ -129,6 +131,18 @@ class Libraries:
             if len(self.previews) > 4:
                 self.previews.popitem(last=False)
         return _page(summary, frame)
+
+    def open_candidate(self, project, candidate):
+        """Human-only handoff to the existing CSV / manual-save workflow."""
+        from .decision_loop_v1.review import signature
+        summary, rows = candidate.preview
+        meta = self.manager.get_project(project)
+        _version(meta, candidate.card.parameter_version)
+        if (candidate.card.is_counterfactual or summary["project_id"] != project
+                or summary["data_version"] != meta.data_version or summary["parameter_version"] != meta.parameter_version
+                or signature(summary, rows) != candidate.card.selection_digest):
+            raise ValueError("候选与本项目的已核验版本不符。")
+        return self._stage(project, summary, rows)
 
     def read(self, project, key):
         meta = self.manager.get_project(project)

@@ -14,7 +14,7 @@ from pavement_knowledge.agent_v5.server_v5 import create_agent_v5_app
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="公路养护决策助手 V5.2")
+    parser = argparse.ArgumentParser(description="公路养护决策助手 V5.3")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8782)
     parser.add_argument("--db-dir", type=Path)

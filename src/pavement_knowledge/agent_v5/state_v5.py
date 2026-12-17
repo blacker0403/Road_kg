@@ -18,6 +18,7 @@ from .engineering_state import (Constraints, EngineeringState, ToolCall,
 from .receipt_audit import resolve_path
 from .decision_loop_v1 import REVIEW
 from .decision_loop_v1.goal import Goal
+from .agentic_v5_3.schemas import CandidateSummary, HitlCheckpoint, PlanningMission, RecommendationPackage, StepTrace
 from .config_v5 import CONFIG, EMPTY, WORKSPACE, Profile, local_db_path_v5
 
 # local_fallback is retained only for reading earlier checkpoints.
@@ -168,6 +169,10 @@ class ExecutionIssue(Contract):
 
 
 class TurnV5(TurnBase):
+    thinking_trace: list[StepTrace] = []
+    recommendation: RecommendationPackage | None = None
+    hitl_checkpoint: HitlCheckpoint | None = None
+    candidate_summaries: list[CandidateSummary] = []
     review_goal: Goal | None = None
     review_plan: bool = False
     review_focus: Literal["funding","models","requests","changes","previous","actions","mileage","recovery"] | None = None
@@ -210,6 +215,8 @@ class QueryContext(Constraints):
 
 class SessionStateV5(Contract):
     engineering_state: EngineeringState
+    v5_3_mission: PlanningMission | None = None
+    v5_3_candidates: list[CandidateSummary] = []
     query_context: QueryContext | None = None
     memory: ConversationMemoryV5 = ConversationMemoryV5()
     turn_count: int = 0
@@ -405,6 +412,11 @@ class SessionStoreV5:
         checkpoint = self.saver.get(thread_config(session_id))
         if checkpoint and (data := checkpoint["channel_values"].get("session")):
             return SessionStateV5.model_validate(data)
+
+    def latest_turn(self, session_id):
+        checkpoint = self.saver.get(thread_config(session_id))
+        if checkpoint and (raw := checkpoint["channel_values"].get("turn")):
+            return TurnV5.model_validate(raw)
 
     def last_review(self, session_id):
         """Return only an executed, verified decision from this session, newest checkpoint first."""

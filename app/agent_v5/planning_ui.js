@@ -506,6 +506,13 @@ export function planningUI(ui) {
         metrics([["首次需求",number(d.demand_count)+" 条"],["待核",number(d.counts["待核"]||0)+" 条"],
           ["拟安排",number(d.scheduled_sections)+" 段"],["资金占用",d.selected_available ? funds(d.spend_yuan) : "未试排"]]),
         note(d.solver_status,d.scheduled_sections ? "notice" : "diagnostic"),actions);
+      if (d.candidate_id) {
+        const c=d.candidate_constraints;
+        overview.querySelector(".head").after(note(["自主决策 · "+d.candidate_id,
+          c?.excluded_treatments?.length && "排除 "+c.excluded_treatments.join("、"),
+          c?.hold_spending_of && "支出不超过 "+c.hold_spending_of,c?.priority==="expressway" && "高速公路优先",
+          "上方“生成预览”会按普通试排重新计算。"].filter(Boolean).join("　"),"review-library-note"));
+      }
       if (d.decision_review) {
         const r=d.decision_review;
         overview.querySelector(".head").after(note("自主决策建议 · "+r.diagnosis.summary+

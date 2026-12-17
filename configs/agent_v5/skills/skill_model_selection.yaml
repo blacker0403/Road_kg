@@ -1,0 +1,11 @@
+skill_id: model_selection
+name: 衰减模型比选
+stage: forecasting
+version: "5.3"
+trigger_summary: 选取无新增养护情景或复核模型证据。
+required_tools: [benchmark_decay_models, project_no_maintenance_baseline]
+decision_heuristics:
+  - 优先执行用户指定的模型，否则按相同实测配对和逐年截断的回看结果选模。
+  - 缺少两期可比误差时沿用项目模型，静态比较与预测分列。
+mandatory_disclosures:
+  - 历史资料实际可用时间待核，多年情景不能证明养护因果效果。

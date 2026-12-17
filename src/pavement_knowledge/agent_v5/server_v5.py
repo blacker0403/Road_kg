@@ -23,6 +23,10 @@ from .decision_inputs import settings
 from .decision_loop_v1 import REVIEW
 from .decision_loop_v1.goal import Goal
 from .decision_loop_v1.runtime import Run, active
+from .agentic_v5_3 import LIMITS
+from .agentic_v5_3.candidate_store import CandidateCache
+from .agentic_v5_3.loop import validate_resume
+from .agentic_v5_3.schemas import DecisionMode, Resume
 from .delivery import STYLE
 from .planning_inputs import (ARCHIVE, COMPARE, INSPECT, LCCA, LIBRARY, PREDICT, SCREEN, SEARCH, SMAA, SOLVE, VOI,
                               _mounted_aliases, treatment_names)
@@ -56,6 +60,18 @@ class Chat(Contract):
     profile: Profile | None = None
     review_goal: Goal | None = None
     expected_version: str | None = None
+    decision_mode: DecisionMode | None = None
+    skip_hitl_if_confirmed: bool = Field(LIMITS["skip_hitl_if_confirmed"], strict=True)
+
+
+class ResumeChat(Resume):
+    mode: Literal["offline", "live"] | None = None
+    profile: Profile | None = None
+
+
+class CandidatePreview(Contract):
+    expected_version: str | None = None
+    selection_digest: str | None = None
 
 
 class Solve(Contract):
@@ -80,7 +96,9 @@ class Solve(Contract):
 
 def _public_turn(turn):
     tools = {call.tool for call in turn.tool_calls}
-    if not turn.receipts and not turn.delivery or any(r.params.get("readiness") for r in turn.receipts):
+    if turn.route_kind == "agentic_v5_3":
+        hint = "library" if turn.recommendation else None
+    elif not turn.receipts and not turn.delivery or any(r.params.get("readiness") for r in turn.receipts):
         hint = None
     elif LIBRARY in tools or REVIEW in tools:
         hint = "library"
@@ -117,6 +135,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     defaults = RuntimeCapabilities("offline" if mode == "offline" else default_profile)
     ledger = interactive_ledger_path(db_dir, ledger_path)
     runtimes = {}
+    candidates = CandidateCache()
     lock = RLock()
 
     def runtime(profile):
@@ -127,7 +146,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
                 trace = selected == "live" and db_dir is None if enable_tracing is None else enable_tracing
                 runtimes[key] = AgentV5(db_dir=db_dir, projects_root=projects_root, ledger_path=ledger,
                                         mode=selected, profile=profile, enable_tracing=trace,
-                                        trace_tags=("workbench", *trace_tags))
+                                        trace_tags=("workbench", *trace_tags), candidate_cache=candidates)
             return runtimes[key]
 
     agent = runtime(defaults.profile)
@@ -144,7 +163,7 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             for instance in runtimes.values():
                 instance.close()
 
-    app = FastAPI(title="公路养护决策助手 V5.2", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="公路养护决策助手 V5.3", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.agent = agent
     app.state.runtimes = runtimes
 
@@ -200,7 +219,8 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     @app.get(API + "/health")
     def health():
         config = llm_client_v5.load_llm_settings(ROOT)
-        return dict(status="ok", agent_version="5.2", project_count=len(inventory()["projects"]), capabilities=defaults.public(),
+        return dict(status="ok", agent_version="5.3", agentic_v5_3=True,
+                    project_count=len(inventory()["projects"]), capabilities=defaults.public(),
                     regional_workbench=True, planning_workbench=True, decision_review=True,
                     forecast_bundle_available=WORKSPACE["forecast_bundle"].is_file(),
                     llm=dict(used=_usage(ledger), max_calls=MAX_CALLS, default_mode=defaults.mode,
@@ -411,10 +431,15 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             state = agent.session_snapshot(session_id)
             return dict(session_id=session_id, project_id=state.project_id, constraints=state.constraints(),
                         latest_plan_id=state.latest_plan_id, previous_plan_id=state.previous_plan_id,
+                        hitl=state.v5_3_mission.checkpoint if state.v5_3_mission else None,
+                        candidates=state.v5_3_candidates,
                         turns=[_public_turn(t) for t in agent.get_session_history(session_id)])
 
     @app.post(SESSION + "/chat")
     def chat(session_id: str, body: Chat):
+        return run_chat(session_id, body)
+
+    def run_chat(session_id, body):
         # An explicit offline request always wins. A profile alone selects its configured mode.
         profile = body.profile or (default_profile if body.mode == "live" else defaults.profile)
         selected = runtime("offline" if body.mode == "offline" else profile)
@@ -426,8 +451,12 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             current_runs[session_id] = run
             token = active.set(run)
             try:
-                turn = selected.chat(body.message, session_id=session_id, raise_on_budget=True,
-                                     review_goal=body.review_goal, expected_version=body.expected_version)
+                if isinstance(body, ResumeChat):
+                    turn = selected.resume_hitl(session_id, body, raise_on_budget=True)
+                else:
+                    turn = selected.chat(body.message, session_id=session_id, raise_on_budget=True,
+                                         review_goal=body.review_goal, expected_version=body.expected_version,
+                                         decision_mode=body.decision_mode, skip_hitl_if_confirmed=body.skip_hitl_if_confirmed)
                 if run.preview and turn.verification.ok:
                     libraries.remember_review(*run.preview)
             finally:
@@ -438,7 +467,43 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
     @app.get(SESSION + "/decision-status")
     def decision_status(session_id: str):
         run = current_runs.get(session_id)
-        return dict(stage=run.stage if run else "")
+        if run:
+            return dict(stage=run.stage, steps=run.steps, active_skills=run.active_skills,
+                        hitl=run.hitl, candidates=run.candidates)
+        session_project(session_id)
+        state = agent.get_session(session_id)
+        m = state.v5_3_mission if state else None
+        turn = agent.store.latest_turn(session_id)
+        return dict(stage=m.checkpoint.hitl_id if m and m.checkpoint else "",
+                    steps=turn.thinking_trace if turn else [], active_skills=m.active_skills if m else [],
+                    hitl=m.checkpoint if m else None, candidates=state.v5_3_candidates if state else [])
+
+    @app.post(SESSION + "/hitl/resume")
+    def resume_hitl(session_id: str, body: ResumeChat):
+        with session_lock(agent.store.path, session_id):
+            state = agent.session_snapshot(session_id)
+            cp = validate_resume(state, manager.get_project(state.project_id), body)
+            if body.choice in ("adopt", "preview"):
+                return candidate_preview(session_id, body.candidate_id or cp.candidate_id,
+                                         CandidatePreview(expected_version=body.expected_version))
+            if not body.mode and not body.profile:
+                prior = agent.store.latest_turn(session_id)
+                if prior:
+                    body = body.model_copy(update={"profile": prior.profile})
+            return run_chat(session_id, body)
+
+    @app.post(SESSION + "/candidates/{candidate_id}/preview")
+    def candidate_preview(session_id: str, candidate_id: str, body: CandidatePreview | None = None):
+        with session_lock(agent.store.path, session_id):
+            state = agent.session_snapshot(session_id)
+            if body and body.expected_version is not None and state.parameter_version != body.expected_version:
+                raise ValueError("参数已更新，请重新规划。")
+            store = candidates.open(state, manager)
+            item = store.get(candidate_id)
+            if body and body.selection_digest is not None and body.selection_digest != item.card.selection_digest:
+                raise ValueError("当前任务已更新，请在最新建议中打开候选。")
+            candidates.remember(store)
+            return libraries.open_candidate(state.project_id, item)
 
     @app.post(SESSION + "/reviews/{turn_idx}/preview")
     def decision_preview(session_id: str, turn_idx: int):
@@ -446,6 +511,11 @@ def create_agent_v5_app(*, db_dir=None, projects_root=None, ledger_path=None, mo
             project = session_project(session_id)
             for turn in agent.get_session_history(session_id):
                 if turn.turn_idx == turn_idx and turn.review_goal and not turn.review_plan and turn.verification.ok:
+                    if turn.recommendation:
+                        cid = turn.recommendation.recommended_candidate_id
+                        card = next(c for c in turn.candidate_summaries if c.candidate_id == cid)
+                        return candidate_preview(session_id, cid, CandidatePreview(
+                            expected_version=card.parameter_version, selection_digest=card.selection_digest))
                     for receipt in turn.receipts:
                         if receipt.tool_name == REVIEW:
                             return libraries.open_review(project, receipt)

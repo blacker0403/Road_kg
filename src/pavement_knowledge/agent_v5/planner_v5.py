@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from . import planning_inputs as inputs
 from .decision_loop_v1 import TOOLS as REVIEW_TOOLS, workflow
+from .agentic_v5_3 import CAPABILITIES as REGIONAL_TOOLS
 from .data_onboarding import GEOMETRY, L1_KEYS, RANK_FIELDS
 from .decision_inputs import settings
 from .import_fields import label as field_label
@@ -426,6 +427,8 @@ def solver_arguments(action, state, registry):
 def bind_actions(decision, session, meta, turn, registry, gate, manager, *, deferred=False):
     """Validate the entire group before running any action, including one proposed in a later round."""
     for action in decision.actions:
+        if action.tool in REGIONAL_TOOLS:
+            raise ValueError("地区自主规划工具只能在已绑定的任务中使用。")
         if not callable(registry.tools.get(action.tool)):
             turn.issue("binding", "unavailable_tool", "工作台未加载此工具。", "请检查服务配置后重试。", tool=action.tool)
             raise ValueError("工具未加载。")

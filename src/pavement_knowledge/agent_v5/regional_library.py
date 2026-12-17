@@ -1,5 +1,6 @@
 """Read-only regional demand analysis and constrained annual / five-year project libraries."""
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import numpy as np
@@ -58,7 +59,7 @@ def _triage(facts, rows, repair):
     return None, ""
 
 
-def _needs(df, paths, meta, cfg, catalog, graph, *, trace=None):
+def _needs(df, paths, meta, cfg, catalog, graph, *, trace=None, excluded_treatments=()):
     policy = meta.parameters.planning
     matrix, repair = thresholds(policy), REPAIR | policy.repair
     engine = screening_engine(meta)
@@ -160,6 +161,10 @@ def _needs(df, paths, meta, cfg, catalog, graph, *, trace=None):
             rehab = kind in ("修复养护复核", "养护调查")
             checks = list(choices.evaluate(unit, facts, rehab, detailed=trace is not None,
                                            load_class=row["traffic_load_class"]))
+            if excluded_treatments:
+                # Exclude before counting distinct families, and before forming continuous sections.
+                checks = [d for d in checks if d["id"] not in excluded_treatments
+                          and aliases.get(d["id"]) not in excluded_treatments]
             if trace is not None:
                 trace[t] = (event, facts, checks)
             potential = [d["id"] for d in checks if d["state"] in ("可比选","待补参数","预处理待计价")]
@@ -212,12 +217,15 @@ def _needs(df, paths, meta, cfg, catalog, graph, *, trace=None):
     return rows, demands, offers
 
 
-def _schedule(paths, catalog, rows, demands, offers, params, graph, review=None):
-    pool = list(sections(offers, rows, catalog, paths))
+def _schedule(paths, catalog, rows, demands, offers, params, graph, review=None, *, allocation=None):
     total, caps = allowances(params, len(paths.years))
-    if review is not None:
-        review.observe(paths, pool)
-    chosen, impacts, result = optimize(pool, paths, total, caps, params, rows, catalog, review=review)
+    if allocation is None:
+        pool = list(sections(offers, rows, catalog, paths))
+        if review is not None:
+            review.observe(paths, pool)
+        chosen, impacts, result = optimize(pool, paths, total, caps, params, rows, catalog, review=review)
+    else:
+        pool, chosen, impacts, result = allocation
     if review and review.final and any(step["accepted"] for step in review.steps):
         from .decision_loop_v1.review import recovery_test
         review.sensitivity = recovery_test(review,chosen,paths,offers,rows,catalog,params,total,caps)
@@ -338,8 +346,22 @@ def _schedule(paths, catalog, rows, demands, offers, params, graph, review=None)
                 available_sections=sum(o.required is not None for o in pool), scheduled_sections=len(chosen))
 
 
-def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None, investment_yuan=None,
-          decay_model=None, review=None):
+@dataclass
+class Prepared:
+    meta: object
+    route_id: str | None
+    investment_yuan: float | None
+    df: object
+    paths: object
+    catalog: dict
+    graph: dict
+    rows: list
+    demands: dict
+    offers: list
+
+
+def prepare(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None, investment_yuan=None,
+            decay_model=None, excluded_treatments=()):
     if meta.data_source != "project_parquet" or horizon not in (1, 5):
         raise ValueError("请选择已导入的地区项目和年度或五年规划。")
     if metric or strategy or decay_model or investment_yuan is not None:
@@ -351,7 +373,7 @@ def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None
             else:
                 values["planning"]["total_yuan"] = investment_yuan
         meta = meta.model_copy(update={"parameters": type(meta.parameters).model_validate(values)})
-    params, origin = meta.parameters, max(meta.years)
+    params = meta.parameters
     cfg, catalog = regional_catalog(meta, screening_engine(meta))
     graph = graph_catalog(meta)
     df = select_rows(manager.units(meta.project_id), [route_id] if route_id else None).reset_index(drop=True)
@@ -359,8 +381,27 @@ def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None
         raise ValueError("起报年没有该路线的检测记录。")
     df = pricing_geometry(df, params.width_m)
     paths = scenario(manager, meta, df, horizon, cfg, params.planning)
-    rows, demands, offers = _needs(df, paths, meta, cfg, catalog, graph)
-    schedule = _schedule(paths, catalog, rows, demands, offers, params, graph, review)
+    rows, demands, offers = _needs(df, paths, meta, cfg, catalog, graph, excluded_treatments=excluded_treatments)
+    return Prepared(meta, route_id, investment_yuan, df, paths, catalog, graph, rows, demands, offers)
+
+
+def build(manager, meta, horizon=5, route_id=None, *, metric=None, strategy=None, investment_yuan=None,
+          decay_model=None, review=None):
+    prepared = prepare(manager, meta, horizon, route_id, metric=metric, strategy=strategy,
+                       investment_yuan=investment_yuan, decay_model=decay_model)
+    return assemble(prepared, review=review)
+
+
+def assemble(prepared, *, review=None, allocation=None):
+    """One reporting path for the legacy solver and explicitly selected V5.3 portfolios."""
+    meta, route_id, investment_yuan = prepared.meta, prepared.route_id, prepared.investment_yuan
+    params, origin = meta.parameters, max(meta.years)
+    df, paths, catalog, graph = prepared.df, prepared.paths, prepared.catalog, prepared.graph
+    rows, offers, horizon = prepared.rows, prepared.offers, len(paths.years)
+    # Scheduling consumes scratch fields and appends pending items. Never mutate another candidate.
+    demands = prepared.demands if allocation is None else {
+        i: dict(row, pending=row["pending"].copy()) for i, row in prepared.demands.items()}
+    schedule = _schedule(paths, catalog, rows, demands, offers, params, graph, review, allocation=allocation)
     paired = sum(r["comparable_count"] >= 2 for r in demands.values())
     estimated = sum(r["estimate_level"] == "网级估算" and r["status"] == "拟安排" for r in demands.values())
     single_gaps = Counter(tid for r in demands.values() if r["comparable_count"] == 1 for tid in r["unpriced_ids"])

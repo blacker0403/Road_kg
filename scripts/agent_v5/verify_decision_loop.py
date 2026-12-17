@@ -85,7 +85,8 @@ def verify(agent, project):
         run = Run()
         token = active.set(run)
         try:
-            turn = agent.chat(goal.describe(),session_id=sid,review_goal=goal,expected_version=meta.parameter_version)
+            turn = agent.chat(goal.describe(),session_id=sid,review_goal=goal,expected_version=meta.parameter_version,
+                              decision_mode="decision_loop_v1")
         finally:
             active.reset(token)
         assert turn.verification.ok and not turn.llm_usage and not turn.plan_events and not turn.execution_issues
