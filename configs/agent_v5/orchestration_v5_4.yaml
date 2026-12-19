@@ -1,0 +1,43 @@
+version: "5.4"
+default_profile: offline
+context_ceiling: 262144
+compaction_ratio: 0.80
+max_tool_calls_per_step: 1
+max_repair_attempts: 1
+max_steps: 8
+max_candidates: 4
+max_calls: 500
+synthesize: true
+profiles:
+  offline:
+    mode: offline
+  qwen4_native:
+    mode: native_tools
+    model: qwen4-35b-a3b
+    server: Basalt 0.7.3
+    kv: INT8
+    parallel_tool_calls: false
+    preserve_reasoning: false
+    response_format: json_schema
+    max_tokens: 2048
+  legacy_json:
+    mode: legacy_json
+    model: qwen4-35b-a3b
+    response_format: json_object
+    max_tokens: 2048
+skill_paths:
+  inherited: configs/agent_v5/skills
+  current: configs/agent_v5/skills_v5_4
+dependencies:
+  clauses: data/operational_inputs/normative_snapshot_v3/clauses_v3.jsonl
+  rules: ontology/rules/verified_standard_rules_v4_1.yaml
+  inherited_rules: ontology/rules/verified_standard_rules_v4.yaml
+  anchors: ontology/clause_edge_reviews_v4.jsonl
+  knowledge: results/research/knowledge_v4_1/manifest.json
+  database: databases/pavement_knowledge.duckdb
+  catalogue: configs/decision_v3/treatment_lcca_catalog.yaml
+  template: configs/agent_v5/skills_v5_4/routing.yaml
+skill_sha256:
+  routing.yaml: ba51d7864df652818a6b69ea92b84b39aa32718a363b0c088440ca1d3c54f264
+  skill_constraint_delta.yaml: e74d1f4e157bf2584a17dc32beba522b9d0bb9f8ee59abdbdf14c1189402e80c
+  skill_tabular_lookup.yaml: 4724c5626e96060e28ea04f365432290fc488e5a7349f095e413d827e4783640

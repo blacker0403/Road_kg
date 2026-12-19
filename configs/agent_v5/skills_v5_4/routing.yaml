@@ -1,0 +1,19 @@
+# Overlay only. The V5.3 documents keep their sealed bytes.
+data_triage:
+  trigger: 项目资料核查、分层缺项或规划前的准备度
+  exclude: 仅需提取表格分组
+model_selection:
+  trigger: 请求回看模型或对比衰减口径
+  exclude: 仅统计历史实测
+budget_bottleneck:
+  trigger: 查明资金约束和计价缺口
+  exclude: 仅提出新的预算值
+marginal_and_sensitivity:
+  trigger: 检验恢复下限和局部调整增益
+  exclude: 无可绑定的已试排候选
+policy_priority_tradeoff:
+  trigger: 比较优先级、资金与政策条件
+  exclude: 只查询病害或里程
+recommendation_synthesis:
+  trigger: 整理已核验候选及逐项依据
+  exclude: 尚无本轮候选证据

@@ -1,0 +1,10 @@
+skill_id: constraint_delta
+version: "5.4"
+name: 原委托下的约束调整
+trigger: 在已有试排上按明确比例上调或下调五年总额
+exclude: 首次试排、年度上限、排除工法、指定绝对额或仅变更显示顺序
+required_tools: [solve_constrained_variant, compare_candidate_plans]
+scope: 本会话同项目、同参数版本的唯一基准
+action: 按原始元值计算相对变化，在独立候选中重算。例如总额下调一成时保留含方向的原文“下调一成”交给程序换算
+exception: 基准不唯一时只追问基准，参数版本变化时拒绝沿用
+verify: 复核年度上限、初始范围、不变条件和新旧差量

@@ -1,0 +1,10 @@
+skill_id: tabular_lookup
+version: "5.4"
+name: 随件分组与里程核对
+trigger: 逐路线或方向统计里程、缺测和原表核对
+exclude: 仅解释指标定义或要求编制项目库
+required_tools: [query_project_table]
+scope: 绑定项目、来源、检测年和分组粒度
+action: 先说明指标口径，再用白名单聚合全表。例如“按路线汇总”用 route_id 分组，保留来源定位和可下载的结果
+exception: 随件未挂载时注明标准表范围与无法核对的部分
+verify: 核对完整分组、年度、记录长度、空间去重、车道公里及空值
