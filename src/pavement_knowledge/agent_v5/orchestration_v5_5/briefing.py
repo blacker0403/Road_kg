@@ -167,7 +167,7 @@ def briefing(requests,evidence,warnings):
         choices["direct"]="综合指标仅作定位线索。复核专项检测、病害位置和适用条件后，再判断处治类型。"
     if _any(text,("重载","交通量")):
         choices["traffic"]="交通量变化不等于路况指标同比例变化。分方向核对轴载、路面结构和对照段后，再评估养护频次。"
-        if _any(text,("假设","上调","提高","情景")):
+        if "重载" in text and _any(text,("假设","上调","提高","情景")):
             questions.insert(0,"重载比例按什么幅度、哪些方向调整？")
         elif "对照" in text or "低交通量" in text:
             questions.append("是否有同结构的低交通量对照段和同期轴载记录？")
@@ -197,6 +197,12 @@ def briefing(requests,evidence,warnings):
             choices["order"]="指标顺序仅按本次约定展示，不能直接作为施工或资金拨付顺序。"
         if "单位" in text:
             choices["dimension"]="比较前需按表头、单位标识和检测口径逐一核对，不能只凭数值范围确认计量单位。"
+    if "折算" in original and "基准" not in original:
+        questions.insert(0,"本次折算以哪一年的检测口径为基准？")
+    if "已完成" in original and "新增" in original and "边界" in original:
+        questions.insert(0,"已完成和新增需求按什么依据划分，验收资料缺项时如何标记？")
+    if "弯沉" in original and "现场" in original and "评估" in original:
+        questions.insert(0,"本轮只依据附件初评，还是等现场弯沉与平整度补测后再评估？")
     choices["check"]="具体结果以本次核查记录为准。"
     # Clarification is about a decision or missing prerequisite, not a request to approve a receipt.
     unresolved=_any(original,("还没定","尚未确定","待我","需要你问","我再明确","由我","待确认","未报","没报","情况还","再补充",

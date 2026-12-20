@@ -307,7 +307,7 @@ def _result(out,notes,warnings):
                 warnings=warnings,complete=bool(out and not warnings))
 
 
-def analyze_scenarios(question, rows, *, followups=(), instructions=""):
+def analyze_scenarios(question, rows, *, followups=(), instructions="", unit_prices_handled=False):
     """Read user-authored assumptions and mapped observations only, never execute prose."""
     notes,out,warnings = [],[],[]
     text = _replay(question,followups).replace("％","%")
@@ -318,7 +318,7 @@ def analyze_scenarios(question, rows, *, followups=(), instructions=""):
         if rows:
             _range_checks(text,rows,out,notes,warnings)
         if not warnings:
-            quantify(text, rows, _groups, out, notes, warnings)
+            quantify(text, rows, _groups, out, notes, warnings, unit_prices_handled=unit_prices_handled)
         if not rows:
             return _result(out,notes,warnings)
         if not re.search(r"基准|阈值|假设|情景|衰减速率|触发|基期|周期",text):

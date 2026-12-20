@@ -148,3 +148,61 @@ def test_traffic_objective_cannot_optimize_person_days_as_vehicle_delay():
 def test_individual_option_budget_is_not_a_change_to_global_cap():
     r = calc(OPTIONS, "乙方案预算改为16万元")
     assert r["evidence"]["resource_cap"] == 50 and r["rows"][1]["资源"] == 16
+
+
+def test_new_projection_anchor_and_partial_parameters_never_reuse_the_old_projection():
+    sheet = """基期摘录 | 指标 | 向后年数
+摘1 | PCI | 2
+情景 | 年度算法 | 首年参数 | 第二年起逐年参数 | 假定误差（分） | 假定覆盖率（%）
+甲 | 固定扣分（分） | 3 | 2 | 2 | 80
+乙 | 比例折减（%） | 10 | 5 | 2 | 80"""
+    rows = [DATA[0], dict(DATA[1], 年份=2031, PCI=80)]
+    def run(*updates):
+        return calc(sheet,*updates,data=rows)
+    edit = "工作单基期摘录从摘1改为摘2"
+    r = run(edit)
+    assert [x["年末值"] for x in r["rows"]] == [77,75,72,68.4]
+    assert all(x["来源"].startswith("摘2/2031/") for x in r["rows"])
+    assert run(edit, "撤销上次变更")["rows"][0]["年末值"] == 87
+    assert run("甲情景的首年参数调整为4分")["rows"][0]["年末值"] == 86
+    assert not run("基期摘录改为摘9")["rows"]
+    assert not run("基期摘录从摘2改为摘1")["rows"]
+    r = run(edit+"，首年参数相应调整为新基期对应的参数")
+    assert not r["complete"] and "摘2" in r["summary"] and "2031" in r["summary"]
+    assert all(x.get("年末值") is None for x in r["rows"])
+    assert "首年参数" in r["summary"]
+    updated = run(edit+"，首年参数相应调整为新基期对应的参数", "甲首年参数改为4分")
+    assert updated["rows"][0]["年末值"] == 76 and not updated["complete"]
+    assert all(x.get("年末值") is None for x in updated["rows"] if x["情景"]=="乙")
+
+
+def test_resource_exclusivity_is_not_a_ban_on_combining_disjoint_projects():
+    sheet = OPTIONS.replace("各方案互斥", "可选一个或两个互不重叠的项目").replace(
+        "复测 | 摘1", "复测 | 摘2").replace("推断 | 摘1", "推断 | 摘3")
+    r = calc(sheet + "\n班组与资金互斥。", question="资金与班组互斥，资金上限50万，比较项目组合")
+    assert r["evidence"]["computed_count"] == 6
+    assert "乙+丙" in r["evidence"]["frontier"]
+    assert calc(sheet, "改为各方案互斥")["evidence"]["computed_count"] == 3
+    changed = calc(sheet,"实际可用经费假设改为20万元")
+    assert changed["evidence"]["resource_cap"] == 20
+    assert changed["evidence"]["frontier"] == ["丙"]
+
+
+def test_minimum_coverage_filters_before_labor_ranking_and_rejects_wrong_unit():
+    sheet = OPTIONS.replace("设备占用(人·天)", "劳力占用(人日)")
+    change = "优先按劳力占用最少来排序，同时覆盖度不能低于0.3公里"
+    r = calc(sheet,change)
+    assert r["evidence"]["preferred"] == ["乙"] and "覆盖" in r["rows"][2]["核验"]
+    assert r["rows"][1]["核验"] == "资源可行"
+    assert not calc(sheet,change.replace("公里","万元"))["rows"]
+    assert calc(sheet,change,"覆盖度下限改为0.2公里")["evidence"]["preferred"] == ["丙"]
+
+
+def test_full_coverage_and_deadline_are_cumulative_requirements():
+    sheet = WINDOW+"\n丙 | 58 | 4 | 1 | 2 | 3"
+    r=calc(sheet,"全部三行都存在缺项，需全覆盖。",question="核对补交通知和交件时限")
+    a,b,c=r["rows"]
+    assert "覆盖不足" in a["核验"] and b["核验"]=="窗口内可行"
+    assert "逾期2天" in c["核验"] and c["最迟可开工日序"]==56
+    assert "甲日序46交件，余" not in r["summary"] and "乙日序" in r["summary"]
+    assert r["evidence"]["feasible_count"]==1

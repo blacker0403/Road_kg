@@ -17,9 +17,11 @@ from ..orchestration_v5_4.preflight import isolated
 from ..orchestration_v5_4.sql_artifact import ArtifactStore, _original, ingest_attached
 from ..regional_materials import MaterialScope, add_material, material_file, materials
 from ..workspace_manager import WorkspaceManager, records
-from .tabular import NAMES, _key
+from .tabular import NAMES, SCORES, _key
 from .private_qwen import database
 from .review import BUSINESS_FIELDS
+from .dossiers import DOSSIER_FIELDS
+from .anchors import EXCERPT_FIELDS
 from .import_checks import csv_lines, excel_cells, metric_aliases, unit_hints
 
 # The imported view is canonical for validated numbers and metre conversion. The raw side
@@ -33,6 +35,7 @@ _EXTRA = {"管理段": "raw_section", "行号": "source_record_id", "地区": "r
           "检测年": "as_of_year", "长度": "segment_length_m"}
 _INDICATOR_NAMES = {field:_NAMES[field] for field in onboarding.INDICATORS if field in _NAMES}
 _SCORE_FIELDS = {name:field for field,name in _INDICATOR_NAMES.items()}
+_COMPARISON = {"评分版本","检测机构","检测单位","检测方法","弯沉单位",*(f+"口径" for f in SCORES)}
 _PHYSICAL = {"start_m", "end_m", "segment_length_m", "as_of_year"}
 
 
@@ -75,7 +78,7 @@ def _read_table(store, meta):
     for normalized in view:
         index = normalized["source_row"]
         original = raw[index - (1 if path.suffix.lower() == ".parquet" else 2)]
-        record = {k: v for k, v in original.items() if k not in aliases and (k in BUSINESS_FIELDS or (k not in cols and _key(k) in NAMES))}
+        record = {k: v for k, v in original.items() if k not in aliases and (k in BUSINESS_FIELDS or k in DOSSIER_FIELDS or k in EXCERPT_FIELDS or k in _COMPARISON or (k not in cols and _key(k) in NAMES))}
         for col, dest in cols.items():
             field, _, year = dest.partition("@")
             if year and str(normalized["as_of_year"]) != year:

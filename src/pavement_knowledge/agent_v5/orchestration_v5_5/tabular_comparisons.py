@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+
+from .tabular_plan import compile_plan
 from collections import defaultdict
 
 
@@ -81,7 +83,7 @@ def cumulative(group, fields, unit_keys, warnings):
 def describe_comparisons(output, fields, question, warnings):
     notes = []
     if not output:
-        if re.search("为空|空白|缺测|缺项|缺失", question) and not any("未提供字段" in w for w in warnings):
+        if not compile_plan(question,fields).all_valid and re.search("为空|空白|缺测|缺项|缺失", question) and not any("未提供字段" in w for w in warnings):
             notes.append("符合筛选条件的缺项0条。")
         return notes
     if output[0]["类型"] == "段落台账":
@@ -380,7 +382,7 @@ def explain_results(question, rows, output, fields, evidence, warnings):
             warnings.add("差值不能替代异常扣分判据或等级计算规则。")
     ordered = [r for r in output if r.get("序位") is not None]
     if ordered:
-        desc = "降序" in question
+        desc = ordered[0].get("排序方向") == "降序"
         notes.append(f"有值{len(ordered)}段按指定指标{'降序' if desc else '升序'}排列，排序本身不判定病害严重程度。")
         evidence["sorting"] = {"descending":desc, "ranked":len(ordered)}
     if "相邻" in question and any(f.endswith("原列") for f in fields):

@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
+from .tabular import _text
 from .worksheet import _fmt, _num
 
 N = r"\d+(?:\.\d+)?"
@@ -131,7 +132,8 @@ def _area(text, units, out, notes, warnings):
 
 
 def _lengths(text, units, out, notes, warnings):
-    rates = re.findall(rf"(桥梁|路基|隧道)?段?每(百米|公里|米)({N})(万元|元)",text)
+    rates = [m.groups("") for m in re.finditer(rf"(桥梁|路基|隧道)?段?每(百米|公里|米)({N})(万元|元)",text)
+             if not re.search(r"(?:预算|额度|经费上限|资金上限)(?:上限)?(?:约|为|按|只有|大约|限制在|控制在)*$",text[:m.start()])]
     if not rates or not units or not re.search("单价|经费|预算|费用比较|初始投入",text):
         return
     scales={"百米":100,"公里":1000,"米":1}
@@ -284,7 +286,7 @@ def _growth(text, units, out, notes, warnings):
     warnings.append(f"修正系数{_fmt(factor)}未说明增长率按小数还是百分点代入，且需确认加法或乘法。未把交通倍数直接当作PCI变化。")
 
 
-def quantify(text, rows, group_rows, out, notes, warnings):
+def quantify(text, rows, group_rows, out, notes, warnings, *, unit_prices_handled=False):
     text=re.sub(r"[ \t　]+","",text)
     start=len(out)
     _joint_limits(text,rows,out,notes,warnings)
@@ -301,7 +303,7 @@ def quantify(text, rows, group_rows, out, notes, warnings):
     if groups:
         _visits(text,groups,out,notes,warnings)
         _delays(text,groups,out,notes,warnings)
-        if re.search(r"每(?:米|百米|公里)\d|元/(?:m²|平方米|m2)",text) and _disjoint(groups,warnings):
+        if not unit_prices_handled and re.search(r"每(?:米|百米|公里)\d|元/(?:m²|平方米|m2)",text) and _disjoint(groups,warnings):
             _area(text,groups,out,notes,warnings)
             if not _alternatives(text,groups,out,notes,warnings):
                 _lengths(text,groups,out,notes,warnings)
@@ -384,6 +386,7 @@ def _delays(text,units,out,notes,warnings):
 def _disjoint(units, warnings):
     """Cost scopes use half-open spans. A change in pavement type is not extra mileage."""
     observed={}
+    broad = {"", "未知", "待核", "未明确", "全幅", "整幅", "双向", "全车道", "全部车道"}
     for group in units:
         row=group[-1]
         a,b=_num(row["起点m"]),_num(row["终点m"])
@@ -393,13 +396,21 @@ def _disjoint(units, warnings):
         if len({int(r["年份"]) for r in group})!=len(group):
             warnings.append("同一范围同年有重复行，需先核对再计价。")
             return False
-        key=tuple(row.get(k) for k in ("路线","管理段","地区","方向","车道"))
-        observed.setdefault(key,[]).append((a,b))
+        key=tuple(_text(row.get(k)) for k in ("路线","管理段","地区"))
+        direction, lane = (_text(row.get(k)) for k in ("方向", "车道"))
+        scope = () if direction in broad else (direction,) if lane in broad else (direction, lane)
+        observed.setdefault(key,[]).append((a,b,scope))
     for spans in observed.values():
-        spans.sort()
-        if any(end>start for (_,end),(start,_) in zip(spans,spans[1:])):
-            warnings.append("同方向同车道计价范围重叠，未重复累计，需先明确边界。")
-            return False
+        # An aggregate can overlap any child, but parallel lanes remain independent.
+        exact, descendants = {}, {}
+        for start, end, scope in sorted(spans):
+            parents = [scope[:i] for i in range(len(scope)+1)]
+            if descendants.get(scope, start)>start or any(exact.get(p, start)>start for p in parents):
+                warnings.append("计价范围重叠或方向、车道粒度不明，未重复累计，需先明确边界。")
+                return False
+            exact[scope] = end
+            for p in parents:
+                descendants[p] = max(descendants.get(p, end), end)
     return True
 
 

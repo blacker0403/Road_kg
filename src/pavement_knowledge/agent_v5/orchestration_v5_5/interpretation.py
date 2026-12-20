@@ -2,16 +2,15 @@
 from __future__ import annotations
 
 import re
-from unicodedata import normalize
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ..orchestration_v5_4.privacy import private_payload
+from .diagnosis import _score
 
 # Only these application capabilities can be referenced. Neither user input nor an
 # uploaded column heading can create a tool, source ID or outbound argument.
 _SOURCES = ("指标与原表核查","基准与假设对照","数量台账差异","点位与区间距离","分项复核顺序",
-            "跨年与成因核查","跨资料核对底稿","工作单与情景试算","规范与随件核对","范围核对")
+            "跨年与成因核查","跨资料核对底稿","工作单与情景试算","规范与随件核对","范围核对","分段判断与复核依据","逐段资料核对与回执草稿","分段费用与方案对照","逐项证据对照")
 _SPECIAL = ("病害类型","现场核实病害","弯沉原列","结构类型","基层类型","轴载","交通量","检测单位",
             "施工日期","养护记录","设计指标","检测方法","工程量","单价","项目编号","合同编号","计划金额","实际支出")
 _METRICS = ("PQI","PCI","RQI","RDI","PBI","SRI","PSSI","PWI","MQI")
@@ -24,19 +23,18 @@ _TASKS = {
     "条件变更":("按新","改用","改按","重排","调整后","重新评估","重新筛","补充一个条件","口径改为"),
 }
 _PURE = re.compile(r"(?:只|仅)(?:要|做|需)?(?:算|统计|汇总|摘录|抄录|列出|原文定位|查表)")
-_PLAIN = re.compile(r"[0-9零〇]|[一二两三四五六七八九十百千万亿]+点[零〇一二三四五六七八九]+|[{}<>\\|\t\n\r]|https?://")
 _CONDITIONAL = "供人工复核的条件分析"
 
 
 def source_profile(rows):
     """Release counts only, including counts of usable observations for named features."""
     def present(value):
-        return value is not None and str(value).strip() not in {"","-","—","－","未知","空白","未提供","不可用"}
+        return value is not None and str(value).strip() not in {"","-","—","－","未知","空白","未提供","不可用","未检测","缺测","公式结果不可用","未录入"}
     def coverage(keys):
         counts=dict.fromkeys(keys,0)
         for row in rows:
             for k in row.keys() & counts.keys():
-                counts[k]+=int(present(row[k]))
+                counts[k]+=int(_score(row,k) is not None if k in _METRICS else present(row[k]))
         return counts
     def distinct(dim):
         return len({str(r[dim]) for r in rows if present(r.get(dim))})
@@ -57,71 +55,98 @@ def plan_for(requests, evidence, rows):
     sources=[name for name in _SOURCES if evidence.get(name)]
     if not goals or not sources:
         return {}
-    # Append a scope profile, never the rows, coordinates or actual names.
-    return {"可核来源":sources,"复核重点":goals,"原表列概况":source_profile(rows)}
+    available = {}
+    for focus, (terms, candidates, _) in _REVIEWS.items():
+        if any(term in text for term in terms):
+            match = next((s for s in candidates if s in sources), None)
+            if match:
+                available[focus] = match
+    if not available:
+        return {}
+    return {"可核来源":list(dict.fromkeys(available.values())), "复核重点":goals,
+            "核验选项":available, "原表列概况":source_profile(rows)}
+
+
+# The model selects an operation and its evidence. It cannot write a premise,
+# invert a decision, infer a new obligation or turn a correlation into a cause.
+_TABLE = "指标与原表核查"
+_SHEET = "工作单与情景试算"
+_REVIEWS = {
+    "缺件与登记": (("回执","验收依据","原件","归档","档案","来源分类","巡查记录"),("逐段资料核对与回执草稿",),
+                  "核对原件、记录编号和实际接收状态。草稿列明缺件及建议复核岗位，登记和转档须由有权岗位办理。"),
+    "计价口径": (("单价","估价","造价","面积","年均成本"),("分段费用与方案对照",),
+                "先核净工程量和单价分母，再比较同范围费用。追加检测费与后续未定支出分列，预算额度不能当作报价。"),
+    "复核优先级": (("优先级","分期","时机","先修"),("分段判断与复核依据",),
+                "按分项和同组次序检查现场风险，再以交通影响、病害位置和可用额度复核分期。初筛批次不等同施工优先权。"),
+    "共同作业窗口": (("同步","工序","保通","封道","交通影响","封闭","施工窗口"),
+                  (_SHEET,_TABLE),
+                  "按构造物核对病害位置、封道时段与应急通道。共同作业面及保通条件未核清前，分列工序和窗口，暂不合并排期。"),
+    "入选约束": (("窗口","工期","交件","班组","交接安排"), (_SHEET,),
+               "先核最早开工、最迟交件和逐日班组上限。负余裕代表逾期，不能作为可用缓冲，改期后须重新核算。"),
+    "计量边界": (("计量","重复列支","结算","排他"),("跨资料核对底稿","数量台账差异",_TABLE),
+               "先查原约定、补充条款的生效顺序和计量对象。指标可同时核对，不能凭列值齐全并行计费。同一工程量应按合同归属核减重叠部分。"),
+    "资金分期": (("分期","结转","年度资金","年度额度","逐年支出"), (_SHEET,),
+               "逐年核对可用余额与支出，任一年超限都应排除整套原计划。只在通过核算的方案中比较覆盖、占用和总支出。"),
+    "结构与功能": (("结构","承载","弯沉","补强","专项检测","大中修"), ("分项复核顺序",_TABLE),
+                 "PCI、RQI、RDI分别反映表面损坏、行驶质量和车辙。承载力另核同桩弯沉和结构层检测，不能用分值或缺测直接决定补强。"),
+    "跨期对照": (("可比","跨年","跨期","口径差异","衰减","温度","机构","折算","纵向"),
+               ("跨年与成因核查",_TABLE),
+               "配对核对同向同车道区间、评定版本、设备和检测条件。无共同样本与独立校验时保留原值，分期列示，不拟合折算系数。"),
+    "成因辨别": (("成因","归因","偏差","影响因素","退化","衰退"), ("跨年与成因核查",_TABLE),
+               "先核原始分项与评分过程，再核同址复测、交通和干预时点。仅凭得分变化无法区分真实劣化、检测偏差和同期工程影响。"),
+    "专项与归属": (("专项资金","调拨","资金归属","重复安排","专项用途"),("跨资料核对底稿",_SHEET),
+                 "按项目和支付对象核对专项用途、已列支金额及未付余额。总额有余不能推出专项间可以调拨，归属冲突项单列复核。"),
+    "条文原件": (("条款","节选","规范","条文"),("规范与随件核对",),
+               "核对标准版本、条款原文和适用对象。节选只支持已核文字，缺少适用前提时保留待核。"),
+}
 
 
 class Check(BaseModel):
-    model_config=ConfigDict(extra="forbid",strict=True,str_strip_whitespace=True,frozen=True)
-    source:str=Field(min_length=1,max_length=32)
-    focus:str=Field(min_length=2,max_length=36)
-    condition:str=Field(min_length=3,max_length=94)
-    check:str=Field(min_length=4,max_length=128)
-    when_true:str=Field(min_length=3,max_length=100)
-    otherwise:str=Field(min_length=3,max_length=100)
-
-    @field_validator("*")
-    @classmethod
-    def text_only(cls,value):
-        if _PLAIN.search(normalize("NFKC",value)) or private_payload(value):
-            raise ValueError("Conditional fields cannot supply numbers, source literals or markup")
-        return value.strip(" ，。；;：:")
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    source: str
+    focus: str
 
 
-def check_schema(sources):
-    fields={key:{"type":"string"} for key in Check.model_fields}
-    fields["source"]["enum"]=list(sources)
-    return {"type":"array","items":{"type":"object","additionalProperties":False,
-            "properties":fields,"required":list(fields)}}
+def check_schema(plan):
+    return {"type":"array", "items":{"type":"object", "additionalProperties":False,
+            "properties":{"source":{"type":"string","enum":plan["可核来源"]},
+                          "focus":{"type":"string","enum":list(plan["核验选项"])}},
+            "required":["source","focus"]}}
 
 
-def verified_checks(raw,sources):
-    """Optional reasoning can fail closed without discarding the verified tool outputs."""
-    if not isinstance(raw,list) or not 1<=len(raw)<=3:
+def verified_checks(raw, plan):
+    """Validate the pair, not just membership in two independent schema enums."""
+    if not isinstance(raw,list) or not 1 <= len(raw) <= 3:
         return ()
-    checked=[]
+    checked = []
     for entry in raw:
         try:
-            c=Check.model_validate(entry)
+            c = Check.model_validate(entry)
         except ValidationError:
             continue
-        if c.source in sources and c.when_true!=c.otherwise and c not in checked:
+        if plan["核验选项"].get(c.focus) == c.source and c not in checked:
             checked.append(c)
     return tuple(checked)
 
 
-def render_plan(checks,refs):
-    """Resolve references against the current turn only. Advice is never an observation."""
-    items=[]
+def render_plan(checks, refs, plan):
+    items = []
     for c in checks:
-        if not isinstance(c,Check) or c.source not in refs:
+        if (not isinstance(c,Check) or c.source not in refs or c.focus not in _REVIEWS
+                or plan["核验选项"].get(c.focus) != c.source):
             continue
-        condition=c.condition.removeprefix("如果").removeprefix("若")
-        items.append({"性质":_CONDITIONAL,"复核事项":c.focus,"依据":refs[c.source],
-                      "对照材料":c.source,"待证条件":condition,"核验办法":c.check,
-                      "条件成立时":c.when_true,"条件不成立或证据不足时":c.otherwise})
+        items.append({"性质":_CONDITIONAL, "复核事项":c.focus, "依据":refs[c.source],
+                      "对照材料":c.source, "核验办法":_REVIEWS[c.focus][2]})
     if not items:
         return None
-    lines=[_CONDITIONAL+"，未作现场认定。"]
+    lines = [_CONDITIONAL+"，未作现场认定。"]
     for row in items:
-        lines.append(f"【{row['复核事项']} · {row['依据']}】{row['核验办法']}。若{row['待证条件']}，"
-                     f"{row['条件成立时']}。否则，{row['条件不成立或证据不足时']}。")
+        lines.append(f"【{row['复核事项']} · {row['依据']}】{row['核验办法']}")
     return {"rows":items,"summary":"\n".join(lines)}
 
 
-REVIEW_SYSTEM = """你是道路养护研究助手。按已提供的委托和本轮核算摘要制作条件核验方案。只返回指定的JSON对象。
-先区分原始观测、用户假定、变更版本、仍未知的资料。用户后续条件优先，既有更正不可撤回。列概况是当前原表内可用值的条数，零项只说明该列无有效值，不能否认另附记录。分数不能直接认定承载力、病因或施工效果。
-question 是一个短问题，专问影响主交付且委托人有可能回答的未决事实、取舍口径或方案选择。原话已说明无法提供、仅做统计、无需询问或仍可询问为假时留空。已有补充不重问。应先问明确留待确认的条件，不要为继续工作而询问是否同意。
-outcome 在正式交付物缺关键前提、需确认或只能给条件意见时为 partial，确可完整交付才用 answer。explanation 只选最贴合主项的可选意见键，无合适意见选 check。
-checks 写一至三组有实质差异的复核方法，围绕委托主项和交付中未覆盖的关键部分。每组 source 选一个本轮可核来源，focus 是具体的核对事项，condition 是尚待检验的条件或并列方案的适用前提，check 是能区分两种情况的实际核验步骤，when_true 与 otherwise 分别写该条件成立与不成立时的不同研究解读或取舍依据。说明方案的各自代价、时点与关键差异。后续有变更，第一组必须针对变更本身，明确改变哪项取舍或证据要求。条件不要以如果、若开头。各字段仅写短语，不要标题和句末标点。
-所有数值、行号、方案代号、原始位置、规范条款和确定性结论均由程序另行提供。checks 中不写数字、地名、路线、具体方案代号或新事实。禁止虚构已有的文件、限值、价格、工法适用条件和因果效果。不得作出工程签发、行政审批、派工、付款、验收通过或安全放行结论，不声称执行过任何动作。不要输出推理过程。"""
+REVIEW_SYSTEM = """你是道路养护研究助手。根据委托和核算摘要选择复核动作，只返回指定的JSON对象。
+区分原始观测、用户假设及最新变更。以本轮核算为准，计数只反映已读表内有值记录，不能推断合同授权或现场情况。
+question 只选一个影响交付且仍可补充的具体问题。已给信息、纯统计或无需追问时留空，不重复前轮问题。
+outcome 缺关键证据或尚需确认填 partial，其余填 answer。explanation 只选最贴合主项的可选意见键，无合适选项用 check。
+checks 从判读任务的核验选项中挑零至两项。优先与最新变更最直接相关的事项。focus 逐字选键，source 逐字选该键对应的来源。与本次交付无关时用空数组。不要增加其他字段。"""

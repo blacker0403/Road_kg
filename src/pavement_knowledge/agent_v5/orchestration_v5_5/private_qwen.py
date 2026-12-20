@@ -53,6 +53,7 @@ class Decision(BaseModel):
     explanation: str = Field(min_length=1, max_length=3000)
     question: str = Field(max_length=500)
     checks: tuple[Check,...] = ()
+    primary: str = ""
 
     @model_validator(mode="after")
     def validate_delivery(self):
@@ -131,7 +132,11 @@ def _request(context):
     choices = context.get("可选意见", {})
     if choices:
         schema["properties"]["explanation"]["enum"] = list(choices)
-    review = context.get("判读任务",{}).get("可核来源",[])
+    primary = context.get("可作主项的成果",[])
+    if primary:
+        schema["properties"]["primary"] = {"type":"string","enum":primary}
+        schema["required"].append("primary")
+    review = context.get("判读任务",{})
     if review and choices:
         schema["properties"]["checks"]=check_schema(review)
         schema["required"].append("checks")
@@ -139,9 +144,14 @@ def _request(context):
         schema["properties"]["question"]["enum"] = [""]
     elif choices and context.get("备选问题"):
         schema["properties"]["question"]["enum"]=["",*context["备选问题"]]
+    system = REVIEW_SYSTEM if review and choices else GUIDED_SYSTEM if choices else SYSTEM
+    if primary:
+        system += ("\nprimary 从可作主项的成果中选择一份最能回答本轮委托的表。先辨认最终交付物，"
+                   "将原表摘录、附带统计、背景资料和主要任务区分开。条件有更新时按最新有效要求选主表。"
+                   "不得因此宣称完成了尚缺证据的业务。")
     return json.dumps(dict(model=MODEL, stream=False, max_tokens=1500, temperature=0, reasoning_effort="none",
                            thinking={"type": "disabled"},
-                           messages=[dict(role="system", content=REVIEW_SYSTEM if review and choices else GUIDED_SYSTEM if choices else SYSTEM), dict(role="user", content=text)],
+                           messages=[dict(role="system", content=system), dict(role="user", content=text)],
                            response_format=dict(type="json_schema",
                                                 json_schema=dict(name="Delivery", strict=True, schema=schema))),
                       ensure_ascii=False, allow_nan=False).encode()
@@ -230,11 +240,13 @@ class PrivateQwen:
                         raise InferenceError("invalid")
                 if context.get("仍可询问") is False and reply.get("question"):
                     raise InferenceError("invalid")
+                if "primary" in reply and reply["primary"] not in context.get("可作主项的成果",[]):
+                    raise InferenceError("invalid")
                 if "checks" in reply:
-                    sources=context.get("判读任务",{}).get("可核来源",[])
-                    if not (sources and choices):
+                    plan=context.get("判读任务",{})
+                    if not (plan and choices):
                         raise InferenceError("invalid")
-                    reply["checks"]=verified_checks(reply["checks"],sources)
+                    reply["checks"]=verified_checks(reply["checks"],plan)
                 result = Decision.model_validate(reply)
                 outcome = "ok"
                 return result

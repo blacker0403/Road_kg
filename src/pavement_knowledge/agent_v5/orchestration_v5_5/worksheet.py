@@ -39,6 +39,8 @@ def _table(lines, key):
         body.append(line)
     if not body or len(set(header)) != len(header):
         raise ValueError("表头重复或缺少明细。")
+    if key in {"方案","情景","安排"} and len({r[0] for r in body}) != len(body):
+        raise ValueError("工作单代号重复，无法区分独立版本。")
     return header, body
 
 
@@ -105,7 +107,7 @@ def _dimension(label):
 
 
 def _changed(text, field, old, unit=""):
-    pattern = rf"(?:{field})\s*(?:的)?(?:(?:由|从)[\d.]+(?:万元|元|%|米|分|天)?\s*)?(?:改为|改成|调整为|调整至|调至|降至|提高至|变更为|更新为|设为|为)\s*([−+-]?\d+(?:\.\d+)?)\s*(亿元|万元|美元|元|%|厘米|毫米|公里|平方米|延米|㎡|米|人·天|人天|工时|工日|人日|标准车道小时|小时|车次|组|日|天|分|cm|mm|km|m²|m)?"
+    pattern = rf"(?:{field})\s*(?:的)?(?:(?:由|从)[\d.]+(?:万元|元|%|米|分|天|行)?\s*)?(?:改为|改成|调整为|调整至|调至|降至|提高至|变更为|更新为|设为|为)\s*([−+-]?\d+(?:\.\d+)?)\s*(亿元|万元|美元|元|%|厘米|毫米|公里|平方米|延米|㎡|米|人·天|人天|工时|工日|人日|标准车道小时|小时|车次|组|日|天|分|行|cm|mm|km|m²|m)?"
     for value, given in re.findall(pattern, text):
         if unit and given and given != unit:
             raise ValueError("变更单位与工作单不一致，需先统一口径。")
@@ -233,8 +235,19 @@ def _investment(lines, text, changes, notes, out, warnings):
 
 def _projection(lines, data, changes, notes, out, warnings):
     ref, metric, horizon = _one(lines, "基期摘录")
+    # Re-bind the observation before deriving its year and horizon. A change
+    # to a scenario parameter never rewrites the observed score.
+    for edit in re.finditer(r"基期(?:摘录|记录|行)?(?:从|由)?(摘\d+)?(?:改为|改成|调整为|换为|变更为)([^，,。；;\n]*)",changes):
+        if edit[1] and edit[1]!=ref:
+            raise ValueError("更正前的基期与当前工作单不符，请先核定基期。")
+        replacement = re.fullmatch(r"\s*(摘\d+)(?:对应的记录|对应行|行)?\s*",edit[2])
+        if not replacement:
+            raise ValueError("新基期引用未能唯一定位，不沿用原基期推演。")
+        ref = replacement[1]
     row = _lookup(data, ref)
     base = _num(row.get(metric))
+    if row.get(metric+"单位") not in (None,"","分","点","百分制","指数","无量纲"):
+        raise ValueError("基期指标非明确的分值口径，不能按分数推演。")
     year = _num(row.get("年份"), integer=True)
     horizon = _num(_changed(changes, "向后年数", _num(horizon)), integer=True)
     if not 1 <= horizon <= 100 or base > 100 or metric not in {"PCI","PQI","RQI","RDI","PBI","SRI"}:
@@ -243,13 +256,31 @@ def _projection(lines, data, changes, notes, out, warnings):
     header, scenarios = _table(lines,"情景")
     if header[1:4] != ["年度算法","首年参数","第二年起逐年参数"] or len(header)!=6 or "误差" not in header[4] or "覆盖率" not in header[5]:
         raise ValueError("情景算法、参数或误差及覆盖率列的口径待核。")
+    pending = []
+    # An unresolved edit affects only its named scenario. An unqualified
+    # replacement is ambiguous when the sheet has several scenarios.
+    labels = {r[0] for r in scenarios}
+    replacements = {}
+    for edit in re.finditer(r"首年(?:参数|扣分|折减率)(?:也)?(?:相应|随之)?(?:调整为|调整至|改为|改成|更换为|调整|更新为|设为|为)\s*([^，,。；;\n]*)",changes):
+        before = changes[:edit.start()]
+        targets = {k for k in labels if re.search(re.escape(k)+r"(?:情景)?的?$",before)}
+        value = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(分|%)?",edit[1].strip())
+        for target in targets or labels:
+            replacements[target] = value if targets or len(labels)==1 else None
     for label, method, first, later, err, coverage in scenarios:
         pct = "比例折减" in method and "%" in method
         if not pct and "固定扣分" not in method:
             raise ValueError("年度算法或单位未明确。")
         prefix = rf"(?:情景)?{re.escape(label)}(?:情景)?"
-        a = _changed(changes, prefix+"(?:首年参数|首年扣分|首年折减率)", _num(first), "%" if pct else "分")
-        b = _changed(changes, prefix+"(?:第二年起逐年参数|次年参数|次年扣分|次年折减率)", _num(later), "%" if pct else "分")
+        unit = "%" if pct else "分"
+        replacement = replacements.get(label)
+        if label in replacements and (not replacement or replacement[2] not in (None,unit)):
+            pending.append(label)
+            out.append(dict(情景=label, 指标=metric, 指标单位="分", 基期年份=year, 基期值=base,
+                            来源=f"{ref}/{year}/{metric}/{label}", 核验="新首年参数待核"))
+            continue
+        a = _num(replacement[1]) if replacement else _changed(changes, prefix+"的?(?:首年参数|首年扣分|首年折减率)", _num(first), unit)
+        b = _changed(changes, prefix+"的?(?:第二年起逐年参数|次年参数|次年扣分|次年折减率)", _num(later), "%" if pct else "分")
         if (pct and max(a,b)>100) or _num(coverage)>100:
             raise ValueError("比例超出百分数范围。")
         value = base
@@ -267,6 +298,9 @@ def _projection(lines, data, changes, notes, out, warnings):
         shown = out[-horizon:] if horizon<=4 else [out[-horizon],out[-1]]
         scores = "、".join(f"{r['年份']}年{_fmt(round(r['年末值'],4))}分" for r in shown)
         notes.append(f"{label}情景{scores}，累计折减{_fmt(round(base-value,4))}分，每年降幅极差{_fmt(round(max(losses)-min(losses),4))}分，假定平均绝对误差{err}分、覆盖率{coverage}%。")
+    if pending:
+        warnings.append("、".join(pending)+"的新首年参数未给出，不沿用旧参数。请补充各情景首年扣分或折减率后重算。")
+        return False
     terminal = [r for r in out if r["年份"] == year+horizon]
     if len(terminal)>1:
         low = min(terminal, key=lambda r:r["年末值"])
@@ -278,20 +312,45 @@ def _projection(lines, data, changes, notes, out, warnings):
     if re.search("触发|启动养护|介入",changes):
         warnings.append("未核定适用的触发阈值及端点规则，仅凭情景预测不能判定是否启动养护。")
     warnings.append("误差和覆盖率未经验证，不能换算为实际资金损失或置信区间。")
+    return True
 
 
-def _estimate(lines, data, changes, notes, out):
+def _area_price(changes, original):
+    # A historical comparison is not an amendment to the attached rate.
+    price = _num(original)
+    for clause in re.split(r"[，,。；;\n]",changes):
+        match = re.search(r"单价(?:(?:从|由)[\d.]+(?:元(?:/平方米|/㎡|/m²)?)?)?"
+                          r"(改为|改成|调整为|调整至|调至|降至|提高至|变更为|更新为|设为|为)(.*)",clause)
+        if not match or (match[1]=="为" and re.search("原|历史|上期|旧",clause[:match.start()])):
+            continue
+        rate = re.sub(r"\s+", "", match[2]).replace("／","/")
+        amount = re.fullmatch(r"(?:每(?:平方米|㎡|m²))?(\d+(?:\.\d+)?)(?:元(?:/(?:平方米|㎡|m²))?)?",rate)
+        if not amount:
+            raise ValueError("变更单价须明确为元/平方米，需统一单位。")
+        price = _num(amount[1])
+    return price
+
+
+def _estimate(lines, data, changes, notes, out, warnings):
     header, body = _table(lines, "作业范围")
     if len(header)!=4 or not all(s in k for s,k in zip(("净宽(米)", "含税综合单价(元/平方米)", "计量比例(%)"),header[1:])):
         raise ValueError("须核定净宽、计量比例和含税面积单价单位。")
-    if re.search(r"单价(?:改为|调整为|调至)\s*[\d.]+元/(?!平方米|㎡|m²)",changes):
-        raise ValueError("变更单价不是面积单价，需统一单位。")
+    seen = {}
+    overlap = False
+    unknown = False
     for ref, width, price, ratio in body:
-        local = "，".join(c for c in re.split(r"[，。；\n]",changes)
+        local = "，".join(c for c in re.split(r"[，,。；;\n]",changes)
                           if not re.search(r"摘\d+",c) or ref in re.findall(r"摘\d+",c))
-        length = _num(_lookup(data, ref).get("长度m"))
+        source = _lookup(data, ref)
+        try:
+            if ref in seen or any(_scope_overlap(source, other) for other in seen.values()):
+                overlap = True
+        except ValueError:
+            unknown = True
+        seen[ref] = source
+        length = _num(source.get("长度m"))
         w = _changed(local,"净宽",_num(width),"米")
-        p = _changed(local,"单价",_num(price),"元")
+        p = _area_price(local,price)
         r = _changed(local,"计量比例",_num(ratio),"%")
         if r>100:
             raise ValueError("计量比例超过100%，请复核。")
@@ -299,9 +358,14 @@ def _estimate(lines, data, changes, notes, out):
         amount = area*p
         notes.append(f"{ref}单项计量面积={_fmt(length)}米×{_fmt(w)}米×{_fmt(r)}%={_fmt(area)}平方米，含税价款={_fmt(area)}×{_fmt(p)}={_fmt(amount)}元（{_fmt(amount/10000)}万元）。计量比例不代表实测病害率。")
         out.append(dict(来源=ref, 长度米=length, 假设净宽米=w, 计量比例百分数=r, 计量面积平方米=area, 含税单价元每平方米=p, 含税价款元=amount))
+    if overlap:
+        warnings.append("作业范围重复或重叠，未核实独立计量依据。仅列逐项试算，不汇总面积和价款。")
+    if unknown:
+        warnings.append("多项作业的区间边界不明，无法排除重复。仅列逐项试算，不汇总面积和价款。")
+    return not (overlap or unknown)
 
 
-def _window(lines, changes, notes, out, warnings, data):
+def _window(lines, changes, notes, out, warnings, data, *, declared):
     year, earliest, latest, limit = [_num(v, integer=True) for v in _one(lines,"建议年度")]
     year = _num(_changed(changes,"建议年度",year),integer=True)
     earliest = _num(_changed(changes,"最早开工日序",earliest),integer=True)
@@ -323,6 +387,9 @@ def _window(lines, changes, notes, out, warnings, data):
         if not 1<=restart<=365+calendar.isleap(year):
             raise ValueError("冬歇后首日超出建议年度。")
         warnings.append(f"冬歇后首日为日序{restart}，适用范围待核。若统一适用，早于该日开工者须重排，另列顺延后的最早交件日序。")
+    coverage_rules = re.findall(r"无需全覆盖|不需全覆盖|不要求全覆盖|需全覆盖|必须全覆盖|要求全覆盖|全部[一二三四五六七八九十\d]*行(?:都|均)?(?:存在缺项|补交|覆盖)|"
+                                r"摘录对应的路段都存在缺项|所有路段均需补交",declared+"\n"+changes)
+    full = bool(coverage_rules and not coverage_rules[-1].startswith(("无","不")))
     for code,*args in arrangements:
         start, days, teams, check, covered = [_num(v,integer=True) for v in args]
         prefix = rf"(?:安排)?{re.escape(code)}(?:安排|方案)?的?"
@@ -330,6 +397,7 @@ def _window(lines, changes, notes, out, warnings, data):
             _num(_changed(changes,prefix+field,value,"天" if field.endswith("天数") else "组" if field=="每日班组数" else "日"),integer=True)
             for field,value in (("开工日序",start),("作业天数",days),("每日班组数",teams),("复核天数",check))
         ]
+        covered = _num(_changed(changes,prefix+r"(?:可)?覆盖(?:摘录)?行数",covered,"行"),integer=True)
         if min(start,days,teams)<1:
             raise ValueError("开工日序、作业天数和班组数须为正整数。")
         finish = start+days-1
@@ -345,6 +413,10 @@ def _window(lines, changes, notes, out, warnings, data):
             reasons.append(f"逾期{delivery-latest}天")
         if teams>limit:
             reasons.append("班组超限")
+        if full and not data:
+            reasons.append("全覆盖分母待核")
+        elif full and covered<len(data):
+            reasons.append(f"覆盖不足{len(data)-covered}行")
         state = "、".join(reasons) or "窗口内可行"
         if reasons:
             notes.append(f"{code}日序{delivery}交件，{state}。")
@@ -353,6 +425,10 @@ def _window(lines, changes, notes, out, warnings, data):
                         作业天数=days, 复核起始日序=finish+1 if check else None, 来源=f"年内交接/{year}/{code}", 开工日序=start, 完工日序=finish,
                         每日剩余班组数=limit-teams, 复核天数=check, 交件日序=delivery, 余裕天数=latest-delivery, 每日班组数=teams,
                         班组日=teams*days, 覆盖行数=covered, 核验=state))
+        last_start = latest-days-check+1
+        out[-1]["最迟可开工日序"] = last_start if last_start>=max(earliest,restart or 0) and teams<=limit else None
+        if delivery>latest and out[-1]["最迟可开工日序"] is not None:
+            notes.append(f"{code}原安排不可行。若可调整开工且班组可用，保持工期和复核天数时，最迟须在日序{last_start}开工，才可在日序{latest}交件。")
         if data:
             gap = max(0, len(data)-covered)
             out[-1].update(未覆盖行数=gap, 覆盖归属="缺逐行对应，归属待确认" if gap else "容量足够，实际对应待核")
@@ -363,6 +439,11 @@ def _window(lines, changes, notes, out, warnings, data):
             out[-1].update(冬歇后最早交件日序=trial,冬歇后余裕天数=latest-trial)
             if start<restart and "按补充条件排除" not in reasons:
                 notes.append(f"{code}若顺延，日序{trial}交件，"+(f"逾期{trial-latest}天。" if trial>latest else f"余{latest-trial}天。"))
+    if full and not data:
+        warnings.append("全覆盖要求缺少对应摘录行数，仅核算日期和班组，无法确认覆盖可行。")
+    elif full:
+        notes.append(f"按本次全覆盖要求，补交范围共{len(data)}行，最迟交件日序{latest}。"
+                     "逐行确认缺件名称、责任单位及复核回执。超时会挤占后续验收窗口，整体验收是否顺延还须核实节点及剩余时差。")
     valid = [r for r in out if r["核验"]=="窗口内可行"]
     if valid:
         early = min(valid,key=lambda r:r["交件日序"])
@@ -387,7 +468,7 @@ def _window(lines, changes, notes, out, warnings, data):
         if missing:
             warnings.append("、".join(missing)+"缺PQI，建议退回补正评定依据。可先登记齐备部分，未核标段对应关系及接收条件前不认定通过。")
     warnings.append("作业日序不代表封路时段，分段开放和保通条件需另核。")
-    return restart is None and (not choice or picked in valid)
+    return restart is None and (not full or bool(data)) and (not choice or picked in valid)
 
 
 def _refs(name, ref):
@@ -397,6 +478,16 @@ def _refs(name, ref):
             raise ValueError("摘录区间无效或过大。")
         refs.update(f"摘{i}" for i in range(int(a),int(b)+1))
     return refs or {ref}
+
+
+def _scope_overlap(x, y):
+    if any(x.get(k) and y.get(k) and x[k]!=y[k] for k in ("路线","管理段","方向","车道")):
+        return False
+    a,b = sorted((_num(x.get("起点m")), _num(x.get("终点m"))))
+    c,d = sorted((_num(y.get("起点m")), _num(y.get("终点m"))))
+    if a==b or c==d:
+        raise ValueError("起终点相同，无法核对独立作业范围。")
+    return max(a,c)<min(b,d)
 
 
 def _overlap(pair, data):
@@ -412,9 +503,7 @@ def _overlap(pair, data):
     for a in left:
         for b in right:
             x,y = _lookup(data,a),_lookup(data,b)
-            if any(x.get(k) and y.get(k) and x[k]!=y[k] for k in ("路线","管理段","地区","方向","车道")):
-                continue
-            if max(_num(r.get("起点m")) for r in (x,y)) < min(_num(r.get("终点m")) for r in (x,y)):
+            if _scope_overlap(x,y):
                 return True
     return False
 
@@ -424,7 +513,7 @@ def _option_limits(resource, burden, original, changes, codes):
     caps = [_num(original), None]
     units = [_dimension(x) for x in (resource, burden)]
     labels = [x.split("(")[0].rstrip("数") for x in (resource, burden)]
-    aliases = [("资源", "预算", "经费"), ("负担", "劳力占用", "干扰程度", "延误")]
+    aliases = [("资源", "预算", "经费", "资金"), ("负担", "劳力占用", "干扰程度", "延误")]
     pending = False
     edit = r"调整为|调整至|改为|改成|调至|降至|提高至|设为|变更为|缩减至|减少到|降低到|提高到"
     marker = r"上限|限额|不得超过|不超过|控制在|预算|可用额度|实际可用经费"
@@ -437,7 +526,7 @@ def _option_limits(resource, burden, original, changes, codes):
         before = re.search(rf"(?:{marker})\s*(?:从|由)\s*(\d[\d.]*)\s*(.*?)(?:{edit})",clause)
         if before:
             clause = clause[:before.start(1)].rstrip("从由 ") + clause[before.end():]
-        match = re.search(rf"({marker})(?:{edit}|为|是|假设)?\s*{quantity}",clause)
+        match = re.search(rf"({marker})(?:假设)?(?:{edit}|为|是)?\s*{quantity}",clause)
         if not match:
             if before or re.search(rf"(?:{marker})\s*(?:{edit})",clause):
                 raise ValueError("变更后的上限未明确，不沿用旧上限推荐。")
@@ -445,7 +534,7 @@ def _option_limits(resource, burden, original, changes, codes):
         if match[1] == "预算" and any(
                 re.search(rf"{re.escape(code)}(?:方案)?的?$",clause[:match.start()]) for code in codes):
             continue
-        name = clause[:match.start()] + ("预算" if match[1]=="预算" else "")
+        name = clause[:match.start()] + (match[1] if match[1] in {"预算","实际可用经费"} else "")
         name = re.sub(r"\([^()]*\)|（[^（）]*）", "", name).strip().rstrip("数")
         given = re.split(r"不变|假设|以内|之内",match[3],1)[0]
         if given=="万":
@@ -556,7 +645,10 @@ def _objective(changes, effect):
             ):
                 current = "归因准确性"
                 continue
-            if "优先" in clause and ("性能恢复量" in clause or effect.split("(")[0] in clause):
+            if "优先" in clause and "劳力占用最少" in clause:
+                current = "劳力占用"
+                continue
+            if "优先" in clause and ("性能恢复量" in clause or (effect.split("(")[0] and effect.split("(")[0] in clause)):
                 current = "效果"
             for item in re.findall(r"(资金效率|劳力占用|资源节约|效果|覆盖面积)优先",clause):
                 current = item
@@ -702,7 +794,11 @@ def _options(lines, text, data, changes, notes, out, warnings):
             record[i] = _fmt(_changed(changes,prefix+field,_num(record[i]),dimensions[i-3]))
     if load_cap is not None:
         notes.append(f"{burden}上限{_fmt(load_cap)}。")
-    policy = re.findall("互斥|只能选一个|可选一个或两个|最多选两个",text+"\n"+changes)
+    # Shared crews or funds constrain scheduling, not the number of projects.
+    # Only explicit election rules can override the worksheet's election rule.
+    policy = re.findall(r"(?:各?方案|项目|候选|安排|工作)(?:之间|相互|均)?互斥|只能选一个|可选一个或两个|最多选两个",text+"\n"+changes)
+    if not policy and "互斥" in text:
+        policy = ["互斥"]
     if not policy:
         raise ValueError("互斥或组合规则未给定。")
     pair = policy[-1] in ("可选一个或两个","最多选两个")
@@ -711,14 +807,27 @@ def _options(lines, text, data, changes, notes, out, warnings):
     objective = _objective(changes,effect)
     traffic_missing = objective=="通行影响" and not any(
         k in burden for k in ("交通","通行","延误","车道小时","车次","断道","封道"))
-    unmeasured = traffic_missing or (objective=="归因准确性" and "归因准确性" not in effect)
+    labor_missing = objective=="劳力占用" and (
+        dimensions[2] not in {"人·天","人天","工时","工日","人日","人时"} or
+        any(k in burden for k in ("交通","通行","延误","车道","设备")))
+    unmeasured = labor_missing or traffic_missing or (objective=="归因准确性" and "归因准确性" not in effect)
     if traffic_missing:
         warnings.append("未给通行影响的量化指标，不能把劳力或设备占用当作车辆延误进行优选。")
+    elif labor_missing:
+        warnings.append("未给可比的劳力占用，不能用交通延误或设备占用替代人工量优选。")
     elif unmeasured:
         warnings.append("当前优先核查归因准确性，表内没有对应实测值。覆盖量和资金效率不能替代准确性，需按指标分别核对归因证据，暂不指定量化优选。")
     status = "mixed_units" if mixed else "unmeasured" if unmeasured else "quantified" if objective else "unspecified"
     if mixed:
         warnings.append("效果列混用不同单位，须补分项数值，效果留空，不加总、不排序。")
+    floor = None
+    declared = "\n".join(line for line in text.splitlines() if "|" not in line)
+    for limit in re.finditer(r"覆盖(?:度|里程|长度)(?:下限为|(?:下限)?(?:不能低于|不得低于|不低于|不少于|至少|改为|调整为))\s*(\d+(?:\.\d+)?)\s*([^，,。；;\s]+)",declared+"\n"+changes):
+        if mixed or "覆盖" not in effect or limit[2]!=dimensions[1]:
+            raise ValueError("覆盖下限与效果列的口径或单位不一致，核定后再比选。")
+        floor = _num(limit[1])
+    if floor is not None:
+        notes.append(f"按覆盖下限{_fmt(floor)}{dimensions[1]}先筛选，再比较通过约束的选项。")
     annual_shortfall = any(k in text+changes for k in ("单年资金不足以覆盖全", "无法一次性覆盖全长"))
     if annual_shortfall:
         warnings.append("单年不能覆盖全长。分期方案只核合计，须按分界桩号、各年额度及施工量分解，逐期核应急通道和可用车道后再排期。")
@@ -735,6 +844,8 @@ def _options(lines, text, data, changes, notes, out, warnings):
                 reasons.append("单年全长与年度资金条件冲突")
             if cost>cap:
                 reasons.append("超限"+_fmt(cost-cap))
+            if floor is not None and benefit<floor:
+                reasons.append(f"覆盖不足{_fmt(floor-benefit)}{dimensions[1]}")
             if load_cap is not None and load>load_cap:
                 reasons.append("负担超限"+_fmt(load-load_cap))
             paired = not any(r[0] in unmatched for r in group)
@@ -745,7 +856,7 @@ def _options(lines, text, data, changes, notes, out, warnings):
             state = "、".join(reasons) or "资源可行"
             out.append(dict(组合=code, 原表已配对=paired, 来源="+".join(r[2] for r in group), 工作="；".join(r[1] for r in group),
                             资源口径=resource, 资源单位=_dimension(resource), 资源上限=cap, 资源=cost, 余量=cap-cost,
-                            效果口径=effect, 效果单位=_dimension(effect), 效果=benefit, 原效果列值=raw,
+                            效果口径=effect, 效果单位=_dimension(effect), 效果=benefit, 效果下限=floor, 原效果列值=raw,
                             比选目标=objective, 目标状态=status, 实际额度待核=uncertain,
                             单位资源效果=benefit/cost if cost and not mixed else None,
                             效率单位=f"{_dimension(effect)}/{_dimension(resource)}" if not mixed else "不可比",
@@ -848,6 +959,7 @@ def _statistics(kind, out, warnings):
     if kind in feasible:
         stats["feasible_count"] = sum(r.get("核验") == feasible[kind] for r in out)
     if kind == "分期投资":
+        stats["computed_count"] = len({r["方案"] for r in out})
         stats["feasible_count"] = len({r["方案"] for r in out if r.get("整套核验")=="逐年可行"})
         stats["overrun_count"] = sum(r["余额"]<0 for r in out)
     for key, name in (("年末值","score"),("余额","balance"),("含税价款元","amount_cny"),
@@ -878,7 +990,7 @@ def _statistics(kind, out, warnings):
                 annual = summary[code].setdefault("annual",{})
                 if kind=="分期投资":
                     annual[str(row["年度"])] = dict(spent=row["支出"],available=row["可用"],remaining=row["余额"])
-                else:
+                elif "情景年份" in row:
                     annual[str(row["情景年份"])] = dict(score=row["年末值"],loss=row["年度降幅分"])
         stats["alternatives"] = list(summary.values())[:12]
     if kind=="滚动排期":
@@ -899,6 +1011,8 @@ def _statistics(kind, out, warnings):
         elif groups:
             stats["infeasible_comparison"] = next(iter(groups.values()))
             stats["minimum_gap_wan"] = sum(max(0,-year["remaining"]) for year in stats["infeasible_comparison"]["annual"].values())
+    if kind=="单项估价" and warnings:
+        return stats
     if kind in {"单项估价","计划量价","补测能力"} and out:
         money = {"单项估价":"含税价款元","计划量价":"计划费用元","补测能力":"费用元"}[kind]
         stats.update(amount_unit="元",total_amount=out[0][money] if kind=="补测能力" else sum(r[money] for r in out))
@@ -955,6 +1069,11 @@ def analyze_worksheet(question: str, rows: list[dict], *, instructions: str = ""
     complete = True
     kind = ""
     try:
+        primary = keys & {"新增额度","基期摘录","作业范围","建议年度","代号"}
+        unique = primary | ({"年度","资金口径"} if "新增额度" in primary else set())
+        if len(primary)>1 or any(sum(bool(line) and line[0]==key for line in lines)>1 for key in unique):
+            kind = "工作单待核"
+            raise ValueError("存在多份工作单或重复主表，请分开核算并指定当前版本。")
         if "新增额度" in keys:
             kind = "分期投资"
             _investment(lines,text,changes,notes,out,warnings)
@@ -969,14 +1088,15 @@ def analyze_worksheet(question: str, rows: list[dict], *, instructions: str = ""
                     notes.append("若覆盖行均不重复，可行方案的剩余需求为"+"、".join(f"{r['方案']}{r['未覆盖行数']}行" for r in out if r["年度"]==out[0]["年度"] and r["未覆盖行数"] is not None)+"。")
         elif "基期摘录" in keys:
             kind = "性能情景"
-            _projection(lines,rows,changes,notes,out,warnings)
-            complete = not re.search("触发|启动养护|介入",changes)
+            complete = _projection(lines,rows,changes,notes,out,warnings)
+            complete = complete and not re.search("触发|启动养护|介入",changes)
         elif "作业范围" in keys:
             kind = "单项估价"
-            _estimate(lines,rows,changes,notes,out)
+            complete = _estimate(lines,rows,changes,notes,out,warnings)
         elif "建议年度" in keys:
             kind = "年内交接"
-            complete = _window(lines,changes,notes,out,warnings,rows)
+            declared = "\n".join(line for line in text.splitlines() if "|" not in line)
+            complete = _window(lines,changes,notes,out,warnings,rows,declared=declared)
         elif "代号" in keys and "候选工作" in text:
             kind = "候选比选"
             complete = _options(lines,text,rows,changes,notes,out,warnings)

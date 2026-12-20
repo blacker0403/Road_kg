@@ -27,6 +27,27 @@ def label_references(requests, attachments):
     return [pattern.sub(lambda m: tags[m[0]], q) for q in requests]
 
 
+def selected_documents(requests, materials, attachments):
+    """Bind the same active file selection before any tool can read a document.
+
+    Preserve empty slots when filtering. Otherwise a subsequent file would take
+    the removed file's index and a worksheet could be attributed to a wrong name.
+    """
+    docs = materials.split("〔独立随件分隔〕")
+    tags = label_references([a["filename"] for a in attachments], attachments)
+    for turn in reversed(requests):
+        if re.search(r"(?:只|仅)(?:看|查|核对|用|采用|依据|使用)(?:检测)?原表", turn):
+            return ""
+        if any(t in turn for t in ("全部随件","所有随件","所有附件","全部附件")):
+            break
+        selected = {i for i,tag in enumerate(tags) if tag and tag in turn}
+        if selected:
+            if len(docs)!=len(tags):
+                return ""
+            return "〔独立随件分隔〕".join(doc if i in selected else "" for i,doc in enumerate(docs))
+    return materials
+
+
 def scope_issue(sheet, rows):
     """Enforce declarations of applicability. Mere mentions in data rows do not set scope."""
     if not sheet or not rows:

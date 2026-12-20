@@ -1,8 +1,8 @@
 # 项目进度
 
-## 阶段总览与快速索引（截至 2026-12-17）
+## 阶段总览与快速索引（截至 2026-12-20）
 
-> **阅读提示**　按时间正序追加。最新记录见 [V5.3 评审修复与复验](#agent-v53-review-20261217)，此前为 [V5.3 地区规划与人工确认](#agent-v53-20261217)、[V5.2 对话快捷命令](#agent-v5-slash-20261217)、[V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [V5.5 随机评测与交叉复核](#agent-v55-r02-20261220)，此前为 [V5.3 评审修复与复验](#agent-v53-review-20261217)，此前为 [V5.3 地区规划与人工确认](#agent-v53-20261217)、[V5.2 对话快捷命令](#agent-v5-slash-20261217)、[V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -2327,3 +2327,22 @@ PYTHONPATH=.:src uv run --offline --no-sync python -B scripts/thesis_evaluation_
 ```
 
 Agent 全量回归在登记清单刷新前为 1382/1383，通过清单刷新后发布测试和 Phase E 核验通过。R01 受限归档 `verify_trials.py` 重放成功。剩余阻塞为独立道路工程师盲评、第二批随机稳健性和宿主电子表格插件缺失导致的既有 Phase E 三个格式化辅助测试，未修改冻结盲评资产。
+
+<a id="agent-v55-r02-20261220"></a>
+## Agent V5.5 随机评测 R02 与交付复核（2026-12-20）
+
+R02 在 `438eb4a` 上从 400 道授权设计题抽取 100 道。与此前开发输入无重复，84 道来自已见题族。100 题全部结束，155 次产品调用均由指定内网 Qwen 有效返回，另有独立控制端调用 50 次。技术失败、项目写入、账本差异及未结算请求均为零。首审主要满足 22/100。独立复核 45 题，按已送达委托、末轮答复及附表留存 19 条勘误，最终主要满足 12/100，L1 必要核验 13/28。两处阻断为重复计量和逾期方案的误导性表述。首审接触控制资料的局限及大表口径见 [V5.5 说明](agent_v5_5.md)。本机受限产物在 `results/research/road_benchmark/qwen4_random_20261220_v1/R02/交叉复核_v1/`。归档与交叉复核均已重放，原首审保留。
+
+参考《AI Agents in Depth》1.2.4、6.5.3、7.4.2、7.6.4、10.5.3 节，将主项识别与有界语义选择交给模型，计算、来源、变更与权限由程序保持。表格分离筛选与统计分母、分组排名和差值操作。新增资料与回执草稿、同口径分段复核、闭合假设校验及分段费用对照。单价、计量范围、覆盖数和目标量纲不明时保留单项底稿，暂停受影响的推荐或总计。候选清单独立登记，旧版与封存资产未变。
+
+末轮复核修正只看原表及最新指定随件的范围、跨期同址重复、不同量纲比较、全幅与局部重叠计价和单价更正。独立 18785 工作台导入合成三行检测表和互斥工作单。Qwen 两次有效返回。经费从 50 万元降到 35 万元，覆盖优先由 B 改选 A，余量从 5 万元变为 10 万元。浏览器按项目恢复同一会话，回放前后首轮 CSV 相同，第二轮逐行核对余额，二次读取未增加模型调用。记录和截图在本机临时目录 `UI03`，测试服务已关闭。
+
+验证命令如下，pytest 使用独立临时目录。Agent 回归 1520 项通过，离线浏览器测试 5 项通过。Phase E 主线登记 357 项、评估清单 376 项，均无漂移。下一批须先确定版本再重新随机抽题，不能沿用 R02 作为验收集。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src uv run --offline --no-sync python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-v55.hmY7Wptz/check.3PqOE6ej --tb=short -W error::FutureWarning -q tests/agent_v5 -o addopts=''
+NODE_PATH="$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules" node --test tests/agent_v5/test_v55_ui.mjs
+PYTHONPATH=.:src uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+合成示例使用 `PYTHONPATH=.:src uv run --offline --no-sync python -B scripts/agent_v5/run_v5_5_server.py --state-dir /private/tmp/roadkg-v55.hmY7Wptz/UI03/state --port 18785 --mode qwen`。Chrome 首次验证脚本在第二轮同时命中结果表和差异表，改用表题定位后从已有历史回放完成检查，未重新提问。

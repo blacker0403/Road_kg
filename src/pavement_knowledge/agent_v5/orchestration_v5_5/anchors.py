@@ -10,7 +10,10 @@ from functools import lru_cache
 from pathlib import Path
 
 from .. import CORPUS, ROOT
-from .tabular import SCORES
+from .tabular import SCORES, _text, _number
+from .diagnosis import _score
+
+EXCERPT_FIELDS = frozenset({"养护类型","设计单元编号","专项数据调查","病害层位","病害成因","泛油面积㎡","泛油面积m2"})
 
 _CODE = re.compile(r"JTG\s*(?:[/_／]\s*T\s*)?[A-Z]?\s*\d{2,5}(?:\s*[-－—–]\s*\d{1,3})?\s*[-－—–]\s*\d{4}(?!\d)", re.I)
 _CLAUSE = re.compile(r"(?:第\s*|条款?\s*[:：]?\s*)(\d+(?:\s*[.．]\s*\d+){1,4})(?![.．\d])")
@@ -194,9 +197,68 @@ def _edition(question, catalogue):
             "生效日期": s["effective_date"], "位置": s["relative_path"]}
 
 
+def _crosswalk(question, quote, rows, label, output, statements, warnings):
+    """Show what an attached excerpt actually mentions beside the original fields.
+
+    This is a local evidence review. No conditions from an excerpt are activated
+    as rules, and the excerpt cannot create an action or an approved citation.
+    """
+    if not rows or not quote:
+        return
+    if "泛油" in quote and "面积" in quote and "泛油" in question:
+        base = sum("沥青" in _text(r.get("路面")) for r in rows)
+        areas = sum(any((v:=_number(r.get(k))) is not None and v>=0 for k in ("泛油面积㎡","泛油面积m2")) for r in rows)
+        statements.append(f"摘录中{base}条标有沥青路面，{areas}条有明确的泛油面积。路面类型只能对应描述对象，"
+                          "检测区间长度和综合评分不能换算为泛油面积。")
+    design = "设计单元" in quote and "修复养护" in quote and "设计单元" in question
+    investigation = "专项" in quote and "病害" in quote and any(k in question for k in ("大中修","发展速率","病害成因","支撑"))
+    if design or investigation:
+        metrics = [m for m in _metrics(question) if m in SCORES]
+        if len(rows)>1000:
+            warnings.append("逐段条文对照请将范围收窄至一千条以内。")
+            return
+        missing = pending = 0
+        for r in rows:
+            item = {"类型":label, "核对事项":"随件与原表字段",
+                    **{k:r[k] for k in ("行号","原表行号","年份","路线","方向","车道","起点m","终点m","路面") if k in r}}
+            bad = [m for m in metrics if _score(r,m) is None]
+            item.update({m:r.get(m) for m in metrics})
+            item["指标缺项"] = "、".join(bad) or ("无" if metrics else "未指定指标")
+            missing += bool(bad)
+            if design:
+                kind, unit = _text(r.get("养护类型")), _text(r.get("设计单元编号"))
+                item.update(养护类型=kind or "待核",设计单元编号=unit or "待核",
+                            设计单元前提=("原表列为修复养护，核设计依据" if kind=="修复养护" and unit
+                                       else "原表列作其他类型，需核决定文件" if kind and unit
+                                       else "待核养护类型决定和设计单元划分"))
+                pending += not (kind and unit)
+            if investigation:
+                for f in ("专项数据调查","病害层位","病害成因"):
+                    item[f] = _text(r.get(f)) or "待核"
+            output.append(item)
+        statements.append(f"按原表逐段核对{len(rows)}条，其中{missing}条存在所查指标缺项。")
+        if design:
+            statements.append(f"随件前提是已确定为修复养护的设计单元。{pending}条缺少可核的类型或单元标识。"
+                              "路面材质和评分齐全不能替代设计单元划分、养护类型决定及技术设计文件。")
+            if pending:
+                warnings.append("设计单元适用前提待核。")
+        if investigation:
+            statements.append("同址可比评分的年变化只反映评分趋势，不能换算为病害面积或深度发展速度。"
+                              "应对照随件所列专项调查、病害层位、成因和趋势，核实后方能比较处治范围。")
+            if "未开展" in question or "尚未开展" in question:
+                statements.append("按补充说明，未开展专项检测的分项按未检测处理，不列为漏填，不计算跨期速率。")
+            warnings.append("评分变化只能作为复核线索，不能独立支撑大中修选型。")
+    if "中断交通" in quote and "分流" in quote and "观察清单" in question:
+        statements.append("节选中的分流针对中断交通时的交通组织，未给出计划清单的进退准则。"
+                          "建议边界外低等级或缺测记录先列观察项，避免直接排除造成漏查。由计划岗登记，"
+                          "检测岗在下一轮编制前复测，出现安全线索时立即提请现场复核。核实属计划范围后转入评估，"
+                          "经复核排除风险或确认重复的，留存依据后移出。未收到边界外明细，暂不指认具体路段。")
+
+
 def analyze_anchors(question: str, rows: list[dict], *, instructions: str = "") -> dict:
     """Return local locations and metric-name intersections, never a rule or engineering decision."""
-    excerpts = list(_excerpts(instructions))
+    excerpts = [item for doc in instructions.split("〔独立随件分隔〕") for item in _excerpts(doc)]
+    marked = bool(excerpts)
     if not excerpts and re.search("所附节选|随附条文|附件条款|附件原文|随附的.{0,30}节选", question):
         excerpts = [("附件节选", instructions.strip() if "|" not in instructions else "")]
     intent = bool(excerpts or _CODE.search(question) or _clauses(question)
@@ -217,7 +279,7 @@ def analyze_anchors(question: str, rows: list[dict], *, instructions: str = "") 
     compare = bool(re.search("名称|表头|字段核对|逐一比对|指标对照", question))
     verified = 0
     shared, seen, statements = set(), set(), []
-    for heading, quote in excerpts or [("", "")]:
+    for index,(heading, quote) in enumerate(excerpts or [("", "")],1):
         found = _find(question, heading, quote, catalogue)
         if not found:
             result["warnings"].append("未取得版本、审核状态及原文均一致的唯一依据。")
@@ -236,6 +298,14 @@ def analyze_anchors(question: str, rows: list[dict], *, instructions: str = "") 
                 entry = {"类型": "仅附件文字" if heading else "未定位"}
                 statements.append("仅附件文字，未核准为规范条款。" if heading else "未定位到可核验条款。")
                 text = quote
+            if marked and heading and 0 < len(quote) <= 1500:
+                entry.update(随件序号=index,随件原文=quote)
+                numbers, codes = _clauses(heading), _CODE.findall(heading)
+                if len(numbers)==1:
+                    entry["随件标称条款"] = next(iter(numbers))
+                if len(codes)==1:
+                    entry["随件标称版本"] = codes[0]
+                statements.append(f"随件节选{index}原文见核对表。")
             named = set(_metrics(text))
             seen.update(named)
             shared.update(named.intersection(fields))
@@ -246,6 +316,8 @@ def analyze_anchors(question: str, rows: list[dict], *, instructions: str = "") 
                 result["rows"].extend({**entry, "指标": f, "文字中出现": "是" if f in named else "否"} for f in fields)
             elif hit or heading:
                 result["rows"].append(entry)
+            if "随件原文" in entry:
+                _crosswalk(question,quote,rows,entry["类型"],result["rows"],statements,result["warnings"])
     if compare and not fields:
         result["warnings"].append("未取得可匹配的表头指标。")
     if verified:

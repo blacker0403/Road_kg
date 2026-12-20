@@ -48,7 +48,7 @@ def test_reasoning_schema_prohibits_new_sources_and_limits_the_plan(tmp_path,mon
     sub=spec["properties"]["checks"]["items"]
     assert sub["properties"]["source"]["enum"]==[TITLE]
     assert sub["additionalProperties"] is False
-    for n,axes in enumerate(([AXIS],[dict(AXIS,source="虚构来源")],[dict(AXIS,check="实测费用为23万元")],[],[AXIS]*4)):
+    for n,axes in enumerate(([{"source":TITLE,"focus":"共同作业窗口"}],[dict(AXIS,source="虚构来源")],[dict(AXIS,check="实测费用为23万元")],[],[AXIS]*4,[AXIS])):
         def send(ep,body):
             content=json.dumps(dict(question="",outcome="partial",explanation="check",checks=axes))
             return 200,json.dumps(dict(model=q.MODEL,choices=[dict(finish_reason="stop",message={"content":content})])).encode()
@@ -56,17 +56,31 @@ def test_reasoning_schema_prohibits_new_sources_and_limits_the_plan(tmp_path,mon
         d=client.decide(ctx,"session",n+1)
         assert d.explanation=="核对本次数据。"
         assert len(d.checks)==(1 if n==0 else 0)
-        panel=render_plan(d.checks,{TITLE:"E1"})
+        panel=render_plan(d.checks,{TITLE:"E1"},ctx["判读任务"])
         if n:
             assert not panel
         else:
             assert panel["rows"][0]["依据"]=="E1" and "作业窗口" in panel["summary"]
             assert "应急通道" in panel["rows"][0]["核验办法"]
-            assert not render_plan(d.checks,{"虚构来源":"E1"})
-    assert client.calls==5
+            assert not render_plan(d.checks,{"虚构来源":"E1"},ctx["判读任务"])
+    assert client.calls==6
 
 
 def test_local_rows_or_a_closed_workbook_never_become_free_form_model_evidence():
     assert not plan_for([REQUEST],{"工作单与情景试算":{"source_conflict":True}},DATA)
     assert not plan_for([REQUEST],{"工作单与情景试算":{"status":"infeasible"}},DATA)
     assert not plan_for(["只做规范原文定位。"],{"规范与随件核对":{"verified":1}},DATA)
+
+
+def test_model_cannot_invert_verified_deadlines_or_authorize_payment():
+    from pavement_knowledge.agent_v5.orchestration_v5_5.interpretation import verified_checks
+    sheet = "工作单与情景试算"
+    plan = plan_for(["比较交件方案，判断并行计量是否满足约定。"],{**INFO,sheet:{"feasible_count":1}},DATA)
+    choice = {"source":sheet,"focus":"入选约束"}
+    assert not verified_checks([dict(choice,when_true="逾期仍可使用")],plan)
+    assert not verified_checks([dict(choice,source=TITLE)],plan)
+    checks = verified_checks([choice,{"source":TITLE,"focus":"计量边界"}],plan)
+    result = render_plan(checks,{sheet:"E2",TITLE:"E1"},plan)
+    assert "不能作为可用缓冲" in result["summary"] and "不能凭列值齐全并行计费" in result["summary"]
+    assert "逾期仍可使用" not in result["summary"]
+    assert not render_plan(checks,{sheet:"E2",TITLE:"E1"},{"核验选项":{}})

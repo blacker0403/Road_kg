@@ -15,7 +15,7 @@ from .changes import compare_turns
 from .delivery import compose
 from .briefing import briefing
 from .scope import select
-from .routing import label_references, route, scope_issue, topic
+from .routing import label_references, route, scope_issue, selected_documents, topic
 from .private_qwen import InferenceError
 from .sources import Sources, file_hash
 from .tabular import analyze_table
@@ -25,6 +25,11 @@ from .reconcile import compare_registers, compare_positions
 from .review import review_sources
 from .screening import screen_needs
 from .diagnosis import diagnose
+from .evidence_review import review_records
+from .dossiers import TITLE as DOSSIER_TITLE, analyze_dossiers
+from .unit_scenarios import analyze_unit_scenarios
+from .closed_scenarios import analyze_closed_scenarios
+from .decision_review import TITLE as REVIEW_TITLE, review_decision
 from .projection import aliases_for, project_evidence, project_text
 from .constraint_audit import audit as audit_constraints
 from .interpretation import plan_for, render_plan
@@ -46,18 +51,22 @@ def _validate(item):
 
 def _calculate(original, followups, rows, instructions, attachments=(), *, interval=None, provisional=False):
     active = "\n".join(dict.fromkeys([original, *followups]))
+    instructions = selected_documents([original,*followups],instructions,attachments)
     plan = route([original, *followups], instructions, attachments)
     tasks = []
     if rows:
         tasks.append(("指标与原表核查", analyze_table, (active, rows), {"bound_scope": True, "bound_interval": interval}))
-    for title, tool in (("工作单与情景试算", analyze_worksheet), ("基准与假设对照", analyze_scenarios),
+    for title, tool in (("工作单与情景试算", analyze_worksheet), ("分段费用与方案对照", analyze_unit_scenarios),
+                        ("基准与假设对照", analyze_scenarios), ("委托假设核验", analyze_closed_scenarios),
+                        (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision),
                         ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
                         ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs),
-                        ("跨年与成因核查", diagnose)):
+                        ("跨年与成因核查", diagnose), ("逐项证据对照", review_records)):
         tasks.append((title, tool, (original, rows), {"followups": followups}))
     tasks.append(("规范与随件核对", analyze_anchors, (active, rows), {}))
     bound = {analyze_table: plan.statistical, analyze_worksheet: plan.worksheet,
-             analyze_anchors: plan.anchors, review_sources: instructions}
+             analyze_anchors: plan.anchors, review_sources: instructions, analyze_dossiers: instructions}
+    owns_costs = False
     for title, tool, args, extra in tasks:
         if provisional and tool is not analyze_table:
             # Measurements may be described provisionally. Only a standalone annual
@@ -65,7 +74,7 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
             if tool is not analyze_worksheet or not re.search(r"(?m)^\s*\|?\s*新增额度\s*\|",plan.worksheet):
                 continue
             args = (original, [])
-        if plan.table_only and tool is not analyze_table:
+        if plan.table_only and tool not in (analyze_table, analyze_dossiers):
             continue
         if tool is analyze_worksheet and (plan.ambiguous or (issue := scope_issue(plan.worksheet,rows))):
             if plan.ambiguous:
@@ -73,12 +82,16 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
             yield title,dict(applicable=True,complete=False,summary=issue,rows=[],
                              evidence={"source_conflict":plan.ambiguous,"scope_conflict":not plan.ambiguous},warnings=[issue])
             continue
+        if tool is analyze_scenarios:
+            extra["unit_prices_handled"] = owns_costs
         try:
             value = _validate(tool(*args, instructions=bound.get(tool, ""), **extra))
         except (ArithmeticError, ValueError, TypeError, IndexError, KeyError, OverflowError):
             value = dict(applicable=True, complete=False, rows=[], evidence={}, summary="",
                          warnings=[f"{title}未能核准输入，请检查字段、单位或范围。"])
         if value["applicable"]:
+            if tool is analyze_unit_scenarios:
+                owns_costs = bool(value["evidence"].get("owns_unit_costs"))
             yield title, value
 
 
@@ -195,11 +208,20 @@ class Assistant(Sources):
             tools.append(("范围核对",dict(complete=False,rows=coverage,evidence={"matched":len(rows)},
                           warnings=[],summary=f"已匹配 {len(rows)} 条，按年、路线和方向列出原表覆盖情况。")))
         tables, summaries, evidence_brief = [], [], {}
+        # Quarantine contradictions before they become artifacts, evidence,
+        # recommendations or inputs for a future turn. Keep independent work.
+        conflicts = []
+        by_title = {}
         for title, value in tools:
+            if problem := audit_constraints(requests, title, value):
+                conflicts.append(f"{title}未通过独立核验，{problem}")
+                steps.append(f"{title}存在冲突，未发布该表。")
+                continue
             warnings.extend(value["warnings"])
             summary = value["summary"]
             if summary:
                 summaries.append(summary)
+                by_title[title] = summary
             if not value["rows"] and not value["evidence"]:
                 continue
             evidence_brief[title] = {"完成子任务": value["complete"], **value["evidence"]}
@@ -236,17 +258,15 @@ class Assistant(Sources):
         context = {"委托": projected[0], "已补充的用户条件（后者优先）": projected[1:],
                    "本地计算摘要（指标仅统计有效值）": project_evidence(evidence_brief),
                    "已载入检测表": bool(rows), "补充资料份数": len(attachments)}
+        ready = [name for name,_ in tables if name in by_title and name in evidence_brief]
+        if len(ready)>1 and not conflicts:
+            context["可作主项的成果"] = ready
         if gaps:
             context["所选范围未见记录的检测年"]=gaps
+        warnings.extend(conflicts)
+        constraint_issue = " ".join(conflicts)
         brief = briefing(requests, evidence_brief, warnings)
-        constraint_issue = ""
-        for title, value in tools:
-            constraint_issue = audit_constraints(requests, title, value)
-            if constraint_issue:
-                break
-        if constraint_issue:
-            warnings.append(constraint_issue)
-        interpretation_plan = plan_for(requests, evidence_brief, rows)
+        interpretation_plan = {} if constraint_issue else plan_for(requests, evidence_brief, rows)
         if interpretation_plan:
             context["判读任务"] = interpretation_plan
         may_ask = brief.ask
@@ -270,25 +290,34 @@ class Assistant(Sources):
         else:
             result["local_only"] = True
             steps.append("离线核算，未调用模型。")
+        if decision and decision.primary and decision.primary in context.get("可作主项的成果",[]):
+            # Order verified deliverables only. The model cannot change any cell or
+            # promote a draft's status by choosing it as the main subject.
+            title=decision.primary
+            summaries.remove(by_title[title])
+            summaries.insert(0,by_title[title])
+            tables.sort(key=lambda t:t[0]!=title)
+            steps.append(f"按本轮委托先列{title}，其余证据保留在后。")
         parts = []
         infeasible = any(v["evidence"].get("status") == "infeasible" for _, v in tools)
         guide = compose(decision, thread, allow_question=may_ask) if decision else None
         conditional = None
         if decision and interpretation_plan and decision.checks:
             refs = {item["title"]: item["id"] for item in evidence}
-            conditional = render_plan(decision.checks, refs)
+            conditional = render_plan(decision.checks, refs, interpretation_plan)
             if conditional:
-                parts.append(conditional["summary"])
                 steps.append("已将模型意见限制为基于本轮证据的条件核验方案。")
+        if constraint_issue:
+            guide = None
         if infeasible:
             guide = None
             steps.append("全部排期未通过资金核验，只列本地验算与缺口。")
         if constraint_issue:
-            parts.append("本轮条件与核算结果存在可核对冲突。已保留本地表格，未沿用冲突的推荐。")
+            parts.append("冲突表未发布，其余可核结果保留。"+constraint_issue)
         if guide and guide.question:
             parts.append(guide.question)
             result["clarification"] = guide.question
-        if not evidence_brief:
+        if not evidence_brief and not constraint_issue:
             # No model or fallback provider can turn missing observations into a site finding.
             parts.append(brief.choices["consult"])
         elif guide and guide.explanation and guide.explanation != brief.choices.get("check"):
@@ -298,7 +327,9 @@ class Assistant(Sources):
         if selection.scope_note:
             parts.insert(0,selection.scope_note)
         parts.extend(scope_warnings)
-        parts.extend(summaries)
+        if conditional:
+            parts.append(conditional["summary"])
+        parts = [*summaries, *parts]
         if guide and guide.question:
             status = "needs_clarification"
         elif guide and (decision.outcome == "clarify" or not guide.explanation):
