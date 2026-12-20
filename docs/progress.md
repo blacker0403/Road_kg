@@ -2486,3 +2486,27 @@ R19 已封存，开发团队复核为 A47、B14、C38、Q0、F0、E1，主要交
 - `node --test tests/agent_v5/test_v55_ui.mjs` 通过 8 项。临时回环服务 18821 使用两份合成表和四个会话。内网 Qwen 8 次均成功，共 5,027 tokens。错峰车次依次为 3,000、2,000、3,000。CSV 和 JSON 的数字一致，HTML 完整表可打开，1366 与 390 像素逐格验证预览、正文、键盘焦点与刷新。重启后 8 轮原始结果一致，混合项目导入被拒且项目清单不变。已关闭临时服务，未重启 8782。
 - 临时独立复算脚本 `independent21.py` 以种子 2026122021 验证 600 组区间并集、5,773 条记录的重叠状态、600 组调查比选、1,200 种错峰顺序、300 组同口径与 300 组异口径推演，全部相符。分向与可见数字核验脚本另有 38 项合成回归。通过 `uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only`，主线 468 项、Phase E 376 项无漂移，V5.5 候选清单摘要 `d6764ed5287dea7c714981a573d77839df6c99aa0e651f15d2289de8fd22b4fa`。
 - 下一批使用独立受限目录和账本，保留旧抽样驱动，事先核验新版驱动及原评分程序。完整运行、字段复算和逐题复核均须单独通过。
+
+<a id="agent-v55-r21"></a>
+### 2026-12-20　Agent V5.5 R21 达到本地辅助试用门槛
+
+**结论**　`4516e66` 通过本批预先约定的技术、来源、阻断、主要交付、基础核验和大表字段检查。可由经办人在本机进行原表核对和条件试算。涉及分期取舍、评级贡献、验收与工程判断的结论须人工复查。停止本轮功能迭代，未启动下一批，未替换 8782 服务。[使用说明、分层结果和人审重点](agent_v5_5.md#r21-随机复测与试用范围)
+
+- **抽样。** 排除 R20 后从 300 题中按新种子随机抽 100 题，无放回。种子 `e84b405dba438ac435ff1ec71e27b39f4e2eabd0e779afad46ca075b5478b59e`，题单 SHA-256 `bb1673af1d348cea8971f45eda431848816f5bb57669b654f6123080f298b867`。与上批名额、输入和题目摘要交集均为零。均在更早的开发轮次出现过，23 个关联簇中最大一簇占 76 题。结果限于本批开发复测。
+- **作答。** 模型 `qwen4-35b-a3b`，上下文配置 262,144。100 个独立会话、151 轮，100 题正常结束。产品 151 次、138,603 tokens，控制端独立 48 次、43,846 tokens。错模型、账本差额、未结算、项目改动均为零。原始快照 SHA-256 `93c95b8ff17d7391abd97421d3d02d3b4e7366f2c1dff469594329c7001e5e15`，回读核对 1,388 件执行证据。
+- **审读。** 三名 Astra 分组首审，另两名不看首审结论复核 24 题，3 处分档分歧由汇总人复查后维持原判。A55、B18、C26、Q0、F1、E0。主要交付 73/100，L1 必要核验 29/29，阻断 0。L2 主要交付 22/39，L3 为 22/32。大表首末轮各 41/41，点名各 32/32，业务主项只完成 2/8。开发团队审读不能代替独立工程师盲评。
+- **补充核验。** 可见材料末轮复算和全轮 1,506 项关系检查未发现不符。基准 CSV 在挂载前将短横线与空白合并，单独用 8 行原始合成 CSV 确认工作台保留缺项标记及实测零。补充脚本、判分分歧、测试记录和合成演示等 32 件存入本机受限目录，文件清单 SHA-256 `123fe63294b8816739b0447a6ecf4f00b669cf53c56b61564c7b45f893e5fec5`。
+- **回归。** 以下命令以独立临时目录执行。Agent 全套 2,536 项通过，其中 V5.5 专项单独执行 1,797 项通过。Chromium 8 项通过。真实内网 Qwen 工作台 4 个会话 8 轮通过，见上节合成演示。固定版本全仓 2,819 项通过，旧版工作簿测试 1 项失败、2 项初始化错误，本机缺 `spreadsheets/container_tools`。Phase E 只读校验主线 468 项、评估 376 项、九份 F0 及未暴露基准，无漂移。未修改冻结代码或盲评包。
+
+界面测试使用已安装的 Playwright。运行时 `NODE_PATH` 指向包含它的 `node_modules`，`PLAYWRIGHT_BROWSERS_PATH` 指向该版本的 Chromium 缓存。
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src
+uv run --offline --no-sync python -B -m pytest -p no:cacheprovider \
+  --basetemp="$(mktemp -d /private/tmp/roadkg-v55-check.XXXXXXXX)" \
+  --tb=short -W error::FutureWarning -q tests/agent_v5
+CHROME_CHANNEL=chromium node --test tests/agent_v5/test_v55_ui.mjs
+uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+评测目录 `B=results/research/road_benchmark/qwen4_random_20261220_v1`，程序目录 `P="$B/程序_v2"`。本批依次执行抽样、挂载、项目准备、锁定、作答、独立账本检查、归档、回读、逐字段复算、可见材料导出及交付审读。复核命令为 `uv run --offline --no-sync python -B "$P/assess.py" R21 --check`，已与独立分组汇总核对。`randomize.py --verify`、`verify_trials.py` 及 `shasum -a 256 -c "$B/R21数值程序.sha256"` 均通过。下次若另行授权开发，保留本批并另抽新样本。
