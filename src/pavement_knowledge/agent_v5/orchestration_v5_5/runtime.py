@@ -26,7 +26,7 @@ from . import commission_actions, incident_scope, tradeoffs
 from .routing import label_references, route, scope_issue, selected_documents, topic
 from .private_qwen import InferenceError
 from .sources import Sources, file_hash
-from .tabular import analyze_table
+from .tabular import analyze_table, observation_rows
 from .worksheet import analyze_worksheet
 from .scenario_checks import analyze_scenarios
 from .reconcile import compare_registers, compare_positions
@@ -66,13 +66,19 @@ def _validate(item):
     return item
 
 
-def _calculate(original, followups, rows, instructions, attachments=(), *, interval=None, provisional=False):
+def _calculate(original, followups, rows, instructions, attachments=(), *, interval=None, provisional=False,
+               table_rows=None):
+    question = "\n".join([original, *followups])
+    if table_rows is None:
+        table_rows = rows
+        rows = observation_rows(question, rows)
     active = "\n".join(dict.fromkeys([original, *followups]))
     instructions = selected_documents([original,*followups],instructions,attachments)
     plan = route([original, *followups], instructions, attachments)
     tasks = []
-    if rows:
-        tasks.append(("指标与原表核查", analyze_table, (active, rows),
+    if table_rows:
+        # The table also needs the denominator before categorical selection.
+        tasks.append(("指标与原表核查", analyze_table, (question, table_rows),
                       {"bound_scope": True, "bound_interval": interval, "provisional": provisional}))
     for title, tool in (("工作单与情景试算", analyze_worksheet), ("分段费用与方案对照", analyze_unit_scenarios),
                         ("年度资金约束与分配", funding_choices), (SERVICE_TITLE, analyze_service_horizon),
@@ -253,8 +259,12 @@ class Assistant(Sources):
             warnings.append(selection.scope_note)
         tools = [(incident_scope.TITLE,_validate(event_report))] if event is not None else []
         if rows or event is None:
+            table_rows = rows
+            rows = observation_rows("\n".join(requests), table_rows)
+            if len(rows) != len(table_rows):
+                steps.append(f"分类条件核验后，{len(rows)}条进入逐段分析。")
             tools.extend(_calculate(requests[0], requests[1:], rows, instructions, attachments,
-                                    interval=interval,provisional=bool(selection.scope_note)))
+                                    interval=interval,provisional=bool(selection.scope_note),table_rows=table_rows))
         if rows and not tools and scope_warnings:
             # A narrowing or expansion may be meaningful even without a metric.
             # Expose only the count and the missing dimensions, never assume a score.

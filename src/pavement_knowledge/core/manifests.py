@@ -25,7 +25,7 @@ MARKOV_SHA256 = "e40a91f24ee2d68e8a4359b4f0a2b121c9db23a9fcea697b0742ff8da4e57b7
 
 
 LOCK = "configs/thesis_evaluation_v3/mainline_v5_5_sha256.json"
-LOCK_SHA256 = "09f385225292143d7ddc5ca2590793ae3650b84f1addb96587f0e2af27543424"
+LOCK_SHA256 = "7dc1f6503c6311309530df0bad4dbe4827b3b97c45d3c098565717a38057cd3d"
 
 
 def mainline_lock(root):

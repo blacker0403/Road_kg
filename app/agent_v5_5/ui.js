@@ -101,7 +101,9 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("触阈判定")) {
+  if (columns.includes("入选组合")) {
+    first = ["区间","方案","入选组合","试算费用万元","恢复后分","有效提升分","起点分","指标","长度公里","同段被支配"];
+  } else if (columns.includes("触阈判定")) {
     first = ["情景","指标","情景年份","年末值","触阈规则","判据界值分","触阈判定","区间首次满足年","首次满足分","算式"];
   } else if (columns.includes("基准核验") && columns.includes("匹配状态")) {
     first = ["类型","年份","方向","路面","前期行号","后期行号","起点m","终点m","匹配状态","基准核验","前转后行号","后溯前行号","后期减前期偏移m"];

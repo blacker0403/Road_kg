@@ -46,3 +46,39 @@ def test_truncated_price_list_and_invalid_values_never_silently_zip():
               BASE.replace("6、20分", "6%、20%"), BASE.replace("8万、33万", "8万、-33万")):
         r = solve(q)
         assert not r["complete"] and not any(row.get("试算费用万元") is not None for row in r["rows"])
+
+
+def test_tradeoff_identities_are_bound_to_rows_not_just_prose():
+    result=solve()
+    comparison=[(r["区间"],r["方案"],r["入选组合"]) for r in result["rows"]]
+    assert comparison[0][-1]=="组合1、组合2" and comparison[1][-1]==""
+    assert comparison[2][-1]=="组合1" and comparison[3][-1]=="组合2"
+    assert "12万元" in result["summary"] and "37万元" in result["summary"]
+    assert "最低58分" in result["summary"] and "最低72分" in result["summary"]
+    assert "增加25万元" in result["summary"]
+    assert "每段选一项" in result["summary"] and "不含" in result["summary"]
+
+
+def test_no_joint_price_for_overlapping_intervals_or_ambiguous_units():
+    for note in (BASE.replace("K3+000","K2+300"), BASE.replace("K2+100到K2+600、K3+000到K4+000","K5-K6、K6-K7")):
+        data=solve(note)
+        assert len(data["rows"])==4
+        assert all("入选组合" not in r for r in data["rows"])
+        assert "未合计" in data["summary"]
+
+
+def test_tied_equal_cost_strategies_and_zero_cost_are_not_unique():
+    data=solve(BASE.replace("8万、33万","0万、0万"))
+    assert "同价同效" in data["summary"] and "0万元" in data["summary"]
+    assert "唯一" not in data["summary"]
+    assert {r["入选组合"] for r in data["rows"]}=={"组合1",""}
+
+
+def test_disjoint_short_form_provenance_and_multiple_breakpoints():
+    result=solve("K3至K17共14公里，按假设匹配措施组合。K3-K5、K7-K8、K12-K16，PQI分别为62、85、76。"
+                 "候选工法为清理、表处、补强，PQI分别提升3、10、22分，费用分别每公里3万、7万、12万。")
+    assert len(result["rows"])==9
+    assert all("入选组合" in row for row in result["rows"])
+    assert "21万元" in result["summary"] and "最低65分" in result["summary"]
+    assert "55万元" in result["summary"] and "最低84分" in result["summary"]
+    assert "7公里" in result["summary"] and "14公里" not in result["summary"]

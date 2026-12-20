@@ -77,6 +77,7 @@ def recovery_matrix(text, out, notes, warnings):
     except (ValueError, ArithmeticError, IndexError):
         warnings.append("请逐列核实区段、初始分、工法、分值增量和每公里单价的顺序、数量与单位，未自行补齐。")
         return
+    start = len(out)
     for (span, length), score in zip(spans, scores, strict=True):
         space = 100-score
         gains = [min(method.gain, space) for method in methods]
@@ -96,6 +97,70 @@ def recovery_matrix(text, out, notes, warnings):
             notes.append(f"{span}起点{_fmt(score)}分，按百分制最多提高{_fmt(space)}分，保留{'、'.join(kept)}供比较。")
     notes.append("按给定次序配对工法、增分与单价，再逐段交叉试算。若另一方案初投不高、有效提升不小且至少一项更优，则本项被支配。"
                  "相同恢复水平先比较低投入，追求更高恢复时再核追加费用。")
+    if "组合" in text or "搭配" in text:
+        _bundles(out[start:], spans, notes, warnings)
     if any(length is None for _, length in spans):
         warnings.append("短桩号单位未核，保留每公里报价，不报区段总额。")
     warnings.append("仅比较假设恢复值。逐次追溯还需同段施工日期、工法台账和前后检测。组合落地前另核结构适用性与预算。")
+
+
+def _bundles(matrix, spans, notes, warnings):
+    """Minimize the sum of independent site costs for an attainable floor.
+
+    For each floor, a feasible bundle must clear it at every site. The least
+    expensive qualifying row at each site therefore minimizes the sum. Ties
+    prefer the higher score, then the first declared name as an example.
+    """
+    if len(spans)<2:
+        return
+    bounds=sorted((_number_km(a),_number_km(b)) for label,_ in spans for a,b in _BOUNDS.findall(label))
+    if (len(bounds)!=len(spans) or any(length is None for _,length in spans)
+            or any(b>c for (_,b),(c,_) in zip(bounds,bounds[1:]))):
+        warnings.append("桩号单位待核或区段重叠，未合计跨段费用，仅保留各段试算。")
+        return
+    sites={label:[] for label,_ in spans}
+    for row in matrix:
+        sites[row["区间"]].append(row)
+
+    def price_key(row):
+        return row["试算费用万元"],-row["恢复后分"]
+
+    def choose(floor):
+        return [min((r for r in group if r["恢复后分"]>=floor),key=price_key) for group in sites.values()]
+
+    def lowest(bundle):
+        return min(r["恢复后分"] for r in bundle)
+
+    cheap=choose(0)
+    high=min(max(r["恢复后分"] for r in site) for site in sites.values())
+    floors=(lowest(cheap),(lowest(cheap)+high)/Decimal(2),high)
+    total_length=sum(length for _,length in spans)
+    notes.append(f"仅比较所列{len(spans)}段共{_fmt(total_length)}公里，每段选一项，假设可独立施工，"
+                 "不含未报价的共用费用。先比较最低投入，再看把最弱段提高到两端分值中点或可达最高水平的最低费用。")
+    assigned={id(r):[] for r in matrix}
+    last_cost=last_score=None
+    count=0
+    tied=False
+    for floor in floors:
+        if last_score is not None and floor<=last_score:
+            continue
+        bundle=choose(floor)
+        cost=sum(r["试算费用万元"] for r in bundle)
+        score=lowest(bundle)
+        count+=1
+        label=f"组合{count}"
+        for item in bundle:
+            assigned[id(item)].append(label)
+            tied |= sum(price_key(x)==price_key(item) for x in sites[item["区间"]])>1
+        detail="、".join(r["区间"]+"用"+r["方案"] for r in bundle) if len(spans)<=5 else "各段工法见表"
+        more=f"，较上一组合增加{_fmt(cost-last_cost)}万元" if last_cost is not None else ""
+        notes.append(f"{label}，{detail}，合计{_fmt(cost)}万元，恢复后最低{_fmt(score)}分{more}。")
+        last_cost,last_score=cost,score
+    for row in matrix:
+        row["入选组合"]="、".join(assigned[id(row)])
+    if tied:
+        notes.append("存在同价同效选项，按列出顺序示例，其他同效项仍可复核。")
+    if count>1:
+        notes.append(f"优先控制初投时复核组合1，优先改善最弱段时复核组合{count}。")
+    else:
+        notes.append("最低投入的组合已达到本组假设下可实现的最高最低分。")
