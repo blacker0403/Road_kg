@@ -32,7 +32,7 @@ REVIEWS = {
         "计划岗追溯前后版和变更依据，交付岗核清单引用及影响范围，接收岗核签收和未结事项。"),
     "引用时效": Review(("分析起年","分析止年","计划年度","编制截止日","资料可用日"),"计划资料岗",
         "分析周期按起止年含端点核对。检测年和标准施行日均不能代替报告选期，年差不能直接判过期。",
-        "核报告原件选期、年度计划引用版本及资料可用日，晚于编制截止日的记录仅供后续复核。"),
+        "核报告原件选期、年度计划引用版本及资料实际可用日，晚于编制截止日的记录仅供后续复核。"),
     "病害定位": Review(("病害桩号m","轮迹位置","车辙深度","检测日期","检测方法"),"现场检测岗",
         "RDI和区间均值不能确定病害点、轮迹带或槽深。区间外及边界点先核桩号基准和归属。",
         "同向同车道复位轮迹断面，分列左右轮迹槽深及单位，核设备标定、横断面原始曲线与重复测量偏差。"),
@@ -248,3 +248,18 @@ def catalogue(requests):
         word in turn for turn in requests for word in (name,*subjects.get(name,()),
             *(k for k in spec.fields if len(k)>=4 and not k.isascii())))]
     return sorted(candidates,key=relevance,reverse=True)[:6]
+
+
+def verify(receipt, tasks, rows):
+    """Check the full (task, physical row) relation before publishing any row."""
+    items=receipt.get("rows") if isinstance(receipt,dict) else None
+    if not isinstance(items,list) or len(items)!=len(tasks)*len(rows) or not rows:
+        raise ValueError("未逐段核验")
+    for index,item in enumerate(items):
+        name=tasks[index//len(rows)]
+        src=rows[index%len(rows)]
+        if (not isinstance(item,dict) or item.get("核查事项")!=name
+                or item.get("建议复核岗位")!=REVIEWS[name].owner
+                or any(item.get(key)!=src.get(key) for key in _LOCATION)
+                or any(item.get(k)!=_score(src,k) for k in _SCORES if k in src)):
+            raise ValueError("证据来源不匹配")

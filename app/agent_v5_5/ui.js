@@ -101,7 +101,15 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("主项")) {
+  if (columns.includes("调档等待工作日")) {
+    first = ["年份","上行行号","下行行号","上行PQI减下行","路径","首轮范围","全案工时上限","调档等待工作日","排查步骤","取舍依据"];
+  } else if (columns.includes("承载核验")) {
+    first = ["行号","年份","原表构造物","承载核验","构造物核验","交通核验","资金核验","提前条件"];
+  } else if (columns.includes("判据指标")) {
+    first = ["行号","方向","判据指标","原测值","单位","比较方式","判据界值","原分减界值","单项判定","双向需求","范围核查"];
+  } else if (columns.includes("累计损失分年")) {
+    first = ["来源","指标","基期年","基期分","推演年","推演分","累计损失分年","累计损失下界分年","累计损失上界分年","依据"];
+  } else if (columns.includes("主项")) {
     first = ["行号","年份","指标","原列状态","原列值","原列单位","组内复核位次","原表分值","与前段差分","与后段差分",
       "建议断面m","候选作业段","作业段范围米","原表PCI等级","弯沉核对","既有路网对照","暂记处理","补调处理","对照布点"];
   } else if (columns.includes("陈述年份")) {
@@ -129,6 +137,7 @@ function reviewJump(item, box) {
   const target = box.querySelector(".scroll");
   const label = new Map([["委托事项逐段核验","逐段核验"],["工法与分期条件对照","工法与分期对照"],
     ["委托假设核验","假设核验"],["分段判断与复核依据","分段复核"],
+    ["现场排查与处置约束","排查约束"],["逐段判据与分向需求","分向判据"],["养护等待期轨迹与累计损失","等待损失"],
     ["主项逐段复核","主项复核"],["补充陈述与原表对照","口述对照"],["项目取舍与分期核查","项目取舍"]]).get(item.title);
   if (!target || !label) return null;
   const jump = element("button", "查看"+label+" ↓", "worksheetJump");
@@ -258,7 +267,7 @@ function artifact(item) {
         const value = Object.hasOwn(record, field) ? record[field] : null;
         const cell = row.insertCell();
         cell.textContent = value == null ? "—" : typeof value === "boolean" ? (value ? "是" : "否") : String(value);
-        if (["未核字段","复核办法","用户补充待核","条件判断","核验路径","现场核对","待补或复核","复测范围","对照布点","执行条件","暂记处理","补调处理","次年动作","取舍依据","待补项","核验条件","偏差风险","应核原件"].includes(field)) cell.classList.add("auditText");
+        if (["未核字段","复核办法","用户补充待核","条件判断","核验路径","现场核对","待补或复核","复测范围","对照布点","执行条件","暂记处理","补调处理","次年动作","取舍依据","待补项","核验条件","排查步骤","提前条件","偏差风险","应核原件"].includes(field)) cell.classList.add("auditText");
         if (field === "核验状态" || field === "核验" || (value === true && ["用户点选", "目标优选"].includes(field))) cell.className = "emphasis";
       }
     }

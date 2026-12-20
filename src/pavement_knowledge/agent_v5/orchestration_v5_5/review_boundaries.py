@@ -237,8 +237,8 @@ def scenario_review(text,rows,instructions):
             length=_overlap(a,b,*_span(pair)) if pair and a is not None else None
             out.append(_entry(r,"工序交叉","两份合同、工序起止日期、移交时差、分期付款和可用额度",
                               交叉区内m=length,核查意见="区外记录不能定位施工交叉" if length==0 else "复核交叉区实际工序及窗口"))
-        if re.search("护栏[^。；]{0,20}加铺前",text):
-            notes.append("依委托先换护栏，再移交加铺。若护栏完成加移交时间晚于加铺开工，应核分段调整，资金按同期支付峰值与可用额核对。")
+        # Only operation_windows resolves precedence from the active turns.
+        notes.append("核对护栏与加铺的合同工序。若前序完成加移交时间晚于后序开工，应核分段调整，资金按同期支付峰值与可用额核对。")
     return out,notes
 
 

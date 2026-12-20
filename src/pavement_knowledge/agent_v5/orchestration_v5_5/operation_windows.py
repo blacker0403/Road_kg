@@ -164,27 +164,37 @@ def _interfaces(text, out, notes):
     action = r"(?:更换|维修|安装|施工|修复|养护|工程|作业)?"
     edge = re.compile(rf"({trades}){action}(先于|早于|晚于|后于|→)(?:路面)?({trades})")
     ordered = re.compile(rf"先(?:做|施工|更换|安装)?({trades}){action}[，,]?(?:再|后)(?:做|施工|更换|安装)?(?:路面)?({trades})")
+    relative = re.compile(rf"({trades}){action}(?:必须|需|须|要|得)?在(?:路面)?({trades}){action}(前|后)完成")
     dependencies = {}
     for turn in text.splitlines():
-        seen=set()
-        links = [f"{b}→{a}" if op in ("晚于","后于") else f"{a}→{b}" for a,op,b in edge.findall(turn)]
-        links.extend(f"{a}→{b}" for a,b in ordered.findall(turn))
-        for link in links:
-            pair = frozenset(link.split("→"))
-            if len(pair) == 2:
-                if pair in seen and dependencies[pair]!=link:
-                    out.append(dict(核查项="依赖冲突",前置关系=dependencies[pair]+"、"+link,核验="相互前置"))
-                    notes.append("同轮出现相互前置的工序，先确认有效顺序，暂不排期。")
-                    return True
-                seen.add(pair)
-                dependencies[pair] = link
-    joint = bool(dependencies or (re.search("交安|安全设施|护栏|排水|标线|照明",text)
+        current = {}
+        for clause in re.split(r"[。；;]|[，,](?!再|后)", turn):
+            if "前置关系已撤回" in clause:
+                dependencies.clear()
+                current.clear()
+                clause = clause.rsplit("前置关系已撤回", 1)[1]
+            if any(word in clause for word in ("是否", "能否", "还是", "未确定", "？", "?")):
+                continue
+            links = [(b,a) if op in ("晚于","后于") else (a,b) for a,op,b in edge.findall(clause)]
+            links.extend(ordered.findall(clause))
+            links.extend((a,b) if pos=="前" else (b,a) for a,b,pos in relative.findall(clause))
+            for before,after in links:
+                pair = frozenset((before,after))
+                if len(pair) == 2:
+                    current.setdefault(pair, set()).add((before,after))
+        dependencies.update(current)
+    for links in dependencies.values():
+        if len(links)>1:
+            out.append(dict(核查项="依赖冲突",前置关系="、".join("→".join(link) for link in sorted(links)),核验="相互前置"))
+            notes.append("同轮出现相互前置的工序，先确认有效顺序，暂不排期。")
+            return True
+    edges = [next(iter(links)) for links in dependencies.values()]
+    joint = bool(edges or (re.search("交安|安全设施|护栏|排水|标线|照明",text)
                   and re.search("路面|加铺|铺筑",text) and re.search("合并|共用|分开|协同|同步|工序|时序",text)))
     if joint:
-        relation = "、".join(dependencies.values()) or "未指定"
+        relation = "、".join("→".join(edge) for edge in edges) or "未指定"
         graph=TopologicalSorter()
-        for link in dependencies.values():
-            before,after=link.split("→")
+        for before,after in edges:
             graph.add(after,before)
         try:
             graph.prepare()
@@ -228,7 +238,9 @@ def _interfaces(text, out, notes):
 
 
 def analyze_operations(original, rows, *, followups=(), instructions="", worksheet=None):
-    text = re.sub(r"[ \t　]","",_replay(original,followups))
+    changes = [re.sub(r"(?:撤销|取消|撤回)(?:全部)?前置关系(?=[。；，,;]|$)", "前置关系已撤回", t)
+               for t in followups or ()]
+    text = re.sub(r"[ \t　]","",_replay(original,changes))
     out,notes,warnings = [],[],[]
     sheet = worksheet or {}
     impact=cumulative_impact(text,out,notes)

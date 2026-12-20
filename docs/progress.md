@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-20）
 
-> **阅读提示**　按时间正序追加。最新记录见 [V5.5 第七批随机样本](#agent-v55-r07-20261220)，此前为 [V5.5 第六批随机样本](#agent-v55-r06-20261220)，此前为 [V5.5 第五批随机样本](#agent-v55-r05-20261220)，此前为 [V5.5 第四批随机样本](#agent-v55-r04-20261220)，此前为 [V5.5 第三批随机样本](#agent-v55-r03-20261220)，此前为 [V5.5 随机评测与交叉复核](#agent-v55-r02-20261220)，此前为 [V5.3 评审修复与复验](#agent-v53-review-20261217)，此前为 [V5.3 地区规划与人工确认](#agent-v53-20261217)、[V5.2 对话快捷命令](#agent-v5-slash-20261217)、[V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [V5.5 第十批随机样本](#agent-v55-r10-20261220)，另见 [V5.5 各批对照](agent_v5_5.md#开发测评记录) 和 [V5.5 第七批随机样本](#agent-v55-r07-20261220)，此前为 [V5.5 第六批随机样本](#agent-v55-r06-20261220)，此前为 [V5.5 第五批随机样本](#agent-v55-r05-20261220)，此前为 [V5.5 第四批随机样本](#agent-v55-r04-20261220)，此前为 [V5.5 第三批随机样本](#agent-v55-r03-20261220)，此前为 [V5.5 随机评测与交叉复核](#agent-v55-r02-20261220)，此前为 [V5.3 评审修复与复验](#agent-v53-review-20261217)，此前为 [V5.3 地区规划与人工确认](#agent-v53-20261217)、[V5.2 对话快捷命令](#agent-v5-slash-20261217)、[V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -2429,3 +2429,15 @@ R08 在 `7e929ce` 上重新随机抽取 100 题。种子为 `07aa0f74eddde6b4cad
 - 两组独立措辞的合成委托各有 7/8 选中预期主项。第一组遗漏调级，第二组遗漏病害处置。后补交付核验，合成用例和上述工作台已验证。该记录不计入随机评测。
 - 在本机临时目录运行 `uv run --offline --no-sync python -B "$H/independent10.py"`，种子 2026122010，以整数栅格、分级计数、直接枚举及剩余额度分别复算 250 组，共 1,000 组通过。
 - `uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only` 主线 417 和评估 376 项均无漂移。V5.5 候选清单摘要 `091ba810d71d5d21e76c10e40717f9d2bf2537c79b49a88073a974ccc137ce2b`。下一轮以新提交重新锁定随机样本。
+
+<a id="agent-v55-r10-20261220"></a>
+## Agent V5.5 随机评测 R10 与任务交接（2026-12-20）
+
+提交 `49d1a85`，每批独立随机抽取 100 题。运行 `uv run --offline --no-sync python -B "$B/程序/assess.py" R10 --check` 核对本机 `results/research/road_benchmark/qwen4_random_20261220_v1` 的归档。内网 Qwen 156 次调用，99 题有有效响应，无技术失败、阻断或未结算。A52、B17、C28、Q1、F1、E1，主要交付 69/100，L1 必要核验 23/23。历史已见 97 题。末轮分向统计自动核验 38/54，另 16 项另行回算原表相符，范围追加的证据不足，未改原判。主项、大表均未达标。三段首审、逐题复核及 `原表独立复算补记.json` 只留在本机。本批逐题位置、缺失表示限制及下一版分工见 [复核说明](agent_v5_5.md#r10-随机评测)。
+
+按第 1 章的混合编排、第 2 章的有效上下文、第 4 章的任务工具以及第 7、10 章的任务级复核与交接组织后续实现。先限定工具，再由模型选取，补核明确委托并按实际输入逐行验收。主项和工作单在同轮分别绑定证据。两项合成复现曾触发引用缺失，现已通过。另补计量条件继承、工序关系、逐项验收、双向假设边界、延期损失、次年调查、排查资源及专项支出复核。
+
+- 运行 `uv run --offline --no-sync python -B "$H/independent11.py"`，固定合成复算种子 2026122011，以整数分值、逐年扣减和双向同址配对独立复算 1,200 组阈值、300 组等待期、300 组现场排查，全部通过。该种子仅供合成回归。
+- 内网模型 10 个合成委托均收到有效响应，9 个主项选择与预期一致，另 1 个病害补调由本地补核。临时 18793 工作台另发 4 次合成请求，共 2,308 tokens，账本均正常。验证阈值更新、撤销、缺失方向、等待损失、键盘聚焦、CSV 下载和重新载入。临时服务已关闭，正式工作台未改。
+- `CHROME_CHANNEL=chromium node --test tests/agent_v5/test_v55_ui.mjs` 离线 8 项通过。Phase E 的 `uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only` 主线 426 和评估 376 项均无漂移，候选清单摘要 `e89c0e0049295b1753cbbeaed9bcc94151003eb735d341ce0bdb4d58a4e5a835`。
+- 在 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src` 及独立临时目录下运行 `uv run --offline --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$D" --tb=short -W error::FutureWarning -q tests/agent_v5 -o addopts=''` 全量 1,980 项通过。单跑 `tests/agent_v5/test_v55_*.py` 共 1,241 项通过。下批按新种子抽样，不重答旧批或调换试题。

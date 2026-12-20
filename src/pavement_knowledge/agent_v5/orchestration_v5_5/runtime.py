@@ -35,7 +35,10 @@ from .dossiers import TITLE as DOSSIER_TITLE, analyze_dossiers
 from .unit_scenarios import analyze_unit_scenarios
 from .closed_scenarios import analyze_closed_scenarios
 from .longitudinal import analyze_longitudinal
-from . import review_actions
+from . import review_actions, task_handoff
+from .investigation import TITLE as INVESTIGATION_TITLE, analyze_investigation
+from .criteria import TITLE as CRITERIA_TITLE, analyze_criteria
+from .delay_effects import TITLE as DELAY_TITLE, analyze_delay
 from .operation_windows import analyze_operations
 from .decision_review import TITLE as REVIEW_TITLE, review_decision
 from .program_comparison import TITLE as PROGRAM_TITLE, analyze_program
@@ -69,9 +72,10 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
     for title, tool in (("工作单与情景试算", analyze_worksheet), ("分段费用与方案对照", analyze_unit_scenarios),
                         ("年度资金约束与分配", funding_choices),
                         ("基准与假设对照", analyze_scenarios), ("委托假设核验", analyze_closed_scenarios),
-                        ("跨期变化与情景取舍", analyze_longitudinal), ("通行与施工安排对照", analyze_operations),
+                        ("跨期变化与情景取舍", analyze_longitudinal), (DELAY_TITLE, analyze_delay), ("通行与施工安排对照", analyze_operations),
                         ("工法与分期条件对照", analyze_alternatives), (PROGRAM_TITLE, analyze_program),
                         (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision), (CLAIM_TITLE, analyze_claims),
+                        (CRITERIA_TITLE, analyze_criteria), (INVESTIGATION_TITLE, analyze_investigation),
                         ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
                         ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs),
                         ("跨年与成因核查", diagnose), ("逐项证据对照", review_records),
@@ -96,7 +100,7 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
             continue
         if tool is analyze_unit_scenarios and owns_costs:
             continue
-        if tool in (analyze_longitudinal, analyze_operations, analyze_alternatives, analyze_program):
+        if tool in (analyze_longitudinal, analyze_delay, analyze_operations, analyze_alternatives, analyze_program):
             extra["worksheet"] = worksheet
         if tool is analyze_worksheet and (plan.ambiguous or (issue := scope_issue(plan.worksheet,rows))):
             owns_costs = True
@@ -280,8 +284,8 @@ class Assistant(Sources):
         ready = [name for name,_ in tables if name in by_title and name in evidence_brief]
         comparison = None
         if tradeoffs.SHEET in ready and not conflicts:
-            receipt = next(p for name,p in tables if name==tradeoffs.SHEET)
-            comparison = tradeoffs.prepare(requests,receipt["rows"],evidence_brief[tradeoffs.SHEET])
+            sheet_receipt = next(p for name,p in tables if name==tradeoffs.SHEET)
+            comparison = tradeoffs.prepare(requests,sheet_receipt["rows"],evidence_brief[tradeoffs.SHEET])
             if comparison:
                 context["比较维度"] = list(comparison.axes)
         if len(ready)>1 and not conflicts:
@@ -302,16 +306,12 @@ class Assistant(Sources):
         context["仍可询问"] = may_ask
         context["前轮已问"] = [project_text(t["result"]["clarification"],aliases) for t in thread
                                if t["result"].get("clarification")][-4:]
-        required_job = None
+        handoff = task_handoff.Handoff()
         if (rows and not constraint_issue and not selection.scope_note and len(rows)<=50000
                 and not route(requests,"").table_only):
-            if missions := commission_actions.offer(rows):
-                context["主项工具"] = missions
-                required_job = commission_actions.required_job(requests,missions,rows)
-                if required_job:
-                    context["已明确的逐项交付"] = required_job
-            if menu := review_actions.catalogue(projected):
-                context["本地核查工具"] = menu
+            handoff=task_handoff.prepare(projected,rows)
+            handoff.describe(context)
+        required_job=handoff.required
         decision, fault = None, None
         if self.client:
             try:
@@ -335,7 +335,7 @@ class Assistant(Sources):
             steps.append(f"按本轮委托先列{title}，其余证据保留在后。")
         mission_issue = ""
         mission = getattr(decision,"assignment","")
-        if required_job and mission in ("",commission_actions.DEFAULT) and not fault:
+        if required_job and mission!=required_job and not fault:
             mission=required_job
             steps.append("本轮明示的对照尚需逐行核查，已补入交付。")
         if mission and mission != commission_actions.DEFAULT and mission in context.get("主项工具",()):
@@ -359,19 +359,24 @@ class Assistant(Sources):
                     summaries.insert(0,by_title[title])
                     tables.sort(key=lambda t:t[0]!=title)
                     steps.append(f"已核对主项与{len(rows)}条输入的逐行对应。")
-        if decision and decision.work and context.get("本地核查工具"):
-            work = review_actions.work_list(list(decision.work),context["本地核查工具"])
-            audit = review_actions.execute(work,rows,requests)
-            if audit:
-                title=review_actions.TITLE
-                audit=_validate(audit)
+        work=handoff.reviews(getattr(decision,"work",()))
+        if work:
+            title=review_actions.TITLE
+            try:
+                audit=review_actions.execute(work,rows,requests)
+                review_actions.verify(audit,work,rows)
+                _validate(audit)
+            except (ArithmeticError,ValueError,TypeError,IndexError,KeyError):
+                issue="逐段证据核验与输入不符，未发布该表"
+                warnings.append(issue)
+                mission_issue="。".join(filter(None,(mission_issue,issue)))
+            else:
                 tools.append((title,audit))
                 publish_item(title,audit)
                 if title in by_title:
                     steps.append("按委托核对"+"、".join(work)+"，逐项保留原值与未决依据。")
-                    # A supplementary review cannot displace the selected primary result.
         if comparison and not conflicts:
-            value=_validate(comparison.render(getattr(decision,"axis",""),receipt["evidence_id"]))
+            value=_validate(comparison.render(getattr(decision,"axis",""),sheet_receipt["evidence_id"]))
             publish_item(tradeoffs.TITLE,value)
             steps.append("先按整套约束筛选，再逐项计算各方案与可行最优值的差距。")
         prior=thread[-1]["result"] if thread else None

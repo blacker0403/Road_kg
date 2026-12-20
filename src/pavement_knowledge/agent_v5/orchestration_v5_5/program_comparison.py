@@ -137,6 +137,27 @@ def _fund_types(singles,records,out,notes,warnings):
         warnings.append("检测分值用于定位表观状况，不能证明专项准入或允许调拨。")
 
 
+def _fund_conflicts(singles,rows,out,notes,warnings):
+    """A candidate that cites a segment is a lead, never a payment or a reservation."""
+    linked=defaultdict(list)
+    for code,r in singles.items():
+        if r["原表已配对"]:
+            for source in sorted(_refs(r["工作"],r["来源"])):
+                linked[source].append(code)
+    for row in rows:
+        ref=str(row.get("行号",""))
+        codes=linked.get(ref,[])
+        info={k:row.get(k) for k in ("行号","原表行号","文件物理行号","年份",*_SITE,"起点m","终点m","长度m","原表PQI等级")}
+        direction=("多候选同引，查原用途是否撤列及变更前后明细" if len(codes)>1 else
+                   "核已列支科目及剩余额度，查是否影响其他段" if codes else "未直接引用，仍须核全线调拨和余额")
+        out.append(dict(info,核查项="专项冲突核查",来源=ref,对应候选="、".join(codes) or None,核验="资金流水待核",
+                        原表PQI=_score(row,"PQI"),重复计列金额=None,被挪用金额=None,取舍依据=direction))
+    notes.append(f"逐段排查{len(rows)}条，原表行被多个候选引用{sum(len(v)>1 for v in linked.values())}处。"
+                 "互斥备选不能相加为实付，其他段未被引用也不代表没有挤占。核原专项明细、变更冲回、日常科目和支付凭证，逐笔按项目及工程量去重。"
+                 "同量两边仍列支时先隔离重复项。仅在同口径余额因变更减少且能追到来源时列资金影响。")
+    warnings.append("未核实账目流向，不能判断已经挪用或完全无冲突。")
+
+
 def _payments(singles, records, out, notes, warnings):
     for code,row in singles.items():
         name=row["工作"]
@@ -264,6 +285,8 @@ def analyze_program(question,rows,*,followups=(),instructions="",worksheet=None)
             _funding(text,singles,pairs,out,notes,warnings)
         if "专项" in text and any(t in text for t in ("归属","归口","列支","分配","冲突")):
             _fund_types(singles,records,out,notes,warnings)
+        if "专项" in text and any(t in text for t in ("挪用","重复计列","重复列支")):
+            _fund_conflicts(singles,rows,out,notes,warnings)
         if any(k in text for k in ("支付","结算","估价误用")):
             _payments(singles,records,out,notes,warnings)
         if any(k in text for k in ("时序","衔接","连续作业","绕行","班组互斥")):

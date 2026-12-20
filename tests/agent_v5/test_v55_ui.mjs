@@ -301,7 +301,9 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
   const items = [
     {title:"主项逐段复核",preview:[{路线:"甲",年份:2025,行号:"行乙",指标:"纵缝",原列值:0,原列状态:"零值",主项:"病害复核"}]},
     {title:"补充陈述与原表对照",preview:[{来源:"口述",影响:"待核",陈述年份:2024,指标:"PCI",陈述值:89,原表值:88,条件差额分:1,核查项:"补充分项"}]},
-    {title:"项目取舍与分期核查",preview:[{本年动作:"复核",保留方案:"甲",核查项:"增量缺口",待加入:"丙",新增缺口:0,资源单位:"万元",合选核验:"资源可行"}]}
+    {title:"项目取舍与分期核查",preview:[{本年动作:"复核",保留方案:"甲",核查项:"增量缺口",待加入:"丙",新增缺口:0,资源单位:"万元",合选核验:"资源可行"}]},
+    {title:"逐段判据与分向需求",preview:[{原分减界值:0,行号:"行乙",方向:"上行",判据指标:"PCI",单项判定:"等值端点待核"}]},
+    {title:"养护等待期轨迹与累计损失",preview:[{累计损失分年:0,推演年:2030,指标:"PQI",来源:"本轮假设"}]}
   ];
   const sessions=[{session_id:"s0",project_id:"empty",title:"主项复核"}];
   const turns=[{message:"对照复核",result:{delivery_status:"partial",answer:"核对原表。",artifacts:items}}];
@@ -316,12 +318,12 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
   await page.goto(base);
   await page.click("#menu");
   await page.locator("#history button").click();
-  for (const [i,label] of ["主项复核","口述对照","项目取舍"].entries()) {
+  for (const [i,label] of ["主项复核","口述对照","项目取舍","分向判据","等待损失"].entries()) {
     await page.getByRole("button",{name:"查看"+label+" ↓"}).press("Enter");
     const box=page.locator(".scroll").nth(i);
     assert.ok(await box.evaluate(el=>document.activeElement===el));
     const keys=await box.locator("th").allTextContents();
-    assert.equal(keys[0],i===0?"行号":"核查项");
+    assert.equal(keys[0],["行号","核查项","核查项","行号","来源"][i]);
     assert.equal(keys.length,Object.keys(items[i].preview[0]).length);
     if (i!==1) assert.ok((await box.locator("td").allTextContents()).includes("0"));
   }

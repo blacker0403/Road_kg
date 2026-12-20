@@ -104,29 +104,47 @@ def _measurement(text, notes):
     metric = "(?:" + "|".join(SCORES) + ")"
     metrics = rf"{metric}(?:(?:和|与|、|及){metric})*"
     text = re.sub(r"[ \t]", "", text.upper())
-    rules = re.findall(rf"排他约定(?:已)?(?:涵盖|包括|包含)({metrics})|({metric})为计量唯一依据", text)
-    added = re.findall(rf"(?:另加|新增|另增|增加|追加)({metrics})", text)
-    if rules:
-        group, single = rules[-1]
-        allowed = set(_metrics(group or single))
-        notes.append(f"原约定以{single}为唯一计量依据。" if single else f"按末次约定，排他范围为{group}。")
-        if added:
-            requested = _metrics(added[-1])
+    rule = re.compile(rf"排他约定(?:已)?(?:涵盖|包括|包含|改为)({metrics})|({metric})为计量唯一依据")
+    addition = re.compile(rf"(?:另加|新增|另增|增加|追加|附加(?:计量)?(?:条件|项)(?:调整为|改为|为))"
+                          rf"(?:[\u4e00-\u9fff]{{0,8}}?指标)?({metrics})")
+    allowed = requested = None
+    for turn in text.splitlines():
+        for clause in re.split("[，,。；;]", turn):
+            match = rule.search(clause)
+            if match:
+                allowed = _metrics(match[1] or match[2])
+            if "排他约定已撤回" in clause:
+                allowed = []
+            if "附加条件已撤回" in clause:
+                requested = []
+            new = addition.search(clause)
+            if new:
+                requested = None if clause[new.end():].startswith(("或", "还是")) else _metrics(new[1])
+    if allowed:
+        notes.append(f"原约定以{allowed[0]}为唯一计量依据。" if len(allowed)==1
+                     else f"按末次约定，排他范围为{'、'.join(allowed)}。")
+        if requested:
             inside = "、".join(k for k in requested if k in allowed)
             outside = "、".join(k for k in requested if k not in allowed)
             if inside:
                 notes.append(f"{inside}已在范围内，再列同一要求属于重复条件，新增价款或扣款须另核。")
             if outside:
                 notes.append(f"{outside}不在约定范围内，若另设独立计量条件则与排他范围冲突。")
+        elif requested == []:
+            notes.append("附加条件已撤回，不再按原附加项判冲突。")
         else:
             notes.append("新增项未明确，无法认定重复或冲突。")
         notes.append("仅作为质量核查的参考项不改变原计量条件。")
+    elif allowed == []:
+        notes.append("排他约定已撤回，须核有效范围后再判断附加条件。")
     notes.append("分项值可并列核查，不构成独立计量授权。核定有效合同、补充约定及工程量归属前不得重复计量。")
 
 
 def review_records(question, rows, *, followups=(), instructions=""):
     result = dict(applicable=False,complete=False,rows=[],summary="",warnings=[],evidence={})
-    text = _replay(question, followups)
+    changes = [re.sub(r"(?:取消|撤销|撤回)(附加条件|排他约定)(?=[。；，,;]|$)", r"\1已撤回", t)
+               for t in followups or ()]
+    text = _replay(question, changes)
     if not rows or len(rows)>256:
         return result
     yearly = any(x in text for x in ("纵向对比","纵向比较","可比性","指标中断","口径差异","季节性偏差",

@@ -22,7 +22,7 @@ STRUCTURE="新旧结构弯沉对照布点"
 LOTS="连续标段合分与作业衔接"
 NETWORK="新增路线与既有路网字段核对"
 _SCORES=("PQI","PCI","RQI","RDI","PBI","SRI","PSSI")
-_RANK={f"按{k}低分与邻段复核":k for k in _SCORES}
+RANK_METRICS={f"按{k}低分与邻段复核":k for k in _SCORES}
 _DEFECTS=("纵缝","横缝","坑槽")
 _ID=("行号","原表行号","文件物理行号","年份","路线","管理段","地区","方向","车道","起点m","终点m")
 _GROUP=("年份","路线","管理段","地区","方向","车道","路面","技术等级","评分版本","检测方法")
@@ -43,7 +43,7 @@ def offer(rows):
         options.extend((RUT,STRUCTURE,LOTS))
     if "路线" in columns:
         options.append(NETWORK)
-    options.extend(name for name,k in _RANK.items() if k in columns)
+    options.extend(name for name,k in RANK_METRICS.items() if k in columns)
     return options if len(options)>1 else []
 
 
@@ -78,7 +78,7 @@ def _group(row,metric=None):
 
 
 def _rank(job,rows,out,notes,warnings):
-    field=_RANK[job]
+    field=RANK_METRICS[job]
     groups=defaultdict(list)
     for row in rows:
         groups[_group(row,field)].append(row)
@@ -241,7 +241,7 @@ def fulfil(job,rows):
     if not job or job==DEFAULT or job not in offer(rows):
         return None
     notes,out,warnings=[],[],[]
-    if job in _RANK:
+    if job in RANK_METRICS:
         _rank(job,rows,out,notes,warnings)
     elif job==DEFECT:
         _defects(rows,out,notes,warnings)
@@ -266,8 +266,8 @@ def audit(receipt,rows,job):
     if not size or len(source)!=size*len(fields):
         return "未逐行覆盖原表"
     domain=defaultdict(list)
-    if job in _RANK:
-        metric=_RANK[job]
+    if job in RANK_METRICS:
+        metric=RANK_METRICS[job]
         for row in rows:
             if (value:=_score(row,metric)) is not None:
                 domain[_group(row,metric)].append(value)
@@ -277,7 +277,7 @@ def audit(receipt,rows,job):
         original=rows[index%size]
         if r.get("核查项")!=job or any(r.get(k)!=original.get(k) for k in _ID):
             return "主项来源键不一致"
-        if job in _RANK:
+        if job in RANK_METRICS:
             score=_score(original,metric)
             valid=all(_text(original.get(k)) for k in ("年份","路线","方向"))
             rank=bisect_left(domain[_group(original,metric)],score)+1 if score is not None and valid else None

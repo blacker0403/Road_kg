@@ -230,6 +230,35 @@ def _diagnostic(text, rows, data, notes):
                      "复测接近或超过经核定的临界值时先做结构专项，证据未闭合前不据满分推迟或直接大修。")
 
 
+def _next_period(rows, data, notes):
+    """Only the latest unique observation per unit can seed next year's triage."""
+    latest=defaultdict(list)
+    for i,row in enumerate(rows):
+        if _addressable(row):
+            latest[_location(row)].append(i)
+    eligible=[]
+    for indexes in latest.values():
+        year=max(_year(rows[i]) for i in indexes)
+        matches=[i for i in indexes if _year(rows[i])==year]
+        if len(matches)!=1:
+            continue
+        item=data[matches[0]]
+        candidates={f:item.get(f+"年变化分") for f in ("PCI","PQI")}
+        falling=[f"{f}变化{v:+g}分" for f,v in candidates.items() if v is not None and v<0]
+        available=all(v is not None for v in candidates.values())
+        advice=("列入预防养护计划初筛，优先复核" if falling else
+                "两项未见下降，跟踪并核现场风险" if available else "待补同址可比分项，先安排资料复核")
+        item.update(下一年度=year+1,次年初筛=advice,初筛依据="、".join(falling) or (
+            "同址相邻年两项均未下降" if available else "相邻年有效对照不全"))
+        eligible.append(item)
+    if eligible:
+        flagged=[r for r in eligible if "优先复核" in r["次年初筛"]]
+        refs="、".join(str(r.get("行号","待定位")) for r in flagged[:6])
+        notes.insert(0,f"次年初筛以各段最新唯一观测为准。{len(eligible)}段中有{len(flagged)}段的PCI或PQI较上年下降，"
+                     +("优先复核"+refs+"。" if refs else "未筛出该类下降段。")
+                     +"本次仅决定调查次序，仍需核病害深度、结构和实际工法条件。")
+
+
 def review_decision(question, rows, *, followups=(), instructions=""):
     result = dict(applicable=False,complete=False,rows=[],summary="",warnings=[],evidence={})
     text = _replay(question,followups).upper()
@@ -299,6 +328,8 @@ def review_decision(question, rows, *, followups=(), instructions=""):
                                 if tier==1 else f"第{tier}批核查，排除安全与结构异常后再比预防处治和继续观察")
             item["预防路径"] = "结构与病害调查支持、仅有轻微表层问题时比较预防措施"
             item["修复路径"] = "局部破损或深层损坏经核实后，按范围与层位比选修复措施"
+    if intent.intervention and "预防" in text and any(k in text for k in ("下一年度","下一养护年度","次年","下年度","明年")):
+        _next_period(rows,data,notes)
     if intent.contribution:
         _component_findings(data, notes, fields)
         notes.append("逐段按有效分项低值先查，相同分并列。分数高低只作复核线索，"
