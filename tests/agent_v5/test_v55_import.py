@@ -136,3 +136,11 @@ def test_uncached_raw_metric_is_marked_and_blank_retains_missing_state(src):
                            [2031,"S78",1000,1100,81,"=22+3",None]]})
     x=read(src,sheet)[0]
     assert x["横缝原列"]=="公式结果不可用" and x["纵缝原列"] is None and x["_formula_missing"]
+
+def test_raw_dashes_blank_zero_and_unobserved_survive_project_import(src):
+    from pavement_knowledge.agent_v5.orchestration_v5_5.tabular import analyze_table
+    data=read(src,f"{HEADER},RQI,RDI,PBI,SRI\n{BASE},-,0,,未检测\n")
+    assert data[0]["RQI"]=="-" and data[0]["RDI"]==0
+    output=analyze_table("逐条列出RQI、RDI、PBI、SRI原列及缺项",data)["rows"][0]
+    assert output["RQI原始状态"]=="短横线" and output["PBI原始状态"]=="空白"
+    assert output["SRI原始状态"]=="未检测" and output["RDI"]==0

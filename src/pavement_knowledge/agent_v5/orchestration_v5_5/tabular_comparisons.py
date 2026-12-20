@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from .tabular_plan import compile_plan
+from .station_anchors import verify as verify_station_anchors
 from collections import defaultdict
 
 
@@ -267,8 +268,15 @@ def supplemental_details(data, question, dimensions, fields, units, warnings):
             return flagged, (f"同桩候选{count}对，待复核{len(flagged)}条。按路线、方向、车道和年对分组，"
                              "至少4个可比值时，以绝对变化的上四分位数加1.5倍四分位距作为探索性复核界。"
                              "同时列出未配对与缺项，不能据此认定病害突变。")
-        warnings.add("缺少起算基准或断链校核资料，同桩仅为候选映射。")
-        return entries, f"同桩候选{count}对，另有{len(entries)-count}项待核。仅按原桩号对照，未换算起算基准。"
+        translated = verify_station_anchors(entries, data, dimensions)
+        warnings.add("起算基准、断链及编码规则须对照原件，同桩仅为候选映射。")
+        if any(word in question for word in ("起算基准","编码规则","桩号编码")):
+            for item in entries:
+                for field in fields:
+                    item.pop(field+"变化",None)
+        return entries, (f"同桩候选{count}对，另有{len(entries)-count}项待核。两点平移候选{translated}对。"
+                         "逐段核两期编码规则、同名基准点及校核点的桩号和断链表。仅当两点的后期减前期偏移相同、"
+                         "控制区间无断链且平移后两端唯一对应，才列前转后与后溯前行号。未核实前不作统一定位。")
     if re.search("连续.{0,8}(?:区段边界|桩号边界|段落边界)|划出区段|相邻.{0,8}合并成连续", question):
         chains = _chains(data, dimensions)
         if "合并成连续" in question:

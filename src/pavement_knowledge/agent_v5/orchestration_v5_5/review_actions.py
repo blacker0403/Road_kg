@@ -161,21 +161,28 @@ def execute(actions,rows,requests):
     notes, output = [], []
     private = bool({"独立签认","计划变更与交接"}.intersection(tasks))
     corrections = {} if private else _corrections(requests,rows)
+    subject = "".join(requests).upper()
+    same_metric = [m for m in ("PQI","PCI") if m+"等级" in subject and
+                   any(word in subject for word in ("对应","匹配","同一指标","分值与","数值与","评分与"))]
+    focus = same_metric[0] if len(same_metric)==1 and not any(
+        m in subject for m in ("PQI","PCI") if m not in same_metric) else ""
     for name in tasks:
         spec = REVIEWS[name]
         missing = Counter()
         different = paired = 0
+        own_grade = focus if name=="分项一致性" else ""
+        fields = (focus,"原表"+focus+"等级","评分版本") if own_grade else spec.fields
         for r in rows:
             item = {k:r[k] for k in (*_LOCATION,*_LABELS) if k in r}
             item.update(核查事项=name,建议复核岗位=spec.owner)
-            absent = [k for k in spec.fields if not _present(r,k)]
+            absent = [k for k in fields if not _present(r,k)]
             if name=="缺测与补测":
                 measured = [k for k in _SCORES if k in r or k in requests[0]]
                 unavailable = [k for k in measured if not _present(r,k)]
                 item["缺测指标"] = "、".join(unavailable) or "所核列未见空值"
                 item["追查路径"] = ("先核批次原件，无法恢复时补测" if unavailable else "保留原列，核实来源")
                 absent.extend(unavailable)
-            for k in spec.fields:
+            for k in fields:
                 if _present(r,k) and k not in _SCORES:
                     sensitive = private or k in _IDENTITIES or k.endswith(("编号","版本","依据","记录"))
                     item[k] = "有登记，权限待核" if sensitive else r[k]
@@ -186,20 +193,31 @@ def execute(actions,rows,requests):
             if claim and name not in {"独立签认","引用时效","病害定位","检测间隔"}:
                 item["用户补充待核"] = "；".join(claim[-3:])
             _score_card(r,item)
+            if own_grade:
+                has_score, has_label = _present(r,focus), _present(r,"原表"+focus+"等级")
+                item.update(核对指标=focus,等级对照="分数与原等级同列可查，分界待核" if has_score and has_label
+                            else "分数缺项" if not has_score else "原等级缺项",
+                            复核办法="按检测当期适用评分版本逐项核分级区间及端点，不以其他分项等级代核")
+                paired += int(has_score and has_label)
             _pair(r,item,name)
             paired += item["等级对照"] in ("原列分级不同","原列分级相同")
             different += item["等级对照"]=="原列分级不同"
             output.append(item)
         headline = f"{name}逐段核验{len(rows)}条。"
-        if name in ("分项一致性","预防养护"):
+        if own_grade:
+            headline += f"{focus}与原表同指标等级同时有值{paired}条。"
+        elif name in ("分项一致性","预防养护"):
             headline += f"原列PQI与PCI等级配对{paired}条。"
             headline += f"其中等级不同{different}条。" if paired else "不能判断等级是否一致。"
         if missing:
-            headline += "待核字段及缺项数为"+"、".join(f"{k} {n}条" for k,n in missing.most_common(7))+"。"
+            headline += ("原表缺项数为" if name=="引用时效" else "待核字段及缺项数为")+"、".join(f"{k} {n}条" for k,n in missing.most_common(7))+"。"
         else:
             headline += "字段有记录，原件及适用性仍待核。"
         detail = enrich(name,requests,rows,output[-len(rows):],_present)
-        notes.append(headline + detail + spec.rule + spec.action)
+        if own_grade:
+            notes.append(headline+"按检测当期适用的分级界线和端点逐段重核，缺少经核实的分级依据，不能认定错级。")
+        else:
+            notes.append(headline + detail + spec.rule + spec.action)
     return dict(applicable=True,complete=False,rows=output,summary="\n".join(notes),
                 warnings=[],evidence={"row_count":len(output),"needs_review":True})
 

@@ -82,3 +82,38 @@ def test_never_report_raw_measured_defect_when_only_index_exists():
 def test_geometry_and_length_units_are_independent_of_relevant_question_phrasing():
     r = analyze_table("按方向汇总各年检测长度，单位为公里", [obs(1),obs(2)])
     assert r["rows"][0]["长度km"] == .2
+
+def control_pair():
+    def row(year, shift, name, **changes):
+        return {**obs(1,year), "起点m":100+shift,"终点m":200+shift,"基准点编号":"桥西",
+                "校核点编号":"桥东","基准点桩号m":shift,"校核点桩号m":300+shift,
+                "桩号编码规则":name,"断链核验":"无断链",**changes}
+    return [row(2031,0,"旧版"),row(2033,16,"新版")]
+
+
+def test_translation_two_independent_checks_no_change_to_original_location():
+    a,b=control_pair()
+    r=analyze_table("核对两期桩号编码映射表及起算基准", [a,b], instructions=NOTE)
+    hits=[w for w in r["rows"] if w["类型"]=="桩号对照"]
+    assert len(hits)==2 and "两点平移候选1对" in r["summary"]
+    assert hits[0]["前转后行号"]==b["行号"] and hits[1]["后溯前行号"]==a["行号"]
+    assert hits[0]["前转后起点m"]==116 and hits[1]["后溯前终点m"]==200
+    assert a["起点m"]==100 and b["终点m"]==216
+    assert not any("RQI变化" in w for w in hits)
+
+
+def test_unrelated_anchors_ambiguous_rows_and_wrong_side_never_translate():
+    a,b=control_pair()
+    for bad in [dict(基准点编号="另一座桥"),dict(断链核验="未知"),dict(校核点桩号m=317),
+                dict(方向="下行"),dict(路线="Q"),dict(车道="外侧"),dict(校核点桩号m="NaN"),
+                dict(桩号编码规则=""),dict(终点m=217),dict(基准点桩号m=150)]:
+        r=analyze_table("核对两期桩号编码映射表及起算基准",[a,{**b,**bad}], instructions=NOTE)
+        assert all("前转后行号" not in row and "后溯前行号" not in row for row in r["rows"])
+    r=analyze_table("核对桩号编码映射表",[a,b,{**b,"行号":"另一行"}], instructions=NOTE)
+    assert "前转后行号" not in str(r["rows"])
+
+
+def test_unsupported_origin_does_not_suggest_measurement_deltas():
+    r=analyze_table("跨期桩号编码规则不同，请列桩号对照表",[obs(1),obs(1,2024,49)], instructions=NOTE)
+    pair=next(w for w in r["rows"] if w["类型"]=="桩号对照")
+    assert "RQI变化" not in pair and "待核" in pair["基准核验"] and "断链" in r["summary"]

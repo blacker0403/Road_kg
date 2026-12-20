@@ -101,7 +101,15 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("候选介入年")) {
+  if (columns.includes("触阈判定")) {
+    first = ["情景","指标","情景年份","年末值","触阈规则","判据界值分","触阈判定","区间首次满足年","首次满足分","算式"];
+  } else if (columns.includes("基准核验") && columns.includes("匹配状态")) {
+    first = ["类型","年份","方向","路面","前期行号","后期行号","起点m","终点m","匹配状态","基准核验","前转后行号","后溯前行号","后期减前期偏移m"];
+  } else if (columns.includes("筛选结论")) {
+    first = ["行号","筛选结论","范围状态","年份","路线","方向","起点m","终点m","PQI","PCI","RQI"];
+  } else if (columns.includes("中间偏离分")) {
+    first = ["核查项","指标","行号","中间年","中间实测分","端点线性参照分","中间偏离分","两段反向","端点净变分"];
+  } else if (columns.includes("候选介入年")) {
     first = ["候选介入年","核查项","分析年","介入状态","低于门槛年数下界","低于门槛年数上界","年末SFC","严格低于门槛","支出项","道路现值万元","社会现值万元","合计现值万元","比较口径"];
   } else if (columns.includes("指标顺位") && columns.includes("责任岗位")) {
     first = ["行号","年份","指标","路径","指标顺位","组内批次","责任岗位","原始状态","资源安排","预留元","有值项依据","处置条件"];
@@ -136,7 +144,7 @@ function previewColumns(columns) {
   } else if (columns.includes("先核分项")) {
     first = ["行号","年份","先核分项","最快下降分项","最大年降分","核查顺序","后续候选","现场核对"];
   } else if (columns.includes("候选") && columns.includes("核验路径")) {
-    first = ["行号","年份","候选","条件判断","核验路径","待补或复核","病害原列"];
+    first = ["行号","年份","方向","路面","候选","备选工艺示例","条件判断","寿期核验","核验路径","估计状态","待补或复核","病害原列"];
   } else if (columns.includes("未核字段") && columns.includes("核查事项")) {
     first = ["行号", "核查事项", "核验状态", "未核字段", "用户补充待核", "建议复核岗位", "复核办法", "等级对照", "PQI减PCI"];
   } else if (columns.includes("方案") && columns.includes("费用元")) {
@@ -149,7 +157,8 @@ function previewColumns(columns) {
 
 function reviewJump(item, box) {
   const target = box.querySelector(".scroll");
-  const label = new Map([["委托事项逐段核验","逐段核验"],["工法与分期条件对照","工法与分期对照"],
+  const label = new Map([["工作单与情景试算","情景试算"],["指标与原表核查","原表核查"],["跨年与成因核查","跨年核查"],
+    ["委托事项逐段核验","逐段核验"],["工法与分期条件对照","工法与分期对照"],
     ["委托假设核验","假设核验"],["分段判断与复核依据","分段复核"],
     ["预测指标覆盖与检测条件复核","覆盖与条件"],["空间覆盖与插补核查","缺段与插补"],["同址病害与指标跟踪","病害跟踪"],
     ["抗滑介入时点与折现对照","介入时点"],["逐项追档与补测队列","补测队列"],
@@ -283,7 +292,7 @@ function artifact(item) {
         const value = Object.hasOwn(record, field) ? record[field] : null;
         const cell = row.insertCell();
         cell.textContent = value == null ? "—" : typeof value === "boolean" ? (value ? "是" : "否") : String(value);
-        if (["未核字段","复核办法","用户补充待核","条件判断","核验路径","现场核对","待补或复核","复测范围","对照布点","执行条件","暂记处理","补调处理","次年动作","取舍依据","待补项","核验条件","排查步骤","提前条件","偏差风险","应核原件"].includes(field)) cell.classList.add("auditText");
+        if (["未核字段","复核办法","用户补充待核","条件判断","核验路径","寿期核验","基准核验","现场核对","待补或复核","复测范围","对照布点","执行条件","暂记处理","补调处理","次年动作","取舍依据","待补项","核验条件","排查步骤","提前条件","偏差风险","应核原件"].includes(field)) cell.classList.add("auditText");
         if (field === "核验状态" || field === "核验" || (value === true && ["用户点选", "目标优选"].includes(field))) cell.className = "emphasis";
       }
     }

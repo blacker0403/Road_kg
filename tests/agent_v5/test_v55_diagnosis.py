@@ -92,3 +92,16 @@ def test_all_observed_scales_are_reported_even_when_several_have_tied_peaks():
     result = diagnose("跨年断裂点排查，核查PCI、RDI、PQI、PBI及维修记录衔接。",rows)
     assert all(f in result["summary"] for f in ("PCI","PQI","RDI","PBI"))
     assert "持平" in result["summary"] and "连续" in result["summary"]
+
+def test_sampling_endpoints_hide_reversal_use_real_time_and_never_impute():
+    rows=[obs(2027,76),obs(2023,80),obs(2024,68)]
+    q="按历史对照取样，逐年区分端点截面和中间截面。"
+    r=diagnose(q,rows,followups=["采用多截面对照"])
+    sample=[w for w in r["rows"] if w.get("核查项")=="取样截面对照"]
+    assert len(sample)==1
+    assert sample[0]["中间年"]==2024 and sample[0]["端点线性参照分"]==79
+    assert sample[0]["中间偏离分"]==-11 and sample[0]["端点净变分"]==-4 and sample[0]["两段反向"]
+    assert "新增检测" in r["summary"] and "2024年观测" in r["summary"]
+    for bad in ([rows[0],rows[1]],rows+[rows[-1]],rows[:-1]+[obs(2024,None)],
+                rows[:-1]+[obs(2024,62,方向="下行")],rows[:-1]+[obs(2024,62,检测单位="另一家")]):
+        assert not any("中间偏离分" in w for w in diagnose(q,bad)["rows"])

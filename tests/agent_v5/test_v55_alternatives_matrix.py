@@ -151,3 +151,29 @@ def test_candidate_overflow_never_substitutes_default_or_partial_choices():
     names = "、".join(f"工艺{i}" for i in range(100))
     a = analyze_alternatives("工艺选型矩阵，候选工艺为" + names, [site()])
     assert a["applicable"] and not a["rows"] and "分批比选" in a["summary"]
+
+def test_directional_life_does_not_imply_heavy_direction_or_years():
+    data=[site(年份=2031,方向="上行",弯沉原列=0,弯沉单位="0.01mm",RDI=0),
+          site("样乙",年份=2032,方向="下行",轴载=2,重车比例=0)]
+    r=analyze_alternatives("对比补强与铣刨加铺对重载方向剩余使用寿期的影响", data)
+    assert len(r["rows"])==4
+    a,b,c,d=r["rows"]
+    assert a["候选"]=="补强" and b["候选"]=="铣刨加铺"
+    assert a["弯沉原列"]=="0" and a["车辙评分"]==0 and a["弯沉单位"]=="0.01mm"
+    assert "承载层" in a["寿期核验"] and "再发" in b["寿期核验"]
+    assert all(row["延寿年数"] is None for row in r["rows"])
+    assert "同时有记录1条" in r["summary"] and "不能据评分" in r["summary"]
+    assert "2031年上行" in r["summary"] and "2032年下行" in r["summary"]
+    assert not r["complete"]
+
+
+def test_surface_specific_options_are_exemplars_and_named_candidates_win():
+    data=[site(),site("乙",路面="水泥混凝土"),site("丙",路面="水泥与沥青复合"),site("丁",路面=None)]
+    a=analyze_alternatives("请列路段工法选型矩阵",data)
+    assert [w["备选工艺示例"] for w in a["rows"]][:4]==[
+        "面层铣刨加铺","局部挖补基层后恢复面层","接缝清理与重新密封","局部换板并处治板底"]
+    assert all("待分清" in w["备选工艺示例"] for w in a["rows"][4:])
+    assert all("未核准" in w["候选依据"] for w in a["rows"])
+    b=analyze_alternatives("请列工法选型矩阵，比较热再生与结构补强",data)
+    assert all("备选工艺示例" not in w for w in b["rows"])
+    assert {w["候选"] for w in b["rows"]}=={"热再生","结构补强"}

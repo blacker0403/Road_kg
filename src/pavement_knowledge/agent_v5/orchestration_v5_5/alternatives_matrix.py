@@ -29,7 +29,7 @@ _PROFILES = {
     "待核": (("适用判据", "病害深度"), "核工艺对象、适用判据及病害层位"),
 }
 _TERMS = {
-    "结构": ("半刚性基层补强", "基层补强", "结构补强", "结构性修复"),
+    "结构": ("半刚性基层补强", "基层补强", "结构补强", "结构性修复", "补强"),
     "面层": ("铣刨加铺", "铣刨重铺", "面层铣刨加铺"),
     "预防": ("预防养护", "预防性养护", "预防处治"),
     "再生": ("热再生", "就地热再生", "就地再生", "冷再生", "就地冷再生"),
@@ -37,7 +37,7 @@ _TERMS = {
 }
 _GROUP = re.compile(r"(PCI|PQI|RQI)\s*(不低于|低于|≥|<)\s*(\d+(?:\.\d+)?)")
 _TARGET = ("比较", "比选", "对比", "取舍", "排序", "选型", "矩阵", "选哪", "适用方案", "先后", "时序")
-_LIFE = ("延寿", "等效寿命", "服务年限", "寿命差", "使用年限")
+_LIFE = ("延寿", "等效寿命", "服务年限", "寿命差", "使用年限", "使用寿期", "剩余寿期", "剩余寿命", "寿期影响")
 # Limit the Cartesian product, not the source records available to the other tools.
 _MAX_METHODS = 24
 _MAX_CELLS = 12000
@@ -148,7 +148,33 @@ def _entry(row, name, kind, group, low):
                 病害原列="、".join(sorted(types)) or None, **{k: _read(row, k) or None for k in fields})
 
 
-def _matrix(text, rows, methods, out, notes, warnings):
+def _surface_options(row, kind):
+    """Illustrative comparisons only. Never assign a design from a score."""
+    pavement = _read(row, "路面")
+    if "水泥" in pavement and "沥青" not in pavement:
+        if kind == "结构":
+            return "局部换板并处治板底", "核断板、错台及脱空范围，复查板底支承、接缝传荷和开放条件"
+        return "接缝清理与重新密封", "先核接缝失效和渗水，排除断板、脱空及支承失稳"
+    if "沥青" in pavement and "水泥" not in pavement:
+        if kind == "结构":
+            return "局部挖补基层后恢复面层", "核弯沉、钻芯、病害层位与排水，按实际损坏范围核开挖和分层恢复"
+        return "面层铣刨加铺", "先核病害仅限面层、剩余层完整性、加铺后标高与黏结条件"
+    return "待分清路面结构", "先核分界桩、复合铺装层位和实际处治对象，不套用单一路面工艺"
+
+
+def _life_conditions(row, kind):
+    if kind == "结构":
+        effect = "若先失效的是承载层，补强须延后结构触界才可能延寿；表层先失效时仍须核功能恢复"
+    else:
+        effect = "若病害限于面层，核铣刨深度能否覆盖损伤及恢复平整度；深层变形未消除时有再发风险"
+    return dict(寿期核验=effect, 车辙评分=_score(row, "RDI"),
+                弯沉原列=_read(row, "弯沉原列") or None, 弯沉单位=_read(row,"弯沉单位") or None,
+                轴载记录="有原列，核单位与时段" if _read(row,"轴载") else "未见有效原列",
+                重车比例记录="有原列，核分母与时段" if _read(row,"重车比例") else "未见有效原列",
+                延寿年数=None,估计状态="待核同口径处治后轨迹与失效判据")
+
+
+def _matrix(text, rows, methods, out, notes, warnings, *, illustrate=False):
     if len(rows) * len(methods) > _MAX_CELLS:
         # Summarize every supplied row, without presenting a cropped sample as the full matrix.
         coverage = Counter()
@@ -161,6 +187,7 @@ def _matrix(text, rows, methods, out, notes, warnings):
         warnings.append(f"{len(rows)}条记录与{len(methods)}项工法的逐行对照超过{_MAX_CELLS}行。"
                         "仅列全量字段覆盖和候选核查条件，需按年份、方向或桩段拆分后逐行比选。")
         return
+    compare_life = _has(text, _LIFE) and {"结构","面层"} <= set(methods.values())
     claims = reported_bases(text, rows, warnings) if "再生" in methods.values() else {}
     cut = _cut(text, warnings)
     counts = Counter()
@@ -180,6 +207,11 @@ def _matrix(text, rows, methods, out, notes, warnings):
             counts[group] += 1
         for name, kind in methods.items():
             entry = _entry(row, name, kind, group, low)
+            if illustrate:
+                example, check = _surface_options(row,kind)
+                entry.update(备选工艺示例=example,核验路径=check,候选依据="按原列路面举例，未核准适用")
+            if compare_life and kind in {"结构", "面层"}:
+                entry.update(_life_conditions(row,kind))
             if kind == "再生":
                 entry.update(recycling(row, claims))
             out.append(dict(site, 核查项="分段工法对照", 输入序号=i, **entry))
@@ -189,6 +221,18 @@ def _matrix(text, rows, methods, out, notes, warnings):
                      f"缺测待分{counts['缺测待分']}条。低分组先排查深层损伤，其余组仍需核承载。")
     elif any(r.get("组内相对低项") for r in out):
         notes.append("同年同向、同类路段按原口径分别排低值。PCI相对最低先查损伤深度，PQI单独偏低先查分项。")
+    if illustrate:
+        examples = list(dict.fromkeys(r["备选工艺示例"] for r in out if "备选工艺示例" in r))
+        notes.append("按路面分列待核工艺示例，含"+"、".join(examples)+"。先按病害层位排除不相符的工艺，再核材料、保通和费用。")
+    if compare_life:
+        counts = Counter((_read(r,"年份"),_read(r,"方向")) for r in rows)
+        groups = "、".join(f"{y or '未知'}年{d or '方向待核'}{n}条" for (y,d),n in sorted(counts.items())[:8])
+        notes.append(f"按年、方向分列原行（{groups}）。在同一荷载情景下，结构和功能中先触及失效界限者决定剩余寿期。"
+                     "承载不足先核补强能否推迟结构失效，只有面层受损时先核铣刨加铺的功能恢复。"
+                     "弯沉要核单位和测试条件，车辙评分不能作车辙深度。")
+        if _has(text,("重载","重车","轴载")):
+            paired = sum(bool(_read(r,"重车比例") and _read(r,"轴载")) for r in rows)
+            notes.append(f"重车比例与轴载原列同时有记录{paired}条，需同年同断面的分向交通分母与轴载谱，不能据评分或记录条数指定重载方向。")
     kinds = set(methods.values())
     if "结构" in kinds:
         notes.append("同桩承载不足时先核补强，承载稳定且损伤限于面层时优先比表层方案。PCI、PQI无法单独判定损伤深度。")
@@ -261,11 +305,13 @@ def analyze_alternatives(question, rows, *, followups=(), instructions="", works
     selection = _has(text, _TARGET) and _has(text, ("工法", "工艺", "补强", "养护", "修复", "再生", "铣刨", "处治"))
     targeted = "再生" in text and _has(text, ("筛选","重新筛","适合","适用","可选","可行"))
     methods = _methods(text) if selection or targeted else {}
+    illustrate = False
     if methods is None:
         warnings.append(f"候选工法超过{_MAX_METHODS}项，请分批比选。未截取部分候选排序。")
         methods = {}
     elif not methods and _has(text, ("工艺选型", "工法选型", "工法矩阵", "工艺矩阵")):
         methods = {"表层恢复方向": "修复", "结构处治方向": "结构"}
+        illustrate = True
         notes.append("未指定工艺清单，先比较两类调查方向。")
     matrix = len(methods) >= 2 or (targeted and "再生" in methods.values())
     if not (joint or staged or matrix):
@@ -278,7 +324,7 @@ def analyze_alternatives(question, rows, *, followups=(), instructions="", works
         _stages(worksheet, out, notes, warnings)
     if matrix:
         if rows:
-            _matrix(text, rows, methods, out, notes, warnings)
+            _matrix(text, rows, methods, out, notes, warnings, illustrate=illustrate)
         else:
             warnings.append("缺少可定位的原始记录，未绑定分段工法。")
         if _has(text, _LIFE):

@@ -35,6 +35,8 @@ def _period(turns, rows, cards):
         original_plan = _text(r.get("计划年度"))
         target = "冲突" if plan and original_plan and plan!=original_plan else plan or original_plan
         card["计划年度对照"] = "冲突，待核" if target=="冲突" else "仅按所列年度核差" if target else "待核"
+        if plan and plan!="冲突":
+            card.update(委托计划年度=int(plan),年度依据="委托条件，计划原列另核" if not original_plan else "原列与委托分别核对")
         lag = int(target)-year if year and re.fullmatch(r"[12]\d{3}",target) else None
         advice = "计划年度冲突，待核" if target=="冲突" else "核编制截止日和资料实际可用日"
         if lag is not None and lag<0:

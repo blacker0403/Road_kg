@@ -142,3 +142,16 @@ def test_period_keeps_source_and_claim_conflict_and_flags_premature_availability
     a = review("引用时效",[data],"分析周期为2019至2020年，核2023年计划引用。")["rows"][0]
     assert "冲突" in a["周期对照"] and "冲突" in a["计划年度对照"]
     assert a["计划年减检测年"] is None and "冲突" in a["可用时点对照"]
+
+def test_same_metric_grade_review_keeps_plan_claim_distinct_from_missing_sheet_column():
+    result=execute(["引用时效","分项一致性"],[row(2031,PQI=0,原表PQI等级="差",PCI=78)],
+                   ["为2034年度养护计划核实PQI数值与原表PQI等级对应关系，检查是否过时。"])
+    period,grade=result["rows"]
+    assert period["委托计划年度"]==2034 and period["计划年减检测年"]==3 and "原列另核" in period["年度依据"]
+    assert "原表缺项" in result["summary"] and "PQI与原表同指标等级同时有值1条" in result["summary"]
+    assert grade["核对指标"]=="PQI" and "分界待核" in grade["等级对照"]
+    assert "原表PCI等级" not in grade["未核字段"] and "评分版本" in grade["未核字段"]
+    assert "原列PQI与PCI等级配对" not in result["summary"]
+    other=execute(["分项一致性"],[row(2032,PCI=84,PQI=80,原表PQI等级="良",原表PCI等级="中")],
+                  ["逐项复核PQI等级与PCI等级对应情况"])
+    assert "原列分级不同"==other["rows"][0]["等级对照"]

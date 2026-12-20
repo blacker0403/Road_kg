@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import combinations
 
 from .option_amendments import amendments
+from .score_limits import mark_crossings
 from .work_coverage import declared_coverage, named_overlaps
 
 
@@ -308,6 +309,7 @@ def _projection(lines, data, changes, notes, out, warnings):
                             年份=year+i, 情景年份=year+i, 年度算法=method, 当年参数=param,
                             参数单位="%" if pct else "分", 上年值=previous, 年度降幅分=previous-value, 累计折减分=base-value, 年末值=value, 算式=formula,
                             假定误差分=_num(err), 假定覆盖率百分数=_num(coverage), 来源=f"{ref}/{year}/{metric}/{label}"))
+        mark_crossings(changes, metric, base, year, out[-horizon:], notes, warnings)
         losses = [r["年度降幅分"] for r in out[-horizon:]]
         shown = out[-horizon:] if horizon<=4 else [out[-horizon],out[-1]]
         scores = "、".join(f"{r['年份']}年{_fmt(round(r['年末值'],4))}分" for r in shown)
@@ -327,7 +329,7 @@ def _projection(lines, data, changes, notes, out, warnings):
         if gap:
             notes.append(f"若按严格低于阈值触发，末年阈值落在({_fmt(low['年末值'])},{_fmt(high['年末值'])}]时两案判断不同。防止漏排可按{low['情景']}预留资金，避免提前挤占时按{high['情景']}分期复核，下一轮实测后更新。")
     if re.search("触发|启动养护|介入",changes):
-        warnings.append("未核定适用的触发阈值及端点规则，仅凭情景预测不能判定是否启动养护。")
+        warnings.append("情景界值只作条件判断，仅凭情景预测不能判定是否启动养护。")
     warnings.append("误差和覆盖率未经验证，不能换算为实际资金损失或置信区间。")
     return True
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from decimal import Decimal
 import re
 
 from . import diagnosis_basis as basis
@@ -130,6 +131,38 @@ def _tunnel(text, rows, fields, followups):
     return notes
 
 
+def _sampling_window(rows, fields, notes, out):
+    """Measure what an endpoint-only summary hides. No imputation or attribution."""
+    years = [_year(r) for r in rows]
+    if None in years or len(set(years))!=len(years) or len(rows)<3:
+        notes.append("缺唯一的期中截面和两端记录，不能比较取样窗口。先追原始批次，不插入假观测。")
+        return
+    ordered = sorted(rows,key=_year)
+    first,last = ordered[0],ordered[-1]
+    start,end = _year(first),_year(last)
+    notes.append(f"端点对照仅看{start}至{end}年净变。多截面复核纳入已有的"+
+                 "、".join(str(_year(r)) for r in ordered[1:-1])+"年观测，增加核档工作，可发现被净变掩盖的反转。"
+                 "已有中间年度不代表另一次新增检测。")
+    for metric in fields:
+        series = [_score(r,metric) for r in ordered]
+        if None in series or len({_basis(r,metric) for r in ordered})!=1:
+            notes.append(f"{metric}缺值或检测口径变化，未计算跨断点偏离。")
+            continue
+        values = [Decimal(str(v)) for v in series]
+        left,right = values[0],values[-1]
+        for r,value in zip(ordered[1:-1],values[1:-1],strict=True):
+            year = _year(r)
+            linear = left+(right-left)*(year-start)/(end-start)
+            out.append({**{k:r.get(k) for k in _SITE}, "核查项":"取样截面对照","行号":r.get("行号"),
+                        "指标":metric,"起年":start,"中间年":year,"末年":end,
+                        "端点行号":"、".join(str(t.get("行号","")) for t in (first,last)),
+                        "端点净变分":float(right-left),"中间实测分":float(value),
+                        "端点线性参照分":float(round(linear,6)),"中间偏离分":float(round(value-linear,6)),
+                        "前半段变化分":float(value-left),"后半段变化分":float(right-value),
+                        "两段反向":(value-left)*(right-value)<0})
+    notes.append("按实际年距计算端点连线，中间实测减连线只描述取样差异。先核仪器、工后复测和病害记录，再判成因。")
+
+
 def diagnose(question, rows, *, followups=(), instructions=""):
     result = dict(applicable=False,complete=False,rows=[],warnings=[],summary="",evidence={})
     text = "\n".join((question,*followups))
@@ -140,7 +173,8 @@ def diagnose(question, rows, *, followups=(), instructions=""):
     calibration = "弯沉" in text and any(k in text for k in ("标定","漂移","异常归因"))
     stage = "交工" in text and "定期检测" in text
     joint = "接缝" in text and "专项" in text
-    historical = "历史对照取样" in text and "年" in text and "空间覆盖缺口" not in text
+    sampling = "截面" in text and "取样" in text and any(k in text for k in ("中间","多截面","端点"))
+    historical = (sampling or "历史对照取样" in text) and "年" in text and "空间覆盖缺口" not in text
     timing = "大修" in text and "提前" in text and ("延后" in text or "推迟" in text)
     counts = {}
     if len(rows)>64:
@@ -205,6 +239,10 @@ def diagnose(question, rows, *, followups=(), instructions=""):
             if counts["basis_conflicts"]:
                 notes.append("同桩同方向的地区字段发生变化，先核管理移交及编码映射，不能直接拼接。")
             if historical:
+                if sampling and len(groups)==1 and len(next(iter(groups.values())))==len(rows):
+                    _sampling_window(rows, fields, notes, out)
+                elif sampling:
+                    notes.append("区间、归属或方向未唯一对应，须先按同一空间单元配对截面。")
                 years = sorted({_year(r) for r in rows if _year(r)})
                 requested = sorted({int(y) for y in re.findall(r"20\d{2}",text)}-set(years))
                 if len(years)>=2 and len(spatial)==1:

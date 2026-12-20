@@ -20,6 +20,8 @@ from .tabular_comparisons import (
 )
 
 from .scope import declared_interval
+from .station_anchors import FIELDS as STATION_FIELDS
+from .score_limits import named_limit
 from .tabular_scope import year_direction_pairs
 from .tabular_spatial import check_extent, adjacent_screen, bridge_scenario, local_window, partially_weighted, ramp_comparison, coverage_gaps
 
@@ -38,6 +40,7 @@ ALIASES = {
     "长度m": ("length_m", "segment_length_m", "路段长度m", "检测长度m"),
     "路面等级": (), "完工状态": ("项目状态", "施工状态"),
     "技术等级": ("technical_grade",), "签认状态": ("签认记录",),
+    **{name: () for name in STATION_FIELDS},
     "温度": ("检测温度",), "车速": ("检测车速",), "标定状态": ("仪器标定状态",),
     **{"原表" + f + "等级": (f + "等级",) for f in SCORES},
     "规划方向": ("养护规划方向", "plan_direction"), "现场核实病害": ("核实后病害类型", "现场病害类型"),
@@ -117,6 +120,9 @@ def _normalize(source, index, columns, precision=()):
                     continue
                 mapping = (field, 1000 if unit == "km" else 1)
         field, scale = mapping
+        if field in STATION_FIELDS:
+            row.setdefault("_station", {})[field] = _text(val)
+            continue
         if field in DIST or field in FIELDS:
             origin = val
             if field in precision:
@@ -565,12 +571,12 @@ def _row_predicates(text, warnings):
     for match in _PREDICATE.finditer(text):
         left,op,right = match.groups()
         if right == "阈值":
-            limits = re.findall(r"阈值(?:设为|为|改为|是|[:：])\s*(\d+(?:\.\d+)?)", text)
-            if not limits:
+            limit = named_limit(text, left)
+            if limit is None:
                 warnings.add(f"{left}筛选阈值未提供，所列为待核原值，不能认定命中。")
                 predicates.append((left,op,None))
                 continue
-            right = limits[-1]
+            right = str(limit.value)
         predicates.append((left,op,right if right in SCORES else float(right)))
     return predicates
 
@@ -891,6 +897,17 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         warnings.add("仅能核对检测序列，缺少独立养护记录，不能推定未养护。")
     if "按路面" in q and "路面" not in present:
         warnings.add("缺少路面类型，无法完成分类。")
+    # A missing predicate is neither a successful match nor an empty hit set.
+    pending = [field for field, _, value in _row_predicates(q,warnings) if value is None]
+    if pending and not provisional and not supplement:
+        preview = _detail(data,"",fields,warnings)
+        for row in preview:
+            row.update(筛选结论="阈值待核",范围状态="候选原值，未筛选")
+        names = "、".join(dict.fromkeys(pending))
+        return {**result,"rows":preview,"evidence":{"provisional":True,"candidate_count":len(preview)},
+                "summary":f"{names}筛选阈值未给出或不唯一。表内{len(preview)}条为候选原值，不能认定命中。"
+                          "请提供该指标的分值界线及适用口径后再筛选。",
+                "warnings":sorted(warnings)}
     if provisional:
         # The candidate interval is a lookup aid only. Do not promote it to a
         # population, including in the numeric evidence passed on to the model.
