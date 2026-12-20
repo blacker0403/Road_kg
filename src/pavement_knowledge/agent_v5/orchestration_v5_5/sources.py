@@ -20,7 +20,7 @@ from ..workspace_manager import WorkspaceManager, records
 from .tabular import NAMES, _key
 from .private_qwen import database
 from .review import BUSINESS_FIELDS
-from .import_checks import csv_lines, excel_cells, unit_hints
+from .import_checks import csv_lines, excel_cells, metric_aliases, unit_hints
 
 # The imported view is canonical for validated numbers and metre conversion. The raw side
 # preserves source labels, original blanks, domain columns, and additional measured fields.
@@ -31,6 +31,8 @@ _NAMES = {"source_record_id": "行号", "as_of_year": "年份", "raw_section": "
           "pssi": "PSSI", **{f + "_t": f.upper() for f in ("pqi", "rqi", "rdi", "pbi", "mqi", "sri", "pwi")}}
 _EXTRA = {"管理段": "raw_section", "行号": "source_record_id", "地区": "region_name", "路面": "pavement_type",
           "检测年": "as_of_year", "长度": "segment_length_m"}
+_INDICATOR_NAMES = {field:_NAMES[field] for field in onboarding.INDICATORS if field in _NAMES}
+_SCORE_FIELDS = {name:field for field,name in _INDICATOR_NAMES.items()}
 _PHYSICAL = {"start_m", "end_m", "segment_length_m", "as_of_year"}
 
 
@@ -55,7 +57,8 @@ def _read_table(store, meta):
         return []
     path = store.source_path(meta)
     view = records(_original(path, meta))
-    raw = records(onboarding._read(path, meta.overrides.get("sheet_name"))[0])
+    frame = onboarding._read(path, meta.overrides.get("sheet_name"))[0]
+    raw = records(frame)
     if file_hash(path) != meta.source_sha256:
         raise ValueError("读取时原表已变化。")
     if meta.sheets:
@@ -65,14 +68,19 @@ def _read_table(store, meta):
         raise ValueError("无法核对 CSV 记录与原文件行号。")
     formulas = excel_cells(path, meta.overrides.get("sheet_name")) if path.suffix.lower() == ".xlsx" else set()
     cols = dict(meta.mapping)
+    groups=metric_aliases(frame,onboarding._proposal(frame)[0],_INDICATOR_NAMES,formulas,lines)
+    aliases={col for names in groups.values() for col in names}
+    latest=max((year for _,year in groups if year),default=None)
     result = []
     for normalized in view:
         index = normalized["source_row"]
         original = raw[index - (1 if path.suffix.lower() == ".parquet" else 2)]
-        record = {k: v for k, v in original.items() if k in BUSINESS_FIELDS or (k not in cols and _key(k) in NAMES)}
+        record = {k: v for k, v in original.items() if k not in aliases and (k in BUSINESS_FIELDS or (k not in cols and _key(k) in NAMES))}
         for col, dest in cols.items():
             field, _, year = dest.partition("@")
             if year and str(normalized["as_of_year"]) != year:
+                continue
+            if not year and field in _INDICATOR_NAMES and latest and str(normalized["as_of_year"])!=latest:
                 continue
             key = _NAMES.get(field)
             if not key:
@@ -89,8 +97,33 @@ def _read_table(store, meta):
                 val = "公式结果不可用"
                 record["_formula_missing"] = True
             record[key] = val
+        for (name,year),names in groups.items():
+            if year and year!=str(normalized["as_of_year"]):
+                continue
+            if not year and name!="原表行号" and latest and str(normalized["as_of_year"])!=latest:
+                continue
+            # A validated primary cell is authoritative. Fall back only when it is empty.
+            chosen=next((k for k in names if (index,k) in formulas or
+                         (original[k] is not None and str(original[k]).strip())),names[0])
+            if chosen in cols and cols[chosen].partition("@")[0] in _INDICATOR_NAMES:
+                continue
+            value=original[chosen]
+            if (index,chosen) in formulas and value is None:
+                value="公式结果不可用"
+                record["_formula_missing"]=True
+            elif name in _SCORE_FIELDS and value is not None:
+                try:
+                    number=float(value)
+                except (TypeError,ValueError):
+                    pass
+                else:
+                    if not 0<=number<=100:
+                        raise ValueError("别名列指标值不在有效范围内。")
+                    value=number
+            record[name]=value
         record.setdefault("年份", normalized["as_of_year"])
         file_line = lines[index - 2] if lines is not None else index
+        record["文件物理行号"]=file_line
         record.setdefault("原表行号", file_line)
         record["行号"] = record.get("行号") or str(file_line)
         result.append(record)
@@ -177,14 +210,25 @@ class Sources:
         with TemporaryDirectory(dir=self.root) as tmp:
             path = Path(tmp)/filename
             path.write_bytes(content)
+            lines=None
+            formulas=set()
             if path.suffix.lower() == ".xlsx":
-                excel_cells(path, sheet_name, header_only=True)
+                formulas=excel_cells(path,sheet_name)
             else:
-                csv_lines(path)
+                lines=csv_lines(path)
             raw, sheet, _ = onboarding._read(path, sheet_name or None)
             if len(raw) > 150000 or len(raw.columns) > 512 or raw.size > 4000000:
                 raise ValueError("表格过大，请按年度或管理段拆分。")
+            if lines is not None and len(raw)!=len(lines):
+                raise ValueError("无法核对 CSV 记录与原文件行号。")
             mapping = onboarding._proposal(raw)[0]
+            groups=metric_aliases(raw,mapping,_INDICATOR_NAMES,formulas,lines)
+            for (name,year),names in groups.items():
+                if name not in _SCORE_FIELDS:
+                    continue
+                for col in names:
+                    mapping.pop(col,None)
+                mapping[names[0]]=_SCORE_FIELDS[name]+("@"+year if year else "")
             for col in raw:
                 key = _key(col)
                 field = _EXTRA.get(col)

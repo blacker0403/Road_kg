@@ -11,7 +11,7 @@ from .review_policy import VERSION_FIELDS, METRICS, enrich, policy_sections, gra
 from .scope import _station
 from .tabular import _text
 
-_KEY = ("原表行号","行号","年份","路线","管理段","地区","方向","车道","起点m","终点m")
+_KEY = ("文件物理行号","原表行号","行号","年份","路线","管理段","地区","方向","车道","起点m","终点m")
 _FIELDS = ("路面","构造物","原表PQI等级","原表PCI等级","PQI","PCI","RQI","RDI","PBI","SRI")
 _NAMES = {"签认人","编制人","复核人","审批人","经办人","签字人","责任人","安全记录签认","原审查结论","决策底稿"}
 

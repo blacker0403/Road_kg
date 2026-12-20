@@ -160,3 +160,75 @@ def test_compact_multi_dimension_edit_and_mixed_lookups():
     s=select(["只查2021年。","把2021年改为2022年，再补查2024年。"],records())
     assert s.constraints["years"]==[2022,2024]
     assert not select([initial,"只查下行，又只查上行。"],records()).rows
+
+
+def test_correction_after_reporting_an_earlier_typo_is_binding():
+    q="附件是S12下行B车道检测数据。"
+    correction="前面说的下行B车道是笔误，实际需要更正的区段是上行B车道，请按上行B车道重新出表。"
+    s=select([q,correction],records())
+    assert {r["方向"]for r in s.rows}=={"上行"} and {r["车道"]for r in s.rows}=={"B"}
+    s=select([q,correction,"无法补充其他资料。"],[r for r in records() if r["方向"]=="下行"])
+    assert not s.rows and "方向 上行" in s.description and "冲突" not in s.description
+
+
+def compact_rows():
+    return [dict(路线="G52",方向="上行",车道="D",起点m=3000,终点m=4000,年份=y,RQI=score)
+            for y,score in ((2021,89),(2023,91))]
+
+
+def test_k_compact_only_a_disclosed_alternative_never_mix_distinct_intervals():
+    rows=compact_rows()
+    a=select(["G52上行K3000至K4000两期检测摘录。"],rows)
+    assert a.rows==rows and a.scope_note and a.constraints["interval"]==(3000,4000)
+    b=select(["G52上行K3000至K3001两期检测摘录。"],rows)
+    assert b.rows==rows and "原表" in b.scope_note and "待核" in b.scope_note
+    remote=[dict(rows[0],起点m=3000000,终点m=4000000)]
+    c=select(["G52上行K3000至K4000两期检测摘录。"],rows+remote)
+    assert not c.rows and "待核" in c.description
+    d=select(["G52上行K3000+000至K4000+000检测摘录。"],rows+remote)
+    assert d.rows==remote and not d.scope_note
+    assert select(["G52上行K3000至K4000米。"],rows+remote).rows==rows
+    assert select(["G52上行K3000至K4000公里。"],rows+remote).rows==remote
+
+
+def test_no_implicit_scope_widening_for_explicit_or_unrelated_k_requests():
+    rows=compact_rows()
+    assert not select(["只查K3000至K4000。"],rows).rows
+    assert not select(["G52上行K5000至K6000。"],rows).rows
+    assert not select(["G52下行K3000至K4000。"],rows).rows
+    assert not select(["G52上行K3+000至K4+000。","改查K4000至K5000。"],rows).rows
+
+
+def test_short_k_runtime_uses_source_only_and_does_not_reference_nonexistent_history(tmp_path):
+    a=Assistant(tmp_path/"state")
+    data=("年份,路线,方向,起点m,终点m,长度m,RQI\n"
+          "2021,G52,上行,3000,4000,1000,89\n2023,G52,上行,3000,4000,1000,91\n")
+    pid=a.import_project("s.csv",data.encode(),"合成","m")["project_id"]
+    turn=a.chat("附件为G52上行K3000至K3001两条记录，逐条列出RQI和缺测比例。",session_id=a.create_session(pid))
+    assert turn["artifacts"] and "桩号" in turn["answer"] and "待核" in turn["answer"]
+    assert turn["delivery_status"]=="partial" and "3000000" not in turn["answer"]
+    empty=a.chat("只查G52下行。",session_id=a.create_session(pid))
+    assert "上一轮" not in empty["answer"] and "无匹配" in empty["answer"]
+
+
+def test_paired_time_direction_filters_can_be_replaced_but_not_multiplied():
+    question="只查2021年上行和只查2024年下行，分年统计。"
+    s=select([question],records())
+    assert {(r["年份"],r["方向"])for r in s.rows}=={(2021,"上行"),(2024,"下行")}
+    assert all(r["车道"]=="A" for r in select([question,"只查A车道。"],records()).rows)
+    s=select([question,"方向改为下行。"],records())
+    assert {(r["年份"],r["方向"])for r in s.rows}=={(2021,"下行"),(2024,"下行")}
+    assert not select([question+"又只查2022年。"],records()).rows
+
+
+def test_missing_pair_report_only_for_unobserved_direction_with_present_year(tmp_path):
+    agent=Assistant(tmp_path/"state")
+    content=("年份,路线,方向,起点m,终点m,长度m,PCI\n"
+             "2021,G42,上行,0,100,100,88\n2024,G42,下行,0,100,100,60\n")
+    pid=agent.import_project("f.csv",content.encode(),"合成","m")["project_id"]
+    sid=agent.create_session(pid)
+    turn=agent.chat("只查2021年上行、2021年下行和2024年下行，分年分方向计算PCI均值。",session_id=sid)
+    assert turn["artifacts"] and turn["delivery_status"]=="partial"
+    assert "2021年下行" in turn["answer"] and "未见" in turn["answer"]
+    fixed=agent.chat("只查2021年上行和2024年下行。",session_id=sid)
+    assert all("2021年下行" not in w for w in fixed["warnings"])

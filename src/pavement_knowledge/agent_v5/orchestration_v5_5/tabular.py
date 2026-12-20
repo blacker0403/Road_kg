@@ -12,6 +12,7 @@ from .tabular_comparisons import (
 )
 
 from .scope import declared_interval
+from .tabular_scope import year_direction_pairs
 from .tabular_spatial import check_extent, adjacent_screen, bridge_scenario, local_window, partially_weighted, ramp_comparison
 
 SCORES = ("PQI", "PCI", "RQI", "RDI", "PBI", "SRI", "PSSI", "PWI", "MQI")
@@ -23,7 +24,7 @@ ALIASES = {
     "方向": ("direction", "行车方向", "direction_id"), "车道": ("lane", "lane_id", "车道号"),
     "路面": ("surface", "路面类型", "pavement_type", "surface_type"),
     "构造物": ("structure", "构造物类型", "structure_type"),
-    "行号": ("row_id", "source_row", "序号", "记录号"), "原表行号": ("source_row_number",),
+    "行号": ("row_id", "source_row", "序号", "记录号"), "原表行号": ("source_row_number",), "文件物理行号": (),
     "起点m": ("start_m", "start_chainage_m", "起点桩号m", "起桩m"),
     "终点m": ("end_m", "end_chainage_m", "终点桩号m", "止桩m"),
     "长度m": ("length_m", "segment_length_m", "路段长度m", "检测长度m"),
@@ -162,28 +163,25 @@ def _requested_scope(question):
     q = re.sub(r"\s+", "", question)
     marker = r"(?:仅查|只查|只看|仅看|只算|仅算|仅限|只取|仅取|只统计|仅统计|限定为|筛选|限于|(?<!上)(?<!下)限)"
     scope = {}
-    year_spec = r"(20\d{2})(?:年)?(?:(至|到|—|-|~|、|和|与)(20\d{2})年?)?"
-    for match in re.finditer(marker + r"(?:检测年度|年份|年度)?[:：]?" + year_spec, q):
+    year_spec = r"20\d{2}年?(?:(?:至|到|—|-|~|、|和|与|及)20\d{2}年?)*"
+    for match in re.finditer(marker + r"(?:检测年度|年份|年度)?[:：]?(" + year_spec + ")", q):
         if re.match("度?(?:养护)?(?:预算|规划|计划|投资|预测|情景|施工|外推)", q[match.end():]):
             continue
-        a, sep, b = match.groups()
-        years = [int(a)]
-        if b:
-            if sep in {"、", "和", "与"}:
-                years.append(int(b))
-            elif int(b) >= int(a):
-                years = list(range(int(a), int(b) + 1))
-            else:
-                raise ValueError
+        years = [int(y) for y in re.findall(r"20\d{2}", match[1])]
+        for start, end, sep in zip(years, years[1:], re.findall("[至到—~、和与及-]", match[1])):
+            if sep in "至到—~-":
+                if end < start:
+                    raise ValueError
+                scope.setdefault("years", []).extend(range(start + 1, end))
         scope.setdefault("years", []).extend(years)
     # Bind the direction/lane to the same explicit filter, or a separate filter clause.
     lead = marker + r"(?:" + year_spec + r")?"
     directions = re.findall(lead + r"(?:方向[:：]?)?(上行|下行|全幅)(?!(?:和|与|、)(?:上行|下行))", q)
     if directions:
-        scope["direction"] = [m[-1] for m in directions]
+        scope["direction"] = directions
     lanes = re.findall(lead + r"(?:(?:上行|下行|全幅)(?:方向)?)?([A-Z]|第?[一二三四五六七八九1-9])车道", q)
     if lanes:
-        scope["lane"] = [name for m in lanes for name in (m[-1], m[-1] + "车道")]
+        scope["lane"] = [name for lane in lanes for name in (lane, lane + "车道")]
     routes = re.findall(marker + r"(?:路线(?:编号|编码)?)?[:：]?([GS]\d{1,6})(?![0-9])", q)
     if routes:
         scope["route_id"] = routes
@@ -272,6 +270,9 @@ def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
             keys.append(UNITS[f])
     groups = _group(rows, keys)
     denominator_keys = [*keys[:base], *(k for k in keys[base:] if k == "PCI口径" or k in UNITS.values())]
+    for dimension in ("方向", "车道"):
+        if dimension in keys and re.search(r"(?:本|各|该|同一|相应|所在)" + dimension + r"(?:内|的)?(?:总|合计|全部|检测|长度)", text):
+            denominator_keys.append(dimension)
     totals = {k: math.fsum(_length(r) or 0 for r in rs) for k, rs in _group(rows, denominator_keys).items()}
     weighted = "加权" in text
     equal = "等权" in text or "算术" in text or (not weighted and re.search("平均|均值", text))
@@ -425,7 +426,7 @@ _PAIR = re.compile(_SCORE_PATTERN + r"\s*(?:与|和|减|或|、|-|跟)\s*" + _SC
 _SUBTRACT = re.compile(_SCORE_PATTERN + r"\s*(?:减去|减|-)\s*" + _SCORE_PATTERN)
 
 
-def _detail(rows, text, fields, warnings):
+def _detail(rows, text, fields, warnings, *, selected=None):
     ledger = ledger_requested(text)
     if not ledger:
         _annotate(rows, text, fields, warnings)
@@ -434,6 +435,11 @@ def _detail(rows, text, fields, warnings):
     if "桥梁" in text and "路基" in text and diff:
         pair = None
     missing = re.search("为空的|为空白的|缺测.*单独|仅摘录缺测|筛出.*空|空白.*筛|筛.*缺失", text)
+    missing_clause = next((m for clause in re.split("[，。；：]", text)
+                           if (m := re.match(r"(.*?)(均|都|全部|同时)?(?:为空白?|缺失|缺测)", clause))
+                           and _metrics(m[1])), None)
+    missing_fields = (_metrics(missing_clause[1]) if missing_clause else []) or fields
+    require_all = bool(missing_clause and missing_clause[2])
     candidates = []
     prefix = ""
     text = re.sub(r"(?:等于|为)零(?=的|[，。]|$)", "等于0", text)
@@ -443,7 +449,7 @@ def _detail(rows, text, fields, warnings):
         candidates = _metrics(prefix)
         if candidates:
             pair = _SUBTRACT.search(prefix) or _PAIR.search(prefix)
-    if condition and (not candidates or not re.search("筛|列出|找出|清单", text)):
+    if condition and (not candidates or not re.search("筛|列出|找出|清单|只统计|仅统计", text)):
         condition = None
     revised = re.findall(r"(?:阈值|界限|标准)?(?:改为|更正为|调整为)\s*(低于|超过|小于|大于|不低于|不超过|等于|>=|<=|<|>)\s*(\d+(?:\.\d+)?)", text)
     if condition:
@@ -452,7 +458,7 @@ def _detail(rows, text, fields, warnings):
     output = []
     for r in rows:
         omitted = [s for s in fields if r.get(s) is None]
-        if missing and not omitted:
+        if missing and not (all if require_all else any)(r.get(f) is None for f in missing_fields):
             continue
         if "均不缺测" in text and omitted:
             continue
@@ -482,6 +488,8 @@ def _detail(rows, text, fields, warnings):
                         "不低于": x >= threshold, ">=": x >= threshold,
                         "不超过": x <= threshold, "<=": x <= threshold}[op] for x in matches):
                 continue
+        if selected is not None:
+            selected.append(r)
         record = {"类型": "逐行核查", **{k: v for k, v in r.items()
                                         if k not in FIELDS and not k.startswith("_")
                                         and (not k.endswith("原始状态") or k[:-4] not in FIELDS or k[:-4] in fields)}}
@@ -521,9 +529,19 @@ def _detail(rows, text, fields, warnings):
         by = re.search(r"([A-Z]{2,5})(?:值)?(?:从高到低|降序|升序)", text)
         field = by[1] if by and by[1] in fields else fields[0]
         sign = -1 if "降序" in text else 1
-        output.sort(key=lambda r: math.inf if r.get(field) is None else sign * r[field])
-        for position, row in enumerate(output, 1):
-            row["序位"] = position if row.get(field) is not None else None
+        partitions = {"年份": "逐年|每年|按年|各年|分年", "方向": "逐方向|各方向|按方向|分方向|不同方向|每个方向",
+                      "路线": "按路线|分路线|各路线", "车道": "分车道|各车道|按车道", "地区": "按地区|分地区|各地区"}
+        keys = [k for k, pattern in partitions.items() if re.search(pattern, text)]
+        keys.append(UNITS[field])
+        if field == "PCI":
+            keys.append("PCI口径")
+        groups = _group(output, keys)
+        output = []
+        for group in groups.values():
+            group.sort(key=lambda r: math.inf if r.get(field) is None else sign * r[field])
+            for position, row in enumerate(group, 1):
+                row["序位"] = position if row.get(field) is not None else None
+            output.extend(group)
     if re.search("变化幅度最大|最大变动|最大变化|变动最大", text):
         for f in fields:
             peak = max((abs(r[f + "变化"]) for r in output if r.get(f + "变化") is not None), default=None)
@@ -534,7 +552,8 @@ def _detail(rows, text, fields, warnings):
     return output
 
 
-def analyze_table(question: str, rows: list[dict], *, instructions: str = "", filters: dict | None = None, bound_scope: bool = False) -> dict:
+def analyze_table(question: str, rows: list[dict], *, instructions: str = "", filters: dict | None = None, bound_scope: bool = False,
+                  bound_interval: tuple[float, float] | None = None) -> dict:
     """Tabulate already-authorized rows. Spatial filters select overlapping whole records."""
     q = question.upper()
     # Later corrections replace an earlier operation, while contextual follow-ups add constraints.
@@ -553,12 +572,13 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     if partial_bridge or ramp or (window is not None and not supplement):
         stats = False
     fields = _metrics(supplement or q)
-    interval = None
-    for line in reversed(lines):
-        if re.search("不限桩号|全部桩号|取消桩号限制", line):
-            break
-        if interval := declared_interval(line):
-            break
+    interval = bound_interval if bound_scope else None
+    if not bound_scope:
+        for line in reversed(lines):
+            if re.search("不限桩号|全部桩号|取消桩号限制", line):
+                break
+            if interval := declared_interval(line):
+                break
     applicable = bool(interval or window is not None or stats or fields or ledger_requested(q) or re.search(
         "桩号|方向字段|原表|摘录|核对.*重复|逐段|逐条|查表|检测记录|检测数据|衰变趋势|技术状况数据", q))
     result = dict(applicable=applicable, complete=False, rows=[], evidence={}, warnings=[], summary="")
@@ -567,13 +587,18 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     try:
         matches = _scope(filters)
         requested = {} if bound_scope else _requested_scope(q)
+        pairs = frozenset() if bound_scope else year_direction_pairs(q)
+        if pairs:
+            requested.pop("years", None)
+            requested.pop("direction", None)
         if interval and not bound_scope:
             requested.update(start_m=interval[0], end_m=interval[1])
         within = _scope(requested)
     except ValueError:
         return {**result, "summary": "筛选条件无效，未扩大查询范围。", "warnings": ["请核对筛选字段或区间。"]}
     columns = {}
-    data = [r for i, source in enumerate(rows, 1) if matches(r := _normalize(source, i, columns)) and within(r)]
+    data = [r for i, source in enumerate(rows, 1) if matches(r := _normalize(source, i, columns)) and within(r)
+            and (not pairs or (r.get("年份"), r.get("方向")) in pairs)]
     if not data:
         return {**result, "summary": "授权范围内无匹配记录。", "warnings": ["无可供核对的记录。"], "evidence": {"matched": 0}}
     warnings = set()
@@ -604,8 +629,18 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     if "按路面" in q and "路面" not in present:
         warnings.add("缺少路面类型，无法完成分类。")
     details = not stats or (not supplement and re.search("逐段|逐条|各段.*值|逐行|降序|升序|列出各段", q))
-    output = _detail(data, q, fields, warnings) if details and window is None and not partial_bridge else []
-    aggregates = _aggregate(data, text if supplement else q, fields, warnings) if stats else []
+    # An independently requested attachment summary retains its original denominator.
+    subset = (stats and not supplement and window is None and not partial_bridge
+              and re.search(r"筛出|筛选|找出|列出|仅统计|只统计|命中记录|选中记录", q)
+              and re.search(r"低于|超过|小于|大于|等于|[<>]|为空|缺失|缺测|空白", q)
+              and not re.search(r"(?:统计|汇总|计算|求)(?:原表|全表|全部|所有|全体|全线|全量|总体)", q))
+    selected = [] if subset else data
+    output = []
+    if (details or subset) and window is None and not partial_bridge:
+        detail_rows = _detail(data, q, fields, warnings, selected=selected if subset else None)
+        if details:
+            output = detail_rows
+    aggregates = _aggregate(selected, text if supplement else q, fields, warnings) if stats else []
     output.extend(aggregates)
     extra_note = ""
     derived = {}
@@ -624,7 +659,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     if not output and fields and all(all(r.get(f) is None for f in fields) for r in data):
         warnings.add("所查指标均无可用值，筛选条件无法判定。")
     evidence_fields = [f for f in FIELDS if f in present] if "突变" in q else fields
-    evidence = build_evidence(data, evidence_fields, aggregates, len(output))
+    evidence = build_evidence(selected, evidence_fields, aggregates, len(output))
     evidence.update(derived)
     if paired := [r for r in output if r.get("类型") == "桩号对照"]:
         evidence["mapping"] = {"records":len(paired), "candidate_pairs":sum(r["匹配状态"]=="同桩候选" for r in paired),
@@ -632,6 +667,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                                "missing_after":sum(r["匹配状态"]=="缺后期" for r in paired),
                                "requires_origin_check":True}
     summary = [f"范围内 {len(data)} 条，" + (f"分 {len(aggregates)} 组。" if stats else f"结果 {len(output)} 条。")]
+    if subset:
+        summary.append(f"筛选命中{len(selected)}条，按命中记录统计。")
     summary.extend(check_extent(q, interval, data, DIM, warnings))
     for g in aggregates[:8]:
         title = " ".join(str(g[k]) for k in (*DIM, "路面", "PCI口径") if k in g)
@@ -658,10 +695,10 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         summary.append("路线分方向统计按原始记录计算，地区明细为同一批记录的分解，两者不可相加。")
     if aggregates and any("地区" not in g for g in aggregates) and any(
             len({r.get("地区") for r in group}) > 1
-            for group in _group(data, ("年份","路线","管理段")).values()):
+            for group in _group(selected, ("年份","路线","管理段")).values()):
         summary.append("同年度、路线和管理段内跨地区汇总，按所选原始记录计算。")
     if aggregates and any(len(group) > 1 and None not in key[-2:]
-                          for key, group in _group(data, (*DIM,*DIST[:2])).items()):
+                          for key, group in _group(selected, (*DIM,*DIST[:2])).items()):
         summary.append("同年同方向同车道同区间有多条原始记录，按记录计，未去重。")
     if not stats and "差值" in q and "相邻" in q:
         summary.append("相邻差按后段减前段计算。")

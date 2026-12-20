@@ -180,7 +180,7 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
     facts=[]
     out=result["rows"]
     for row in rows:
-        item={k:row[k] for k in ("原表行号","行号","年份",*_COHORT,*_SPAN,"长度m","PCI口径") if k in row}
+        item={k:row[k] for k in ("文件物理行号","原表行号","行号","年份",*_COHORT,*_SPAN,"长度m","PCI口径") if k in row}
         for f in measures:
             unit, scale = _basis(row,f)
             standard = unit in ("","分","点","百分制","指数","无量纲")

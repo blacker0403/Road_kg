@@ -228,7 +228,7 @@ def test_bridge_split_explanation_prefix_and_nonclosing_target():
 
 def test_declared_length_and_extent_are_checked_without_inventing_coverage():
     data = [row(1,路线="G66"),row(3,路线="G66")]
-    result = analyze_table("G66上行K0+000至K0+320这两段，调查时保持通行。",data,bound_scope=True)
+    result = analyze_table("G66上行K0+000至K0+320这两段，调查时保持通行。",data,bound_scope=True,bound_interval=(0,320))
     assert result["applicable"] and not result["complete"]
     assert "起点" in result["summary"] and "80米" in result["summary"] and "空档" in result["summary"]
     result = analyze_table("逐段核查PCI。覆盖100%里程共120米。",data)

@@ -1,14 +1,18 @@
 """Check original column identities before a dataframe library can disambiguate them."""
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import closing
+from decimal import Decimal, InvalidOperation
 import csv
 from pathlib import Path
 from unicodedata import normalize
 
+import pandas as pd
 from openpyxl import load_workbook
 
 from .. import data_onboarding as onboarding
+from .tabular import FIELDS, NAMES, SCORES, _key
 
 
 def _check_header(values):
@@ -26,7 +30,7 @@ def csv_lines(path):
     with Path(path).open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.reader(stream, strict=True)
         lines = []
-        header = False
+        width = None
         try:
             while True:
                 line = reader.line_num + 1
@@ -35,10 +39,12 @@ def csv_lines(path):
                     break
                 if not row or (len(row) == 1 and not row[0].strip()):
                     continue
-                if not header:
+                if width is None:
                     _check_header(row)
-                    header = True
+                    width = len(row)
                 else:
+                    if len(row)>width:
+                        raise ValueError(f"CSV 第{line}行字段多于表头，无法核对列位置。")
                     lines.append(line)
         except csv.Error:
             raise ValueError("CSV 引号、分隔符或字段长度异常。") from None
@@ -83,3 +89,57 @@ def unit_hints(raw, mapping, fallback):
         elif declared and hints[col] not in declared and hints[col] != "K+m":
             raise ValueError("列名与表内长度单位冲突。")
     return hints
+
+
+def _alias_identity(value, *, numeric):
+    """Only physically empty cells can yield to another column. Zero is evidence."""
+    if value is None or pd.isna(value) or not str(value).strip():
+        return None
+    if numeric:
+        try:
+            number=Decimal(str(value).strip())
+            if number.is_finite():
+                return number
+        except InvalidOperation:
+            pass
+    return str(value)
+
+
+def metric_aliases(raw, mapping, indicator_names, formulas, lines=None):
+    """Resolve aliases within this one file/sheet, keeping dated observations separate."""
+    groups=defaultdict(list)
+    for col in raw:
+        field=mapping.get(col,"")
+        base,_,year=field.partition("@")
+        name=indicator_names.get(base)
+        if name is None:
+            key=_key(normalize("NFKC",col))
+            date=onboarding.YEAR.search(key)
+            if date:
+                year=date[0]
+                key=key.replace(year,"").strip("年")
+            name=NAMES.get(key,(None,))[0]
+            if name not in (*FIELDS,"原表行号") or (year and name not in SCORES):
+                continue
+        groups[name,year].append(col)
+    for (name,year),cols in groups.items():
+        if len(cols)<2:
+            continue
+        coverage=dict.fromkeys(cols,0)
+        for index,values in enumerate(raw[cols].itertuples(index=False,name=None),2):
+            distinct=set()
+            for col,value in zip(cols,values):
+                key=_alias_identity(value,numeric=name!="原表行号")
+                if key is None and (index,col) in formulas:
+                    key="公式结果不可用"
+                if key is not None:
+                    distinct.add(key)
+                    coverage[col]+=1
+            line=lines[index-2] if lines is not None else index
+            if len(distinct)>1:
+                raise ValueError(f"文件第{line}行的{name}{year}别名列值冲突，请核对原列及口径。")
+            if name in SCORES and any(isinstance(k,Decimal) and not 0<=k<=100 for k in distinct):
+                raise ValueError(f"文件第{line}行的{name}别名列指标值不在有效范围内。")
+        # Prefer the most complete spelling for the existing single-column importer.
+        cols.sort(key=lambda col:-coverage[col])
+    return groups

@@ -42,12 +42,12 @@ def _validate(item):
     return item
 
 
-def _calculate(original, followups, rows, instructions, attachments=()):
+def _calculate(original, followups, rows, instructions, attachments=(), *, interval=None, provisional=False):
     active = "\n".join(dict.fromkeys([original, *followups]))
     plan = route([original, *followups], instructions, attachments)
     tasks = []
     if rows:
-        tasks.append(("指标与原表核查", analyze_table, (active, rows), {"bound_scope": True}))
+        tasks.append(("指标与原表核查", analyze_table, (active, rows), {"bound_scope": True, "bound_interval": interval}))
     for title, tool in (("工作单与情景试算", analyze_worksheet), ("基准与假设对照", analyze_scenarios),
                         ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
                         ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs),
@@ -57,6 +57,12 @@ def _calculate(original, followups, rows, instructions, attachments=()):
     bound = {analyze_table: plan.statistical, analyze_worksheet: plan.worksheet,
              analyze_anchors: plan.anchors, review_sources: instructions}
     for title, tool, args, extra in tasks:
+        if provisional and tool is not analyze_table:
+            # Measurements may be described provisionally. Only a standalone annual
+            # balance sheet is independent of their uncertain location.
+            if tool is not analyze_worksheet or not re.search(r"(?m)^\s*\|?\s*新增额度\s*\|",plan.worksheet):
+                continue
+            args = (original, [])
         if plan.table_only and tool is not analyze_table:
             continue
         if tool is analyze_worksheet and (plan.ambiguous or (issue := scope_issue(plan.worksheet,rows))):
@@ -147,8 +153,15 @@ class Assistant(Sources):
         if rows:
             rows = selection.rows
             if not rows:
-                result.update(delivery_status="blocked_missing_data", local_only=True,
-                              answer=f"当前原表中无匹配记录（{selection.description}）。请核对范围或另行导入对应检测表。原范围的结果保留在上一轮，未转记为本次数据。")
+                if "待核" in selection.description:
+                    note = f"{selection.description}。已暂停使用本轮范围，未将其他记录转入本次结果。"
+                else:
+                    note = f"当前原表中无匹配记录（{selection.description}）。请核对范围或另行导入对应检测表。"
+                    if any("病害类型" in q for q in requests):
+                        note += "逐段更正还需同方向、同车道的病害位置及现场核实类型。"
+                    if thread and thread[-1]["result"].get("artifacts"):
+                        note += "上轮已交付内容仍可回看，未转记为本次数据。"
+                result.update(delivery_status="blocked_missing_data", local_only=True, answer=note)
                 self.history.publish(session, message, result, [])
                 return result
             if selection.description:
@@ -157,9 +170,17 @@ class Assistant(Sources):
         if gaps:
             missing="、".join(map(str,gaps))
             warnings.append(f"所选范围未见{missing}年的检测记录，不能计算涉及缺失年份的变化。其余年度按原表保留，不补零、不插值。")
+        if selection.missing_pairs:
+            absent="、".join(f"{year}年{direction}" for year,direction in selection.missing_pairs)
+            warnings.append(f"所选范围未见{absent}的检测记录，已保留其余组合，不以其他方向代替。")
+        scope_warnings=warnings.copy()
         if any(row.get("_formula_missing") for row in rows):
             warnings.append("存在未保存计算结果的公式单元格，已标记不可用。请在原表软件中重新计算并另存后导入。")
-        tools = list(_calculate(requests[0], requests[1:], rows, instructions, attachments))
+        if selection.scope_note:
+            warnings.append(selection.scope_note)
+        tools = list(_calculate(requests[0], requests[1:], rows, instructions, attachments,
+                                interval=selection.constraints.get("interval"),
+                                provisional=bool(selection.scope_note)))
         tables, summaries, evidence_brief = [], [], {}
         for title, value in tools:
             warnings.extend(value["warnings"])
@@ -242,14 +263,15 @@ class Assistant(Sources):
             parts.append(guide.explanation)
         if guide and guide.withheld:
             steps.append("数值以本地复算表为准，未引用模型生成的定量描述。")
-        if gaps:
-            parts.append(warnings[0])
+        if selection.scope_note:
+            parts.insert(0,selection.scope_note)
+        parts.extend(scope_warnings)
         parts.extend(summaries)
         if guide and guide.question:
             status = "needs_clarification"
         elif guide and (decision.outcome == "clarify" or not guide.explanation):
             status = "partial"
-        elif fault or gaps or any(row.get("_formula_missing") for row in rows) or any(not v["complete"] for _, v in tools) or (decision and decision.outcome == "partial"):
+        elif fault or scope_warnings or selection.scope_note or any(row.get("_formula_missing") for row in rows) or any(not v["complete"] for _, v in tools) or (decision and decision.outcome == "partial"):
             status = "partial" if evidence or decision else "blocked_missing_data"
         elif evidence and (decision or self.client is None):
             status = "delivered"

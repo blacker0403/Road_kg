@@ -15,7 +15,7 @@ _INTERVAL = re.compile(rf"(?<![\dA-Z+.])({_POINT})\s*(公里|千米|KM|米|M)?\s
                        rf"({_POINT})\s*(公里|千米|KM|米|M)?(?![\d+.])", re.I)
 
 
-def declared_interval(text):
+def _interval(text):
     """A named corridor at the start of a request differs from a local comparison."""
     q = text.upper()
     candidates = [m for m in _INTERVAL.finditer(q) if m[2] or m[4] or "K" in m[1] or "+" in m[1]]
@@ -41,11 +41,23 @@ def declared_interval(text):
         lo,hi = _station(first,u or v),_station(last,v or u)
         if lo >= hi:
             raise ValueError("所选桩号范围的起点须小于终点。")
-        return lo,hi
-    return None
+        # Unqualified, compact K notation is ambiguous only when the user is
+        # describing an extract. Never use a second interpretation to widen a query.
+        alternative = None
+        if (not u and not v and not _EXPLICIT.search(prefix)
+                and all(re.fullmatch(r"K\d{4,5}",s) for s in (first,last))):
+            alternative = (float(first[1:]),float(last[1:]))
+        return (lo,hi),alternative
+    return None,None
+
+
+def declared_interval(text):
+    return _interval(text)[0]
 
 
 def _station(value, unit):
+    if (unit or "").lower() in ("米","m") and re.fullmatch(r"[Kk]\d+",value):
+        return float(value[1:])
     if re.fullmatch(r"[Kk]\d{6,9}", value) and (unit or "").lower() not in ("公里","千米","km"):
         return float(value[1:])
     if value[:1].upper() == "K" or "+" in value:
@@ -60,7 +72,7 @@ def _station(value, unit):
 
 _YEARS = re.compile(r"(?<![A-Z0-9+])20\d{2}(?!\d)年?(?:(?:至|到|—|-|~|、|和|与|及|或)20\d{2}(?!\d)年?)*")
 _PLANNING = re.compile("预算|投资|规划|养护|计划|情景|施工|外推|完工|实施|资金|开工|预测")
-_EDIT = re.compile(r"(?:改为|改成|更正为|换成|改查|应为|实际是|实际为|而是|改成了)$")
+_EDIT = re.compile(r"(?:改为|改成|更正为|换成|改查|应为|实际是|实际为|实际需要更正的区段是|而是|改成了)$")
 _QUERY = re.compile(r"(?:只查|仅查|只看|仅看|只算|仅算|只统计|仅统计|仅对|限定为|查一下|请查|查询|查看|"
                     r"计算|核算|统计|汇总|比较|对比|列出|检查|筛选)(?:检测)?(?:年份|年度)?[:：]?$")
 _JOIN = re.compile(r"^(?:、|和|与|及|以及|跟|或|还是|或者|及其)$")
@@ -213,9 +225,10 @@ def _filter(text, follow, previous):
             spec["lane"]=[]
         if any(tag in q for tag in ("不限桩号","全部桩号","取消桩号限制")):
             spec["interval"]=None
-    if interval := declared_interval(q):
+    interval,alternative = _interval(q)
+    if interval:
         spec["interval"] = interval
-    return spec,extra,unresolved
+    return spec,extra,unresolved,alternative
 
 
 @dataclass
@@ -225,6 +238,18 @@ class Selection:
     description: str
     active: list[str]
     missing_years: list[int]
+    scope_note: str = ""
+    missing_pairs: tuple[tuple[int, str], ...] = ()
+
+
+def _overlap(rows,interval):
+    lo,hi=interval
+    return [r for r in rows if r.get("起点m") is not None and r.get("终点m") is not None
+            and min(r["起点m"], r["终点m"]) < hi and max(r["起点m"], r["终点m"]) > lo]
+
+
+def _metres(value):
+    return format(value,".6f").rstrip("0").rstrip(".")
 
 
 def select(requests, rows):
@@ -239,11 +264,28 @@ def select(requests, rows):
                 active.pop()
         else:
             active.append(message)
+    from .tabular_scope import year_direction_pairs
+    alternative = None
+    pairs = frozenset()
     requested_years=set()
     original_years=None
     unresolved=set()
     for i, text in enumerate(active):
-        current,extra,conflicts = _filter(text, bool(i),requested_years)
+        current,extra,conflicts,alt = _filter(text, bool(i),requested_years)
+        if "interval" in current:
+            alternative = alt
+        if bound_pairs := year_direction_pairs(text):
+            pairs = bound_pairs
+            years = {y for y,d in pairs}
+            directions = {d for y,d in pairs}
+            if all(int(y) in years for y in re.findall(r"(?<![A-Z0-9+])(20\d{2})(?!\d)",text.upper())):
+                conflicts.discard("years")
+            if set(_DIRECTION.findall(text))<=directions and "或" not in text:
+                conflicts.discard("direction")
+            current["years"] = sorted(years)
+            current["direction"] = sorted(directions)
+        elif "years" in current or "direction" in current or extra:
+            pairs = frozenset()
         current.update(_places(text,rows))
         if i and "原始年份" in text:
             current["years"]=original_years or []
@@ -268,17 +310,37 @@ def select(requests, rows):
     names = _NAMES
     selected, labels = list(rows), []
     for key, choices in filters.items():
-        if key == "interval":
-            lo, hi = choices
-            selected = [r for r in selected if r.get("起点m") is not None and r.get("终点m") is not None
-                        and min(r["起点m"], r["终点m"]) < hi and max(r["起点m"], r["终点m"]) > lo]
-            labels.append(f"与 [{lo:g}, {hi:g}) 米重叠的完整记录")
-        elif key in names:
+        if key in names:
             column = names[key]
             valid = {str(k).casefold() for k in choices}
             selected = [r for r in selected if str(r.get(column, "")).casefold() in valid]
             labels.append(column+" "+ "、".join(map(str, choices[:1] if key == "lane" else choices)))
+    if pairs:
+        requested_pairs={(str(y),d) for y,d in pairs}
+        selected = [r for r in selected if (str(r.get("年份")),r.get("方向")) in requested_pairs]
+        filters["year_direction_pairs"]=sorted(pairs)
+        labels.append("逐对限定年份和方向")
+    note = ""
+    if "interval" in filters:
+        interval = filters["interval"]
+        subset = _overlap(selected,interval)
+        if alternative and (possible := _overlap(selected,alternative)):
+            if subset:
+                return Selection([],filters,"简写桩号按公里和按米均有匹配，单位待核，请用公里加米或注明单位",active,[])
+            # Only show measured alternative records when the original start is present.
+            # A textual overlap inside an unrelated interval is insufficient evidence.
+            if min(r["起点m"] for r in possible)==alternative[0]:
+                subset=possible
+                interval=filters["interval"]=alternative
+                left=min(r["起点m"] for r in subset)
+                right=max(r["终点m"] for r in subset)
+                note=(f"简写桩号按公里无匹配，单位及范围待核。仅按原表列出与米制写法相交的完整记录，"
+                      f"外界为{_metres(left)}至{_metres(right)}米。两种桩号尚未确认对应，不据此划定处治范围。")
+        selected=subset
+        labels.append(f"与 [{_metres(interval[0])}, {_metres(interval[1])}) 米重叠的完整记录")
     # Apply scope exactly once. Retain the operation and the user's latest constraints.
     seen={str(r.get("年份")) for r in selected}
     missing=sorted(y for y in requested_years if str(y) not in seen)
-    return Selection(selected, filters, "，".join(labels), active, missing)
+    present={(str(r.get("年份")),r.get("方向")) for r in selected} if pairs else set()
+    absent=tuple(sorted((y,d) for y,d in pairs if str(y) in seen and (str(y),d) not in present))
+    return Selection(selected, filters, "，".join(labels), active, missing, note, absent)
