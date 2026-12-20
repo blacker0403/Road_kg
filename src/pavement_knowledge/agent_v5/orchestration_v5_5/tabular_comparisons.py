@@ -87,7 +87,7 @@ def describe_comparisons(output, fields, question, warnings):
     if output[0]["类型"] == "段落台账":
         total = sum(r.get("新增覆盖m", 0) for r in output)
         notes.append(f"按年度、路线、方向、车道分别核对，桩号区间去重覆盖{total:g}米。")
-    if "相邻" in question and not any(r.get("衔接") == "连续" for r in output):
+    if re.search("相邻(?!年|期)", question) and not any(r.get("衔接") == "连续" for r in output):
         warnings.add("无同年同方向同车道且桩号相接的相邻段，不能作相邻比较。")
     if "距离" in question and re.search("构造物|桥涵|桥梁", question):
         warnings.add("缺少独立核验的目标病害与构造物位置配对，不能据普通裂缝值判定距离。")
@@ -222,6 +222,37 @@ def _screen(entries, dimensions, fields):
 
 def supplemental_details(data, question, dimensions, fields, units, warnings):
     """Supplemental statistics never displace explicitly requested spatial deliverables."""
+    if "重复检测" in question and re.search("筛|同一|同向|同桩",question):
+        # Pair by physical unit, not by a common start or by equal scores.
+        grouped = defaultdict(list)
+        location = (*[k for k in dimensions[1:] if k!="地区"],"起点m","终点m")
+        for row in data:
+            key = tuple(row.get(k) for k in location)
+            if row.get("方向") and row.get("路线") and None not in key[-2:]:
+                grouped[key].append(row)
+        repeated = []
+        required = ["温度","车速","标定状态"]
+        for group in grouped.values():
+            if len(group) < 2:
+                continue
+            missing = [k for k in required if any(not r.get(k) for r in group)]
+            varied = [k for k in required if k not in missing and len({r.get(k) for r in group})>1]
+            areas = list(dict.fromkeys(r.get("地区") or "未提供" for r in group))
+            if len(areas)>1:
+                missing.append("地区归属及桩号基准")
+            if not group[0].get("车道"):
+                missing.append("车道")
+            repeated.append({"类型":"重复检测候选", **{k:group[0].get(k) for k in location},
+                             "地区对照":"、".join(areas),
+                             "行号":"、".join(r["行号"] for r in group),
+                             "检测年份":"、".join(str(r.get("年份") or "待核") for r in group),
+                             "待核条件":"、".join(missing) or "无缺列", "条件差异":"、".join(varied) or "未见可核差异",
+                             "拟合可比性":"须核实检测条件和容差后再纳入"})
+        if repeated:
+            warnings.add("同址重复不证明检测可比。温度、车速、标定状态和可接受偏差须另核。")
+        cross = sum("地区" in g["待核条件"] for g in repeated)
+        return repeated, (f"按路线、管理段、方向、车道原列和起终桩对照，重复检测候选共{len(repeated)}组，"
+                          f"其中{cross}组地区不同，先核桩号基准和管理归属，未合并指标。")
     if re.search("桩号.{0,8}(?:对照|映射|起算基准)|突变.{0,15}(?:排查|复核|清单)", question):
         entries = list(_matched_periods(data, dimensions, fields, units))
         if not entries:
@@ -236,8 +267,11 @@ def supplemental_details(data, question, dimensions, fields, units, warnings):
                              "同时列出未配对与缺项，不能据此认定病害突变。")
         warnings.add("缺少起算基准或断链校核资料，同桩仅为候选映射。")
         return entries, f"同桩候选{count}对，另有{len(entries)-count}项待核。仅按原桩号对照，未换算起算基准。"
-    if re.search("连续.{0,8}(?:区段边界|桩号边界|段落边界)|划出区段", question):
+    if re.search("连续.{0,8}(?:区段边界|桩号边界|段落边界)|划出区段|相邻.{0,8}合并成连续", question):
         chains = _chains(data, dimensions)
+        if "合并成连续" in question:
+            lengths = "、".join(f"{g['起点m']:g}至{g['终点m']:g}米长{g['桩差m']:g}米" for g in chains[:6])
+            return chains, f"按同年同路线同方向同车道的相接桩号拼为{len(chains)}段。{lengths}。"
         if "弯沉" in question and not any(r.get("弯沉原列") is not None for r in data):
             warnings.add("未提供弯沉原值，不能以平整度替代。")
             for row in chains:
@@ -276,7 +310,7 @@ def explain_results(question, rows, output, fields, evidence, warnings):
         notes.append(f"{left}与{right}均为{target:g}的有{equal}条，不同时满足{other}条，无法判断{unknown}条。")
         for r in details:
             r["核对结果"] = "、".join(f"{f}={r[f]:g}" for f in (left,right) if r.get(f) is not None and r[f] != target)
-    if "方向" in question and re.search("规划.{0,12}方向|方向.{0,12}规划", question):
+    if details and "方向" in question and re.search("规划.{0,12}方向|方向.{0,12}规划", question):
         missing = 0
         for r in details:
             planning = r.get("规划方向")
@@ -294,6 +328,13 @@ def explain_results(question, rows, output, fields, evidence, warnings):
             warnings.add("未提供全部路段的现场核实病害，不擅自更正。")
     if any("长度闭合差m" in r for r in output):
         checked = [r for r in output if "长度闭合差m" in r]
+        requested = [k for k in ("年份","方向","车道") if k in question]
+        if requested and "一致" in question:
+            inconsistent_keys = [k for k in requested if len({r.get(k) for r in checked})>1]
+            for row in checked:
+                missing_keys = [k for k in requested if not row.get(k)]
+                row["分组属性核查"] = ("缺少"+"、".join(missing_keys) if missing_keys else
+                                     "组间不同，分开核对"+"、".join(inconsistent_keys) if inconsistent_keys else "一致")
         missing = sum(not r.get("方向") for r in checked)
         inconsistent = 0
         for r in checked:

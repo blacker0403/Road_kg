@@ -4,10 +4,11 @@ from __future__ import annotations
 from collections import defaultdict
 import re
 
+from . import diagnosis_basis as basis
 from .tabular import SCORES, _metrics, _number, _text
 
 _SITE = ("路线","管理段","地区","方向","车道","起点m","终点m")
-_ATTRS = ("技术等级","路面","构造物")
+_ATTRS = ("技术等级","路面","构造物","检测方法","评分版本","检测单位","检测机构")
 _MEANING = {"PCI":"表面损坏","PQI":"综合路况","RQI":"行驶质量","RDI":"车辙",
             "PBI":"跳车","SRI":"抗滑","PSSI":"结构强度","PWI":"磨耗","MQI":"公路技术状况"}
 
@@ -28,7 +29,7 @@ def _basis(row, field):
     return tuple(_text(row.get(k)) for k in (*_ATTRS, field+"单位", field+"口径"))
 
 
-def _series(group, field, interventions, warnings):
+def _series(group, field, interventions, warnings, repair_year=None):
     """A duplicate year or a changed basis terminates the previous series."""
     campaigns = defaultdict(list)
     for row in group:
@@ -44,6 +45,11 @@ def _series(group, field, interventions, warnings):
         row = entries[0]
         current = _basis(row,field)
         duplicate = len(entries)!=1
+        if not duplicate and prior is not None and current!=basis:
+            changed = [key for key,a,b in zip((*_ATTRS,field+"单位",field+"口径"),basis,current) if a!=b]
+            result.append({**{k:row.get(k) for k in _SITE}, "指标":field, "行号":row.get("行号"),
+                           "前期年份":prior[0], "前期值":prior[1], "前期行号":prior[2], "本期年份":year,
+                           "本期值":_score(row,field), "口径变更项":"、".join(changed), "状态":"口径断点，保留原值不算差"})
         if duplicate or (basis is not None and current!=basis):
             warnings.add("同段同年多条或属性、单位、评分口径变动，断点两侧不强行配对。")
             prior, direction = None, 0
@@ -55,11 +61,17 @@ def _series(group, field, interventions, warnings):
         value = _score(row,field)
         if _text(row.get(field+"单位")) and value is None and _number(row.get(field)) is not None:
             warnings.add("存在非分值量纲或超出评分范围的指标，未按分值计算。")
+        if year == repair_year:
+            prior, direction = None, 0
+            blocks.append([])
         if duplicate or value is None:
             record.update(状态="同年多条，待核" if duplicate else "本期无可用分值",缺测年份="" if duplicate else str(year))
             result.append(record)
             warnings.add("缺测不补零，同年多条不取均值。")
             continue
+        if year == repair_year:
+            record.update(状态="用户口述修后基线，需核交工记录",本期值=value)
+            result.append(record)
         if prior is not None:
             prev, initial, origin = prior
             gap = year-prev
@@ -72,6 +84,9 @@ def _series(group, field, interventions, warnings):
                           状态="跨缺测年度的端点差" if missing else "逐年实测差",
                           趋势="上升" if sign>0 else "下降" if sign<0 else "持平",
                           核查依据="回查同桩原始分项、评分版本、仪器标定及复测记录")
+            record["方法核验"] = "须核两期检测单位、设备标定、原始分项和评分版本"
+            if prev == repair_year:
+                record["干预情景"] = "口述修后基线至运营期，不能反推工程效果"
             if missing:
                 warnings.add("跨缺测年度只列端点变化，年均量不代表逐年实测。")
             assumed = [y for y in interventions if prev<=y<=year]
@@ -117,15 +132,28 @@ def _tunnel(text, rows, fields, followups):
 
 def diagnose(question, rows, *, followups=(), instructions=""):
     result = dict(applicable=False,complete=False,rows=[],warnings=[],summary="",evidence={})
-    if not rows or len(rows)>64:
-        return result
     text = "\n".join((question,*followups))
+    finance = any(k in text for k in ("投入产出","投入效率","资金使用效率","投资节奏","投资执行"))
+    if not rows or (len(rows)>64 and not finance):
+        return result
+    institution = any(k in text for k in ("跨检测单位","不同检测单位","检测单位不同","跨机构","不同检测机构"))
+    calibration = "弯沉" in text and any(k in text for k in ("标定","漂移","异常归因"))
+    stage = "交工" in text and "定期检测" in text
+    joint = "接缝" in text and "专项" in text
+    historical = "历史对照取样" in text and "年" in text and "空间覆盖缺口" not in text
+    timing = "大修" in text and "提前" in text and ("延后" in text or "推迟" in text)
+    counts = {}
+    if len(rows)>64:
+        notes = []
+        basis.financial(rows,notes,result["rows"],counts)
+        result.update(applicable=True,summary="".join(notes),evidence=counts)
+        return result
     ramp = all(t in text for t in ("匝道","主线")) and re.search("列支|责任|成因|归属",text)
     tunnel = "隧道" in text and re.search("洞外|洞内外|明暗交替",text)
     design = bool(re.search("设计指标|设计目标|恢复达标率",text))
-    linkage = bool(re.search("断裂|维修记录.{0,12}衔接|养护记录.{0,12}衔接",text))
-    attribution = re.search("突变归因|波动异常|跳变|突变.{0,8}原因|测量误差.{0,12}修复",text)
-    if not (ramp or tunnel or design or linkage or attribution):
+    linkage = bool(re.search("断裂(?!类)|维修记录.{0,12}衔接|养护记录.{0,12}衔接",text))
+    attribution = re.search("检测偏差|跃变|单年异常|持续劣化|突变归因|波动异常|跳变|突变.{0,8}原因|测量误差.{0,12}修复",text)
+    if not any((ramp,tunnel,design,linkage,attribution,finance,institution,calibration,stage,joint,historical,timing)):
         return result
     result["applicable"] = True
     warnings = set()
@@ -144,23 +172,90 @@ def diagnose(question, rows, *, followups=(), instructions=""):
     if not ramp:
         for row in rows:
             site = tuple(row.get(k) for k in _SITE)
-            if not site[0] or not site[3] or None in site[-2:] or site[-2]==site[-1]:
+            start, end = map(_number,site[-2:])
+            if not _text(site[0]) or not _text(site[3]) or start is None or end is None or start>=end:
                 warnings.add("路线、方向或区间不全，未配对。")
                 continue
-            groups[site].append(row)
+            groups[site[:-2]+(start,end)].append(row)
+        if calibration:
+            basis.calibration(text,rows,notes,out,counts)
+            fields = []
+        if institution:
+            basis.agency_check(groups,rows,fields,_score,notes,out,counts)
+        if stage:
+            basis.stages(text,groups,rows,notes,out,counts)
+            fields = []
+        if finance:
+            basis.financial(rows,notes,out,counts)
+        if timing:
+            counts["single_year_only"] = int(len({_year(r) for r in rows if _year(r)})==1)
+            notes.append("若弯沉、结构损伤和重载轴载同步上升，提前大修可减少继续损坏风险，但会提前占资和干扰通行。"
+                         "若结构稳定且重载增长缓慢，可延后并跟踪病害，代价是错过干预窗口的风险。"
+                         "单年表面指标不能确定承载力衰减或交通饱和时点，先同桩复测并对齐交通序列。")
+            for r in rows:
+                out.append(dict(行号=r.get("行号"),年份=_year(r),PCI=_score(r,"PCI"),PQI=_score(r,"PQI"),
+                                核查项="大修时机",弯沉原值=_number(r.get("弯沉原列")),轴载=_number(r.get("轴载"))))
+        if joint:
+            basis.joint_projection(text,rows,groups,_score,_year,_basis,notes,out,counts)
+        if historical or finance or institution:
+            spatial = defaultdict(set)
+            for site in groups:
+                spatial[site[:2]+site[3:]].add(site[2])
+            counts["basis_conflicts"] = sum(len(regions)>1 for regions in spatial.values())
+            if counts["basis_conflicts"]:
+                notes.append("同桩同方向的地区字段发生变化，先核管理移交及编码映射，不能直接拼接。")
+            if historical:
+                years = sorted({_year(r) for r in rows if _year(r)})
+                requested = sorted({int(y) for y in re.findall(r"20\d{2}",text)}-set(years))
+                if len(years)>=2 and len(spatial)==1:
+                    notes.append(f"现有同址端点{years[0]}至{years[-1]}年，间隔{years[-1]-years[0]}年，优先核准现有记录对照。")
+                    for y in requested[:5]:
+                        notes.append(f"{y}年未见记录，与{years[-1]}年间隔{abs(years[-1]-y)}年，需另行调档，当前补测不能还原历史状态。")
+                    for r in rows:
+                        out.append({k:r.get(k) for k in (*_SITE,"年份","行号",*fields)})
+        repair = []
+        for message in (question,*followups):
+            if any(k in message for k in ("假设","如果","是否","？","?")):
+                continue
+            repair.extend(re.findall(r"(20\d{2})年(?:检测的?是|为)(?:修复后|修后)(?:状态|基线)|(?:修复后基线为|修后基线为)(20\d{2})年",message))
+        if len(groups)==1 and "PQI等级" in text:
+            ordered = sorted(rows,key=lambda r:_year(r) or 0)
+            grades = [_text(r.get("原表PQI等级")) for r in ordered]
+            if all(grades):
+                notes.append("原表PQI等级依次为"+"→".join(grades)+"，口述等级差异须回查原列，不能替代原表。")
+        repair_year = None
+        if repair and len(groups)==1 and len(rows)==len(next(iter(groups.values()))):
+            repair_year = int("".join(repair[-1]))
+            if sum(_year(r)==repair_year for r in rows)==1:
+                counts["intervention_breaks"] = 1
+                notes.append(f"按用户口述以{repair_year}年检测为修后基线，跨工程断开，另列修后运营期变化。施工和交工时序待核。")
+            else:
+                repair_year = None
+        gaps = set()
+        for group in groups.values():
+            observed = {_year(r) for r in group if _year(r)}
+            if observed:
+                gaps.update(set(range(min(observed),max(observed)+1))-observed)
+        counts["gap_year_count"] = len(gaps)
+        if gaps:
+            notes.append("同址序列缺年涉及"+"、".join(map(str,sorted(gaps)[:12]))+"，不补作实测。")
         interventions = sorted({int(y) for y in re.findall(r"假设[^，。；\n]{0,12}?(20\d{2})年[^，。；\n]{0,18}?(?:中修|罩面|改造|修复|大修|养护)",text)})
         if interventions and (len(groups)!=1 or sum(map(len,groups.values()))!=len(rows)):
             warnings.add("假设干预范围无法唯一对应，未指派给各段。")
             interventions = []
         for group in groups.values():
             for f in fields:
-                out.extend(_series(group,f,interventions,warnings))
+                out.extend(_series(group,f,interventions,warnings,repair_year))
         if interventions:
             notes.append("、".join(map(str,interventions))+"年干预仅为假设。若属实应以完工复测重建基线，不能把跨工程端点差认作改造后回落或退化加速。")
+    changes = {tuple(r.get(k) for k in (*_SITE,"前期年份","本期年份")) for r in out if "口径变更项" in r}
+    if changes:
+        counts["basis_conflicts"] = counts.get("basis_conflicts",0)+len(changes)
+        notes.append("口径断点涉及"+"、".join(sorted({r["口径变更项"] for r in out if "口径变更项" in r}))+"，保留前后原值，未直接计算趋势。")
     comparisons = [r for r in out if "变化分" in r]
     reversals = sum(r["反转"] for r in comparisons)
     if comparisons:
-        notes.insert(0,f"按本期减前期，同段同口径有效对照{len(comparisons)}项，方向反转{reversals}次。")
+        notes.insert(0,f"按本期减前期，同段原表可计算对照{len(comparisons)}项，方向反转{reversals}次。")
         if len(groups)==1:
             summaries = []
             for f in fields:
@@ -176,12 +271,38 @@ def diagnose(question, rows, *, followups=(), instructions=""):
             missing = sorted({y for r in out for y in r.get("缺测年份","").split("、") if y})
             if missing:
                 notes.append("有缺测的年份为"+"、".join(missing[:12])+"，逐项见表。")
-            elif not warnings:
+            elif not warnings and not counts.get("gap_year_count"):
                 notes.append("所列观测期年度连续，未见缺年；资料连续不保证计分版本一致。")
             if any(r["反转"] for r in comparisons):
                 notes.append("反转涉及"+"、".join(dict.fromkeys(r["指标"] for r in comparisons if r["反转"]))+"，不能按单向衰退外推。")
     elif not ramp:
         warnings.add("未形成同一空间单元、同一口径的有效跨年对照。")
+    if comparisons and attribution:
+        for f in fields:
+            items = [r for r in comparisons if r["指标"]==f]
+            if not items or len(groups)!=1:
+                continue
+            diffs = [r["变化分"] for r in items]
+            if len(items)==len(rows)-1 and len(items)>=2 and all(r["间隔年"]==1 for r in items):
+                if all(v<0 for v in diffs):
+                    notes.append(f"{f}逐年持续下降。")
+                elif not any(diffs[:-1]) and diffs[-1]<0:
+                    notes.append(f"{f}此前持平，仅末年下降。")
+            if any(v>0 for v in diffs):
+                notes.append(f"{f}回升不表示劣化加速。")
+        notes.append("缺独立复测不能确认单年检测偏差。")
+    if finance:
+        excluded = 0
+        for site,group in groups.items():
+            relevant = [r for r in comparisons if tuple(r.get(k) for k in _SITE[:-2])+
+                        (_number(r.get("起点m")),_number(r.get("终点m")))==site]
+            if len(group)==2 and len(relevant)==len(fields) and relevant and all(r["变化分"]>0 for r in relevant):
+                excluded += 1
+                for r in relevant:
+                    r["增投未改善筛查"] = "不满足未改善条件"
+        counts["improvement_excluded"] = excluded
+        if excluded:
+            notes.append(f"{excluded}段所选指标均改善，不满足增投但未改善条件，不能据此认定资金效率高。PCI也不能替代结构检测。")
     if tunnel:
         notes.extend(_tunnel(text,rows,fields,followups))
         warnings.add("未核定隧道分段观测和光照对照条件。")
@@ -201,5 +322,5 @@ def diagnose(question, rows, *, followups=(), instructions=""):
     result["summary"] = "".join(notes)
     result["warnings"] = sorted(warnings)
     result["evidence"] = dict(comparisons=len(comparisons),reversals=reversals,sites=len(groups),
-                              missing_rows=sum(bool(r.get("缺测年份")) for r in out))
+                              missing_rows=sum(bool(r.get("缺测年份")) for r in out),**counts)
     return result

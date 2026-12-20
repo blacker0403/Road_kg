@@ -26,6 +26,8 @@ from .review import review_sources
 from .screening import screen_needs
 from .diagnosis import diagnose
 from .projection import aliases_for, project_evidence, project_text
+from .constraint_audit import audit as audit_constraints
+from .interpretation import plan_for, render_plan
 
 
 def _validate(item):
@@ -173,6 +175,9 @@ class Assistant(Sources):
         if selection.missing_pairs:
             absent="、".join(f"{year}年{direction}" for year,direction in selection.missing_pairs)
             warnings.append(f"所选范围未见{absent}的检测记录，已保留其余组合，不以其他方向代替。")
+        if selection.missing_dimensions:
+            items="、".join(f"{field} {value}" for field,value in selection.missing_dimensions)
+            warnings.append(f"当前范围未见{items}的原表记录。仅核算已匹配的部分，缺项不计为零。")
         scope_warnings=warnings.copy()
         if any(row.get("_formula_missing") for row in rows):
             warnings.append("存在未保存计算结果的公式单元格，已标记不可用。请在原表软件中重新计算并另存后导入。")
@@ -181,6 +186,14 @@ class Assistant(Sources):
         tools = list(_calculate(requests[0], requests[1:], rows, instructions, attachments,
                                 interval=selection.constraints.get("interval"),
                                 provisional=bool(selection.scope_note)))
+        if rows and not tools and scope_warnings:
+            # A narrowing or expansion may be meaningful even without a metric.
+            # Expose only the count and the missing dimensions, never assume a score.
+            from collections import Counter
+            counts=Counter((r.get("年份"),r.get("路线"),r.get("方向")) for r in rows)
+            coverage=[dict(年份=y,路线=r,方向=d,匹配记录数=n) for (y,r,d),n in counts.items()]
+            tools.append(("范围核对",dict(complete=False,rows=coverage,evidence={"matched":len(rows)},
+                          warnings=[],summary=f"已匹配 {len(rows)} 条，按年、路线和方向列出原表覆盖情况。")))
         tables, summaries, evidence_brief = [], [], {}
         for title, value in tools:
             warnings.extend(value["warnings"])
@@ -226,6 +239,16 @@ class Assistant(Sources):
         if gaps:
             context["所选范围未见记录的检测年"]=gaps
         brief = briefing(requests, evidence_brief, warnings)
+        constraint_issue = ""
+        for title, value in tools:
+            constraint_issue = audit_constraints(requests, title, value)
+            if constraint_issue:
+                break
+        if constraint_issue:
+            warnings.append(constraint_issue)
+        interpretation_plan = plan_for(requests, evidence_brief, rows)
+        if interpretation_plan:
+            context["判读任务"] = interpretation_plan
         may_ask = brief.ask
         if brief.choices:
             context["可选意见"] = brief.choices
@@ -250,9 +273,18 @@ class Assistant(Sources):
         parts = []
         infeasible = any(v["evidence"].get("status") == "infeasible" for _, v in tools)
         guide = compose(decision, thread, allow_question=may_ask) if decision else None
+        conditional = None
+        if decision and interpretation_plan and decision.checks:
+            refs = {item["title"]: item["id"] for item in evidence}
+            conditional = render_plan(decision.checks, refs)
+            if conditional:
+                parts.append(conditional["summary"])
+                steps.append("已将模型意见限制为基于本轮证据的条件核验方案。")
         if infeasible:
             guide = None
             steps.append("全部排期未通过资金核验，只列本地验算与缺口。")
+        if constraint_issue:
+            parts.append("本轮条件与核算结果存在可核对冲突。已保留本地表格，未沿用冲突的推荐。")
         if guide and guide.question:
             parts.append(guide.question)
             result["clarification"] = guide.question
@@ -271,7 +303,7 @@ class Assistant(Sources):
             status = "needs_clarification"
         elif guide and (decision.outcome == "clarify" or not guide.explanation):
             status = "partial"
-        elif fault or scope_warnings or selection.scope_note or any(row.get("_formula_missing") for row in rows) or any(not v["complete"] for _, v in tools) or (decision and decision.outcome == "partial"):
+        elif fault or constraint_issue or scope_warnings or selection.scope_note or any(row.get("_formula_missing") for row in rows) or any(not v["complete"] for _, v in tools) or (decision and decision.outcome == "partial"):
             status = "partial" if evidence or decision else "blocked_missing_data"
         elif evidence and (decision or self.client is None):
             status = "delivered"

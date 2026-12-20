@@ -6,6 +6,7 @@ from collections import defaultdict
 from decimal import Decimal
 from statistics import mean
 
+from .scenario_quantities import quantify
 from .worksheet import _fmt, _num, _replay
 
 _METRICS = ("PQI", "PCI", "RQI", "RDI", "PBI")
@@ -91,7 +92,7 @@ def _range_checks(text,rows,out,notes,warnings):
             notes.append(f"委托桩差{b}−{a}={b-a}米，与声称{_fmt(declared)}米相差{_fmt(abs(declared-b+a))}米。")
         if offset or end_offset:
             notes.append(f"委托[{a},{b})与摘录[{ref['起点m']},{ref['终点m']})米起点偏移{_fmt(offset)}米，终点偏移{_fmt(end_offset)}米，不能当作同一范围。")
-    if any(r["声称长度米"]!=r["桩差米"] or r["起点偏移米"] or r["终点偏移米"] for r in out):
+    if any(r["声称长度米"]!=r["桩差米"] or r["起点偏移米"] or r["终点偏移米"] for r in out if r["核查项"]=="范围"):
         warnings.append("请核定以桩号还是文字长度为准；核定前仅按摘录范围作对照，不外推相邻段。")
     return bool(out)
 
@@ -309,11 +310,17 @@ def _result(out,notes,warnings):
 def analyze_scenarios(question, rows, *, followups=(), instructions=""):
     """Read user-authored assumptions and mapped observations only, never execute prose."""
     notes,out,warnings = [],[],[]
-    if not rows:
-        return _result(out,notes,warnings)
     text = _replay(question,followups).replace("％","%")
     try:
-        _range_checks(text,rows,out,notes,warnings)
+        if any(len({str(r[k]) for r in rows if r.get(k)})>1 for k in ("项目ID","project_id")):
+            warnings.append("项目标识不一致，不能跨项目绑定假设。")
+            return _result(out,notes,warnings)
+        if rows:
+            _range_checks(text,rows,out,notes,warnings)
+        if not warnings:
+            quantify(text, rows, _groups, out, notes, warnings)
+        if not rows:
+            return _result(out,notes,warnings)
         if not re.search(r"基准|阈值|假设|情景|衰减速率|触发|基期|周期",text):
             return _result(out,notes,warnings)
         groups = _groups(rows)
@@ -327,12 +334,14 @@ def analyze_scenarios(question, rows, *, followups=(), instructions=""):
         if marks:
             _bands(rows,*marks[-1],out,notes,warnings)
         changes = re.findall(rf"(摘\d+)(?:路)?段?(PCI|PQI|RQI|PBI|RDI)(?:从{_N})?(?:骤降至|降至|升至|改为|调整为|修正为)({_N})",text)
-        if changes and ("假设" in text or "情景" in text):
+        if changes and ("假设" in text or "情景" in text) and not any(row["核查项"]=="假设补测范围" for row in out):
             active = {(ref,k):_num(v) for ref,k,v in changes}
             for (ref,metric),value in active.items():
                 _neighbors(rows,ref,metric,value,out,notes,warnings)
         relative = re.findall(rf"衰减速率[^；。\n]{{0,20}}?(低|降低|下降|高|增加|提高)约?({_N})%\s*[至到~—-]\s*({_N})%",text)
         trigger = re.search(r"(PCI|PQI|RQI)[^。\n]{0,32}触发[^。\n]{0,18}(?:介入|养护)",text)
+        if any(row["核查项"] in {"假设联合门槛","假设资源取舍"} for row in out):
+            trigger = None
         anchors = re.findall(r"以(\d{4})年(?:竣工)?值为基期",text)
         if relative or trigger or len(anchors)>=2:
             factors = None

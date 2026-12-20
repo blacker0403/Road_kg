@@ -29,8 +29,9 @@ def _interval(text):
                     "其中|包含|内含", q[match.end():candidates[1].start()])):
                 continue
             context = re.split(r"[。；;\n]",prefix[-75:])[-1]
-            if not _ROUTE.search(context) or not (_DIRECTION.search(context) or _LANE.search(context)
-                                                 or "桩号" in context):
+            declared = re.search(r"(?:目标路段|检测区间|路段|核查对象)(?:为|是|位于|[:：])$",context)
+            scoped = _ROUTE.search(context) and (_DIRECTION.search(context) or _LANE.search(context) or "桩号" in context)
+            if not (declared or scoped):
                 continue
             if re.search(r"其中|假设|对照段|摘\d+|相邻段|局部|匝道|补充需求|仅举例", context):
                 continue
@@ -177,7 +178,7 @@ def _dimensions(q, spec, unresolved, follow):
             if follow and _MARK.search(q):
                 unresolved.add(key)
             continue
-        elif key=="direction" and len(set(values))==1 and not follow and re.search("各方向|所有方向|不同方向|分方向|上下行",q):
+        elif key=="direction" and not exclusive and len(set(values))==1 and not follow and re.search("各方向|所有方向|不同方向|分方向|上下行",q):
             continue
         spec[key]=_lane_labels(values) if key=="lane" else sorted(set(values))
     if "上下行" in q:
@@ -210,10 +211,17 @@ def _places(q,rows):
 
 def _filter(text, follow, previous):
     from .tabular import _requested_scope
-    q = re.sub(r"\s+","",text.upper())
+    # A space between two number-bearing tokens is a separator. Removing it can
+    # create an entirely different, syntactically valid route code.
+    q = re.sub(r"(?<=\d)\s+(?=[GS]?\d)","，",text.upper())
+    q = re.sub(r"\s+","",q)
     spec = _requested_scope(q)
     years,extra,conflict = _years(q,previous)
     unresolved = {"years"} if conflict else set()
+    if not years and not follow:
+        declared=re.findall(r"(?:附件|附表|原表|本表)(?:为|是|来自)(20\d{2})年[^，。；]{0,24}(?:检测|评定)",q)
+        if len(declared)==1 and len(_YEARS.findall(q))==1:
+            years={int(declared[0])}
     if years:
         spec["years"]=sorted(years)
     _dimensions(q,spec,unresolved,follow)
@@ -240,6 +248,7 @@ class Selection:
     missing_years: list[int]
     scope_note: str = ""
     missing_pairs: tuple[tuple[int, str], ...] = ()
+    missing_dimensions: tuple[tuple[str, str], ...] = ()
 
 
 def _overlap(rows,interval):
@@ -250,6 +259,15 @@ def _overlap(rows,interval):
 
 def _metres(value):
     return format(value,".6f").rstrip("0").rstrip(".")
+
+
+def _added_direction(text):
+    """Merge an explicit scope addition with the prior slice. A correction replaces it."""
+    additions=set()
+    for clause in re.split("[，,。；;]",text):
+        if re.search(r"一并纳入|也纳入|同时纳入|补查|增加|追加",clause) and not _MARK.search(clause):
+            additions.update(_DIRECTION.findall(clause))
+    return additions
 
 
 def select(requests, rows):
@@ -287,6 +305,9 @@ def select(requests, rows):
         elif "years" in current or "direction" in current or extra:
             pairs = frozenset()
         current.update(_places(text,rows))
+        if i and (added:=_added_direction(text)):
+            current["direction"]=sorted(set(filters.get("direction",[])) | added) if filters.get("direction") else []
+            pairs=frozenset()
         if i and "原始年份" in text:
             current["years"]=original_years or []
         if "years" in current:
@@ -343,4 +364,10 @@ def select(requests, rows):
     missing=sorted(y for y in requested_years if str(y) not in seen)
     present={(str(r.get("年份")),r.get("方向")) for r in selected} if pairs else set()
     absent=tuple(sorted((y,d) for y,d in pairs if str(y) in seen and (str(y),d) not in present))
-    return Selection(selected, filters, "，".join(labels), active, missing, note, absent)
+    missing_dimensions=[]
+    for key in ("route_id","direction","region","section"):
+        values=filters.get(key,[])
+        if len(values)>1:
+            present_values={str(r.get(names[key],"")).casefold() for r in selected}
+            missing_dimensions.extend((names[key],v) for v in values if str(v).casefold() not in present_values)
+    return Selection(selected, filters, "，".join(labels), active, missing, note, absent, tuple(missing_dimensions))

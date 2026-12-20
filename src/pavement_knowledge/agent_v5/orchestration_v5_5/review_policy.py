@@ -196,7 +196,57 @@ def _pair_status(fields,keys):
 
 
 def enrich(name,record,fields,allocation,issue):
-    if name=="履责核对":
+    if name=="通知进度":
+        sent=_text(fields.get("通知状态"))
+        feedback=_text(fields.get("执行反馈状态"))
+        identity=_text(fields.get("通知编号"))
+        record["待催反馈"]="待核"
+        if not issue and identity and sent in {"已发","已发出","已发送"}:
+            if feedback in {"未反馈","未回执"}:
+                record["待催反馈"]="是"
+            elif feedback in {"已反馈","已回执"}:
+                record["待催反馈"]="否"
+        record["通知核查"]=sent or "无逐项发送依据"
+        record["进度核查"]=feedback or "缺反馈凭证，不能据空白判定未反馈"
+    elif name=="规划长度":
+        a,b=(_num(fields.get(k)) for k in ("长度m","规划登记长度m"))
+        record["检测减登记m"]=round(a-b,8) if not issue and None not in (a,b) and min(a,b)>=0 else None
+        if record["检测减登记m"] is None and not issue:
+            record.update(核对状态="登记或检测长度待核",比较结论="缺少同段有效长度，不能判定差异")
+    elif name=="设计实测量":
+        units={"平方米":"㎡","m²":"㎡","m2":"㎡","米":"m","延米":"m","立方米":"m³","m3":"m³"}
+        ua,ub=(units.get(_text(fields.get(k)),_text(fields.get(k))) for k in ("设计单位","实测单位"))
+        a,b=(_num(fields.get(k)) for k in ("设计工程量","实测工程量"))
+        record["实测减设计"]=None
+        if issue:
+            return
+        if ua!=ub:
+            record.update(核对状态="计量单位待核",比较结论="单位未对齐，未相减")
+        elif ua and _text(fields.get("计量项")) and None not in (a,b) and min(a,b)>=0:
+            record.update(实测减设计=round(b-a,8),差额单位=ua,核对状态="差异待复核" if a!=b else "字段相同",
+                          比较结论="仅比较同项已列数量，漏计和重复另核")
+            if a!=b:
+                record["差异项"]="实测工程量与设计工程量"
+    elif name=="批复与变更" and not issue:
+        a,b,c,d=(_num(fields.get(k)) for k in ("批复起点m","批复终点m","变更起点m","变更终点m"))
+        if None not in (a,b,c,d) and a<b and c<d:
+            common=max(0,min(b,d)-max(a,c))
+            record.update(重叠长度m=common,变更新增m=d-c-common,变更减少m=b-a-common)
+        else:
+            record.update(核对状态="两版桩号待核",比较结论="不能判定覆盖差异")
+        before,after=(_num(fields.get(k)) for k in ("批复面积㎡","变更面积㎡"))
+        if None not in (before,after) and min(before,after)>=0:
+            record["面积差㎡"]=round(after-before,8)
+        else:
+            record.update(核对状态="两版面积待核",比较结论="不能判定面积差异")
+    elif name=="缺项接收":
+        record["检测缺项"]="、".join(k for k in (*METRICS,"原表PQI等级") if k in record and not _text(record[k])) or "已列项未见空白"
+        record["接收意见"]="先核必交项和补正条款，未绑定标段不能判整批接收"
+    elif name=="履责核对":
+        missing=[k for k in METRICS if k in record and not _text(record[k])]
+        seen=[k for k in METRICS if _text(record.get(k))]
+        record["指标空白"]="、".join(missing) or "无已列空项"
+        record["有值未见签认"]="、".join(seen) if seen and not _text(fields.get("签认人")) else "另核签认依据"
         record.update(现场复核="编制岗整理原始记录，按授权表核对现场复核人、签认人和日期，疑似越权另交有权岗确认。",
                       安全记录复核="另核安全记录原件、责任岗位及安全签认页，不能由检测表或现场签认替代。",
                       处理分支="无签认依据先补证。原结论与决策底稿显示越权时，原决定另行确认。")

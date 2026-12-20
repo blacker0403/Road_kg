@@ -232,3 +232,47 @@ def test_missing_pair_report_only_for_unobserved_direction_with_present_year(tmp
     assert "2021年下行" in turn["answer"] and "未见" in turn["answer"]
     fixed=agent.chat("只查2021年上行和2024年下行。",session_id=sid)
     assert all("2021年下行" not in w for w in fixed["warnings"])
+
+
+def test_whitespace_is_a_token_boundary_between_route_year_and_station():
+    for query in ("附件为G3 2021年的评定资料，上行A车道。", "请列出G3 2021年上行A车道指标。"):
+        s=select([query],records())
+        assert s.constraints.get("route_id")==["G3"] and s.rows
+    raw=[dict(年份=2024,路线="G3",起点m=10000,终点m=10100,方向="上行")]
+    s=select(["G3 上行 K10+000 至 K10+100 检测表。"],raw)
+    assert s.constraints.get("route_id")==["G3"] and s.rows==raw
+
+
+def test_explicit_extra_direction_does_not_replace_current_slice_and_missing_is_visible(tmp_path):
+    q="只看G3上行，分方向核一下。"
+    edit="上行已经看过，原批复也包含下行。请把下行方向各路段一并纳入比对范围。"
+    s=select([q,edit],records())
+    assert {r["方向"] for r in s.rows}=={"上行","下行"}
+    assert select([q,"把下行也纳入。"],records()).constraints["direction"]==["上行","下行"]
+    a=Assistant(tmp_path/"isolated")
+    raw="年份,路线,方向,起点m,终点m,长度m,PCI\n2024,G3,上行,10000,10100,100,75\n"
+    pid=a.import_project("test.csv",raw.encode(),"样例","m")["project_id"]
+    sid=a.create_session(pid)
+    a.chat(q,session_id=sid)
+    r=a.chat(edit,session_id=sid)
+    assert "下行" in r["answer"] and "未见" in r["answer"] and r["artifacts"]
+    assert r["delivery_status"]=="partial"
+    fixed=a.chat("更正为上行。",session_id=sid)
+    assert not any("下行" in w for w in fixed["warnings"])
+
+
+def test_declared_subject_in_absence_of_route_cannot_borrow_an_unrelated_file():
+    rows=[dict(年份=2020,路线="S8",方向="上行",起点m=5000,终点m=5100,PCI=90)]
+    q="附件为2023年一段水泥路的检测表，路段为K72+000至K72+500、长度0.5km。请逐项匹配。"
+    s=select([q],rows)
+    assert not s.rows and "72000" in s.description
+    assert s.constraints["years"]==[2023]
+    assert select(["假设另一路段为K72+000至K72+500，仅用作举例。"],rows).rows==rows
+    assert select(["请按本表统计，规划范围是K72+000至K72+500，核查覆盖缺口。"],rows).rows==rows
+
+
+def test_missing_one_of_several_requested_routes_never_implies_complete_coverage():
+    q="分方向比较G3和S90的PCI均值。"
+    s=select([q],records())
+    assert s.rows and s.missing_dimensions==(("路线","S90"),)
+    assert not select(["只看G3上行第一车道。"],[dict(路线="G3",方向="上行",车道="1")]).missing_dimensions

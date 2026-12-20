@@ -2311,3 +2311,19 @@ done
 离线与模拟回放各 30 题、53 轮，均为 19 通过、0 失败、11 题（15 轮）待人工复核。逐题状态、逐轮检查与 V5.2 及 `16b3179` 一致。模拟请求 72 次，含 H12 预期拒绝 1 次。真实外部调用 0 次。报告仅写入临时目录，未重启正式 8782。
 
 主线更新 17 项，新增任务追问模块 1 项，共 248 个活动文件。172 条归档摘要和[升级前快照](../archive/pre_agent_v5_3_20261217/SHA256SUMS)保持原样。主线清单 SHA-256 为 `98a574200a409e6bdacc9a1605e845e51ccc8c995d5fb00339c865e58b312fa5`。Phase E 核验 376 项，主线与 Phase E 均为 `drift=[]`。9 份 F0 清单共 830 项和 74 项未暴露材料通过核验。
+
+<a id="agent-v55-random-20261220"></a>
+## Agent V5.5 随机评测与编排优化（2026-12-20）
+
+依据本地 Agent 设计参考文档和已完成的固定开发评测，完成 V5.5 只读研究工作台的范围绑定、原件坐标保留、CSV/XLSX 别名冲突核验、分组统计、工作单约束重算、跨年诊断、资料核对、约束审计及条件判读。模型输入仅为本轮去标识化摘要，条件判读只能引用当前结构化证据，不能新增数值或事实。
+
+每批不再使用固定 100 题。批次程序从已获准设计池随机无放回抽取 100 题，保存 seed、题单、输入摘要、代码 HEAD、历史重合和题族重合。R01 结果保存在仓库外受限目录并完成离线封存重放。运行核验为 100 题、99 个有效 Qwen 题、0 stop failure、151 次产品调用、152 轮、0 ledger gap。逐题开发审读结果为 A8、B3、C68、Q1、F12、E8，主要交付 11/100，未通过预设试用门槛。该批保留为开发失败样本，修复后必须重新随机抽取，不得重跑或挑选 R01 题目。
+
+实测命令包括
+
+```bash
+PYTHONPATH=.:src uv run --offline --no-sync python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-v55.hmY7Wptz/full06 --tb=short -W error::FutureWarning tests/agent_v5
+PYTHONPATH=.:src uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+Agent 全量回归在登记清单刷新前为 1382/1383，通过清单刷新后发布测试和 Phase E 核验通过。R01 受限归档 `verify_trials.py` 重放成功。剩余阻塞为独立道路工程师盲评、第二批随机稳健性和宿主电子表格插件缺失导致的既有 Phase E 三个格式化辅助测试，未修改冻结盲评资产。

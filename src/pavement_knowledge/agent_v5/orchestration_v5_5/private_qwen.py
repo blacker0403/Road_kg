@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .interpretation import Check, REVIEW_SYSTEM, check_schema, verified_checks
 from .. import ROOT
 from ..orchestration_v5_4.preflight import isolated
 from ..orchestration_v5_4.privacy import private_payload
@@ -51,6 +52,7 @@ class Decision(BaseModel):
     outcome: Literal["answer", "partial", "clarify"]
     explanation: str = Field(min_length=1, max_length=3000)
     question: str = Field(max_length=500)
+    checks: tuple[Check,...] = ()
 
     @model_validator(mode="after")
     def validate_delivery(self):
@@ -129,13 +131,17 @@ def _request(context):
     choices = context.get("可选意见", {})
     if choices:
         schema["properties"]["explanation"]["enum"] = list(choices)
+    review = context.get("判读任务",{}).get("可核来源",[])
+    if review and choices:
+        schema["properties"]["checks"]=check_schema(review)
+        schema["required"].append("checks")
     if context.get("仍可询问") is False:
         schema["properties"]["question"]["enum"] = [""]
     elif choices and context.get("备选问题"):
         schema["properties"]["question"]["enum"]=["",*context["备选问题"]]
     return json.dumps(dict(model=MODEL, stream=False, max_tokens=1500, temperature=0, reasoning_effort="none",
                            thinking={"type": "disabled"},
-                           messages=[dict(role="system", content=GUIDED_SYSTEM if choices else SYSTEM), dict(role="user", content=text)],
+                           messages=[dict(role="system", content=REVIEW_SYSTEM if review and choices else GUIDED_SYSTEM if choices else SYSTEM), dict(role="user", content=text)],
                            response_format=dict(type="json_schema",
                                                 json_schema=dict(name="Delivery", strict=True, schema=schema))),
                       ensure_ascii=False, allow_nan=False).encode()
@@ -224,6 +230,11 @@ class PrivateQwen:
                         raise InferenceError("invalid")
                 if context.get("仍可询问") is False and reply.get("question"):
                     raise InferenceError("invalid")
+                if "checks" in reply:
+                    sources=context.get("判读任务",{}).get("可核来源",[])
+                    if not (sources and choices):
+                        raise InferenceError("invalid")
+                    reply["checks"]=verified_checks(reply["checks"],sources)
                 result = Decision.model_validate(reply)
                 outcome = "ok"
                 return result

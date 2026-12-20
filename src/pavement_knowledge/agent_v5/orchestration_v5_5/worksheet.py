@@ -105,7 +105,7 @@ def _dimension(label):
 
 
 def _changed(text, field, old, unit=""):
-    pattern = rf"(?:{field})\s*(?:由[\d.]+(?:万元|元|%|米|分|天)?\s*)?(?:改为|改成|调整为|调整至|调至|降至|提高至|变更为|更新为|设为|为)\s*([−+-]?\d+(?:\.\d+)?)\s*(亿元|万元|元|%|厘米|毫米|公里|平方米|延米|㎡|米|天|分|cm|mm|km|m²|m)?"
+    pattern = rf"(?:{field})\s*(?:的)?(?:(?:由|从)[\d.]+(?:万元|元|%|米|分|天)?\s*)?(?:改为|改成|调整为|调整至|调至|降至|提高至|变更为|更新为|设为|为)\s*([−+-]?\d+(?:\.\d+)?)\s*(亿元|万元|美元|元|%|厘米|毫米|公里|平方米|延米|㎡|米|人·天|人天|工时|工日|人日|标准车道小时|小时|车次|组|日|天|分|cm|mm|km|m²|m)?"
     for value, given in re.findall(pattern, text):
         if unit and given and given != unit:
             raise ValueError("变更单位与工作单不一致，需先统一口径。")
@@ -157,9 +157,21 @@ def _investment(lines, text, changes, notes, out, warnings):
         balance = total = 0
         failed = []
         start = len(out)
-        for y, limit, expense, period in zip(years, quotas, values[:-2], header[1:-2], strict=True):
+        expenses = list(map(_num, values[:-2]))
+        prefix = rf"(?:方案)?{re.escape(label)}(?:方案)?的?"
+        for turn in changes.splitlines():
+            previous = expenses.copy()
+            for j, (y, field) in enumerate(zip(years, header[1:-2], strict=True)):
+                expenses[j] = _changed(turn, prefix+rf"(?:{y}年支出|{field})", expenses[j], unit)
+            if len(expenses)>1 and previous[0]!=expenses[0] and re.search("第二年支出相应调增|次年支出相应调增",turn):
+                shift = previous[0]-expenses[0]
+                if shift <= 0 or previous[1]!=expenses[1]:
+                    raise ValueError("首年调减额与次年补入额存在冲突，需核定。")
+                expenses[1] += shift
+                notes.append(f"{label}按补充要求单列调整情景，首年转至次年{_fmt(shift)}{unit}，总额不变，原整套方案不据此改写。")
+            days = _num(_changed(turn,prefix+"占用天数",days,"天"),integer=True)
+        for y, limit, spent in zip(years, quotas, expenses, strict=True):
             quota = _changed(changes, rf"{y}年?(?:度)?新增额度", _num(limit), unit)
-            spent = _changed(changes, rf"(?:方案)?{re.escape(label)}(?:方案)?(?:{y}年支出|{period})", _num(expense), unit)
             brought = max(balance, 0)*fraction
             available = quota+brought
             balance = available-spent
@@ -173,13 +185,23 @@ def _investment(lines, text, changes, notes, out, warnings):
         state = "、".join(failed)+"年超限，整套不可行" if failed else "逐年可行"
         if label==baseline:
             notes.insert(0,f"按指定基准{label}推演。")
+        peak, trough = max(expenses), min(expenses)
+        def years_at(value):
+            return "、".join(str(y) for y, amount in zip(years, expenses) if amount == value)
         for row in out[start:]:
-            row["整套核验"] = state
+            row.update(整套核验=state, 支出极差=peak-trough, 峰值年份=years_at(peak), 低谷年份=years_at(trough),
+                       最高支出=peak, 最低支出=trough)
+        if "均衡" in changes or "低谷" in changes:
+            notes.append(f"{label}峰值{years_at(peak)}年{_fmt(peak)}{unit}，低谷{years_at(trough)}年{_fmt(trough)}{unit}，极差{_fmt(peak-trough)}{unit}。")
         tight = min(out[start:],key=lambda r:r["余额"])
         margin = ("缺口" if tight["余额"]<0 else "余")+_fmt(abs(tight["余额"]))
         notes.append(f"{label}累计{_fmt(total)}{unit}，覆盖{coverage}行、占用{days}天，{tight['年度']}年{margin}{unit}，{state}。")
     feasible = [r for r in out if r["年度"] == years[-1] and r["整套核验"] == "逐年可行"]
     if feasible:
+        if "均衡" in changes or "低谷" in changes:
+            best = min(r["支出极差"] for r in feasible)
+            balanced = "、".join(r["方案"] for r in feasible if r["支出极差"] == best)
+            notes.append(f"均衡优先时可行方案中{balanced}支出极差最小（{_fmt(best)}{unit}）。")
         coverage = max(r["覆盖行数"] for r in feasible)
         high = [r for r in feasible if r["覆盖行数"] == coverage]
         low = min(r["累计支出"] for r in high)
@@ -239,12 +261,12 @@ def _projection(lines, data, changes, notes, out, warnings):
             formula = f"max(0, {_fmt(previous)}{op})={_fmt(value)}"
             out.append(dict(情景=label, 指标=metric, 指标单位="分", 基期年份=year, 基期值=base,
                             年份=year+i, 情景年份=year+i, 年度算法=method, 当年参数=param,
-                            参数单位="%" if pct else "分", 上年值=previous, 年度降幅分=previous-value, 年末值=value, 算式=formula,
+                            参数单位="%" if pct else "分", 上年值=previous, 年度降幅分=previous-value, 累计折减分=base-value, 年末值=value, 算式=formula,
                             假定误差分=_num(err), 假定覆盖率百分数=_num(coverage), 来源=f"{ref}/{year}/{metric}/{label}"))
         losses = [r["年度降幅分"] for r in out[-horizon:]]
         shown = out[-horizon:] if horizon<=4 else [out[-horizon],out[-1]]
         scores = "、".join(f"{r['年份']}年{_fmt(round(r['年末值'],4))}分" for r in shown)
-        notes.append(f"{label}情景{scores}，每年降幅极差{_fmt(round(max(losses)-min(losses),4))}分，假定平均绝对误差{err}分、覆盖率{coverage}%。")
+        notes.append(f"{label}情景{scores}，累计折减{_fmt(round(base-value,4))}分，每年降幅极差{_fmt(round(max(losses)-min(losses),4))}分，假定平均绝对误差{err}分、覆盖率{coverage}%。")
     terminal = [r for r in out if r["年份"] == year+horizon]
     if len(terminal)>1:
         low = min(terminal, key=lambda r:r["年末值"])
@@ -279,7 +301,7 @@ def _estimate(lines, data, changes, notes, out):
         out.append(dict(来源=ref, 长度米=length, 假设净宽米=w, 计量比例百分数=r, 计量面积平方米=area, 含税单价元每平方米=p, 含税价款元=amount))
 
 
-def _window(lines, changes, notes, out, warnings):
+def _window(lines, changes, notes, out, warnings, data):
     year, earliest, latest, limit = [_num(v, integer=True) for v in _one(lines,"建议年度")]
     year = _num(_changed(changes,"建议年度",year),integer=True)
     earliest = _num(_changed(changes,"最早开工日序",earliest),integer=True)
@@ -303,9 +325,9 @@ def _window(lines, changes, notes, out, warnings):
         warnings.append(f"冬歇后首日为日序{restart}，适用范围待核。若统一适用，早于该日开工者须重排，另列顺延后的最早交件日序。")
     for code,*args in arrangements:
         start, days, teams, check, covered = [_num(v,integer=True) for v in args]
-        prefix = rf"(?:安排)?{re.escape(code)}(?:安排|方案)?"
+        prefix = rf"(?:安排)?{re.escape(code)}(?:安排|方案)?的?"
         start,days,teams,check = [
-            _num(_changed(changes,prefix+field,value),integer=True)
+            _num(_changed(changes,prefix+field,value,"天" if field.endswith("天数") else "组" if field=="每日班组数" else "日"),integer=True)
             for field,value in (("开工日序",start),("作业天数",days),("每日班组数",teams),("复核天数",check))
         ]
         if min(start,days,teams)<1:
@@ -329,8 +351,13 @@ def _window(lines, changes, notes, out, warnings):
         out.append(dict(安排=code, 年度=year, 最早开工日序=earliest, 最迟交件日序=latest, 每日班组上限=limit,
                         开工日期=iso(start), 完工日期=iso(finish), 交件日期=iso(delivery),
                         作业天数=days, 复核起始日序=finish+1 if check else None, 来源=f"年内交接/{year}/{code}", 开工日序=start, 完工日序=finish,
-                        复核天数=check, 交件日序=delivery, 余裕天数=latest-delivery, 每日班组数=teams,
+                        每日剩余班组数=limit-teams, 复核天数=check, 交件日序=delivery, 余裕天数=latest-delivery, 每日班组数=teams,
                         班组日=teams*days, 覆盖行数=covered, 核验=state))
+        if data:
+            gap = max(0, len(data)-covered)
+            out[-1].update(未覆盖行数=gap, 覆盖归属="缺逐行对应，归属待确认" if gap else "容量足够，实际对应待核")
+            if gap:
+                notes.append(f"{code}最多覆盖{covered}行，至少{gap}行未覆盖，缺逐行对应，不能按顺序指定遗漏项。")
         if restart:
             trial = max(restart,start,earliest)+days+check-1
             out[-1].update(冬歇后最早交件日序=trial,冬歇后余裕天数=latest-trial)
@@ -343,8 +370,24 @@ def _window(lines, changes, notes, out, warnings):
         notes.append(f"{early['安排']}日序{early['交件日序']}交件，余{early['余裕天数']}天，覆盖{early['覆盖行数']}行。")
         if wide["覆盖行数"]>early["覆盖行数"]:
             notes.append(f"若优先扩大覆盖，可取{wide['安排']}（{wide['覆盖行数']}行，余{wide['余裕天数']}天）。")
+    choice = re.findall(r"(?:优先考虑|改选|选定|我选)(?:方案)?([甲乙丙丁戊己庚辛壬癸A-Z])", changes)
+    if choice:
+        picked = next((r for r in out if r["安排"] == choice[-1]), None)
+        if picked and picked in valid:
+            notes.insert(0,f"按指定偏好复核{choice[-1]}，每日余{picked['每日剩余班组数']}组，"
+                           f"交件缓冲为{latest}−{picked['交件日序']}={picked['余裕天数']}天，班组数与天数分开核算。")
+        else:
+            warnings.append("指定安排未通过窗口核验，不自动替换。")
+    if data and ("归属" in changes or "年度" in changes):
+        years = sorted({str(r["年份"]) for r in data if r.get("年份")})
+        if years:
+            notes.append(f"摘录检测年度{'、'.join(years)}，建议年度{year}。检测年不能替代任务归属年，须核计划与摘录行的映射。")
+    if "补正" in changes or "条件接收" in changes:
+        missing = [str(r.get("行号","")) for r in data if r.get("PQI") in (None, "", "空白", "-")]
+        if missing:
+            warnings.append("、".join(missing)+"缺PQI，建议退回补正评定依据。可先登记齐备部分，未核标段对应关系及接收条件前不认定通过。")
     warnings.append("作业日序不代表封路时段，分段开放和保通条件需另核。")
-    return restart is None
+    return restart is None and (not choice or picked in valid)
 
 
 def _refs(name, ref):
@@ -376,24 +419,40 @@ def _overlap(pair, data):
     return False
 
 
-def _option_limits(resource, burden, original, changes):
+def _option_limits(resource, burden, original, changes, codes):
     """Bind a limit to one column before accepting its value or dimension."""
     caps = [_num(original), None]
     units = [_dimension(x) for x in (resource, burden)]
     labels = [x.split("(")[0].rstrip("数") for x in (resource, burden)]
     aliases = [("资源", "预算", "经费"), ("负担", "劳力占用", "干扰程度", "延误")]
+    pending = False
+    edit = r"调整为|调整至|改为|改成|调至|降至|提高至|设为|变更为|缩减至|减少到|降低到|提高到"
+    marker = r"上限|限额|不得超过|不超过|控制在|预算|可用额度|实际可用经费"
+    quantity = r"([+−-]?\.*\d[\d.]*)\s*([a-zA-Z\u4e00-\u9fff㎡%·]*)"
     for clause in re.split(r"[，,。；;\n]", changes):
-        match = re.search(r"(上限|限额|不得超过|不超过|预算)(?:调整为|调整至|改为|改成|调至|降至|提高至|设为|为|是)?\s*([+−-]?\.*\d[\d.]*)\s*([a-zA-Z\u4e00-\u9fff㎡%]*)", clause)
+        if any(k in clause for k in ("经费","资金","额度","预算")) and any(
+                k in clause for k in ("没定","未定","未确定","未明确","待确认")):
+            pending = True
+            continue
+        before = re.search(rf"(?:{marker})\s*(?:从|由)\s*(\d[\d.]*)\s*(.*?)(?:{edit})",clause)
+        if before:
+            clause = clause[:before.start(1)].rstrip("从由 ") + clause[before.end():]
+        match = re.search(rf"({marker})(?:{edit}|为|是|假设)?\s*{quantity}",clause)
         if not match:
+            if before or re.search(rf"(?:{marker})\s*(?:{edit})",clause):
+                raise ValueError("变更后的上限未明确，不沿用旧上限推荐。")
+            continue
+        if match[1] == "预算" and any(
+                re.search(rf"{re.escape(code)}(?:方案)?的?$",clause[:match.start()]) for code in codes):
             continue
         name = clause[:match.start()] + ("预算" if match[1]=="预算" else "")
         name = re.sub(r"\([^()]*\)|（[^（）]*）", "", name).strip().rstrip("数")
-        given = re.split(r"不变|假设",match[3],1)[0]
+        given = re.split(r"不变|假设|以内|之内",match[3],1)[0]
         if given=="万":
             given = "万元"
         targets = []
         for i,label in enumerate(labels):
-            if any(alias in name for alias in aliases[i]) or any(
+            if name == units[i] or any(alias in name for alias in aliases[i]) or any(
                 name.endswith(label[j:]) for j in range(len(label)-1)
             ):
                 targets.append(i)
@@ -404,11 +463,19 @@ def _option_limits(resource, burden, original, changes):
         i = targets[0]
         if given and given!=units[i]:
             raise ValueError("上限单位与对应列不一致，需核实后复算。")
+        if before:
+            prior_unit = before[2].strip()
+            if prior_unit == "万":
+                prior_unit = "万元"
+            if (prior_unit and prior_unit != units[i]) or (caps[i] is not None and _num(before[1]) != caps[i]):
+                raise ValueError("起始额度或单位与上次口径不符，请核定变更基准。")
         value = _num(match[2])
         if "不变" in match[3] and caps[i]!=value:
             raise ValueError("声称维持的上限与原值不一致，需核对。")
         caps[i] = value
-    return caps
+        if i == 0:
+            pending = False
+    return caps[0], caps[1], pending
 
 
 _OPTION_ID = r"[甲乙丙丁戊己庚辛壬癸A-Z](?:\+[甲乙丙丁戊己庚辛壬癸A-Z])?"
@@ -481,6 +548,9 @@ def _objective(changes, effect):
             current = None
             continue
         for clause in re.split(r"[，,。；;]",line):
+            if "通行影响优先" in clause:
+                current = "通行影响"
+                continue
             if "归因" in clause and ("准确性" in clause or "精度" in clause) and any(
                 marker in clause for marker in ("更在意","优先","更重视","首要目标")
             ):
@@ -520,13 +590,69 @@ def _option_context(rows, data, text, notes, warnings):
         if missing:
             pending = True
             warnings.append(f"{missing}条技术等级未核实。原表PQI等级描述路况，不能替代技术等级。建议单列待核，先查路线档案和分段依据，不用邻段或高低等级假设直接补录。")
-    if data and (single[0]["效果单位"]=="百米" or "工程量" in text and "措施" in text):
+    if "路段数量" in single[0]["效果口径"] and all(
+            r.get("起点m") is not None and r.get("终点m") is not None for r in data):
+        distinct = {tuple(r.get(k) for k in ("管理段","路线","方向","车道","起点m","终点m")) for r in data}
+        for row in rows:
+            row["独立区间数"] = len(distinct)
+        notes.append(f"摘录按方向、车道和桩号去重为{len(distinct)}个区间，假设产出数量不等于新增物理路段。")
+        missing_years = sorted({str(r["年份"]) for r in data if r.get("年份") and "PQI" in r and r["PQI"] in (None,"","空白","-")})
+        if missing_years:
+            notes.append("优先补评"+"、".join(missing_years)+"年缺失的PQI，相邻年份只供复核。")
+    scale = {"公里":1000, "千米":1000, "延米":1, "米":1, "百米":100}.get(single[0]["效果单位"])
+    if data and scale and all(r.get("起点m") is not None and r.get("终点m") is not None for r in data):
+        spans = {}
+        try:
+            for r in data:
+                key = tuple(r.get(k) for k in ("管理段","路线","方向","车道"))
+                a,b = _num(r["起点m"]), _num(r["终点m"])
+                if b<=a:
+                    raise ValueError
+                spans.setdefault(key,[]).append((a,b))
+        except ValueError:
+            warnings.append("有效起终点不足，不能核实去重覆盖。")
+            pending = True
+        else:
+            extent = Decimal(0)
+            for group in spans.values():
+                end = 0
+                for a,b in sorted(group):
+                    extent += max(0,b-max(a,end))
+                    end = max(end,b)
+            for r in rows:
+                nominal = r["效果"]*scale
+                inference = "类比" in r["工作"] or "推断" in r["工作"]
+                r.update(摘录范围米=extent, 未覆盖米=max(0,extent-nominal), 假设工作量米=nominal,
+                         覆盖性质="类比推断，不能替代实测" if inference else "按假设量测算，实际位置待核")
+                r["效果范围核验"] = "超出摘录长度" if nominal>extent else "未超摘录长度，待核实际覆盖"
+            notes.append(f"按方向车道合并同桩重复区间后共{_fmt(extent)}米。表中缺口按工作量不重叠估算。")
+            if any("推断" in r["覆盖性质"] for r in rows):
+                notes.append("类比推断不计为实测。")
+            if any(r["假设工作量米"]>extent for r in rows):
+                warnings.append("超出摘录范围的工作量只作情景比较，不认定为实际覆盖。")
+                pending = True
+    if "通行影响" in text and any("封道" in r["工作"] for r in single):
+        for r in single:
+            name = r["工作"]
+            if "封道" in name:
+                impact = "高，先核封闭时长和替代通道"
+            elif "限速" in name:
+                impact = "中，需核限速后的剩余通行能力"
+            elif "夜间" in name:
+                impact = "若夜间流量较低可减轻干扰，需核照明和许可"
+            else:
+                impact = "需核交通组织方式"
+            r["通行影响初筛"] = impact
+            notes.append(f"{r['组合']}通行影响初筛为{impact}。")
+        warnings.append("按占道方式定性比较，劳力占用不能替代延误，仍需核分时交通量和可用窗口。")
+        pending = True
+    if data and (single[0]["效果单位"]=="百米" and "摘录范围米" not in single[0] or "工程量" in text and "措施" in text):
         try:
             total = sum(_num(r.get("长度m")) for r in data)
         except ValueError:
             warnings.append("检测长度缺失，保留候选量价对比，覆盖范围待核。")
             return True
-        if single[0]["效果单位"]=="百米":
+        if single[0]["效果单位"]=="百米" and "摘录范围米" not in single[0]:
             for r in rows:
                 r["效果范围核验"] = "超出摘录长度" if r["效果"]*100>total else "未超摘录长度，待核实际覆盖"
             if any("超出" in r["效果范围核验"] for r in rows):
@@ -552,12 +678,15 @@ def _options(lines, text, data, changes, notes, out, warnings):
     header, body = _table(lines,"代号")
     if len(header)!=6 or not all(h.startswith(k) for h,k in zip(header[3:],("资源","效果","负担"))):
         raise ValueError("候选表缺少统一量纲的资源、效果或负担列。")
-    resource, effect, burden = [h.split("·")[-1] for h in header[3:]]
-    unit = re.search(r"\(([^()]+)\)$",resource)
-    limits = re.findall(r"上限(?:为|是|[:：])?\s*(\d+(?:\.\d+)?)",text)
+    resource, effect, burden = [h.partition("·")[2].strip().rstrip("}") if "·" in h else h for h in header[3:]]
+    dimensions = [_dimension(x) for x in (resource, effect, burden)]
+    limits = re.findall(r"上限(?:为|是|[:：])?\s*(\d+(?:\.\d+)?)[ \t]*([a-zA-Z\u4e00-\u9fff㎡%·]*)",text)
     if len(limits)!=1 or len(body)>50 or len({r[0] for r in body}) != len(body):
         raise ValueError("需唯一资源上限和不重复的候选代号，单次至多50项。")
-    cap,load_cap = _option_limits(resource,burden,limits[0],changes)
+    original, declared_unit = limits[0]
+    if declared_unit and ("万元" if declared_unit=="万" else declared_unit)!=dimensions[0]:
+        raise ValueError("原资源上限与候选列单位不同，核定单位前不作推荐。")
+    cap,load_cap,uncertain = _option_limits(resource,burden,original,changes,[r[0] for r in body])
     references = {r[0]:_refs(r[1],r[2]) for r in body}
     counts = {}
     for row in data:
@@ -568,9 +697,9 @@ def _options(lines, text, data, changes, notes, out, warnings):
         warnings.append("部分候选所引记录缺失或不唯一，只保留假设量价，不列入已配对方案。")
     raw_effects = {r[0]:_num(r[4]) for r in body}
     for record in body:
-        prefix = rf"(?:方案)?{re.escape(record[0])}(?:方案)?"
+        prefix = rf"(?:方案)?{re.escape(record[0])}(?:方案)?的?"
         for i,field in enumerate(("(?:资源|经费|费用|预算)","效果","负担"),3):
-            record[i] = _fmt(_changed(changes,prefix+field,_num(record[i]),unit.group(1) if i==3 and unit else ""))
+            record[i] = _fmt(_changed(changes,prefix+field,_num(record[i]),dimensions[i-3]))
     if load_cap is not None:
         notes.append(f"{burden}上限{_fmt(load_cap)}。")
     policy = re.findall("互斥|只能选一个|可选一个或两个|最多选两个",text+"\n"+changes)
@@ -580,12 +709,19 @@ def _options(lines, text, data, changes, notes, out, warnings):
     notes.append(f"{resource}上限{_fmt(cap)}，效果为{effect}，负担为{burden}。"+("单项或两项相加，重叠不得合选。" if pair else "互斥单选。"))
     mixed = "、" in effect
     objective = _objective(changes,effect)
-    unmeasured = objective=="归因准确性" and "归因准确性" not in effect
-    if unmeasured:
+    traffic_missing = objective=="通行影响" and not any(
+        k in burden for k in ("交通","通行","延误","车道小时","车次","断道","封道"))
+    unmeasured = traffic_missing or (objective=="归因准确性" and "归因准确性" not in effect)
+    if traffic_missing:
+        warnings.append("未给通行影响的量化指标，不能把劳力或设备占用当作车辆延误进行优选。")
+    elif unmeasured:
         warnings.append("当前优先核查归因准确性，表内没有对应实测值。覆盖量和资金效率不能替代准确性，需按指标分别核对归因证据，暂不指定量化优选。")
     status = "mixed_units" if mixed else "unmeasured" if unmeasured else "quantified" if objective else "unspecified"
     if mixed:
         warnings.append("效果列混用不同单位，须补分项数值，效果留空，不加总、不排序。")
+    annual_shortfall = any(k in text+changes for k in ("单年资金不足以覆盖全", "无法一次性覆盖全长"))
+    if annual_shortfall:
+        warnings.append("单年不能覆盖全长。分期方案只核合计，须按分界桩号、各年额度及施工量分解，逐期核应急通道和可用车道后再排期。")
     for size in range(1,3 if pair else 2):
         for group in combinations(body,size):
             code = "+".join(r[0] for r in group)
@@ -595,6 +731,8 @@ def _options(lines, text, data, changes, notes, out, warnings):
             reasons = []
             if any(_excluded(changes,r[0]) for r in group):
                 reasons.append("按补充条件排除")
+            if annual_shortfall and any("单年" in r[1] and "全长" in r[1] for r in group):
+                reasons.append("单年全长与年度资金条件冲突")
             if cost>cap:
                 reasons.append("超限"+_fmt(cost-cap))
             if load_cap is not None and load>load_cap:
@@ -608,7 +746,7 @@ def _options(lines, text, data, changes, notes, out, warnings):
             out.append(dict(组合=code, 原表已配对=paired, 来源="+".join(r[2] for r in group), 工作="；".join(r[1] for r in group),
                             资源口径=resource, 资源单位=_dimension(resource), 资源上限=cap, 资源=cost, 余量=cap-cost,
                             效果口径=effect, 效果单位=_dimension(effect), 效果=benefit, 原效果列值=raw,
-                            比选目标=objective, 目标状态=status,
+                            比选目标=objective, 目标状态=status, 实际额度待核=uncertain,
                             单位资源效果=benefit/cost if cost and not mixed else None,
                             效率单位=f"{_dimension(effect)}/{_dimension(resource)}" if not mixed else "不可比",
                             负担单位=_dimension(burden), 负担上限=load_cap,
@@ -631,21 +769,25 @@ def _options(lines, text, data, changes, notes, out, warnings):
         notes.append("；".join(conflicts[:3])+("，其余见表。" if len(conflicts)>3 else "。"))
     choice_ok = _choice(changes,out,notes,warnings)
     frontier = _frontier(feasible,notes) if feasible and not mixed else []
-    if len(feasible)==1 and not mixed and not unmeasured:
+    if uncertain:
+        warnings.append("实际可动用额度未定，以下仅按上限试算。按实际额度从低到高，达到下列金额时相应前沿方案才进入选择范围。")
+        warnings.append("、".join(f"{r['组合']}{_fmt(r['资源'])}{_unit_label(r['资源单位'])}"
+                                 for r in sorted(frontier,key=lambda r:r["资源"]))+"。")
+    if len(feasible)==1 and not mixed and not unmeasured and not uncertain:
         feasible[0]["目标优选"] = True
         if not feasible[0]["用户点选"] and status!="quantified":
             notes.append(f"{feasible[0]['组合']}{_option_amount(feasible[0])}。")
     if not feasible:
         warnings.append("没有满足当前量化约束的候选，须调整资源或负担上限后复算。")
-    if feasible:
+    if feasible and not uncertain:
         if status=="unspecified" and len(feasible)>1:
-            high = max(feasible,key=lambda r:r["效果"])
-            light = min(feasible,key=lambda r:r["负担"])
+            high = max(frontier,key=lambda r:(r["效果"],-r["资源"],-r["负担"]))
+            light = min(frontier,key=lambda r:(r["负担"],r["资源"],-r["效果"]))
             notes.append(f"效果最高的{high['组合']}{_option_amount(high)}。")
             if high!=light:
                 notes.append(f"若先减轻负担，可复核{light['组合']}。")
         if status=="quantified":
-            key,fn = {"资金效率":("单位资源效果",max),"劳力占用":("负担",min),
+            key,fn = {"资金效率":("单位资源效果",max),"劳力占用":("负担",min),"通行影响":("负担",min),
                       "资源节约":("资源",min),"效果":("效果",max),"覆盖面积":("效果",max),"归因准确性":("效果",max)}[objective]
             values = [r[key] for r in frontier if r[key] is not None]
             if not values:
@@ -672,8 +814,12 @@ def _options(lines, text, data, changes, notes, out, warnings):
         warnings.append("合选前需核对完整边界与交叉占用。")
     else:
         notes.append("引用行只作定位，不能推定方案覆盖全段。")
-    pending = _option_context(out,data,changes,notes,warnings)
-    return choice_ok and not unmeasured and not unmatched and not pending
+    if "尾款台账登记后" in text and "新增拨付" in text:
+        notes.append("存量账登记已完项目、尾款金额、结转来源和清偿状态。新增账列候选、年度额度和拨付条件，尾款登记后再核新增拨付。")
+        if "优先清偿" in text:
+            warnings.append("先用结转资金清偿尾款。未给尾款和资金来源明细，表中余量仅为候选试算，不能视作可拨款余额。")
+    pending = _option_context(out,data,changes+"\n"+text,notes,warnings)
+    return choice_ok and not uncertain and not unmeasured and not unmatched and not pending
 
 
 def _quantity(data, notes, out, warnings):
@@ -711,9 +857,9 @@ def _statistics(kind, out, warnings):
             stats[name+"_range"] = [min(values),max(values)]
     # The model gets bounded derived summaries, never free-text columns.
     fields = {
-        "分期投资":("方案",("累计支出","覆盖行数","占用天数","整套核验")),
-        "性能情景":("情景",("年末值","假定误差分","假定覆盖率百分数")),
-        "年内交接":("安排",("交件日序","余裕天数","班组日","覆盖行数","核验")),
+        "分期投资":("方案",("累计支出","支出极差","覆盖行数","占用天数","整套核验")),
+        "性能情景":("情景",("年末值","累计折减分","假定误差分","假定覆盖率百分数")),
+        "年内交接":("安排",("交件日序","余裕天数","每日剩余班组数","班组日","覆盖行数","未覆盖行数","核验")),
         "候选比选":("组合",("资源","余量","效果","负担","单位资源效果","核验")),
     }
     if kind in fields:
@@ -765,12 +911,13 @@ def _statistics(kind, out, warnings):
     if kind=="候选比选":
         selected = next((r for r in out if r.get("用户点选") and re.fullmatch(_OPTION_ID,r["组合"])),None)
         objective = out[0].get("比选目标") if out else None
-        stats["objective"] = {"资金效率":"efficiency","劳力占用":"burden","资源节约":"resource",
+        stats["objective"] = {"资金效率":"efficiency","劳力占用":"burden","通行影响":"burden","资源节约":"resource",
                               "效果":"effect","覆盖面积":"effect","归因准确性":"attribution_accuracy"}.get(objective)
         stats["objective_status"] = out[0]["目标状态"] if out else "unspecified"
         stats["selected"] = selected["组合"] if selected else None
         stats["selected_feasible"] = selected["核验"]=="资源可行" if selected else None
         stats["frontier"] = [r["组合"] for r in out if r.get("帕累托前沿") and re.fullmatch(_OPTION_ID,r["组合"])][:12]
+        stats["available_unconfirmed"] = bool(out and out[0]["实际额度待核"])
         stats["resource_cap"] = out[0]["资源上限"] if out else None
         stats["burden_cap"] = out[0]["负担上限"] if out else None
         stats["unmatched_count"] = sum(r.get("原表已配对") is False for r in out)
@@ -829,7 +976,7 @@ def analyze_worksheet(question: str, rows: list[dict], *, instructions: str = ""
             _estimate(lines,rows,changes,notes,out)
         elif "建议年度" in keys:
             kind = "年内交接"
-            complete = _window(lines,changes,notes,out,warnings)
+            complete = _window(lines,changes,notes,out,warnings,rows)
         elif "代号" in keys and "候选工作" in text:
             kind = "候选比选"
             complete = _options(lines,text,rows,changes,notes,out,warnings)

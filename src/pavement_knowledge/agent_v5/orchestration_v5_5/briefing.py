@@ -29,6 +29,9 @@ def _decisions(data,choices):
         "分期投资":("整套核验","逐年可行",[("覆盖行数",max),("累计支出",min),("占用天数",min)]),
         "年内交接":("核验","窗口内可行",[("余裕天数",max),("班组日",min),("覆盖行数",max)]),
     }
+    if data.get("available_unconfirmed"):
+        choices["funds"]="只能按所列假定上限比较。请先核定本期实际可动用额度，再确定可选范围。"
+        return
     # An explicit choice has priority over an optimum under a different objective.
     if picked:=data.get("selected"):
         if data.get("selected_feasible") is True:
@@ -43,6 +46,11 @@ def _decisions(data,choices):
         return
     state,required,criteria=limits[kind]
     feasible=[r for r in data.get("alternatives",[]) if r.get(state)==required]
+    if kind=="候选比选" and ("frontier" in data or data.get("mixed_effect_units")):
+        if data.get("mixed_effect_units"):
+            choices["units"]="效果单位不同，不作综合优选。可分别核对资源、负担和各项产出。"
+            return
+        feasible=[r for r in feasible if r["id"] in data["frontier"]]
     if not feasible:
         return
     objective=data.get("objective_status")

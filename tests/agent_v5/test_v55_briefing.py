@@ -190,3 +190,15 @@ def test_prompt_projection_excludes_source_row_labels_and_separate_station_value
     a.chat("补入2025年，原表行号444267另核。",session_id=sid)
     assert "444267" not in json.dumps(model.seen[-1],ensure_ascii=False)
     assert "63.157" not in json.dumps(model.seen[-1],ensure_ascii=False)
+
+
+def test_only_nondominated_affordable_alternatives_are_recommended_in_overview():
+    data={"type":"候选比选","feasible_count":2,"frontier":["乙"],
+          "alternatives":[{"id":"甲","核验":"资源可行","负担":6,"效果":5,"资源":15},
+                          {"id":"乙","核验":"资源可行","负担":2,"效果":5,"资源":10}]}
+    def options(**update):
+        return brief("推荐一个方案。",{"工作单与情景试算":dict(data,**update)}).choices
+    assert "甲" not in "".join(options().values())
+    assert "乙" in "".join(options().values())
+    for patch in ({"mixed_effect_units":True},{"available_unconfirmed":True},{"frontier":[]}):
+        assert not any(k.startswith("criterion") or k=="single" for k in options(**patch))

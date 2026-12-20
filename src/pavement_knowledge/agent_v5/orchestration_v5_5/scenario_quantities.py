@@ -1,0 +1,515 @@
+"""Dimensioned, user-supplied scenarios. All outputs are conditional on the stated inputs."""
+from __future__ import annotations
+
+import re
+from decimal import Decimal
+
+from .worksheet import _fmt, _num
+
+N = r"\d+(?:\.\d+)?"
+STATION = r"K\d+\+\d{1,3}"
+METRIC = r"PCI|RQI|PQI|RDI|PBI"
+
+
+def _last(pattern, text):
+    values = re.findall(pattern, text)
+    return _num(values[-1]) if values else None
+
+
+def _deflection(text, out, notes, warnings):
+    if "弯沉" not in text:
+        return
+    threshold = _last(rf"(?:降低幅度|降幅|阈值)(?:阈值)?(?:不足|低于|改为|为|至少|不低于)({N})%", text)
+    pairs = {}
+    conflicts = set()
+    for part in re.split(r"[；;。\n]|(?=第[一二三四五六七八九十\d]+段)", text):
+        before = _last(rf"前弯沉值?[为约]?({N})", part)
+        after = _last(rf"后弯沉值?[为约]?({N})", part)
+        if before is None or after is None:
+            if before is not None or after is not None:
+                warnings.append("弯沉前后配对不完整，该组未判达标。")
+            continue
+        span = re.search(rf"({STATION})[至到—-]({STATION})", part)
+        name = span[0] if span else f"第{len(pairs)+1}组"
+        units = re.findall(r"(?:单位)?((?:0\.\d+)?mm|毫米)", part)
+        if len(set(units))>1:
+            warnings.append(f"{name}弯沉单位不一致，需统一后计算。")
+            continue
+        record=(before,after,units[0] if units else "同单位假设")
+        if name in pairs and pairs[name]!=record:
+            conflicts.add(name)
+            warnings.append(f"{name}前后值存在冲突，未替用户选定。")
+        pairs[name]=record
+    for name in conflicts:
+        pairs.pop(name)
+    for name,(before,after,unit) in pairs.items():
+        change = (before-after)*100/before if before else None
+        passed = change>=threshold if change is not None and threshold is not None else None
+        out.append(dict(核查项="假设弯沉变化", 来源="委托假设", 范围=name, 单位=unit, 处治前=before,
+                        处治后=after, 降低值=before-after, 达标=passed,
+                        **{"降低幅度%":change,"最低降幅%":threshold}))
+        if change is None:
+            warnings.append(f"{name}前值为零，降幅无定义。")
+        else:
+            verdict = "待核" if passed is None else "达标" if passed else "未达标"
+            notes.append(f"{name}降幅{change:.2f}%，{verdict}。")
+    if pairs:
+        if threshold is None:
+            warnings.append("未明确降幅门槛，暂不判达标。")
+        else:
+            notes.append(f"按假设降幅≥{_fmt(threshold)}%判达标，未达标{sum(r.get('达标') is False for r in out)}段。")
+
+
+def _costs(text, out, notes, warnings):
+    approved = _last(rf"预算批复(?:为)?(?:假设)?({N})万元",text)
+    planned = _last(rf"原编计划数?(?:为)?(?:假设)?({N})万元",text)
+    if approved is not None and planned is not None:
+        out.append(dict(核查项="假设预算差额",来源="委托假设",计划万元=planned,批复万元=approved,
+                        计划减批复万元=planned-approved))
+        notes.append(f"计划减批复为{_fmt(planned-approved)}万元。按批复控制，优先保留必要作业，延期会延后效果。")
+        warnings.append(f"差额不代表可调剂资金。即使整体延期，也只能核实批复{_fmt(approved)}万元中的未占用部分。")
+    labour = re.findall(rf"([\u4e00-\u9fa5]{{1,15}})需({N})个?工日[、，,]每工日({N})元",text)
+    for raw,days,price in labour:
+        label = raw.split("假设")[-1]
+        if not label:
+            continue
+        extra = _last(rf"费(?:为)?({N})元[^。\n]{{0,20}}计入{re.escape(label)}",text)
+        total = _num(days)*_num(price)+(extra or 0)
+        out.append(dict(核查项="假设人工费",来源="委托假设",方案=label,工日=_num(days),工日单价元=_num(price),
+                        附加费元=extra or 0,费用元=total))
+        notes.append(f"{label}{days}工日，含已列附加费共{_fmt(total)}元。")
+    if len(labour)==2 and len(out)>=2 and all("费用元" in r for r in out[-2:]):
+        a,b = out[-2:]
+        notes.append(f"后者减前者为{_fmt(b['费用元']-a['费用元'])}元、{_fmt(b['工日']-a['工日'])}工日。同等有效时优先低成本方案。")
+    costs = re.findall(rf"([\u4e00-\u9fa5]{{1,14}})费用约?({N})万元[、，,]工期({N})天",text)
+    if len(costs)==2:
+        for label,cost,days in costs:
+            out.append(dict(核查项="假设费用工期",来源="委托假设",方案=label.split("假设")[-1],费用万元=_num(cost),工期天=_num(days)))
+        a,b=out[-2:]
+        notes.append(f"第二项减第一项费用{_fmt(b['费用万元']-a['费用万元'])}万元，工期{_fmt(b['工期天']-a['工期天'])}天。")
+        if "调查" in text:
+            warnings.append("调查提供诊断证据，不能折算为实施工程的延寿效果。")
+
+
+def _area(text, units, out, notes, warnings):
+    prices = {d:_num(p) for d,p in re.findall(rf"(上行|下行)({N})元/(?:m²|平方米|m2)",text)}
+    if not prices:
+        return
+    width=_last(rf"(?:计价|路面|车道)宽度(?:为|改为)?({N})米",text)
+    directions={g[-1].get("方向") for g in units}
+    if not width:
+        warnings.append("缺计价宽度，分方向费用为各自长度×宽度×单价。")
+    for direction,price in prices.items():
+        matches = [g[-1] for g in units if g[-1].get("方向")==direction]
+        mirrored=False
+        if not matches and re.search(r"(?:上下行|完全|假设上行)对称",text) and len(directions)==1 and directions<=set(prices):
+            matches = [g[-1] for g in units]
+            mirrored=True
+            warnings.append(f"{direction}仅按对称假设，缺该方向原表。")
+        if not matches:
+            warnings.append(f"缺{direction}可绑定里程。")
+            continue
+        values=[_num(r["PCI"]) if not mirrored and re.fullmatch(N,str(r.get("PCI"))) else None for r in matches]
+        low=min((v for v in values if v is not None),default=None)
+        amount=Decimal(0)
+        for r,value in zip(matches,values):
+            length=_num(r["长度m"])
+            amount+=length*price
+            out.append(dict(核查项="假设面积费用",来源=str(r.get("行号","待核")),方向=direction,
+                            对称假设=mirrored,起点米=_num(r["起点m"]),终点米=_num(r["终点m"]),长度米=length,
+                            单价元每平方米=price,每米宽费用元=length*price,宽度米=width,
+                            面积平方米=length*width if width else None,费用元=length*width*price if width else None,
+                            PCI=value,组内PCI最低=value==low if value is not None else None))
+        notes.append(f"{direction}每米计价宽度{_fmt(amount)}元。")
+        if width:
+            notes.append(f"按宽{_fmt(width)}米共{_fmt(amount*width)}元。")
+        if low is not None and len(set(values)-{None})>1:
+            refs="、".join(str(r.get("行号")) for r,v in zip(matches,values) if v==low)
+            notes.append(f"{direction}{refs}的PCI为{_fmt(low)}，组内最低，优先核查。")
+    if len(prices)>1:
+        notes.append("建议按方向拆分便于追溯。合并时保留方向单价及面积，各计一次则与拆分差额为0元。")
+
+
+def _lengths(text, units, out, notes, warnings):
+    rates = re.findall(rf"(桥梁|路基|隧道)?段?每(百米|公里|米)({N})(万元|元)",text)
+    if not rates or not units or not re.search("单价|经费|预算|费用比较|初始投入",text):
+        return
+    scales={"百米":100,"公里":1000,"米":1}
+    if re.search(rf"每(?:百米|公里|米){N}(?:万元|元)/",text):
+        warnings.append("单价同时出现长度和其他分母，单位冲突，未计总额。")
+        return
+    if any(len({_money(value,currency)/scales[scale] for kind,scale,value,currency in rates if kind==label})>1
+           for label in {r[0] for r in rates if r[0]}):
+        warnings.append("同一构造物存在冲突单价，须明确生效版本。")
+        return
+    by_type = {label:_num(price)/scales[scale]/(10000 if currency=="元" else 1)
+               for label,scale,price,currency in rates}
+    if not any(by_type) and len(rates)>1 and len(set(rates))>1 and not re.search("单价(?:改为|调整为)每",text):
+        return
+    caps=re.findall(rf"(?:经费|预算|资金上限)(?:为|改为|调整为|提高到)?(?:假设)?({N})(万元|元)",text)
+    budget=_money(*caps[-1]) if caps else None
+    subtotal=Decimal(0)
+    details=[]
+    for group in units:
+        r=group[-1]
+        kind=r.get("构造物","")
+        rate=by_type.get(kind) if any(by_type) else by_type[""]
+        if rate is None or len({_num(x["长度m"]) for x in group})!=1:
+            warnings.append("存在构造物未配价或跨年长度不一致的单元，暂不汇总。")
+            return
+        length=_num(r["长度m"])
+        amount=rate*length
+        details.append(dict(核查项="假设分段费用",来源=str(r.get("行号","待核")),构造物=kind,长度米=length,
+                            每米单价万元=rate,费用万元=amount))
+        subtotal+=amount
+    out.extend(details)
+    balance=budget-subtotal if budget is not None else None
+    out.append(dict(核查项="假设范围合计",来源="摘录去重单元",合计万元=subtotal,预算万元=budget,余额万元=balance))
+    notes.append(f"同一单元历年只计一次，共{len(details)}段，假设合计{_fmt(subtotal)}万元。")
+    if balance is not None and balance<0:
+        notes.append(f"缺口{_fmt(-balance)}万元。若需全覆盖则申请补足，否则先保留必要处置，按整段暂缓。")
+        choices=[r for r in details if r["费用万元"]>=-balance]
+        if choices:
+            pick=min(choices,key=lambda x:x["费用万元"])
+            notes.append(f"仅按最少削减金额试算，可暂缓{pick['来源']}的{_fmt(pick['长度米'])}米，余{_fmt(balance+pick['费用万元'])}万元，须先核其风险。")
+    elif balance is not None:
+        notes.append(f"范围内余{_fmt(balance)}万元，不能据此认定全线足额。")
+
+
+def _annual(text, units, out, notes, warnings):
+    if len(units)!=1:
+        return
+    rows=units[0]
+    observations={int(r["年份"]):r for r in rows}
+    if len(rows)!=len(observations):
+        warnings.append("同一基期存在多条记录，推演须先核对。")
+        return
+    plans=re.findall(rf"([\u4e00-\u9fa5]{{1,18}})每公里({N})万元",text)
+    periods=re.findall(r"(\d{1,3})年分析期",text)
+    if len(plans)==2 and periods and 0<int(periods[-1])<=50:
+        horizon=int(periods[-1])
+        bases=re.findall(rf"以(\d{{4}})年({METRIC})({N})为基期",text)
+        start=max(observations)
+        metric="PCI" if "PCI" in text else None
+        base=start
+        if bases:
+            year,metric,stated=bases[-1]
+            base=int(year)
+            if base not in observations or _num(observations[base].get(metric))!=_num(stated):
+                warnings.append("指定基期与原表不能配对，未覆盖原表。")
+                return
+            targets=re.findall(r"推算到(\d{4})年",text)
+            if targets:
+                start=int(targets[-1])
+        if not metric or not 0<=start-base<=50:
+            return
+        uniform=_last(rf"衰减速率统一改为每年({N})个?点",text)
+        rates=re.findall(rf"每年({N})个?点",text)
+        if uniform is None and (len(rates)!=2 or base!=start):
+            warnings.append("需为两方案分别提供同口径年衰减及基期到实施年的递推方式。")
+            return
+        anchor=observations[base]
+        score=_num(anchor.get(metric))
+        cost_limit=_last(rf"上限(?:假设)?每年({N})万元",text)
+        costs=[]
+        for i,(label,price) in enumerate(plans):
+            label=re.split("初始投入|约|综合单价",label.split("假设")[-1])[0] or f"方案{i+1}"
+            rate=uniform if uniform is not None else _num(rates[i])
+            cost=_num(price)*_num(anchor["长度m"])/1000
+            costs.append(cost)
+            for year in range(start,start+horizon+1):
+                value=score-rate*(year-base)
+                out.append(dict(核查项="假设年度递推",来源=str(anchor.get("行号","待核")),方案=label,
+                                指标=metric,基期年=base,基期分=score,年衰减分=rate,推演年=year,推演分=value,
+                                初始费用万元=cost,首年余额万元=cost_limit-cost if cost_limit is not None else None))
+            notes.append(f"{label}初始{_fmt(cost)}万元，{start}年{metric}从{_fmt(score-rate*(start-base))}分推至{year}年{_fmt(value)}分。")
+        notes.append(f"后者减前者初始费用{_fmt(costs[1]-costs[0])}万元。")
+        if uniform is not None:
+            notes.append("同起点同衰减下轨迹相同，可优先初始费用较低者。")
+        warnings.append("未给后续养护时点、残值与折现条件，仅比较初始投入和假设轨迹，不能认作全寿命现值。")
+    sections=re.split(r"[；;。\n]",text)
+    forecasts=[]
+    for section in sections:
+        cost=_last(rf"投入({N})万元",section)
+        anchor=re.search(rf"以(\d{{4}})年({METRIC})为基期",section)
+        if not anchor or cost is None:
+            continue
+        base=int(anchor[1])
+        target=re.search(r"推演(\d{4})年",section)
+        period=re.search(r"推演([一二两三四五六七八九\d]+)年",section)
+        if target:
+            end=int(target[1])
+        elif period and len(period[1])==1:
+            end=base+(int(period[1]) if period[1].isdigit() else "零一二三四五六七八九".index(period[1].replace("两","二")))
+        else:
+            continue
+        if base not in observations or not 0<end-base<=50:
+            continue
+        rates=re.findall(rf"({METRIC})(?:为基期按)?年衰减率?({N})(?![\d.%])",section)
+        for metric,raw in rates:
+            row=observations[base]
+            score=_num(row.get(metric))
+            change=-_num(raw)*(end-base)
+            item=dict(核查项="假设投入对照",来源=str(row.get("行号","待核")),指标=metric,基期年=base,
+                      基期分=score,推演年=end,推演分=score+change,投入万元=cost,变化分=change,
+                      每万元变化分=change/cost if cost else None)
+            forecasts.append(item)
+            notes.append(f"{_fmt(cost)}万元假设，{base}至{end}年{metric}推至{_fmt(score+change)}分，变化{_fmt(change)}分。")
+    if forecasts:
+        out.extend(forecasts)
+        warnings.append("表列单位投入对应的基期变化。不同基期及期限不能直接排序，缺同期未处治对照，无法推断净改善。")
+
+
+def _growth(text, units, out, notes, warnings):
+    periods=re.findall(r"(\d{4})至(\d{4})年[^。\n]{0,15}交通量",text)
+    factor=_last(rf"交通增长修正系数({N})",text)
+    growth=_last(rf"年均(?:增长率为)?({N})%",text)
+    if not periods or factor is None or growth is None or len(units)!=1 or "PCI" not in text:
+        return
+    first,last=map(int,periods[-1])
+    rows=units[0]
+    a,b=rows[0],rows[-1]
+    years=int(b["年份"])-int(a["年份"])
+    if years<=0 or first!=int(b["年份"])+1 or not 0<=last-first<50:
+        warnings.append("递推须核对前后年份与预测起点。")
+        return
+    score=_num(b["PCI"])
+    decay=(_num(a["PCI"])-score)/years
+    for year in range(first,last+1):
+        t=year-first+1
+        out.append(dict(核查项="假设交通情景",来源=f"{a.get('行号')}、{b.get('行号')}",推演年=year,
+                        历史年均衰减分=decay,未修正线性外推分=score-decay*t,
+                        交通量相对基期倍数=(1+growth/100)**t,修正系数=factor,**{"增长率%":growth}))
+    notes.append(f"按最新年增长{_fmt(growth)}%计算交通倍数。历史PCI年均衰减{_fmt(decay)}分，未修正线性外推至{last}年为{_fmt(score-decay*t)}分。")
+    warnings.append(f"修正系数{_fmt(factor)}未说明增长率按小数还是百分点代入，且需确认加法或乘法。未把交通倍数直接当作PCI变化。")
+
+
+def quantify(text, rows, group_rows, out, notes, warnings):
+    text=re.sub(r"[ \t　]+","",text)
+    start=len(out)
+    _joint_limits(text,rows,out,notes,warnings)
+    for check in (_deflection,_costs,_funding):
+        check(text,out,notes,warnings)
+    if not rows and "追加条件" in text:
+        cutoff=_last(rf"PQI低于({N})",text)
+        if cutoff is not None:
+            conditions=re.search(r"PQI低于[^。\n]+",text)
+            notes.append(f"拟按委托条件联筛，{conditions[0]}。")
+            warnings.append("缺逐段评定、病害明细和年度计划，无法确认命中数。截止日之后未更新的检测结果时效存疑。")
+    groups = group_rows(rows) if rows and re.search("每百米|每公里|每米|元/|衰减|每段需|延迟",text) else []
+    _portfolio(text,groups,out,notes,warnings)
+    if groups:
+        _visits(text,groups,out,notes,warnings)
+        _delays(text,groups,out,notes,warnings)
+        if re.search(r"每(?:米|百米|公里)\d|元/(?:m²|平方米|m2)",text) and _disjoint(groups,warnings):
+            _area(text,groups,out,notes,warnings)
+            if not _alternatives(text,groups,out,notes,warnings):
+                _lengths(text,groups,out,notes,warnings)
+        if "衰减" in text:
+            _annual(text,groups,out,notes,warnings)
+            _growth(text,groups,out,notes,warnings)
+    if len(out)>start:
+        notes.insert(0,"以下按委托假设试算，不作为实测或批复。")
+
+
+def _portfolio(text,units,out,notes,warnings):
+    count = re.search(r"([一二三四五六七八九两]|\d+)个?路段",text)
+    size = _last(rf"各路段长度均按({N})米",text)
+    prices = re.findall(rf"([\u4e00-\u9fa5]{{1,12}})综合单价为每公里({N})万元",text)
+    budget = _last(rf"资金上限(?:从{N}万元)?(?:提高到|改为|为|降至)({N})万元",text)
+    if not count or not size or len(prices)!=2 or budget is None:
+        return
+    n=int(count[1]) if count[1].isdigit() else "零一二三四五六七八九".index(count[1].replace("两","二"))
+    if not 1<n<=10000:
+        return
+    (major,x),(minor,y)=prices
+    extra=_last(rf"{re.escape(major)}费用需额外分摊(?:假设)?({N})万元",text)
+    if "额外分摊" in text and extra is None:
+        warnings.append("需核定附加费用的方案和计入次数。")
+        return
+    if len(units)!=n:
+        warnings.append(f"原表仅匹配{len(units)}个单元，与假设{n}段不一致。不能据此给出逐段排序。")
+    for k in (1,n):
+        total=size*(k*_num(x)+(n-k)*_num(y))/1000+(extra or 0)
+        out.append(dict(核查项="假设组合",来源="委托等长假设",方案一=major,方案二=minor,方案一段数=k,
+                        方案二段数=n-k,每段米=size,附加万元=extra or 0,合计万元=total,余额万元=budget-total,
+                        预算可行=total<=budget))
+        notes.append(f"{major}{k}段、{minor}{n-k}段共{_fmt(total)}万元，余额{_fmt(budget-total)}万元。")
+    warnings.append("组合仅核预算，优先复核低PCI段病害，RQI尚可不能代替结构核验。混合方案保留资金，全量方案须逐段确认需要。")
+
+
+def _visits(text,units,out,notes,warnings):
+    rate=re.search(rf"每段需({N})个工作日[、，,]费用约?({N})万元",text)
+    if not rate or not units:
+        return
+    wanted=set(re.findall(r"摘\d+",text))
+    refs={str(r.get("行号")) for group in units for r in group}
+    if wanted-refs:
+        warnings.append("点名摘录有缺失，未外推其补测费。")
+    samples=[g for g in units if any(str(r.get("行号")) in wanted for r in g)]
+    for subset in ([samples,units] if 0<len(samples)<len(units) else [units]):
+        days,cost=len(subset)*_num(rate[1]),len(subset)*_num(rate[2])
+        out.append(dict(核查项="假设补测范围",来源="、".join(str(g[-1].get("行号")) for g in subset),
+                        段数=len(subset),串行工作日=days,费用万元=cost))
+        notes.append(f"补测{len(subset)}段串行需{_fmt(days)}个工作日、{_fmt(cost)}万元。")
+    if samples:
+        notes.append("先查点名异常段，再决定是否扩大。直接采信可省补测费，但保留误排风险。")
+    life=_last(r"设计使用年限为(\d+)年",text)
+    used=_last(r"已使用(\d+)年",text)
+    if life is not None and used is not None:
+        notes.append(f"假设设计年限还余{_fmt(life-used)}年，若指标提前越界，应在越界前复核。")
+
+
+def _delays(text,units,out,notes,warnings):
+    anchor=re.search(r"以(\d{4})年数据为基期",text)
+    delay=re.search(r"延迟(\d{1,2}年(?:[、，,]\d{1,2}年)*)",text)
+    if not anchor or not delay or len(units)!=1 or "交通" not in text:
+        return
+    base=int(anchor[1])
+    rows=[r for r in units[0] if int(r["年份"])<=base]
+    if len(rows)<2 or int(rows[-1]["年份"])!=base or len({int(r["年份"]) for r in rows})!=len(rows):
+        warnings.append("需唯一基期记录及更早的同范围观测。")
+        return
+    for metric in dict.fromkeys(re.findall(METRIC,text)):
+        if not all(re.fullmatch(N,str(r.get(metric,""))) for r in [rows[0],rows[-1]]):
+            continue
+        score=_num(rows[-1][metric])
+        delta=(score-_num(rows[0][metric]))/(base-int(rows[0]["年份"]))
+        for t in sorted({int(x) for x in re.findall(r"\d+",delay[1])}):
+            out.append(dict(核查项="假设延迟趋势",来源=f"{rows[0].get('行号')}、{rows[-1].get('行号')}",
+                            基期年=base,指标=metric,端点年均变化分=delta,推演年=base+t,未干预趋势分=score+delta*t))
+    warnings.append("表中仅按历史端点年均变化线性延伸，未验证无干预趋势。还需交通增长率、增长与劣化的关系及介入后的性能恢复参数。")
+
+
+def _disjoint(units, warnings):
+    """Cost scopes use half-open spans. A change in pavement type is not extra mileage."""
+    observed={}
+    for group in units:
+        row=group[-1]
+        a,b=_num(row["起点m"]),_num(row["终点m"])
+        if b<=a or any(_num(r["长度m"])!=b-a for r in group):
+            warnings.append("计价范围长度与桩号不闭合，须先核实工程量。")
+            return False
+        if len({int(r["年份"]) for r in group})!=len(group):
+            warnings.append("同一范围同年有重复行，需先核对再计价。")
+            return False
+        key=tuple(row.get(k) for k in ("路线","管理段","地区","方向","车道"))
+        observed.setdefault(key,[]).append((a,b))
+    for spans in observed.values():
+        spans.sort()
+        if any(end>start for (_,end),(start,_) in zip(spans,spans[1:])):
+            warnings.append("同方向同车道计价范围重叠，未重复累计，需先明确边界。")
+            return False
+    return True
+
+
+def _money(value,unit):
+    return _num(value)/(10000 if unit=="元" else 1)
+
+
+def _funding(text,out,notes,warnings):
+    pairs=re.findall(rf"专项债额度按({N})(万元?|元)[^。\n]{{0,24}}?可能只有({N})(万元?|元)",text)
+    if not pairs:
+        return
+    a,u,b,v=pairs[-1]
+    initial,current=_money(a,u),_money(b,v)
+    delta=initial-current
+    out.append(dict(核查项="假设资金结构",来源="委托情景",原专项债万元=initial,可能专项债万元=current,
+                    等规模配套增量万元=delta))
+    notes.append(f"专项债从{_fmt(initial)}万元变为可能的{_fmt(current)}万元。总规模不变时配套增量{_fmt(delta)}万元。"
+                 f"配套不变时可用总额变化{_fmt(-delta)}万元。按等期等利率，年利息差为债额变化乘年利率。")
+    warnings.append("可能额度尚未确认。缺分项造价、配套上限及利率期限，不能确定可实施组合和实际付息额。")
+
+
+def _alternatives(text,units,out,notes,warnings):
+    data=re.findall(rf"(?:方案|安排)([甲乙丙丁A-D])为([^，,；;。\n]{{1,16}})[，,](?:假设)?单价每(米|百米|公里)({N})(万元|元)(?:[、，,]总费用({N})(万元|元))?",text)
+    if len(data)<2:
+        return False
+    caps=re.findall(rf"(?:资金总额|预算|经费上限)(?:按|为|改为|调整为)?({N})(万元|元)",text)
+    limit=_money(*caps[-1]) if caps else None
+    length=sum(_num(g[-1]["长度m"]) for g in units)
+    plans={label: (name,scale,value,currency,amount,unit) for label,name,scale,value,currency,amount,unit in data}
+    if len(plans)<2:
+        warnings.append("方案标识重复，不能确定独立备选。")
+        return True
+    first=None
+    for label,(name,scale,value,currency,amount,unit) in plans.items():
+        price=_money(value,currency)/{"米":1,"百米":100,"公里":1000}[scale]
+        total=price*length
+        if first is None:
+            first=total
+        declared=_money(amount,unit) if amount else None
+        conflict=declared is not None and declared!=total
+        if conflict:
+            warnings.append(f"{label}声明总额与单价乘长度不一致，待核范围和单价。")
+        balance=limit-total if limit is not None else None
+        out.append(dict(核查项="假设等范围比价",来源="、".join(str(g[-1].get("行号")) for g in units),
+                        方案=label,工作=name,长度米=length,每米单价万元=price,合计万元=total,声明万元=declared,
+                        较首项差额万元=total-first,余额万元=balance,预算可行=None if conflict or balance is None else balance>=0))
+        notes.append(f"{label}{name}按{_fmt(length)}米需{_fmt(total)}万元。")
+        if balance is not None and not conflict:
+            notes.append(f"预算余{_fmt(balance)}万元。" if balance>=0 else f"超预算{_fmt(-balance)}万元。")
+    if limit is None:
+        warnings.append("预算未给定，表内总额为各方案所需额度。")
+    notes.append("先核额度，再按病害与结构需要复核适用性。历史指标变化不证明方案效果。")
+    return True
+
+
+def _joint_limits(text,rows,out,notes,warnings):
+    rules=re.findall(rf"([\u4e00-\u9fa5]{{1,12}})阈值({METRIC})低于({N})[、,，]({METRIC})低于({N})",text)
+    if len(rules)!=2 or not rows or not ("同时" in text or "双重" in text):
+        return
+    if any(x[1]==x[3] for x in rules):
+        warnings.append("同一组合中指标重复，需核对门槛。")
+        return
+    labels=[rule[0].split("假设")[-1] for rule in rules]
+    if not all(labels) or labels[0]==labels[1]:
+        warnings.append("两组门槛的名称无法区分，需核对。")
+        return
+    # The table tool already supplies the general emergency/routine inventory.
+    # Retain only the named decision and its resource implications in that case.
+    named=set(re.findall(r"摘\d+",text))
+    shared="双重" in text and any("应急" in l for l in labels) and any("常规" in l for l in labels)
+    if shared and (not named or not ("取舍" in text or "共用" in text)):
+        return
+    count=unknown=0
+    for row in rows:
+        if shared and str(row.get("行号")) not in named:
+            continue
+        detail={"核查项":"假设联合门槛","来源":str(row.get("行号","待核"))}
+        outcomes=[]
+        for label,(_,k1,v1,k2,v2) in zip(labels,rules):
+            checks=[]
+            for k,v in ((k1,v1),(k2,v2)):
+                value=_num(row[k]) if re.fullmatch(N,str(row.get(k))) else None
+                detail[k]=value
+                detail[f"{label}要求{k}低于"]=_num(v)
+                checks.append(value<_num(v) if value is not None else None)
+            flag=False if False in checks else None if None in checks else True
+            detail[f"{label}触发"]=flag
+            outcomes.append(flag)
+        both=False if False in outcomes else None if None in outcomes else True
+        detail["双重触发"]=both
+        count+=both is True
+        unknown+=both is None
+        out.append(detail)
+        if shared:
+            detail["核查项"]="假设资源取舍"
+            detail["资源处理"]="尚待补核" if both is None else "按共享资源先核冲突" if both else "不重复占用"
+        if detail["来源"] in named:
+            values="、".join(f"{m}={_fmt(detail[m]) if detail[m] is not None else '缺测'}" for m in dict.fromkeys([z[i] for z in rules for i in (1,3)]))
+            status="、".join(f"{label}{'待核' if flag is None else '触发' if flag else '不触发'}" for label,flag in zip(labels,outcomes))
+            notes.append(f"{detail['来源']}的{values}，{status}。")
+    if shared:
+        if not any(x["核查项"]=="假设资源取舍" for x in out):
+            warnings.append("点名路段未配对，不能据此取舍。")
+            return
+        notes.append("仅核点名项的共用资源安排。")
+    else:
+        notes.append(f"按各项均严格低于门槛核验，双重触发{count}段，{unknown}段待核。")
+    if unknown:
+        warnings.append("缺测部分未按零值代入。")
+    if not count and not unknown:
+        notes.append("不按双重需求重复占用资源，按实际触发类别复核，临时措施另核现场风险。")
+    elif count:
+        notes.append("先协调共享班组和年度额度，同一工程量不得重复计费。")

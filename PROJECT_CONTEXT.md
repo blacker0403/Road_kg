@@ -1,5 +1,9 @@
 # 项目接续
 
+## 当前状态速览（2026-12-20）
+
+**Agent V5.5 随机评测与编排**　V5.5 工作台和只读 Agent 代码在 `src/pavement_knowledge/agent_v5/orchestration_v5_5/`。范围、导入、表格、工作单、跨年诊断、资料核对和条件判读分层，模型只能选择基于当前证据的条件核验方案。每批从 400 道设计题重新随机 100 题并锁定种子和题单。R01 已完成 100/100 题，99 题有有效 Qwen 响应，0 超时或空答，152 轮，账本和受限归档重放通过。逐题开发审读结果为 A8、B3、C68、Q1、F12、E8，主要 A+B 为 11/100，未达到试用门槛。该结果用于继续开发，不能作为真实业务准确率。详见 [V5.5 说明](docs/agent_v5_5.md)、[随机批约定](results/research/road_benchmark/qwen4_random_20261220_v1/测前约定.md)。
+
 ## 当前状态速览（2026-12-17）
 
 **Agent V5.3 地区规划与自主决策**　[14 个独立工具](src/pavement_knowledge/agent_v5/agentic_v5_3/) 和 [6 个声明式技能](configs/agent_v5/skills/) 支持每轮最多 8 步、每任务最多 4 个候选。右侧「思考过程」可查动作和回执。参数待确认时由人保存，恢复后先复读版本。可中途调整约束，最终方案在「养护项目库」预览后手动另存。反事实仅用于诊断。普通查询、`road_kg_default`、旧会话和 `decision_mode="decision_loop_v1"` 保留。[V5.3 首次验收](docs/progress.md#agent-v53-20261217)

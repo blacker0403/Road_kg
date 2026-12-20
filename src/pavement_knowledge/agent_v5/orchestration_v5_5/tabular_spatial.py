@@ -277,3 +277,45 @@ def check_extent(question, interval, rows, dimensions, warnings):
                          "按相交完整记录列示，空档不补算。")
             warnings.add("区间边界或覆盖存在差异，不能将委托全长作为检测长度。")
     return notes
+
+
+def coverage_gaps(text, rows, dimensions, warnings):
+    """Subtract each declared sample interval from one shared observation footprint."""
+    if not ("覆盖" in text and "补测" in text and ("缺口" in text or "缺失" in text)):
+        return [], ""
+    spans = {}
+    for match in _RAMP.finditer(text):
+        label = re.search(r"方案([甲乙丙丁戊己庚辛壬癸A-Z]|\d+)(?:只|仅)?覆盖\s*$",text[:match.start()])
+        if label:
+            a,b,c,d = map(int,match.groups())
+            spans[label[1]] = (a*1000+b,c*1000+d)
+    if len(spans)<2:
+        return [], ""
+    units = {tuple(r.get(k) for k in (*dimensions[1:],"起点m","终点m")) for r in rows}
+    if len(units)!=1 or None in next(iter(units))[-2:]:
+        warnings.add("取样方案未对应唯一检测区间，需核实对照范围。")
+        return [], ""
+    lo,hi = sorted(next(iter(units))[-2:])
+    if not all(lo<=start<end<=hi for start,end in spans.values()):
+        warnings.add("假设取样区间超出原表单元或边界有误，未自动裁切。")
+        return [], ""
+    rate = re.search(r"每米\s*(\d+(?:\.\d+)?)\s*元",text)
+    days = re.search(r"每段(?:需|用时)?\s*(\d+)天",text)
+    window = re.search(r"窗口(?:共|为)?\s*(\d+)天",text)
+    common = max(0,min(b for a,b in spans.values())-max(a for a,b in spans.values()))
+    notes = [f"假设各方案共同重叠{common:g}米，各自按原区间减去取样范围列缺口。历年同桩不重复计。"]
+    gaps = []
+    for label,(a,b) in spans.items():
+        missing = [(x,y) for x,y in ((lo,a),(b,hi)) if y>x]
+        for start,end in missing:
+            gaps.append({"类型":"假设覆盖缺口","方案":label,"起点m":start,"终点m":end,"补测长度m":end-start,
+                         "补测费元":round((end-start)*float(rate[1]),2) if rate else None,
+                         "补测天数":int(days[1]) if days else None})
+        note = f"方案{label}需补测{len(missing)}段"
+        if days:
+            duration = len(missing)*int(days[1])
+            note += f"，串行需{duration}天"
+            if window:
+                note += f"，窗口余量{int(window[1])-duration}天"
+        notes.append(note+"。")
+    return gaps,"".join(notes)

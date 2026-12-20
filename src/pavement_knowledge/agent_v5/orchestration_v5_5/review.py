@@ -8,11 +8,12 @@ import re
 
 from .reconcile import _PAIR
 from .review_policy import VERSION_FIELDS, METRICS, enrich, policy_sections, grade_note, overlap_note, _num
+from .review_boundaries import scenario_review
 from .scope import _station
 from .tabular import _text
 
 _KEY = ("文件物理行号","原表行号","行号","年份","路线","管理段","地区","方向","车道","起点m","终点m")
-_FIELDS = ("路面","构造物","原表PQI等级","原表PCI等级","PQI","PCI","RQI","RDI","PBI","SRI")
+_FIELDS = ("路面","构造物","技术等级","原表PQI等级","原表PCI等级","PQI","PCI","RQI","RDI","PBI","SRI")
 _NAMES = {"签认人","编制人","复核人","审批人","经办人","签字人","责任人","安全记录签认","原审查结论","决策底稿"}
 
 
@@ -27,6 +28,24 @@ class Check:
 
 
 _CHECKS = (
+    Check("通知进度",("变更通知",),("通知编号","通知状态","执行反馈状态"),(),
+          "以通知编号和原行核对。仅已发且明确未反馈的事项列入催办，空白不代表未反馈。","通知台账及反馈回执可否按行关联？"),
+    Check("规划长度",("规划登记长度","规划路段长度差异"),("长度m","规划登记长度m"),(("长度m","规划登记长度m"),),
+          "差值按检测长度减规划登记长度。缺登记单时不把检测长度再抄作规划值。","有同段规划登记长度吗？"),
+    Check("设计实测量",("设计清单工程量","实测病害工程量"),("计量项","设计工程量","设计单位","实测工程量","实测单位"),(),
+          "同段同计量项且单位相容时按实测减设计。差额另查漏项、变更和重复计量，检测长度不能充当病害工程量。","能否提供分项设计量和实测量？"),
+    Check("批复与变更",("原批复养护方案","批复方案和变更设计","批复方案与变更设计"),
+          ("批复起点m","批复终点m","变更起点m","变更终点m","批复面积㎡","变更面积㎡"),
+          (("批复起点m","变更起点m"),("批复终点m","变更终点m"),("批复面积㎡","变更面积㎡")),
+          "按变更减批复核面积，另列两个区间交集及增减。检测覆盖不能代替批复或变更边界。","有批复与设计变更两版明细吗？"),
+    Check("质量验收",("验收标准",),("技术等级","适用验收标准","验收阈值","检测方法","验收批次"),(),
+          "按实际技术等级逐指标核对验收版本、指标限值、检测方法和批次，原表路况等级不能替代验收判定。","验收标准及限值是否齐备？"),
+    Check("分项扣分",("扣分规则","重复扣分"),("病害编号","损坏类型","分项扣分明细","扣分规则版本","适用条款"),(),
+          "先按病害编号、位置和分项还原每次扣分，再核计量口径及允许并计范围。只列评分不能判错套或重复扣分。","有逐项扣分底表吗？"),
+    Check("损坏归类",("损坏类型的分类","损坏类型分类","损坏类型，统一归类"),("调查批次","原损坏类型","分类标准版本","类别映射依据"),(),
+          "相邻单元不能替代同桩不同调查批次。先按原始病害表现和映射版本逐项对齐，工法选用依据不能代替分类表。","有损坏记录和分类表吗？"),
+    Check("缺项接收",("退回补正","有条件接收"),("标段编号","交接清单","必交项依据","签认页","补正期限"),(),
+          "按标段核必交项。关键指标或签认缺失且影响复核时退回补正；允许后补的非关键材料可登记期限、有条件接收，不能代作验收。","有按标段的必交项清单吗？"),
     Check("交接参数",("技术参数未同步","变更前后技术参数","交接参数差异"),
           VERSION_FIELDS,tuple(("变更前"+k,"变更后"+k) for k in METRICS),
           "相邻空间差异不是同段版本差异。逐段对齐变更前后版本、变更单及接收方签收记录，核变化是否已同步。",
@@ -39,7 +58,7 @@ _CHECKS = (
           ("路面","设计路面类型"),(("路面","设计路面类型"),),
           "有差异时先核设计版本、变更和竣工记录，再查桩号错配、分段口径或录入。单一来源不能判定哪方有误。",
           "检测记录与设计资料以哪一版为比对基准？"),
-    Check("应急履约",("应急项目","应急保通","应急调整"),
+    Check("应急履约",("应急项目","应急保通项目","应急保通合同","应急调整","应急履约"),
           ("项目编号","计划起点m","计划终点m","实际起点m","实际终点m","计划内容","实际内容","计划工期","实际工期"),
           (("计划起点m","实际起点m"),("计划终点m","实际终点m"),("计划内容","实际内容"),("计划工期","实际工期")),
           "分别查计划与实绩的区间、内容和工期。差异需结合应急指令、现场签证、变更审批和验收记录审阅。",
@@ -52,7 +71,7 @@ _CHECKS = (
           ("路面","定额适用路面","定额编号","定额版本"),(("路面","定额适用路面"),),
           "定额适用范围须逐段核实。按PCI抽查可缩短工时，却可能漏掉高PCI段的类型错报。资金拆分前宜完成全量核对。",
           "本次采用全量比对还是按条件抽查？"),
-    Check("履责核对",("签认责任","签认栏","缺少签认","代作","代签","代填","签认分工","缺少签认依据"),
+    Check("履责核对",("签认责任","签认栏","缺少签认","代作","代签","代填","签认分工","缺少签认依据","签认页未附","签认页也未附"),
           ("编制人","复核人","签认人","签认日期","授权依据","安全记录签认"),(),
           "编制岗位整理证据，复核和签认权限依岗位授权表核实。缺证据先补原件，疑似代填交有权岗位重新确认，不能把整体反馈摊到每一段。",
           "疑似代填或缺签的是哪些记录，能否提供签认页及岗位授权表？"),
@@ -76,6 +95,14 @@ BUSINESS_FIELDS = frozenset(k for c in _CHECKS for k in c.required).union(_DECIS
 
 
 _WORK = {
+    "通知进度":("通知台账、发送记录和接收回执","按唯一通知关联执行进度及反馈时点"),
+    "规划长度":("检测表与规划登记单","按同段、同方向、同车道和同一单位核算差值"),
+    "设计实测量":("分项设计清单、现场病害实测及变更记录","核清单项、计量单位和净量"),
+    "批复与变更":("原批复、变更图纸及面积清单","核起终点、交集、面积及增减依据"),
+    "质量验收":("验收标准及项目质量检验记录","按技术等级和指标值核实限值，不以路况等级判定合格"),
+    "分项扣分":("病害原始调查表、分项扣分表和适用细则","同一病害按位置、类型、分项逐笔查重"),
+    "损坏归类":("分批次调查表、分类标准及版本映射","核原始类别、位置和新旧编码"),
+    "缺项接收":("标段移交目录、签认页和补正要求","缺项逐笔登记，不以覆盖行数代替标段清单"),
     "交接参数":("变更前后参数表、变更单和交接签收记录","逐项比对同段两个版本，版本差按后减前计算"),
     "版本更正":("原始调查表、修订表、变更单及签认页","按调查批次比对前后数值，追溯更正原因、日期和确认岗位"),
     "设计比对":("设计图纸、批准变更、竣工图、检测原表","核对生效版本和桩号，区分设计变更、空间错配与录入差错"),
@@ -187,7 +214,7 @@ def _new_intervals(followups,rows):
 
 
 def _assess(check,record,fields,decision):
-    missing=[k for k in fields if not _text(fields[k])]
+    missing=[k for k in fields if _text(fields[k]) in {"","未知","待核","待查","未确认"}]
     if check.name=="交接参数":
         unused={prefix+m for m in METRICS if m not in record and not any(
             _text(fields.get(p+m)) for p in ("变更前","变更后")) for prefix in ("变更前","变更后")}
@@ -201,6 +228,8 @@ def _assess(check,record,fields,decision):
         if len(unused)==len(check.pairs)*2:
             missing.append("需核对的指标")
     diffs=[]
+    if check.name=="版本更正" and _text(fields.get("原版编号")) and _text(fields["原版编号"])==_text(fields.get("修订编号")):
+        decision=decision or "原版与修订版编号相同，关联待核"
     pairs=check.pairs
     if decision or record.get("比对基准")=="重叠区间":
         pairs=()
@@ -255,6 +284,9 @@ def review_sources(question,rows,*,followups=(),instructions=""):
     text="\n".join([question,*followups])
     checks=[c for c in _CHECKS if any(term in text for term in c.terms)]
     policy,statements=policy_sections(text,instructions)
+    spatial,notes=scenario_review(text,rows,instructions)
+    policy.extend(spatial)
+    statements.extend(notes)
     if not rows:
         checks=[]
     if not checks and not policy:
@@ -274,6 +306,10 @@ def review_sources(question,rows,*,followups=(),instructions=""):
     if conflicts:
         statements.append("、".join(conflicts)+"科目意见冲突，暂不归口。")
     for c in checks:
+        if c.name=="批复与变更":
+            absent=[d for d in ("上行","下行") if d in text and not any(r.get("方向")==d for r in rows)]
+            if absent:
+                statements.append("、".join(absent)+"未见对应检测记录，缺件另列，不据另一方向推算。")
         if c.name=="重复安排":
             statements.append(overlap_note(text,rows))
         if c.name=="等级依据":
@@ -319,7 +355,7 @@ def review_sources(question,rows,*,followups=(),instructions=""):
                     issue="关联键或核对字段冲突，保留原值"
                 else:
                     record["随件合并行号"]=line
-                    fields.update({k:doc[k] for k in required if k not in _FIELDS and _text(doc.get(k))})
+                    fields.update({k:doc[k] for k in required if k not in (*_FIELDS,"长度m") and _text(doc.get(k))})
             for k,v in fields.items():
                 if k in _NAMES:
                     record[k+"登记"]="有" if _text(v) else "未见"
@@ -355,6 +391,9 @@ def review_sources(question,rows,*,followups=(),instructions=""):
             statements.append(f"按用户指定的{basis}比对，未见原件的记录不作更正或偏离认定。")
         group=[r for r in out["rows"] if r["核查事项"]==c.name]
         differences=sum(bool(r.get("差异项")) for r in group)
+        if c.name=="通知进度":
+            statuses=Counter(r["待催反馈"] for r in group)
+            statements.append(f"已发未反馈{statuses['是']}条，通知与反馈关系待核{statuses['待核']}条。")
         gaps=sum(r["待补字段"]!="无" for r in group)
         statements.append(f"{c.name}共{len(group)}条，{valid}条已核对字段一致，{differences}条可见差异，{gaps}条缺字段。"+c.note)
     if extra and checks:

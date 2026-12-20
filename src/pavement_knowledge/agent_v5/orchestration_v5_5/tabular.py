@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import math
+import operator
 import re
+from statistics import median
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -13,7 +15,7 @@ from .tabular_comparisons import (
 
 from .scope import declared_interval
 from .tabular_scope import year_direction_pairs
-from .tabular_spatial import check_extent, adjacent_screen, bridge_scenario, local_window, partially_weighted, ramp_comparison
+from .tabular_spatial import check_extent, adjacent_screen, bridge_scenario, local_window, partially_weighted, ramp_comparison, coverage_gaps
 
 SCORES = ("PQI", "PCI", "RQI", "RDI", "PBI", "SRI", "PSSI", "PWI", "MQI")
 RAW = ("IRI", "RD", "横缝", "纵缝", "坑槽", "弯沉", "抗滑系数")
@@ -28,7 +30,9 @@ ALIASES = {
     "起点m": ("start_m", "start_chainage_m", "起点桩号m", "起桩m"),
     "终点m": ("end_m", "end_chainage_m", "终点桩号m", "止桩m"),
     "长度m": ("length_m", "segment_length_m", "路段长度m", "检测长度m"),
-    "技术等级": ("technical_grade",), "原表PQI等级": ("PQI等级",), "原表PCI等级": ("PCI等级",),
+    "技术等级": ("technical_grade",), "签认状态": ("签认记录",),
+    "温度": ("检测温度",), "车速": ("检测车速",), "标定状态": ("仪器标定状态",),
+    **{"原表" + f + "等级": (f + "等级",) for f in SCORES},
     "规划方向": ("养护规划方向", "plan_direction"), "现场核实病害": ("核实后病害类型", "现场病害类型"),
     "资料号": ("source_id",), "病害类型": ("distress_type", "病害名称"),
     "养护记录": ("maintenance_record", "养护标注"),
@@ -231,6 +235,20 @@ def _distance(value, scale, digits):
     return rounded if rounded or not scaled else scaled
 
 
+_LENGTH_MEAN = re.compile(r"长度(?:做|求|的|取|计算)?(?:算术)?平均|平均(?:路段)?长度|长度均值")
+_MEAN_FILTER = re.compile(r"(低于|高于|小于|大于)(?:该|本|同组|组内|年度|本组|该组)*(?:平均值|均值)")
+
+
+def _mean_filter(text, fields):
+    match = _MEAN_FILTER.search(text)
+    if not match or not re.search("筛|找出|挑出|列出|累计长度", text):
+        return None
+    targets = _metrics(text[:match.start()])
+    if not targets or targets[-1] not in fields:
+        return None
+    return targets[-1], match[1] in ("低于", "小于")
+
+
 def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
     surface_group = re.search("按路面|各路面类型|每类|各类路面|分类型", text)
     if view == "default" and not annual:
@@ -276,6 +294,8 @@ def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
     totals = {k: math.fsum(_length(r) or 0 for r in rs) for k, rs in _group(rows, denominator_keys).items()}
     weighted = "加权" in text
     equal = "等权" in text or "算术" in text or (not weighted and re.search("平均|均值", text))
+    midpoint = "中位数" in text
+    mean_filter = _mean_filter(text, fields) if not annual and view != "region" else None
     km = bool(re.search("按公里|以公里|千米列报|长度KM|单位(?:为|用|是|：)?(?:公里|千米|KM)", text))
     unit, scale = ("km", 1000) if km else ("m", 1)
     digits = 1 if "一位小数" in text else 2
@@ -287,6 +307,8 @@ def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
         record = {"类型": "年度汇总" if annual else "地区明细" if view == "region" else "分组统计", **values, "行号": "、".join(r["行号"] for r in group),
                   "记录数": len(group), "长度有效数": len(lengths),
                   "长度" + unit: _distance(length, scale, digits)}
+        if _LENGTH_MEAN.search(text):
+            record["长度均值" + unit] = _distance(length / len(lengths), scale, digits) if lengths else None
         units = _group(group, (*DIM, *DIST[:2]))
         duplicates = sum(len(rs) for k, rs in units.items() if len(rs) > 1 and None not in k[-2:])
         if duplicates:
@@ -305,6 +327,8 @@ def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
             record[field + "缺测占比%"] = _round(100 * (1 - len(nums) / len(group)), digits)
             if equal:
                 record[field + "均值"] = _round(math.fsum(nums) / len(nums), digits) if nums else None
+            if midpoint:
+                record[field + "中位数"] = _round(median([Decimal(str(n)) for n in nums]), digits) if nums else None
             if weighted or "有效长度" in text or "检测长度" in text:
                 pairs = [(r[field], _length(r)) for r in valid if _length(r)]
                 weight = math.fsum(w for _, w in pairs)
@@ -318,8 +342,27 @@ def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
                 record[field + "最小值"] = min(nums, default=None)
             if "最大" in text:
                 record[field + "最大值"] = max(nums, default=None)
-            if not nums and (equal or "最小" in text or "最大" in text):
-                warnings.add("部分组无可用指标值，均值或极值不能计算。")
+            if mean_filter and field == mean_filter[0]:
+                # Avoid selection on a rounded display value. Compare products exactly.
+                operands = [(r, _length(r) if weighted else 1) for r in valid]
+                operands = [(r, Decimal(str(w))) for r,w in operands if w]
+                denominator = sum(w for _,w in operands)
+                if denominator:
+                    numerator = sum(Decimal(str(r[field])) * w for r,w in operands)
+                    hits = []
+                    for r in valid:
+                        delta = Decimal(str(r[field])) * denominator - numerator
+                        if (delta < 0 if mean_filter[1] else delta > 0):
+                            r["组均值"] = float(numerator / denominator)
+                            hits.append(r)
+                    record["筛选均值"] = float(numerator / denominator)
+                    record["命中数"] = len(hits)
+                    available = [_length(r) for r in hits if _length(r)]
+                    record["命中长度有效数"] = len(available)
+                    record["命中长度" + unit] = (_distance(math.fsum(available), scale, digits)
+                                                  if available or not hits else None)
+            if not nums and (equal or midpoint or "最小" in text or "最大" in text):
+                warnings.add("部分组无可用指标值，所需统计量不能计算。")
         results.append(record)
     if (not annual and view != "region" and "方向" in keys and re.search("所有方向|全方向|各年整体|年度整体|年度合计", text)
             and not re.search("禁止合并方向|方向不(?:要)?合并|不合并方向|仅分方向|不要汇总", text)):
@@ -351,7 +394,7 @@ def _annotate(rows, text, fields, warnings):
                 different = [f for f in (*FIELDS, "路面", "构造物", "长度m") if len({r.get(f) for r in group}) > 1]
                 for r in group:
                     r["核查"] = "同区间冲突：" + "、".join(different) if different else "同区间重复"
-    if re.search("相邻|桩号连续|长度闭合|长度换算|桩号衔接|连续段间", text):
+    if _GEOMETRY.search(text):
         for group in _group(rows, DIM).values():
             last = None
             signs = {1 if r["终点m"] > r["起点m"] else -1 for r in group
@@ -373,7 +416,7 @@ def _annotate(rows, text, fields, warnings):
                     gap = gap * sign if gap is not None and len(signs) == 1 else None
                     r["与前段间距m"] = gap
                     r["衔接"] = "未知" if gap is None else "连续" if gap == 0 else "重叠" if gap < 0 else "断开"
-                    if "相邻" in text or "连续段间" in text:
+                    if _ADJACENT.search(text):
                         r["前段行号"] = last["行号"]
                         for f in fields:
                             comparable = r.get(UNITS[f]) == last.get(UNITS[f])
@@ -421,9 +464,58 @@ def _annotate(rows, text, fields, warnings):
                 previous = r
 
 
+_ADJACENT = re.compile(r"相邻(?!年度|年份|年|期)|连续段间|梯度")
+_GEOMETRY = re.compile(_ADJACENT.pattern + r"|桩号连续|长度闭合|长度换算|桩号衔接|终点.{0,10}起点|起点.{0,10}终点.{0,8}衔接")
 _SCORE_PATTERN = "(" + "|".join(SCORES) + ")"
 _PAIR = re.compile(_SCORE_PATTERN + r"\s*(?:与|和|减|或|、|-|跟)\s*" + _SCORE_PATTERN)
 _SUBTRACT = re.compile(_SCORE_PATTERN + r"\s*(?:减去|减|-)\s*" + _SCORE_PATTERN)
+_OPS = {op: fn for fn, names in (
+    (operator.lt, ("低于","小于","<")), (operator.gt, ("高于","超过","大于",">")),
+    (operator.ge, ("不低于",">=","≥")), (operator.le, ("不超过","不高于","<=","≤")),
+    (operator.eq, ("等于","="))) for op in names}
+_OP = "(" + "|".join(map(re.escape,sorted(_OPS, key=len, reverse=True))) + ")"
+_LIMIT = re.compile(_OP + r"\s*(\d+(?:\.\d+)?)")
+_PREDICATE = re.compile(_SCORE_PATTERN + r"值?\s*" + _OP + r"\s*(?:该|规定的?)?(" +
+                        "|".join(SCORES) + r"|阈值|\d+(?:\.\d+)?)")
+_GRADE = re.compile(_SCORE_PATTERN + r"等级(?:栏)?(?:为|是|等于)?[“「]?([优良中次差])?")
+_SCREEN = re.compile("筛|列出|找出|挑出|清单|只统计|仅统计|挑出来")
+
+
+def _row_predicates(text, warnings):
+    """Compile explicit comparisons. Missing operands cannot establish a match."""
+    if not _SCREEN.search(text) or "不筛选" in text:
+        return []
+    predicates = []
+    for match in _PREDICATE.finditer(text):
+        left,op,right = match.groups()
+        if right == "阈值":
+            limits = re.findall(r"阈值(?:设为|为|改为|是|[:：])\s*(\d+(?:\.\d+)?)", text)
+            if not limits:
+                warnings.add(f"{left}筛选阈值未提供，所列为待核原值，不能认定命中。")
+                predicates.append((left,op,None))
+                continue
+            right = limits[-1]
+        predicates.append((left,op,right if right in SCORES else float(right)))
+    return predicates
+
+
+def _matches(row, predicates, warnings, use_any):
+    checks = []
+    for left, op, right in predicates:
+        a = row.get(left)
+        if right is None:
+            row["筛选结论"] = "阈值待核"
+            continue
+        if isinstance(right, str):
+            if row.get(UNITS[left]) != row.get(UNITS[right]):
+                warnings.add("两项指标单位不一致或未同时注明，未计算跨指标差值。")
+                return False
+            b = row.get(right)
+            row[left+"-"+right] = _delta(a,b)
+        else:
+            b = right
+        checks.append(a is not None and b is not None and _OPS[op](a,b))
+    return not checks or (any if use_any else all)(checks)
 
 
 def _detail(rows, text, fields, warnings, *, selected=None):
@@ -443,20 +535,55 @@ def _detail(rows, text, fields, warnings, *, selected=None):
     candidates = []
     prefix = ""
     text = re.sub(r"(?:等于|为)零(?=的|[，。]|$)", "等于0", text)
-    condition = re.search(r"(低于|超过|小于|大于|不低于|不超过|等于|>=|<=|<|>)\s*(\d+(?:\.\d+)?)", text)
+    condition = _LIMIT.search(text)
     if condition:
         prefix = re.split("[，。；：]", text[:condition.start()])[-1]
         candidates = _metrics(prefix)
         if candidates:
             pair = _SUBTRACT.search(prefix) or _PAIR.search(prefix)
-    if condition and (not candidates or not re.search("筛|列出|找出|清单|只统计|仅统计", text)):
+    if condition and (not candidates or not _SCREEN.search(text) or "不筛选" in text):
         condition = None
-    revised = re.findall(r"(?:阈值|界限|标准)?(?:改为|更正为|调整为)\s*(低于|超过|小于|大于|不低于|不超过|等于|>=|<=|<|>)\s*(\d+(?:\.\d+)?)", text)
+    revised = re.findall(r"(?:阈值|界限|标准)?(?:改为|更正为|调整为)\s*" + _LIMIT.pattern, text)
+    predicates = _row_predicates(text, warnings)
+    # Independent threshold sets are decisions on the same observation, not
+    # one global conjunction that hides rows satisfying just one policy.
+    policies = {}
+    if "双重" in text and "阈值" in text:
+        for label, clause in re.findall(r"(应急|常规)[^，。；\n]{0,8}阈值([^，。；\n]+)",text):
+            tests = _row_predicates("筛选"+clause,warnings)
+            if tests and all(isinstance(test[2],float) for test in tests):
+                policies[label] = tests
+    if len(policies)==2:
+        predicates,condition = [],None
+        for r in rows:
+            for label,tests in policies.items():
+                r[label+"判定"] = ("待核" if any(r.get(f) is None for f,_,_ in tests) else
+                                   "满足" if _matches(r,tests,warnings,False) else "不满足")
+    if predicates and any(isinstance(b,str) and not any(r.get(a) is not None and r.get(b) is not None for r in rows)
+                          for a,_,b in predicates):
+        warnings.add("所比较指标没有同一行的有效值对，无法判定筛选条件。")
+    if revised or (len(predicates)==1 and condition and len(candidates)>1 and pair):
+        predicates = []
+    if predicates:
+        condition = None
+    use_any = bool(re.search(_LIMIT.pattern + r"分?(?:或|或者)" + _SCORE_PATTERN, text))
+    grade = _GRADE.search(text)
+    grade_key = "原表"+grade[1]+"等级" if grade else None
+    check_signoff = "签认" in text and bool(re.search("缺测|缺项|未附|未归档|空白|齐备",text))
     if condition:
         op, val = revised[-1] if revised else condition.groups()
         threshold = float(val)
     output = []
     for r in rows:
+        if predicates and not _matches(r,predicates,warnings,use_any):
+            continue
+        if grade_key:
+            if grade[2] and _SCREEN.search(text) and r.get(grade_key) != grade[2]:
+                continue
+            r[grade_key+"填报"] = "已填" if r.get(grade_key) else "未填"
+        if check_signoff and not r.get("签认状态"):
+            r["有值待核签认"] = "、".join(f for f in fields if r.get(f) is not None) or "无"
+            r["签认核查"] = "未见签认依据，核原始记录和归档页，不能据此认定未签认"
         omitted = [s for s in fields if r.get(s) is None]
         if missing and not (all if require_all else any)(r.get(f) is None for f in missing_fields):
             continue
@@ -483,10 +610,10 @@ def _detail(rows, text, fields, warnings, *, selected=None):
                 if not compare:
                     continue
             matches = [x for x in (compare or [r.get(f) for f in fields]) if x is not None]
-            if not any({"等于": x == threshold, "低于": x < threshold, "小于": x < threshold, "<": x < threshold,
-                        "超过": x > threshold, "大于": x > threshold, ">": x > threshold,
-                        "不低于": x >= threshold, ">=": x >= threshold,
-                        "不超过": x <= threshold, "<=": x <= threshold}[op] for x in matches):
+            if "均" in prefix and len(candidates)>1 and not diff:
+                if len(matches)!=len(candidates) or not all(_OPS[op](x,threshold) for x in matches):
+                    continue
+            elif not any(_OPS[op](x,threshold) for x in matches):
                 continue
         if selected is not None:
             selected.append(r)
@@ -563,15 +690,17 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     note = "\n".join(line for line in instructions.upper().splitlines() if "|" not in line)
     supplement = note.split("附带统计要求")[-1] if "附带统计要求" in note else (note if _metrics(note) and re.search("加权的均值|等权的均值|有效记录数", note) else "")
     text = q + "\n" + note
-    stats = bool(supplement or re.search("统计(?!口径)|加权|等权|均值|平均值|占比|百分比|长度汇总|汇总.{0,15}长度|有效记录数|长度.*合计|长度.*汇总|长度.*加总|分组汇总|最小值|最大值", q))
-    if re.search("不做均值|不计算均值|不做(?:其他)?统计|只要原始", q) or (not supplement and "距离关联" in q):
+    operations = re.sub(r"不(?:做|计算|要简单取)(?:均值|平均值)(?:或加权)?", "", q)
+    stats = bool(supplement or _LENGTH_MEAN.search(operations) or re.search("统计(?!口径)|加权|等权|均值|平均值|中位数|占比|百分比|长度汇总|汇总.{0,15}长度|有效记录数|长度.*合计|长度.*汇总|长度.*加总|分组汇总|最小值|最大值|(?:有值|缺测|缺失)(?:记录)?条数", operations))
+    if re.search("不做(?:其他)?统计|只要原始", q) or (not supplement and "距离关联" in q):
         stats = False
     window = local_window(q)
     partial_bridge = partially_weighted(q)
     ramp = "匝道" in q and "主线" in q and "相邻" in q
     if partial_bridge or ramp or (window is not None and not supplement):
         stats = False
-    fields = _metrics(supplement or q)
+    grade_request = _GRADE.search(q)
+    fields = _metrics(supplement or _GRADE.sub("",q))
     interval = bound_interval if bound_scope else None
     if not bound_scope:
         for line in reversed(lines):
@@ -579,8 +708,9 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                 break
             if interval := declared_interval(line):
                 break
-    applicable = bool(interval or window is not None or stats or fields or ledger_requested(q) or re.search(
-        "桩号|方向字段|原表|摘录|核对.*重复|逐段|逐条|查表|检测记录|检测数据|衰变趋势|技术状况数据", q))
+    applicable = bool(interval or window is not None or stats or fields or grade_request or _GEOMETRY.search(q) or ledger_requested(q)
+                      or ("覆盖" in q and "补测" in q) or re.search(
+        "桩号|方向字段|原表|摘录|核对.*重复|重复检测|逐段|逐条|查表|检测记录|检测数据|衰变趋势|技术状况数据", q))
     result = dict(applicable=applicable, complete=False, rows=[], evidence={}, warnings=[], summary="")
     if not applicable:
         return result
@@ -609,7 +739,9 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                          ("地区", "按地区|分地区|各地区")):
         if re.search(pattern, text if supplement else q) and any(not r.get(dim) for r in data):
             warnings.add(f"部分记录缺少{dim}，无法确认所属组。")
-    if not fields and not stats and not re.search("不涉及指标|仅核对桩号|仅查方向|方向字段|病害类型", q):
+    if grade_request and "原表"+grade_request[1]+"等级" not in present:
+        warnings.add(f"未提供原表{grade_request[1]}等级列，不能按评分补填。")
+    if not fields and not stats and not grade_request and not _GEOMETRY.search(q) and not re.search("不涉及指标|仅核对桩号|仅查方向|方向字段|病害类型", q):
         fields = [f for f in FIELDS if f in present]
     if absent := [f for f in fields if f not in present]:
         warnings.add("未提供字段：" + "、".join(absent) + "。")
@@ -628,19 +760,23 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         warnings.add("仅能核对检测序列，缺少独立养护记录，不能推定未养护。")
     if "按路面" in q and "路面" not in present:
         warnings.add("缺少路面类型，无法完成分类。")
+    mean_filter = _mean_filter(q, fields) if stats else None
     details = not stats or (not supplement and re.search("逐段|逐条|各段.*值|逐行|降序|升序|列出各段", q))
     # An independently requested attachment summary retains its original denominator.
-    subset = (stats and not supplement and window is None and not partial_bridge
+    subset = (stats and not mean_filter and not supplement and window is None and not partial_bridge
               and re.search(r"筛出|筛选|找出|列出|仅统计|只统计|命中记录|选中记录", q)
-              and re.search(r"低于|超过|小于|大于|等于|[<>]|为空|缺失|缺测|空白", q)
+              and re.search(r"低于|高于|超过|小于|大于|等于|[<>≥≤]|为空|(?:缺失|缺测|空白)的(?!(?:记录)?条数)|等级为", q)
               and not re.search(r"(?:统计|汇总|计算|求)(?:原表|全表|全部|所有|全体|全线|全量|总体)", q))
     selected = [] if subset else data
     output = []
-    if (details or subset) and window is None and not partial_bridge:
+    if (details or subset) and not mean_filter and window is None and not partial_bridge:
         detail_rows = _detail(data, q, fields, warnings, selected=selected if subset else None)
         if details:
             output = detail_rows
-    aggregates = _aggregate(selected, text if supplement else q, fields, warnings) if stats else []
+    aggregates = _aggregate(selected, text if supplement else operations, fields, warnings) if stats else []
+    if mean_filter:
+        hits = [r for r in data if "组均值" in r]
+        output.extend(_detail(hits, "", fields, warnings))
     output.extend(aggregates)
     extra_note = ""
     derived = {}
@@ -652,10 +788,14 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         output, extra_note, derived["bridge_scenario"] = bridge_scenario(data, q, fields, DIM, UNITS, warnings)
     elif ramp:
         extra_note, derived["interval_comparison"] = ramp_comparison(output, q, fields, DIM, warnings)
-    elif supplement or re.search("桩号(?:编码)?(?:对照|映射|起算基准)|连续.{0,8}(?:区段边界|桩号边界|段落边界)|划出区段", q):
+    elif supplement or re.search("桩号(?:编码)?(?:对照|映射|起算基准)|连续.{0,8}(?:区段边界|桩号边界|段落边界)|划出区段|相邻.{0,8}合并成连续|重复检测", q):
         measured = [f for f in FIELDS if f in present] if "突变" in q else fields
         extra, extra_note = supplemental_details(data, q, DIM, measured, UNITS, warnings)
         output.extend(extra)
+    gaps, coverage_note = coverage_gaps(q, data, DIM, warnings)
+    if coverage_note:
+        output.extend(gaps)
+        extra_note += coverage_note
     if not output and fields and all(all(r.get(f) is None for f in fields) for r in data):
         warnings.add("所查指标均无可用值，筛选条件无法判定。")
     evidence_fields = [f for f in FIELDS if f in present] if "突变" in q else fields
@@ -669,7 +809,23 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     summary = [f"范围内 {len(data)} 条，" + (f"分 {len(aggregates)} 组。" if stats else f"结果 {len(output)} 条。")]
     if subset:
         summary.append(f"筛选命中{len(selected)}条，按命中记录统计。")
-    summary.extend(check_extent(q, interval, data, DIM, warnings))
+    if mean_filter:
+        summary.append("以有效记录的未舍入组均值筛选。长度为组内总长，命中长度仅累计满足条件的记录。")
+        if mean_filter[0] == "RQI" and "承载" in q:
+            summary.append("RQI反映行驶质量，不能认定承载力偏低。")
+    if grade := _GRADE.search(q):
+        label = "原表"+grade[1]+"等级"
+        filled = sum(bool(r.get(label)) for r in data)
+        summary.append(f"{label}已填{filled}条、未填{len(data)-filled}条。等级沿用原列，不由评分反推。")
+    if any(r.get("签认核查") for r in output):
+        summary.append("有值未见签认页的先核归档，空白项先查是否实测，再决定补测。")
+    if any("应急判定" in r for r in output):
+        hits = [r for r in output if r.get("应急判定")==r.get("常规判定")=="满足"]
+        summary.append(f"应急与常规各自按所列阈值逐项核对，同时满足{len(hits)}条。")
+        for r in output[:6]:
+            if "应急判定" in r:
+                summary.append(f"{r['行号']}应急{r['应急判定']}、常规{r['常规判定']}。")
+    summary.extend(check_extent("" if coverage_note else q, interval, data, DIM, warnings))
     for g in aggregates[:8]:
         title = " ".join(str(g[k]) for k in (*DIM, "路面", "PCI口径") if k in g)
         items = [f"{k}={v if v is not None else '无有效值'}" for k, v in g.items()
@@ -704,6 +860,19 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         summary.append("相邻差按后段减前段计算。")
     if not stats and any("年度衔接" in r for r in output) and not ("差值" in q and "变化" not in q):
         summary.append("变化按本期减前期计算，年均变化按实际间隔年数折算。")
+        if len(data)>=3 and re.search("趋势|持续劣化|跃变",q):
+            for f,trend in evidence.get("trend",{}).items():
+                changes = [r[f+"变化"] for r in output if r.get(f+"变化") is not None]
+                if len(changes)!=len(data)-1 or trend["missing_years"]:
+                    continue
+                if all(c<0 for c in changes):
+                    summary.append(f"{f}连续下降，累计变化{trend['change']:+g}。")
+                elif sum(c<0 for c in changes)==1 and max(changes)==0:
+                    summary.append(f"{f}仅一次下降，其余年度持平。")
+                elif trend["direction_changes"]:
+                    summary.append(f"{f}变化方向反转{trend['direction_changes']}次，不能视为持续劣化。")
+            if re.search("偏差|误差|检测方法|口径变更",q):
+                summary.append("仅凭年度序列不能归因于检测偏差，需核方法版本、校准记录与同桩复测。")
     if fields and not stats:
         summary.append("、".join(f"{f}有效{v}条" for f, v in evidence["valid"].items()) + "。")
     if extra_note:
