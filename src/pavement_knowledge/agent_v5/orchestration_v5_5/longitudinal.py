@@ -13,7 +13,7 @@ from .scenario_checks import _groups, _ID, _METRICS, _N, _result, _source, _SPAN
 from .worksheet import _fmt, _num, _replay
 
 _PERIOD = r"(\d{4})年?(?:至|到|—|-)(\d{4})年?"
-_TREND = r"变化方向|转折|拐点|回归|衔接|衰减规律|衰减速度|荷载驱动|性能退化|养护缺口|交通量增长|逐年变化"
+_TREND = r"变化方向|转折|拐点|回归|(?:年度|年份|跨期|时间|时序|历年)衔接|衰减规律|衰减速度|荷载驱动|性能退化|养护缺口|交通量增长|逐年变化"
 _DEC = rf"每年([A-Z]{{2,6}})下降(?:幅度)?(?:分别)?为({_N}(?:[、和及]{_N})*)"
 _LOSS = re.compile(rf"({'|'.join(_METRICS)})(?:年均|每年|年)(?:衰减|下降|降低|降幅)(?:为|按|改为)?({_N})(点|分|%)")
 _BASE = re.compile(r"(?:基期(?:改用|改为|调整为|为|采用)|以(?=\d{4}年[^。；\n]{0,80}为基期))(\d{4})年")
@@ -28,7 +28,9 @@ def _fixed_loss(text, rows, out, notes, warnings):
         if found:=list(_BASE.finditer(turn)):
             base=int(found[-1][1]) if len({m[1] for m in found})==1 else None
             snippet=re.split(r"为基期|假设|[。；]|推演|预测",turn[found[-1].end():])[0]
-            claims={k:_num(v) for k,v in re.findall(rf"({'|'.join(_METRICS)})(?:为|=)?({_N})",snippet)}
+            claims=defaultdict(set)
+            for key,value in re.findall(rf"({'|'.join(_METRICS)})(?:为|=)?({_N})",snippet):
+                claims[key].add(_num(value))
         if years:=set(_TARGET.findall(turn)):
             target=int(next(iter(years))) if len(years)==1 else None
         changes=defaultdict(set)
@@ -38,16 +40,22 @@ def _fixed_loss(text, rows, out, notes, warnings):
             rates[k]=next(iter(values)) if len(values)==1 else None
     if not rates or not _BASE.search(text) or not _TARGET.search(text):
         return False
+    if "撤销对象待核" in text:
+        warnings.append("撤销对象待核，请确认仍有效的基期、目标年和分项年降幅后再外推。")
+        return True
     if base is None or target is None or not 0<target-base<=100:
         warnings.append("请给出唯一且连续可解释的基期和目标年，目标须晚于基期。")
         return True
     # Do not let additional observations or a later change of pavement shift the origin.
     own=defaultdict(list)
     for row in rows:
+        if str(row.get("knowledge_kind","")).strip().lower()=="model_prediction":
+            continue
         if str(row.get("年份")) in {str(base),str(target)}:
-            own[tuple(row.get(k) for k in ("路线","管理段","地区","方向","车道",*_SPAN))].append(row)
+            own[tuple(row.get(k) for k in ("项目ID","project_id","路线","管理段","地区","方向","车道",*_SPAN))].append(row)
     if not own:
         warnings.append(f"未见{base}年基期记录，未借用邻年。")
+    projected=0
     for subset in own.values():
         initial=[r for r in subset if str(r.get("年份"))==str(base)]
         observed=[r for r in subset if str(r.get("年份"))==str(target)]
@@ -57,7 +65,7 @@ def _fixed_loss(text, rows, out, notes, warnings):
         row=initial[0]
         for metric,rate in rates.items():
             start=_score(row,metric)
-            if (rate is None or start is None or metric in claims and claims[metric]!=_num(start)):
+            if (rate is None or start is None or metric in claims and claims[metric]!={_num(start)}):
                 warnings.append(f"{metric}基期、降幅单位或原值待核，保留其他有效分项。")
                 continue
             value=_num(start)-rate*(target-base)
@@ -70,13 +78,19 @@ def _fixed_loss(text, rows, out, notes, warnings):
             if observed and actual is None:
                 warnings.append(f"{target}年{metric}缺唯一同口径对照，未计算实测差。")
             delta=value-_num(actual) if actual is not None else None
+            comparison=("同址同口径" if actual is not None else
+                        "有记录但缺唯一有效同口径值" if observed else "目标年无同址记录")
+            projected+=1
             out.append(dict(核查项="分项年降幅推演",来源=_source(initial),指标=metric,基期年=base,基期分=start,
+                            实测对照=comparison,
                             年降幅分=rate,推演年=target,推演分=value,实测分=actual,推演减实测分=delta,
                             对照行=_source(observed) if actual is not None else None,性质="委托假设"))
-            if len(out)<=8:
-                notes.append(f"{_source(initial)} {metric}从{base}年到{target}年，{start:g}−{rate}×{target-base}={value}分。")
-    if out:
-        notes.append("单列目标年同址实测，未参与外推。假设分不回填实测，局部断面未覆盖时要核布点并补测。")
+            if projected<=8:
+                detail=(f"同址实测{actual:g}分，推演减实测差{delta:+f}分。" if actual is not None else
+                        f"{target}年无同址实测，未计算分差。" if not observed else "同口径对照待核。")
+                notes.append(f"{_source(initial)} {metric}从{base}年到{target}年，{start:g}−{rate}×{target-base}={value}分。"+detail)
+    if projected:
+        notes.append("目标年记录仅供对照，不参与外推。假设分不回填实测，局部断面未覆盖时要核布点并补测。")
         if "拼接" in text:
             notes.append("新旧路面两侧与接缝分别布设横向对照，按车道和构造物分层复核，未实测前不改整段评分。")
     return True

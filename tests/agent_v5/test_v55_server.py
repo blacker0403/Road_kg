@@ -64,6 +64,18 @@ def test_host_origin_and_client_boundary(agent):
         assert api.get("/").status_code == 403
 
 
+def test_mixed_project_upload_explains_how_to_split_without_sharing_identifiers(agent):
+    first, second = "PRIVATE-PROJ-A", "PRIVATE-PROJ-B"
+    contents = b"\n".join(row+b","+v.encode() for row,v in
+                          zip(CSV.splitlines(),["project_id",first,second],strict=True))
+    with local(agent) as api:
+        before=api.get(API+"/projects").json()
+        resp=api.post(API+"/projects", data=FIELDS, files={"file":("mix.csv",contents)})
+        assert resp.status_code==422 and "项目标识" in resp.json()["detail"] and "拆表" in resp.json()["detail"]
+        assert first not in resp.text and second not in resp.text
+        assert api.get(API+"/projects").json()==before
+
+
 def test_upload_and_validation_errors_are_safe(agent,monkeypatch):
     with local(agent) as api:
         assert api.post(API+"/projects",content=b"bad").status_code == 415

@@ -171,7 +171,8 @@ def compare_turns(before: dict[str,list[dict]], after: dict[str,list[dict]]) -> 
         if category == "changed" and field not in examples and len(examples)<3:
             def show(v):
                 return "缺值" if v is None else ("是" if v else "否") if isinstance(v,bool) else str(_clip(v,16))
-            examples[field] = f"{_clip(label,24)} {field} {show(old)}→{show(new)}{unit or ''}"
+            suffix = "" if unit in ("未明示","混合待核") else unit or ""
+            examples[field] = f"{_clip(label,24)} {field} {show(old)}→{show(new)}{suffix}"
         if len(rows)<_LIMIT:
             rows.append({"表名":title,"对象":label,"变化":_KIND[category],"字段":field,
                          "上轮":_clip(old),"本轮":_clip(new),"单位":unit or ""})

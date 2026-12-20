@@ -28,7 +28,7 @@ from .observation_coverage import CONDITION_FIELDS
 from .baseline_review import EXTERNAL_FIELDS
 from .criteria import EXTRA_FIELDS as CRITERIA_FIELDS
 from .defect_costs import FIELDS as DEFECT_QUANTITIES
-from .import_checks import csv_lines, excel_cells, metric_aliases, unit_hints
+from .import_checks import check_project_identity, csv_lines, excel_cells, metric_aliases, unit_hints
 
 # The imported view is canonical for validated numbers and metre conversion. The raw side
 # preserves source labels, original blanks, domain columns, and additional measured fields.
@@ -79,6 +79,7 @@ def _read_table(store, meta):
     if lines is not None and len(raw) != len(lines):
         raise ValueError("无法核对 CSV 记录与原文件行号。")
     formulas = excel_cells(path, meta.overrides.get("sheet_name")) if path.suffix.lower() == ".xlsx" else set()
+    check_project_identity(frame, formulas)
     cols = dict(meta.mapping)
     groups=metric_aliases(frame,onboarding._proposal(frame)[0],_INDICATOR_NAMES,formulas,lines)
     aliases={col for names in groups.values() for col in names}
@@ -235,6 +236,7 @@ class Sources:
                 raise ValueError("表格过大，请按年度或管理段拆分。")
             if lines is not None and len(raw)!=len(lines):
                 raise ValueError("无法核对 CSV 记录与原文件行号。")
+            check_project_identity(raw, formulas)
             mapping = onboarding._proposal(raw)[0]
             groups=metric_aliases(raw,mapping,_INDICATOR_NAMES,formulas,lines)
             for (name,year),names in groups.items():

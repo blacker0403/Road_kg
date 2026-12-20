@@ -7,9 +7,10 @@ import re
 
 from . import diagnosis_basis as basis
 from .tabular import SCORES, _metrics, _number, _text
+from .tabular_comparisons import basis_keys
 
 _SITE = ("路线","管理段","地区","方向","车道","起点m","终点m")
-_ATTRS = ("技术等级","路面","构造物","检测方法","评分版本","检测单位","检测机构")
+_ATTRS = ("技术等级","路面","构造物")
 _MEANING = {"PCI":"表面损坏","PQI":"综合路况","RQI":"行驶质量","RDI":"车辙",
             "PBI":"跳车","SRI":"抗滑","PSSI":"结构强度","PWI":"磨耗","MQI":"公路技术状况"}
 
@@ -27,7 +28,7 @@ def _score(row, field):
 
 
 def _basis(row, field):
-    return tuple(_text(row.get(k)) for k in (*_ATTRS, field+"单位", field+"口径"))
+    return tuple(_text(row.get(k)) for k in (*_ATTRS, *basis_keys(field)))
 
 
 def _series(group, field, interventions, warnings, repair_year=None):
@@ -47,7 +48,7 @@ def _series(group, field, interventions, warnings, repair_year=None):
         current = _basis(row,field)
         duplicate = len(entries)!=1
         if not duplicate and prior is not None and current!=basis:
-            changed = [key for key,a,b in zip((*_ATTRS,field+"单位",field+"口径"),basis,current) if a!=b]
+            changed = [key for key,a,b in zip((*_ATTRS,*basis_keys(field)),basis,current) if a!=b]
             result.append({**{k:row.get(k) for k in _SITE}, "指标":field, "行号":row.get("行号"),
                            "前期年份":prior[0], "前期值":prior[1], "前期行号":prior[2], "本期年份":year,
                            "本期值":_score(row,field), "口径变更项":"、".join(changed), "状态":"口径断点，保留原值不算差"})
@@ -56,7 +57,7 @@ def _series(group, field, interventions, warnings, repair_year=None):
             prior, direction = None, 0
             blocks.append([])
         basis = current
-        record = {k:row[k] for k in (*_SITE,*_ATTRS,field+"单位",field+"口径") if k in row}
+        record = {k:row[k] for k in (*_SITE,*_ATTRS,*basis_keys(field)) if k in row}
         record.update(指标=field,技术含义=_MEANING[field],本期年份=year,
                       行号="、".join(str(x.get("行号","")) for x in entries))
         value = _score(row,field)

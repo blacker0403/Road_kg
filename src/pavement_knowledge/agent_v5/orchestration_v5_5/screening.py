@@ -5,6 +5,8 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 import re
 
+from .diagnosis import _basis
+from .tabular_comparisons import COMMON_BASIS
 from .tabular import _number, _text
 from .priorities import continuous_review, emergency, joint_priority
 
@@ -31,12 +33,8 @@ def _at(r,fields):
     return tuple(str(r.get(k) or "").strip() for k in fields)
 
 
-def _basis(r,f):
-    return (_text(r.get(f+"单位")), _text(r.get(f+"口径")))
-
-
 def _group(r):
-    return _at(r,_COHORT)
+    return _at(r,(*_COHORT,"项目ID","project_id"))
 
 
 def _unit(r):
@@ -67,7 +65,10 @@ def _timeline(rows,measures,out,warnings):
                 j,prior=previous
                 for f in measures:
                     old,new=out[j][f],out[i][f]
-                    if old is None or new is None or _basis(rows[i],f)!=_basis(rows[j],f):
+                    if old is None or new is None:
+                        continue
+                    if _basis(rows[i],f)!=_basis(rows[j],f):
+                        warnings.add(f"{f}检测或评分口径变更，保留原值，未跨口径计算年均变化。")
                         continue
                     out[i][f+"年均变化"]=round((new-old)/(year-prior),6)
                     out[i]["对照年份"]=prior
@@ -225,9 +226,13 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
     facts=[]
     out=result["rows"]
     for row in rows:
-        item={k:row[k] for k in ("文件物理行号","原表行号","行号","年份",*_COHORT,*_SPAN,"长度m","PCI口径") if k in row}
+        item={k:row[k] for k in ("文件物理行号","原表行号","行号","年份",*_COHORT,*_SPAN,"长度m","PCI口径",
+                                 *COMMON_BASIS) if k in row}
         for f in measures:
-            unit, scale = _basis(row,f)
+            for key in (f+"检测方法", f+"评分版本"):
+                if key in row:
+                    item[key]=row[key]
+            unit, scale = _text(row.get(f+"单位")), _text(row.get(f+"口径"))
             standard = unit in ("","分","点","百分制","指数","无量纲")
             item[f] = _valid(row.get(f)) if standard else None
             if not standard:

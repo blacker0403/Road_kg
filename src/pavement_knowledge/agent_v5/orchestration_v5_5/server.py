@@ -19,6 +19,7 @@ from starlette.datastructures import Headers
 from .. import ROOT
 from ..orchestration_v5_4.preflight import isolated, preflight
 from . import VERSION
+from .import_checks import ProjectIdentityError
 from .private_qwen import Endpoint, MODEL, PrivateQwen
 from .runtime import Assistant
 
@@ -247,6 +248,10 @@ def create_app(agent):
     @app.exception_handler(RequestValidationError)
     async def validation(request, exc):
         return problem(422, "请求字段无效，请确认项目、问题长度或页码。")
+
+    @app.exception_handler(ProjectIdentityError)
+    async def mixed_projects(request, exc):
+        return problem(422, "请核对项目标识。各行及同义列须一致且不含公式，涉及多个项目时请拆表导入。")
 
     @app.exception_handler(ValueError)
     async def invalid(request, exc):

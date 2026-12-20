@@ -101,7 +101,20 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("整套核验") && columns.includes("年度")) {
+  if (columns.includes("实测对照") && columns.includes("推演减实测分")) {
+    first = ["指标","推演年","推演分","实测分","推演减实测分","实测对照","来源","对照行","基期年","基期分","年降幅分"];
+  } else if (columns.includes("复核区段")) {
+    first = ["复核区段","区段起点m","区段终点m","区段记录数","复核条件","行号","年份","方向","车道","先核分项","核查顺序"];
+  } else if (columns.includes("事项序号") && columns.includes("异常类型")) {
+    first = ["核查事项","事项序号","异常类型","核对状态","应核原件","建议复核岗位","核查工作","对应范围","行号","来源"];
+  } else if (columns.includes("统一编号")) {
+    first = ["统一编号","行号","起点m","终点m","构造物衔接","衔接","冲突列","原记录数","方向","车道","年份","新增覆盖m"];
+  } else if (columns.includes("顺序") && columns.includes("窗口余量天")) {
+    first = ["顺序","窗口余量天","作业期暴露车次","绕行成本万元","后段等待损失分","后段开工前PCI试算",
+      "前段暴露车次","后段暴露车次","后段基期PCI","占用天数","完工PCI"];
+  } else if (columns.includes("盈亏平衡比例%")) {
+    first = ["核查项","方案","费用万元","工期天","调查后仍中修万元","串行工期天","盈亏平衡比例%","中修寿命年","中修年均万元","来源"];
+  } else if (columns.includes("整套核验") && columns.includes("年度")) {
     first = ["方案","年度","整套核验","用户点选","当年核验","余额","金额单位","可用","支出","转入","新增","余额算式","覆盖行数","占用天数"];
   } else if (columns.includes("安排") && columns.includes("最迟交件日序")) {
     first = ["安排","核验","比较重点","用户点选","交件日序","最迟交件日序","余裕天数","陈述交件日序","陈述减复算天数",
@@ -183,6 +196,7 @@ function previewColumns(columns) {
 function reviewJump(item, box) {
   const target = box.querySelector(".scroll");
   const label = new Map([["工作单与情景试算","情景试算"],["指标与原表核查","原表核查"],["跨年与成因核查","跨年核查"],
+    ["跨期变化与情景取舍","跨期对照"],["分项复核顺序","复核顺序"],["跨资料核对底稿","跨资料核对"],["基准与假设对照","假设对照"],
     ["委托事项逐段核验","逐段核验"],["通行与施工安排对照","通行分级与安排"],["工法与分期条件对照","工法与分期对照"],
     ["委托假设核验","假设核验"],["分段判断与复核依据","分段复核"],
     ["预测指标覆盖与检测条件复核","覆盖与条件"],["空间覆盖与插补核查","缺段与插补"],["同址病害与指标跟踪","病害跟踪"],
@@ -350,28 +364,47 @@ function question(message) {
   return turn;
 }
 
-function answerText(text) {
-  const answer = element("div", null, "answer");
+function appendProse(answer, text) {
   // Keep every character, including original whitespace. Break only at sentence boundaries.
   let chunk = "";
-  for (const sentence of String(text ?? "").split(/(?<=[。！？])/u)) {
+  for (const sentence of text.split(/(?<=[。！？])/u)) {
     if (chunk.length >= 76 && !sentence.startsWith("\n") && sentence) {
       answer.append(element("span", chunk));
       chunk = "";
     }
     chunk += sentence;
   }
-  answer.append(element("span", chunk));
+  if (chunk) answer.append(element("span", chunk));
+}
+
+function answerText(text, warnings) {
+  const answer = element("div", null, "answer");
+  const content = String(text ?? "");
+  // Highlight verbatim notices in place. Never paraphrase, trim or remove answer text.
+  const ranges = [...warnings].map(w => [content.indexOf(w), w.length])
+    .filter(([at]) => at >= 0).sort(([a],[b]) => a-b);
+  let cursor = 0;
+  for (const [start,length] of ranges) {
+    const end = start+length;
+    if (end <= cursor) continue;
+    if (start > cursor) appendProse(answer, content.slice(cursor,start));
+    answer.append(element("span", content.slice(Math.max(start,cursor),end), "warning"));
+    cursor = end;
+  }
+  appendProse(answer, content.slice(cursor));
   return answer;
 }
 
 function showResult(turn, result, message) {
   const ok = result.delivery_status === "delivered";
+  const warnings = new Set((result.warnings || []).filter(w => typeof w === "string" && w.trim()));
+  const answer = answerText(result.answer, warnings);
   turn.append(element("span", statusNames.get(result.delivery_status) || "状态未知", ok ? "badge" : "badge pending"),
     element("span", result.model_used ? "模型参与" : "本地处理", "meta"),
-    answerText(result.answer));
-  for (const warning of result.warnings || []) turn.append(element("p", warning, "warning"));
-  const answer = turn.querySelector(".answer");
+    answer);
+  for (const warning of warnings) {
+    if (!answer.textContent.includes(warning)) turn.append(element("p", warning, "warning"));
+  }
   for (const item of result.artifacts || []) {
     const chart = comparisonChart(item.trajectory);
     if (chart) answer.before(chart);

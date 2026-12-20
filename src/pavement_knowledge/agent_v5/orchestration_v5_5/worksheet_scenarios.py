@@ -139,40 +139,141 @@ def _bounds(data, params, text, notes, out, warnings):
     return not separate and not warnings
 
 
-def _sequence(data, text, params, costs, notes, out, warnings):
-    days, window = map(int,params)
-    days = int(_changed(text,"每段(?:连续封闭)?工期",days,"天"))
-    window = int(_changed(text,"(?:可用)?施工窗口",window,"天"))
-    refs = list(costs)
-    amount = sum(_num(v) for v in costs.values())*days
-    notes.append(f"连续串行占用{2*days}天，窗口余{window-2*days}天。两种顺序绕行总成本相同，均为{days}×({_fmt(_num(costs[refs[0]]))}+{_fmt(_num(costs[refs[1]]))})={_fmt(amount)}万元。")
-    rates = re.search("PCI年降幅分别为"+N+"分和"+N+"分",text)
-    by_ref = {}
-    if rates and re.findall(r"摘\d+",text)[:2]==refs:
-        by_ref = {ref:_num(value) for ref,value in zip(refs,rates.groups())}
-    for ref,value in re.findall(r"(摘\d+)[^摘。；\n]{0,32}?(?:PCI)?年降幅(?:调整为|改为|修正为|变更为)"+N+"分",text):
-        if ref in refs:
-            by_ref[ref] = _num(value)
-    traffic = dict(re.findall(r"(摘\d+)(?:路段)?(?:日均交通量)?为(\d+)辆",text))
+_ZONE = r"(摘\d+)(?:路段|段)?"
+_LABEL = r"日均交通量|(?:PCI)?年降幅|绕行(?:增加)?成本"
+_SET = r"(?:调整为|调整至|修正为|变更为|改为|改成|更新为|设为|为)"
+_PAIR = re.compile(rf"(?:{_ZONE}[、，,和与]{_ZONE}的?)?(?<![A-Za-z])({_LABEL})分别{_SET}"
+                   rf"([^、，,和与；;。\n]*)(?:[、，,和与](?!摘\d|{_LABEL})([^、，,；;。\n]+))?")
+_SINGLE = re.compile(rf"(?:的|假设)?({_LABEL})(?:假设)?{_SET}?(.*)")
+
+
+def _zone_value(field, raw):
+    """Return counts per day, PCI points per year, or ten thousand yuan per day."""
+    if field == "日均交通量":
+        count = re.fullmatch(r"(\d{1,12})辆(?:/日|/天|每天)?", raw)
+        return int(count[1]) if count else None
+    if field == "年降幅":
+        rate = re.fullmatch(N + r"分(?:/年)?", raw)
+        return _num(rate[1]) if rate else None
+    cost = re.fullmatch(r"(每天|每日)?" + N + r"(万元|元)(/日|/天)?", raw)
+    if cost and bool(cost[1]) != bool(cost[4]):
+        return _num(cost[2]) / (10000 if cost[3] == "元" else 1)
+    return None
+
+
+def _zone_fields(text, refs, warnings):
+    """Replay each (segment, quantity) separately. A conflict invalidates just that slot."""
+    values = defaultdict(dict)
+    for turn in text.splitlines():
+        current = defaultdict(set)
+
+        def record(ref, field, raw):
+            if ref in refs:
+                key = field.removeprefix("PCI").replace("绕行增加成本", "绕行成本")
+                current[key, ref].add(_zone_value(key, raw))
+
+        def pair(match):
+            first, second, field, left, right = match.groups()
+            labels = (first, second) if first else refs
+            for ref, raw in zip(labels, (left, right) if right else ("", ""), strict=True):
+                record(ref, field, raw)
+            return "；"
+
+        for group in re.split(r"[；;。]", _PAIR.sub(pair, turn)):
+            owner = previous = None
+            for part in re.split(r"[、，,]", group):
+                label = re.search(_ZONE, part)
+                if label:
+                    owner = label[1]
+                    part = part[label.end():]
+                field = _SINGLE.fullmatch(part)
+                if field and owner:
+                    previous = field[1]
+                    record(owner, previous, field[2])
+                elif field and re.search(_SET, part):
+                    for ref in refs:
+                        record(ref, field[1], "")
+                    previous = None
+                elif label and previous and (verb := re.match(_SET, part)):
+                    record(owner, previous, part[verb.end():])
+                    previous = None
+                else:
+                    previous = None
+                    if not label:
+                        owner = None
+        for (field, ref), choices in current.items():
+            values[field][ref] = next(iter(choices)) if len(choices) == 1 else None
+    for field in ("绕行成本", "日均交通量", "年降幅"):
+        missing = [ref for ref in refs if values[field].get(ref) is None]
+        if missing and (values[field] or field == "绕行成本"):
+            warnings.append(f"{'、'.join(missing)}的{field}缺项、单位或同轮取值待核。")
+    return values
+
+
+def _sequence_days(text, field, initial):
+    value = int(initial)
+    pattern = re.compile(rf"{field}(?:均为|共|{_SET})([^，,、；;。\n]*)")
+    for turn in text.splitlines():
+        raw = pattern.findall(turn)
+        if raw:
+            days = {int(v[:-1]) if re.fullmatch(r"\d{1,12}天", v) else None for v in raw}
+            value = next(iter(days)) if len(days) == 1 else None
+    if value is None:
+        raise ValueError("工期或窗口需给出同轮唯一的整数天数。")
+    return value
+
+
+def _sequence(data, text, params, refs, notes, out, warnings):
+    days = _sequence_days(text, "每段(?:连续封闭)?工期", params[0])
+    window = _sequence_days(text, "(?:可用)?施工窗口", params[1])
+    if not days:
+        raise ValueError("每段工期须为正整数天。")
     records = {k:_lookup(data,k) for k in refs}
+    fields = _zone_fields(text, refs, warnings)
+    traffic, costs = fields["日均交通量"], fields["绕行成本"]
+    by_ref = {ref: rate for ref, rate in fields["年降幅"].items() if rate is not None}
+    notes.append(f"连续串行占用{2*days}天，窗口余{window-2*days}天。")
+    amount = None
+    if all(costs.get(ref) is not None for ref in refs):
+        amount = sum(costs.values()) * days
+        notes.append(f"两种顺序绕行总成本相同，均为{days}×({_fmt(costs[refs[0]])}+{_fmt(costs[refs[1]])})={_fmt(amount)}万元。")
     spans = sorted((_num(r["起点m"]),_num(r["终点m"])) for r in records.values())
     if spans[1][0]>spans[0][1]:
         warnings.append(f"两段桩号间隔{_fmt(spans[1][0]-spans[0][1])}米，不能直接视为相接。")
     for a,b in itertools.permutations(refs):
-        item = dict(来源=f"{a}/{b}",顺序=f"{a}→{b}",占用天数=2*days,窗口余量天=window-2*days,绕行成本万元=amount)
+        item = dict(来源=f"{a}/{b}",顺序=f"{a}→{b}",占用天数=2*days,窗口余量天=window-2*days,
+                    绕行成本万元=amount,后段等待天数=days,后段基期PCI=_score(records[b],"PCI"),
+                    后段开工前PCI试算=None,完工PCI=None)
         if b in by_ref:
             item["后段年降幅分"] = by_ref[b]
             loss = by_ref[b]*days/365
             item["后段等待损失分"] = round(loss,5)
-            notes.append(f"若按365日线性摊算，{a}先做时{b}等待损失约{loss:.3f}分。")
-        if all(k in traffic for k in refs):
-            item["作业期暴露车次"] = days*sum(int(traffic[k]) for k in refs)
+            detail=""
+            if item["后段基期PCI"] is not None:
+                score=_num(item["后段基期PCI"])-loss
+                if score>=0:
+                    item["后段开工前PCI试算"]=round(score,5)
+                    detail=f"，以原表为起点，开工前PCI约{score:.3f}分"
+                else:
+                    warnings.append(f"{b}估计分低于零，须核降幅和适用时段。")
+            notes.append(f"若按365日线性摊算，{a}先做时{b}等待损失约{loss:.3f}分{detail}。")
+        for name,ref in (("前段",a),("后段",b)):
+            if traffic.get(ref) is not None:
+                item[name+"暴露车次"]=days*traffic[ref]
+        if all(traffic.get(k) is not None for k in refs):
+            item["作业期暴露车次"]=item["前段暴露车次"]+item["后段暴露车次"]
         out.append(item)
+    if "作业期暴露车次" in out[-1]:
+        parts="、".join(f"{r}为{traffic[r]*days}车次" for r in refs)
+        notes.append(f"按给定日均交通量估算，{parts}，两种顺序均为{out[-1]['作业期暴露车次']}车次。"
+                     "改变顺序只调换高低流量作业时段，车次不能直接换算为延误。")
     if window<2*days:
         warnings.append("串行作业超过可用窗口，两种顺序均不可行。")
-    elif len(by_ref)==2 and len(set(by_ref.values()))>1:
+    elif len(by_ref)==2 and len(set(by_ref.values()))>1 and all(r["后段开工前PCI试算"] is not None for r in out[-2:]):
         priority = max(by_ref,key=by_ref.get)
-        notes.append(f"以减少等待损失为目标，建议{priority}先做，其假设年降幅{_fmt(by_ref[priority])}分更大。")
+        saving=(max(by_ref.values())-min(by_ref.values()))*days/365
+        notes.append(f"以减少等待损失为目标，建议{priority}先做，其假设年降幅{_fmt(by_ref[priority])}分更大。"
+                     f"按相同口径可少损失约{_fmt(round(saving,5))}分。")
     warnings.append("缺少处治恢复量及施工期变化规则，等待损失不能代表完工PCI。")
     return False
 
@@ -340,10 +441,13 @@ def scenario(text, data, notes, out, warnings, *, initial=""):
     bounds = re.search(r"(PQI|PCI|RQI)年均衰减速率为"+N+"至"+N+r"分[\s\S]*?推迟(\d+)至(\d+)年",text)
     if bounds and data:
         return "衰减区间", _bounds(data,bounds.groups(),text,notes,out,warnings)
-    periods = re.search(r"每段连续封闭工期均为(\d+)天[^。\n]*?可用施工窗口共(\d+)天",text)
-    costs = dict(re.findall(r"(摘\d+)绕行(?:增加)?成本(?:假设)?每天"+N+"万元",text))
-    if periods and len(costs)==2:
-        return "错峰施工", _sequence(data,text,periods.groups(),costs,notes,out,warnings)
+    compact = re.sub(r"[ \t　]+", "", text)
+    periods = re.search(r"每段连续封闭工期均为(\d+)天[^。\n]*?可用施工窗口共(\d+)天",compact)
+    if periods:
+        scope = re.search(rf"{_ZONE}[、，,和与]{_ZONE}(?:两段|路段)?[，,]?$", compact[:periods.start()])
+        refs = list(scope.groups()) if scope else list(dict.fromkeys(re.findall(r"摘\d+", initial or text)))
+        if len(set(refs)) == 2:
+            return "错峰施工", _sequence(data, compact, periods.groups(), refs, notes, out, warnings)
     delay = re.search(r"(?:等|延迟)(\d+)天[^。\n]*?调度费(?:假设)?增加"+N+"万元[^。\n]*?窝工费(?:假设)?每月"+N+"万元",text)
     if delay:
         days,fee,rate = map(_num,delay.groups())

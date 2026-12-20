@@ -7,6 +7,7 @@ from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from .tabular import _text
 from .diagnosis import _basis, _score
 from .lifecycle import compare_lifecycle
+from .investigation_choice import compare_investigation
 from .worksheet import _fmt, _num
 
 N = r"\d+(?:\.\d+)?"
@@ -63,7 +64,7 @@ def _deflection(text, out, notes, warnings):
             notes.append(f"按假设降幅≥{_fmt(threshold)}%判达标，未达标{sum(r.get('达标') is False for r in out)}段。")
 
 
-def _costs(text, out, notes, warnings):
+def _costs(text, out, notes, warnings, rows=()):
     approved = _last(rf"预算批复(?:为)?(?:假设)?({N})万元",text)
     planned = _last(rf"原编计划数?(?:为)?(?:假设)?({N})万元",text)
     if approved is not None and planned is not None:
@@ -94,6 +95,8 @@ def _costs(text, out, notes, warnings):
     if len(labour)==2 and len(out)>=2 and all("费用元" in r for r in out[-2:]):
         a,b = out[-2:]
         notes.append(f"后者减前者为{_fmt(b['费用元']-a['费用元'])}元、{_fmt(b['工日']-a['工日'])}工日。同等有效时优先低成本方案。")
+    if compare_investigation(text, rows, out, notes, warnings):
+        return
     costs = re.findall(rf"([\u4e00-\u9fa5]{{1,14}})费用约?({N})万元[、，,]工期({N})天",text)
     if len(costs)==2:
         for label,cost,days in costs:
@@ -382,8 +385,9 @@ def quantify(text, rows, group_rows, out, notes, warnings, *, unit_prices_handle
     text=re.sub(r"[ \t　]+","",text)
     start=len(out)
     _joint_limits(text,rows,out,notes,warnings)
-    for check in (_deflection,_costs,_funding):
-        check(text,out,notes,warnings)
+    _deflection(text, out, notes, warnings)
+    _costs(text, out, notes, warnings, rows)
+    _funding(text, out, notes, warnings)
     if not rows and "追加条件" in text:
         cutoff=_last(rf"PQI低于({N})",text)
         if cutoff is not None:

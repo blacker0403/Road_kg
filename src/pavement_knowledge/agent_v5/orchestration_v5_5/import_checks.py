@@ -105,6 +105,37 @@ def _alias_identity(value, *, numeric):
     return str(value)
 
 
+class ProjectIdentityError(ValueError):
+    """An upload cannot establish a single project context."""
+
+
+def check_project_identity(raw, formulas):
+    """One upload is one project. 项目编号 identifies plan or payment details."""
+    columns = []
+    for column in raw:
+        name = normalize("NFKC", column).casefold()
+        name = "".join(name.split()).replace("_", "").replace("-", "")
+        if name in {"项目id", "projectid", "项目标识"}:
+            columns.append(column)
+    if not columns:
+        return
+    if any(column in columns for _, column in formulas):
+        raise ProjectIdentityError("项目标识含公式，请核对并提供原始标识值。")
+    identity = None
+    missing = False
+    for column in columns:
+        for value in raw[column]:
+            key = _alias_identity(value, numeric=False)
+            if key is None:
+                missing = True
+            elif identity is None:
+                identity = key.strip()
+            elif key.strip() != identity:
+                raise ProjectIdentityError("项目标识不一致，请核对标识列并按项目拆表导入。")
+    if missing and identity is not None:
+        raise ProjectIdentityError("项目标识部分缺失，请补齐各行及同义列后再导入。")
+
+
 def metric_aliases(raw, mapping, indicator_names, formulas, lines=None):
     """Resolve aliases within this one file/sheet, keeping dated observations separate."""
     groups=defaultdict(list)

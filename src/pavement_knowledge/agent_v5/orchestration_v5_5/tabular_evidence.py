@@ -6,6 +6,8 @@ import math
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
+from .tabular_comparisons import mixed_basis
+
 # Only generated statistics may pass this projection, never arbitrary numeric columns.
 _COUNTS = ("记录数", "长度有效数", "长度m", "长度km", "长度分母m", "长度分母km",
            "长度占比%", "同区间多记录数", "长度均值m","长度均值km",
@@ -41,10 +43,6 @@ def _trend(rows, fields):
     observations = sorted(rows, key=lambda r: r["年份"])
     result = {}
     for f in fields:
-        if len({r.get(f.removesuffix("原列") + "单位") for r in rows}) > 1:
-            continue
-        if f == "PCI" and len({r.get("PCI口径") for r in rows}) > 1:
-            continue
         valid = [r for r in observations if r.get(f) is not None]
         if len(valid) < 2:
             continue
@@ -64,12 +62,10 @@ def build_evidence(data, fields, aggregates, returned):
     valid = {f: sum(r.get(f) is not None for r in data) for f in fields}
     result = {"matched": len(data), "returned": returned, "groups": len(aggregates), "valid": valid}
     if len(data) <= 32:
-        result["metrics"] = {
-            f: _describe(data, f) for f in fields
-            if (f != "PCI" or len({r.get("PCI口径") for r in data}) == 1)
-            and len({r.get(f.removesuffix("原列") + "单位") for r in data}) == 1
-        }
-        trend = _trend(data, fields)
+        # Keep counts for all fields. Never re-combine values from incompatible groups.
+        comparable = [f for f in fields if data and not mixed_basis(data, f)]
+        result["metrics"] = {f: _describe(data, f) for f in comparable}
+        trend = _trend(data, comparable)
         if trend:
             result["trend"] = trend
     if not aggregates:

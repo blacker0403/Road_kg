@@ -8,6 +8,21 @@ from .station_anchors import verify as verify_station_anchors
 from collections import defaultdict
 
 
+COMMON_BASIS = ("口径", "检测方法", "评分版本", "检测单位", "检测机构")
+
+
+def basis_keys(field):
+    name = field.removesuffix("原列")
+    return (*COMMON_BASIS, name+"单位", name+"口径", name+"检测方法", name+"评分版本")
+
+
+def mixed_basis(rows, field):
+    if len(rows) < 2:
+        return False
+    first = rows[0]
+    return any(any(r.get(k) != first.get(k) for r in rows) for k in basis_keys(field))
+
+
 def ledger_requested(text):
     return bool(re.search("统一编号|段落台账|构造物.{0,15}(?:合并整理|重叠|漏段|去重)", text))
 
@@ -27,12 +42,18 @@ def structure_ledger(rows, dimensions, fields, warnings):
             row = dict(members[0])
             row.update({"类型": "段落台账", "行号": "、".join(r["行号"] for r in members),
                         "统一编号": f"SEG-{len(result)+1:04d}", "原记录数": len(members)})
+            for k in ("原表行号", "文件物理行号"):
+                if any(k in r for r in members):
+                    row[k] = "、".join(str(r[k]) if r.get(k) not in (None, "") else "未提供" for r in members)
             conflicts = []
-            for k in ("构造物", "长度m", "路面", "技术等级", "PCI口径", *fields):
+            basis = dict.fromkeys(k for r in members for k in r
+                                  if k in COMMON_BASIS or k.endswith(("单位", "口径", "检测方法", "评分版本")))
+            for k in ("构造物", "长度m", "路面", "技术等级", *basis, *fields):
                 values = [r.get(k) for r in members]
                 if len(set(values)) > 1:
                     conflicts.append(k)
-                    row[k] = "、".join(f"{r['行号']}={r.get(k)}" for r in members)
+                    row[k] = "、".join(f"{r['行号']}={v if v not in (None, '') else '未提供'}"
+                                      for r, v in zip(members, values))
             if conflicts:
                 row["冲突列"] = "、".join(conflicts)
                 warnings.add("同区间存在冲突，保留各原值，未裁定采用值。")
@@ -56,16 +77,14 @@ def structure_ledger(rows, dimensions, fields, warnings):
     return result
 
 
-def cumulative(group, fields, unit_keys, warnings):
+def cumulative(group, fields, warnings):
     """Net decline = first minus last, over the elapsed years between actual observations."""
     years = [r.get("年份") for r in group]
     if len(group) < 2 or len(set(years)) != len(years) or not all(isinstance(y, int) for y in years):
         return
     series = sorted(group, key=lambda r: r["年份"])
     for f in fields:
-        keys = ["构造物", "路面", unit_keys[f]]
-        if f == "PCI":
-            keys.append("PCI口径")
+        keys = ("构造物", "路面", *basis_keys(f))
         if any(len({r.get(k) for r in group}) > 1 for k in keys):
             continue
         valid = [r for r in series if r.get(f) is not None]
@@ -89,7 +108,15 @@ def describe_comparisons(output, fields, question, warnings):
         return notes
     if output[0]["类型"] == "段落台账":
         total = sum(r.get("新增覆盖m", 0) for r in output)
-        notes.append(f"按年度、路线、方向、车道分别核对，桩号区间去重覆盖{total:g}米。")
+        first,last=output[0]["统一编号"],output[-1]["统一编号"]
+        merged=sum(r["原记录数"]-1 for r in output)
+        notes.append(f"段落台账统一编号{first}至{last}，同区间归并{merged}条，原行号保留。"
+                     f"按年度、路线、方向、车道分别核对，桩号区间去重覆盖{total:g}米。")
+        joins=[r for r in output if r.get("构造物衔接")]
+        for r in joins[:3]:
+            notes.append(f"{r['统一编号']}在{min(r['起点m'],r['终点m']):g}米处衔接，{r['构造物衔接']}。")
+        if len(joins)>3:
+            notes.append(f"其余{len(joins)-3}处见台账构造物衔接列。")
     if re.search("相邻(?!年|期)", question) and not any(r.get("衔接") == "连续" for r in output):
         warnings.add("无同年同方向同车道且桩号相接的相邻段，不能作相邻比较。")
     if "距离" in question and re.search("构造物|桥涵|桥梁", question):
@@ -146,7 +173,7 @@ def _chains(data, dimensions):
     return output
 
 
-def _matched_periods(data, dimensions, fields, units):
+def _matched_periods(data, dimensions, fields):
     """Compare consecutive observation campaigns within route, never across direction/lane."""
     routes = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     # Campaign years belong to the route. Regions occurring only in a later
@@ -184,8 +211,11 @@ def _matched_periods(data, dimensions, fields, units):
                     for f in fields:
                         entry["前期" + f] = u.get(f)
                         entry["后期" + f] = v.get(f)
-                        if u.get(units[f]) != v.get(units[f]) or (f == "PCI" and u.get("PCI口径") != v.get("PCI口径")):
+                        changed = [k for k in basis_keys(f) if u.get(k) != v.get(k)]
+                        if changed:
                             entry["匹配状态"] = "指标口径待核"
+                            for k in changed:
+                                entry["前期"+k], entry["后期"+k] = u.get(k), v.get(k)
                         elif not changes and u.get(f) is not None and v.get(f) is not None:
                             entry[f + "变化"] = round(v[f] - u[f], 8)
                 yield entry
@@ -223,7 +253,7 @@ def _screen(entries, dimensions, fields):
     return flagged
 
 
-def supplemental_details(data, question, dimensions, fields, units, warnings):
+def supplemental_details(data, question, dimensions, fields, warnings):
     """Supplemental statistics never displace explicitly requested spatial deliverables."""
     if "重复检测" in question and re.search("筛|同一|同向|同桩",question):
         # Pair by physical unit, not by a common start or by equal scores.
@@ -257,7 +287,7 @@ def supplemental_details(data, question, dimensions, fields, units, warnings):
         return repeated, (f"按路线、管理段、方向、车道原列和起终桩对照，重复检测候选共{len(repeated)}组，"
                           f"其中{cross}组地区不同，先核桩号基准和管理归属，未合并指标。")
     if re.search("桩号.{0,8}(?:对照|映射|起算基准)|突变.{0,15}(?:排查|复核|清单)", question):
-        entries = list(_matched_periods(data, dimensions, fields, units))
+        entries = list(_matched_periods(data, dimensions, fields))
         if not entries:
             warnings.add("无可配对的两个检测年度，不能建立跨期位置对照。")
             return [], ""

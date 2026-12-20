@@ -299,7 +299,8 @@ def analyze_operations(original, rows, *, followups=(), instructions="", workshe
         if orders:
             for r in orders:
                 out.append(dict(核查项="错峰顺序",来源="核算工作单",**{k:r.get(k) for k in (
-                    "顺序","占用天数","窗口余量天","绕行成本万元","后段等待损失分","作业期暴露车次")}))
+                    "顺序","占用天数","窗口余量天","绕行成本万元","后段等待损失分","后段开工前PCI试算",
+                    "前段暴露车次","后段暴露车次","作业期暴露车次","完工PCI")}))
             notes.append("先排除窗口余量为负的顺序，再比较绕行费和后段等待损失。暴露车次不能换算为实际延误。")
         elif (closed:=contraflow(text)) and any(r.get("方向")==closed for r in rows):
             out.append(dict(核查项="组织方案",方案=closed+"整幅封闭",来源="委托假设",

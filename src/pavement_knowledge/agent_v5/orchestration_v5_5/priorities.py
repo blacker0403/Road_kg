@@ -82,16 +82,29 @@ def continuous_review(rows, output, cohort, basis, number):
     segments = defaultdict(list)
     for i,(raw,item) in enumerate(zip(rows,output,strict=True)):
         a,b=number(raw.get("起点m")),number(raw.get("终点m"))
-        item["复核区段"]=None
+        item.update(复核区段=None,区段起点m=None,区段终点m=None,区段记录数=None)
         item["复核条件"]="空间或属性缺失，单独复查"
         if a is None or b is None or b<=a or not raw.get("年份") or not raw.get("路线") or not raw.get("方向"):
             continue
         key=(cohort(raw),raw["年份"],*(basis(raw,f) for f in ("PCI","RQI")))
         segments[key].append((a,b,i))
-    count=0
+    runs=[]
+    overlaps=set()
     for members in segments.values():
+        ordered=sorted(members)
+        # The furthest end can belong to a segment surrounding several shorter ones.
+        frontier=owner=None
+        for a,b,i in ordered:
+            if frontier is not None and a<frontier:
+                overlaps.update((owner,i))
+            if frontier is None or b>frontier:
+                frontier,owner=b,i
         last=None
-        for a,b,i in sorted(members):
+        for a,b,i in ordered:
+            if i in overlaps:
+                output[i]["复核条件"]="同组桩号重叠，先核原表范围"
+                last=None
+                continue
             item=output[i]
             diffs=[item[k+"年均变化"] for k in ("PCI","RQI") if k+"年均变化" in item]
             if len(diffs)<2:
@@ -103,11 +116,23 @@ def continuous_review(rows, output, cohort, basis, number):
             else:
                 label="未见两项下降，保留跟踪"
             if last!=(a,label,item.get("结构核验")):
-                count+=1
-            item["复核区段"]=f"R{count:04d}"
+                runs.append([])
+            runs[-1].append((a,b,item))
             item["复核条件"]=label
             last=(b,label,item.get("结构核验"))
-    return (f"同年同类同向相接且复核条件相同的记录共划为{count}个复核区段。"
+    first=[]
+    for index,run in enumerate(runs,1):
+        start,end=run[0][0],run[-1][1]
+        key=f"R{index:04d}"
+        for _,_,item in run:
+            item.update(复核区段=key,区段起点m=start,区段终点m=end,区段记录数=len(run))
+        if item["复核条件"]=="两项均下降，优先核病害及弯沉":
+            first.append(f"{key}（{item['年份']}年{item['方向']}，[{start:g},{end:g})米）")
+    detail=("其中两项均下降的有"+str(len(first))+"段，先核"+"、".join(first[:3])+
+            ("等，详见表中区段起终点。" if len(first)>3 else "。")) if first else ""
+    if overlaps:
+        detail+=f"另有{len(overlaps)}条范围重叠，未拼入复核区段。"
+    return (f"同年同类同向相接且复核条件相同的记录共划为{len(runs)}个复核区段。{detail}"
             "先核同桩PCI和RQI均下降的区段，再查单项下降和前期缺口。前期记录仅作对照，方向间不合并。"
             "结构与病害深度核实后再筛预防性措施，复核区段不能直接作为养护边界。")
 

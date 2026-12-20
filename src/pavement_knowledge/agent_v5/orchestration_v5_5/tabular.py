@@ -17,7 +17,8 @@ from .tabular_plan import (
     rank_rows, requested_pair, summarize_operations, column_selection, full_comparison,
 )
 from .tabular_comparisons import (
-    cumulative, describe_comparisons, explain_results, ledger_requested, structure_ledger, supplemental_details,
+    COMMON_BASIS, basis_keys, cumulative, describe_comparisons, explain_results, ledger_requested,
+    mixed_basis, structure_ledger, supplemental_details,
 )
 
 from .scope import declared_interval
@@ -50,7 +51,9 @@ ALIASES = {
     "规划方向": ("养护规划方向", "plan_direction"), "现场核实病害": ("核实后病害类型", "现场病害类型"),
     "资料号": ("source_id",), "病害类型": ("distress_type", "病害名称"),
     "养护记录": ("maintenance_record", "养护标注"),
-    "PCI口径": ("pci_basis", "pci_definition", "PCI计算口径"),
+    **{k: () for k in COMMON_BASIS},
+    **{f+"口径": (f+"_basis", f+"_definition", f+"计算口径") for f in (*SCORES, *RAW)},
+    **{f+k: () for f in (*SCORES, *RAW) for k in ("检测方法", "评分版本")},
     **{name: (name + "值",) for name in SCORES},
     **{name + "原列": (name, name + "密度") for name in RAW},
 }
@@ -313,6 +316,14 @@ def _grade_fields(text, fields):
     return targets, weighted
 
 
+def _basis_columns(fields, rows):
+    columns = dict.fromkeys(k for f in fields for k in basis_keys(f))
+    present = set()
+    for row in rows:
+        present.update(row)
+    return [k for k in columns if k in present]
+
+
 def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
     grade_fields,weighted_grades = _grade_fields(text, fields)
     plan = compile_plan(text, fields)
@@ -347,13 +358,10 @@ def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
         keys.append("车道")
     if surface_group:
         keys.append("路面")
-    if "PCI" in fields:
-        keys.append("PCI口径")
-    for f in fields:
-        if any(r.get(UNITS[f]) for r in rows):
-            keys.append(UNITS[f])
+    basis = _basis_columns(fields, rows)
+    keys.extend(basis)
     groups = _group(rows, keys)
-    denominator_keys = [*keys[:base], *(k for k in keys[base:] if k == "PCI口径" or k in UNITS.values())]
+    denominator_keys = [*keys[:base], *basis]
     for dimension in ("方向", "车道"):
         if dimension in keys and re.search(r"(?:本|各|该|同一|相应|所在)" + dimension + r"(?:内|的)?(?:总|合计|全部|检测|长度)", text):
             denominator_keys.append(dimension)
@@ -464,9 +472,10 @@ def _change_direction(value):
 
 def _annotate(rows, text, fields, warnings):
     """Keep original observations, including duplicates. Only join unambiguous keys."""
+    basis = _basis_columns(fields, rows)
     if re.search("重复|同桩|同起点|起点.*冲突|起点.*矛盾|查重", text):
         for key, group in _group(rows, (*DIM[:4], "起点m")).items():
-            differences = [f for f in ("方向", "车道", "终点m", *fields)
+            differences = [f for f in ("方向", "车道", "终点m", *fields, *basis)
                            if len({r.get(f) for r in group}) > 1]
             for r in group:
                 if key[-1] is not None and len(group) > 1:
@@ -475,7 +484,7 @@ def _annotate(rows, text, fields, warnings):
                 r["核查"] = "起点缺失" if key[-1] is None else "同起点" if len(group) > 1 else "起点唯一"
         for key, group in _group(rows, (*DIM, *DIST[:2])).items():
             if len(group) > 1 and None not in key[-2:]:
-                different = [f for f in (*FIELDS, "路面", "构造物", "长度m") if len({r.get(f) for r in group}) > 1]
+                different = [f for f in (*FIELDS, "路面", "构造物", "长度m", *basis) if len({r.get(f) for r in group}) > 1]
                 for r in group:
                     r["核查"] = "同区间冲突：" + "、".join(different) if different else "同区间重复"
     if _GEOMETRY.search(text):
@@ -503,9 +512,7 @@ def _annotate(rows, text, fields, warnings):
                     if _ADJACENT.search(text):
                         r["前段行号"] = last["行号"]
                         for f in fields:
-                            comparable = r.get(UNITS[f]) == last.get(UNITS[f])
-                            if f == "PCI":
-                                comparable &= r.get("PCI口径") == last.get("PCI口径")
+                            comparable = all(r.get(k) == last.get(k) for k in basis_keys(f))
                             r[f + "相邻差"] = _delta(r.get(f), last.get(f)) if gap == 0 and comparable else None
                             r[f + "相邻方向"] = _change_direction(r[f + "相邻差"])
                 last = r
@@ -515,7 +522,7 @@ def _annotate(rows, text, fields, warnings):
                 warnings.add("桩号不全的记录未跨年配对。")
                 continue
             if re.search("累计劣化|累计退化|退化速率|衰减速率", text):
-                cumulative(group, fields, UNITS, warnings)
+                cumulative(group, fields, warnings)
             previous = None
             years = _group(group, ["年份"])
             for (year,), annual in sorted(years.items(), key=lambda item: str(item[0])):
@@ -533,13 +540,12 @@ def _annotate(rows, text, fields, warnings):
                         r["缺失年份"] = ("、".join(map(str, range(previous["年份"] + 1, year))) if gap < 30
                                         else f"{previous['年份']+1}至{year-1}")
                     changed = [f"{k}{previous.get(k) or '未给出'}→{r.get(k) or '未给出'}"
-                               for k in ("技术等级", "路面", "构造物", "PCI口径") if previous.get(k) != r.get(k)]
+                               for k in ("技术等级", "路面", "构造物", *basis) if previous.get(k) != r.get(k)]
                     if changed:
                         r["属性变更"] = "、".join(changed)
                         r["可比性"] = "属性变化，指标差仅作描述，逐项核对测评口径和变更依据后再归因"
                     for f in fields:
-                        comparable = ("路面", "构造物", "PCI口径") if f == "PCI" else ("路面", "构造物")
-                        if any(r.get(k) != previous.get(k) for k in (*comparable, UNITS[f])):
+                        if any(r.get(k) != previous.get(k) for k in ("路面", "构造物", *basis_keys(f))):
                             r["年度衔接"] = "口径或路段属性变化，待核对"
                             warnings.add("属性或口径变化的指标未算差值。")
                             continue
@@ -813,9 +819,7 @@ def _detail(rows, text, fields, warnings, *, selected=None):
                            "对照起点m": base.get("起点m"), "对照终点m": base.get("终点m")}
                     for f in fields:
                         row["对照" + f] = base[f]
-                        comparable = bridge.get(UNITS[f]) == base.get(UNITS[f])
-                        if f == "PCI":
-                            comparable &= bridge.get("PCI口径") == base.get("PCI口径")
+                        comparable = all(bridge.get(k) == base.get(k) for k in basis_keys(f))
                         row[f + "差值"] = _delta(bridge[f], base[f]) if comparable else None
                         if row[f + "差值"] is not None:
                             row[f + "算式"] = f"{bridge[f]:g}−{base[f]:g}={row[f + '差值']:g}"
@@ -912,6 +916,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         warnings.add(f"未提供原表{grade_request[1]}等级列，不能按评分补填。")
     if not fields and not stats and not presence and not grade_request and not _GEOMETRY.search(q) and not re.search("不涉及指标|仅核对桩号|仅查方向|方向字段|病害类型", q):
         fields = [f for f in FIELDS if f in present]
+    if not fields and ledger_requested(q):
+        fields = [f for f in FIELDS if f in present]
     if "各分项指标数值" in q and not supplement:
         fields = list(dict.fromkeys([*fields, *(f for f in SCORES if f in present)]))
     absent = [f for f in fields if f not in present]
@@ -922,6 +928,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     for f in fields:
         if len({r.get(UNITS[f]) for r in data}) > 1:
             warnings.add(f"{f}的计量单位存在差异，分开列示。")
+        elif mixed_basis(data, f):
+            warnings.add(f"{f}的检测或评分口径存在差异，分开列示。")
     if any(r.get("_conflict") for r in data):
         warnings.add("同一字段存在不同来源值，冲突值未参与统计。")
     if re.search("单位是否|单位统一|核实.{0,8}单位|计量单位|单位一致", q) and any(not r.get(UNITS[f]) for r in data for f in fields):
@@ -1039,7 +1047,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         extra_note, derived["interval_comparison"] = ramp_comparison(output, q, fields, DIM, warnings)
     elif supplement or re.search("桩号(?:编码)?(?:对照|映射|起算基准)|连续.{0,8}(?:区段边界|桩号边界|段落边界)|划出区段|相邻.{0,8}合并成连续|重复检测", q):
         measured = [f for f in FIELDS if f in present] if "突变" in q else fields
-        extra, extra_note = supplemental_details(data, q, DIM, measured, UNITS, warnings)
+        extra, extra_note = supplemental_details(data, q, DIM, measured, warnings)
         output.extend(extra)
     gaps, coverage_note = coverage_gaps(q, data, DIM, warnings)
     if coverage_note:
@@ -1052,7 +1060,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
             output = [r for r in output if r.get("类型") != "逐行核查"]
             output.extend(observed)
         if overall:
-            annual_rows, annual_note = site_mean(selected, q, overall, DIM, UNITS, warnings) if selected else ([], "")
+            comparable = [f for f in overall if not mixed_basis(selected, f)]
+            annual_rows, annual_note = site_mean(selected, q, comparable, DIM, UNITS, warnings) if selected and comparable else ([], "")
             output.extend(annual_rows)
             extra_note += annual_note + missing_note(q, data, fields)
         if target_scores:
