@@ -258,7 +258,52 @@ def _mean_filter(text, fields):
     return targets[-1], match[1] in ("低于", "小于")
 
 
+def _grade_share(record, group, field, weighted, warnings, unit, scale, digits):
+    """Classified records, positive lengths and scored measurements have distinct denominators."""
+    key = "原表"+field+"等级"
+    classified = [row for row in group if row.get(key) in {"优", "良", "中", "次", "差"}]
+    good = [row for row in classified if row[key] in {"优", "良"}]
+    n = len(classified)
+    record[field+"等级有效数"] = n
+    record[field+"等级待核数"] = len(group)-n
+    record[field+"优良数"] = len(good)
+    record[field+"优良率%"] = _round(Decimal(100*len(good))/n, digits) if n else None
+    if n != len(group):
+        warnings.add(f"部分{field}原表等级缺失、冲突或不属于优良中次差，已从等级分母中排除。")
+    if weighted:
+        denominator = sum((Decimal(str(_length(r))) for r in classified if _length(r)), Decimal())
+        numerator = sum((Decimal(str(_length(r))) for r in good if _length(r)), Decimal())
+        record[field+"等级有效长度"+unit] = _round(denominator/scale, digits) if denominator else None
+        record[field+"优良长度"+unit] = _round(numerator/scale, digits) if denominator else None
+        record[field+"优良长度占比%"] = _round(100*numerator/denominator, digits) if denominator else None
+        if any(not _length(r) for r in classified):
+            warnings.add("等级长度占比只用原等级有效且长度为正的记录。")
+
+
+def _grade_requested(text):
+    return "优良率" in text or ("优良记录" in text and "有效分级" in text) or "优良长度占比" in text
+
+
+def _grade_fields(text, fields):
+    """Attach each rate to its own metric list, independently of requested score means."""
+    if not _grade_requested(text):
+        return set(),set()
+    possible = set(fields).intersection(SCORES)
+    targets,weighted = set(),set()
+    previous = set()
+    for clause in re.split(r"[。；;\n]", text):
+        for match in re.finditer("优良率|优良记录|优良长度占比", clause):
+            head = re.split(r"均值|合计|最[大小]值|中位数|优良率", clause[:match.start()])[-1]
+            current = possible.intersection(_metrics(head)) or previous or possible
+            targets.update(current)
+            if "优良长度" in match[0] or re.search("按(?:实际|有效|检测|路段|实测)*长度", head):
+                weighted.update(current)
+            previous = current
+    return targets, weighted
+
+
 def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
+    grade_fields,weighted_grades = _grade_fields(text, fields)
     plan = compile_plan(text, fields)
     surface_group = re.search("按路面|各路面类型|每类|各类路面|分类型", text)
     if view == "default" and not annual:
@@ -307,7 +352,7 @@ def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
     equal = "等权" in text or "算术" in text or (not weighted and re.search("平均|均值", text))
     midpoint = "中位数" in text
     mean_filter = _mean_filter(text, fields) if not annual and view != "region" else None
-    km = bool(re.search("按公里|以公里|千米列报|长度KM|单位(?:为|用|是|：)?(?:公里|千米|KM)", text))
+    km = bool(re.search("按公里|以公里|千米列报|长度KM|单位(?:为|用|是|：)?(?:公里|千米|KM)|(?:公里|千米)数|(?:合计|总长|长度)(?:为|用|按)?[（(]?(?:公里|千米)", text))
     unit, scale = ("km", 1000) if km else ("m", 1)
     digits = 1 if "一位小数" in text else 2
     results = []
@@ -333,13 +378,15 @@ def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
             record["同区间多记录数"] = duplicates
         if len(lengths) < len(group) and (weighted or "长度" in text):
             warnings.add("缺失或非正长度未参与长度统计及加权。")
-        if "占" in text and "长度" in text:
+        if "占" in text and "长度" in text and (not grade_fields or re.search(r"(?<!优良)长度占比", text)):
             denominator = totals[tuple(group[0].get(k) for k in denominator_keys)]
             record["长度分母" + unit] = _distance(denominator, scale, digits) if denominator else None
             record["长度占比%"] = _round(length / denominator * 100, digits) if length and denominator else None
         for field in fields:
             valid = [r for r in group if r.get(field) is not None]
             nums = [r[field] for r in valid]
+            if field in grade_fields:
+                _grade_share(record, group, field, field in weighted_grades, warnings, unit, scale, digits)
             record[field + "有效数"] = len(nums)
             record[field + "缺测数"] = len(group) - len(nums)
             record[field + "缺测占比%"] = _round(100 * (1 - len(nums) / len(group)), digits)
@@ -749,7 +796,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     supplement = note.split("附带统计要求")[-1] if "附带统计要求" in note else (note if _metrics(note) and re.search("加权的均值|等权的均值|有效记录数", note) else "")
     text = q + "\n" + note
     operations = operation_text(re.sub(r"不(?:做|计算|要简单取)(?:均值|平均值)(?:或加权)?", "", q))
-    stats = bool(supplement or _LENGTH_MEAN.search(operations) or re.search("统计(?!口径)|加权|等权|均值|平均值|中位数|占比|百分比|长度汇总|汇总.{0,15}长度|有效记录数|长度.*合计|长度.*汇总|长度.*加总|分组汇总|最小值|最大值|(?:有值|缺测|缺失)(?:记录)?条数", operations))
+    stats = bool(supplement or _grade_requested(operations) or _LENGTH_MEAN.search(operations) or re.search("统计(?!口径)|加权|等权|均值|平均值|中位数|占比|百分比|长度汇总|汇总.{0,15}长度|有效记录数|长度.*合计|长度.*汇总|长度.*加总|分组汇总|最小值|最大值|(?:有值|缺测|缺失)(?:记录)?条数", operations))
     window = local_window(q)
     # A share of the inventory does not assign part of a row's length.
     partial_bridge = partially_weighted(q) and bool(re.search(r"加权|半段|[%％]\s*(?:的)?长度|长度(?:的)?\s*\d", q))
@@ -870,10 +917,26 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     selected = [] if subset else data
     output = []
     detail_rows = None
+    comparison_note = ""
     if (details or subset) and not mean_filter and window is None and not partial_bridge:
         detail_rows = _detail(data, q, fields, warnings, selected=selected if subset else None)
         if details:
             output = list(detail_rows)
+            # All-record comparisons and a separate list of hits have different populations.
+            # Reuse the validated pair arithmetic on a projection independent of the filter.
+            if (_SCREEN.search(q) and re.search(r"逐(?:行|条|段|单元)|各段", q)
+                    and re.search("单独列|另列|另行列|单列|分别列出", q) and "差值" in q
+                    and (pair := requested_pair(q, _SUBTRACT, _PAIR)) and not plan.divergence):
+                left,right = pair.groups()
+                key = left+"-"+right
+                base = _detail([r.copy() for r in data], f"{left}与{right}差值", [left,right], warnings)
+                hits = {r["行号"] for r in detail_rows if r.get("类型")=="逐行核查"}
+                for r in base:
+                    value = r.get(key)
+                    r.update(类型="逐行差值", 差值算式=(f"{r[left]}−{r[right]}={value}" if value is not None else None),
+                             联筛结果="命中" if r["行号"] in hits else "差值待核" if value is None else "未命中")
+                output = base + output
+                comparison_note = f"逐行差值保留{len(base)}条，筛选命中{len(hits)}条，命中清单另列。"
     aggregates = _aggregate(selected, text if supplement else operations, fields, warnings) if stats else []
     if mean_filter:
         hits = [r for r in data if "组均值" in r]
@@ -926,11 +989,17 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                                "requires_origin_check":True}
     summary = [f"范围内 {len(data)} 条，" + (f"分 {len(aggregates)} 组。" if stats else f"结果 {len(output)} 条。")]
     observed = [r for r in output if r.get("类型") == "逐行核查"]
+    if comparison_note:
+        summary.append(comparison_note)
     summary.extend(field_checks(q, data, observed, fields, present, warnings))
     if precision and observed:
         summary.append("原值按表保留，各列直接从原值四舍五入，缺值不补零。")
     if "双向" in q and (observed or aggregates):
         summary.append(direction_checks(observed or selected, fields, DIM, UNITS, warnings))
+    if any(f+"优良率%" in g for g in aggregates for f in fields):
+        summary.append("记录优良率按原表优、良条数除以有效分级条数计算，不按分值补级。")
+        if any(f+"优良长度占比%" in g for g in aggregates for f in fields):
+            summary.append("优良长度占比单列，分母为具备有效等级和正长度的记录总长。")
     if any(f+"均值" in g for g in aggregates for f in fields):
         summary.append("等权均值以组内各指标有效记录数为分母，零值计入。")
     if any(f+"加权均值" in g for g in aggregates for f in fields):

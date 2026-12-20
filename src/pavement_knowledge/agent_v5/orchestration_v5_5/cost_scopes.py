@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 import re
 
+from .cashflow_choices import compare_cashflows
 from .worksheet import _num, _fmt
 
 _POINT = r"K\d+(?:\+\d{1,3})?"
@@ -120,109 +121,158 @@ class CashFlow:
     added: bool
 
 
-def dated_costs(text, price, spans, length, area, budget, out, notes, warnings):
-    """Group individual cash flows by plan and year. Never net different annual caps."""
+_ANNUAL_LIMIT = re.compile(r"(?:(\d{4})年(?:度)?|年度|每年)[^，,。；;\n\d]{0,12}预算")
+_CHANGE = re.compile("改为|调整为|修正为|调整至|调至|提高到|提高至|降至|改成|变更为|更新为")
+_ROUTINE = re.compile(r"日常养护年费(?:用)?|每年日常养护|日常养护每年")
+_HORIZON = re.compile(r"(?:截至|截止到?|到|至)(\d{4})年(?:末|底)")
+_SEPARATOR = r"[，,；;。\n]"
+
+
+def dated_comparison(text):
     names = list(_EVENT.finditer(text))
-    if len(names)<2 or not re.search(r"追加|日常养护年费用|每年日常养护|年度[^，,。；;]{0,12}预算", text):
+    if len(names) < 2 or not _YEAR.search(text, names[0].end()):
         return False
-    if not any(_YEAR.search(text[m.end():]) for m in names):
-        return False
-    active_spans = intervals(text[names[0].start():])
-    if active_spans:
-        if len(active_spans)!=1:
-            raise ValueError("方案计价区间不同，需分别核对，不能直接作差。")
-        a,b = active_spans[0]
-        if spans and not all(c<=a<b<=d for c,d in spans):
-            raise ValueError("方案区间超出委托范围。")
-        length = Decimal(b-a)
-        area = None
-        notes.append(f"按各方案同范围{a}至{b}米、共{b-a}米试算。")
-        if any(s != (a,b) for s in spans):
-            warnings.append("其余区间未计，须确认其他方案是否也覆盖此范围。")
-    events = defaultdict(list)
-    recurring_by_plan = {}
+    return bool(_ANNUAL_LIMIT.search(text) or _ROUTINE.search(text) or "追加" in text
+                or len(set(_YEAR.findall(text[names[0].end():]))) > 1)
+
+
+def _limits(text, price):
+    """None indexes a common annual ceiling. A dated edit changes only its own year."""
     limits = {}
-    for clause in re.split(r"[，,；;。\n]",text):
-        dated = re.search(r"(\d{4})年(?:度)?(?:预防养护)?预算",clause)
-        if dated and (matches := list(price.finditer(clause))):
-            m=matches[-1]
-            if m[1] or m[4]:
-                raise ValueError("分年额度待核，年度限额不能按里程单价直接抵扣。")
-            limits[int(dated[1])] = _num(m[2])*(10000 if m[3]=="万元" else 1)
-    for i,match in enumerate(names):
-        part = text[match.end():names[i+1].start() if i+1<len(names) else None]
+    for clause in re.split(_SEPARATOR, text):
+        if "预算" not in clause:
+            continue
+        binding = _ANNUAL_LIMIT.search(clause)
+        quotes = list(price.finditer(clause))
+        if not quotes:
+            if _CHANGE.search(clause):
+                raise ValueError("预算变更后的金额待核，未沿用旧额度。")
+            continue
+        if not binding and (None not in limits or not _CHANGE.search(clause) or "总预算" in clause):
+            raise ValueError("需明确预算适用的年度，未将总额当作分年额度。")
+        year = int(binding[1]) if binding and binding[1] else None
+        if len(quotes) > 1 and (len(quotes) != 2 or not _CHANGE.match(clause, quotes[0].end())):
+            raise ValueError("年度预算有多项金额，需明确变更关系。")
+        quote = quotes[-1]
+        if (quote[1] or quote[4] or clause[:quote.start()].endswith(("-", "负", "−"))
+                or clause[quote.end():].startswith(("/", "·"))):
+            raise ValueError("年度额度须为非负总额，不能使用里程或面积单价。")
+        amount = _num(quote[2]) * (10000 if quote[3] == "万元" else 1)
+        if year in limits and limits[year] != amount and not _CHANGE.search(clause):
+            raise ValueError("同一年度额度冲突，未指明替换关系。")
+        limits[year] = amount
+    return limits
+
+
+def _quote_amount(quote, clause, length, area):
+    before, raw, currency, after = quote.groups()
+    unit = before or after
+    if (before and after or clause[quote.end():].startswith(("/", "·", "⋅", "每年", "每月"))
+            or clause[:quote.start()].endswith(("-", "负", "−"))):
+        raise ValueError("分期单价或单位冲突，需核对。")
+    yuan = _num(raw) * (10000 if currency == "万元" else 1)
+    if not unit:
+        return yuan
+    qty = area if unit == "平方米" else length
+    if qty is None or qty <= 0:
+        raise ValueError("分期单价缺少同口径工程量。")
+    return yuan * qty / {"公里": 1000, "百米": 100}.get(unit, 1)
+
+
+def dated_costs(text, price, spans, length, area, budget, out, notes, warnings):
+    """Bind user-authored amounts, then compare complete, revalidated annual ledgers."""
+    if not dated_comparison(text):
+        return False
+    names = list(_EVENT.finditer(text))
+    body = text[names[0].start():]
+    declared = {_num(value) * (1000 if unit == "公里" else 1)
+                for value, unit in re.findall(r"(?:全长|总长|长度)(?:为|按)?(\d+(?:\.\d+)?)(公里|米)", text)}
+    if len(declared) > 1:
+        raise ValueError("各方案给出的长度不一致，不能共用最后一个工程量。")
+    active_spans = intervals(body)
+    if active_spans:
+        if len(active_spans) != 1:
+            raise ValueError("方案计价区间不同，需分别核对，不能直接作差。")
+        a, b = active_spans[0]
+        if spans and not all(c <= a < b <= d for c, d in spans):
+            raise ValueError("方案区间超出委托范围。")
+        if length != b - a:
+            raise ValueError("方案区间与计量长度不一致，需核对范围及方向。")
+        notes.append(f"若各方案均覆盖{a}至{b}米，按同范围{b-a}米试算。")
+        if any(s != (a, b) for s in spans):
+            warnings.append("其余区间未计，须确认其他方案是否也覆盖此范围。")
+    for pattern in (r"上行|下行|双向|全幅", r"第[一二三四五六七八九\d]+车道", r"[GS]\d+"):
+        if len(set(re.findall(pattern, body))) > 1:
+            raise ValueError("各方案的路线、方向或车道不同，不能按共同工程量比价。")
+    horizons = {int(y) for y in _HORIZON.findall(text)}
+    if len(horizons) > 1:
+        raise ValueError("存在多个分析终点，需统一累计口径。")
+    horizon = next(iter(horizons), None)
+    limits = _limits(text, price)
+    events = defaultdict(list)
+    pending = set()
+    recurring = {}
+    for clause in re.split(_SEPARATOR, text[:names[0].start()]):
+        if _ROUTINE.search(clause):
+            quotes = list(price.finditer(clause))
+            if len(quotes) != 1 or None in recurring:
+                raise ValueError("共同日常年费未唯一绑定。")
+            recurring[None] = _quote_amount(quotes[0], clause, length, area)
+    for i, match in enumerate(names):
+        part = text[match.end():names[i+1].start() if i+1 < len(names) else None]
         name = match[0]
         year = None
-        for clause in re.split(r"[，,；;。\n]", part):
+        for field in re.finditer(r"[^，,；;。\n]+", part):
+            clause = field[0]
+            if "预算" in clause:
+                continue
             years = _YEAR.findall(clause)
             if years:
                 year = int(years[-1])
-            if "预算" in clause:
+            quotes = list(price.finditer(clause))
+            if not quotes and "追加" in clause and re.search("待核|未定|待定|另计", clause):
+                pending.add((name, year))
                 continue
-            for quote in price.finditer(clause):
-                before,raw,currency,after = quote.groups()
-                unit = before or after
-                if before and after or clause[quote.end():].startswith("/") or clause[:quote.start()].endswith(("-", "负","−")):
-                    raise ValueError("分期单价或单位冲突，需核对。")
-                yuan = _num(raw)*(10000 if currency=="万元" else 1)
-                if unit:
-                    qty = area if unit=="平方米" else length
-                    if qty is None:
-                        raise ValueError("分期单价缺少同口径工程量。")
-                    yuan = yuan*qty/{"公里":1000,"百米":100}.get(unit,1)
-                if re.search("年费用|每年日常养护", clause):
-                    if name in recurring_by_plan and recurring_by_plan[name]!=yuan:
+            if not quotes and _CHANGE.search(clause) and re.search("单价|报价|费用|年费", clause):
+                raise ValueError("费用变更后的金额或计价单位待核，未沿用旧价。")
+            if len(quotes) > 1:
+                if len(quotes) != 2 or not _CHANGE.match(clause, quotes[0].end()):
+                    raise ValueError("同一分句有多项费用，需区分主项、追加及变更。")
+                if (quotes[0][1] or quotes[0][4]) and not (quotes[-1][1] or quotes[-1][4]):
+                    raise ValueError("变更后的单价缺计价分母，不能按总额使用。")
+                quotes = quotes[-1:]
+            for quote in quotes:
+                yuan = _quote_amount(quote, clause, length, area)
+                if _ROUTINE.search(clause):
+                    standalone = field.start() and part[field.start()-1] in "。\n"
+                    owner = None if standalone and clause.startswith("日常养护年费") else name
+                    if owner in recurring and recurring[owner] != yuan and not _CHANGE.search(clause):
                         raise ValueError("同一路径的日常养护年费口径不唯一。")
-                    recurring_by_plan[name] = yuan
-                else:
-                    events[name].append(CashFlow(name, year, yuan, "追加" in clause))
-    if len(events)<2:
+                    recurring[owner] = yuan
+                    continue
+                added = "追加" in clause
+                if added:
+                    pending.discard((name, year))
+                if _CHANGE.search(clause) and events[name]:
+                    prior = [x for x in events[name] if x.added == added and (not added or x.year == year)]
+                    if len(prior) != 1:
+                        raise ValueError("费用变更未绑定唯一的原项。")
+                    events[name].remove(prior[0])
+                    year = year or prior[0].year
+                events[name].append(CashFlow(name, year, yuan, added))
+    if len(events) < 2:
         raise ValueError("分期费用缺少可独立配对的方案。")
-    if any(len(set(flows))!=len(flows) for flows in events.values()):
+    if any(len(set(flows)) != len(flows) for flows in events.values()):
         raise ValueError("同方案同年存在重复费用，请核实是否独立发生。")
-    if any(sum(not x.added for x in flows)!=1 for flows in events.values()):
+    if any(sum(not x.added for x in flows) != 1 for flows in events.values()):
         raise ValueError("同方案主费用未唯一绑定，需区分追加与变更。")
-    base = None
-    for index,(name, flows) in enumerate(events.items()):
-        main = [x for x in flows if not x.added]
-        recurring = recurring_by_plan.get(name)
-        if len(recurring_by_plan)==1 and "日常养护年费用" in text and "每年日常养护" not in text:
-            recurring = next(iter(recurring_by_plan.values()))
-        annual = defaultdict(Decimal)
-        for entry in flows:
-            annual[entry.year] += entry.amount
-        for year,amount in sorted(annual.items(),key=lambda p:p[0] or 0):
-            cap = limits.get(year) if limits else (
-                budget.amount(length,area) if budget and "年度" in text and year else None)
-            balance = cap-amount if cap is not None else None
-            out.append(dict(核查项="年度费用",来源="委托假设",方案=name,年份=year,费用元=amount,
-                            年度预算元=cap,余额元=balance,追加费用元=sum(x.amount for x in flows if x.year==year and x.added)))
-            notes.append(f"{name}{str(year)+'年' if year else '实施期'}{_fmt(amount)}元" +
-                         (f"，年度余额{_fmt(balance)}元" if balance is not None else "")+"。")
-        total = sum(annual.values()) if not recurring_by_plan else None
-        if index==0:
-            base=total
-            base_main=main[0].amount
-        difference=main[0].amount-base_main
-        delta = total-base if base is not None and total is not None else None
-        out.append(dict(核查项="累计费用",来源="委托假设",方案=name,覆盖米=length,一次费用元=main[0].amount,
-                        日常年费用元=recurring,一次费用差额元=difference,费用元=total,较首项差额元=delta))
-        if total is not None:
-            notes.append(f"{name}累计{_fmt(total)}元。")
-            if index:
-                notes.append(f"较首项累计差额{_fmt(delta)}元。")
-        elif recurring is None:
-            notes.append(f"{name}已列一次性费用{_fmt(sum(annual.values()))}元，年费用是否另计待核。")
-        else:
-            notes.append(f"{name}累计为{_fmt(sum(annual.values()))}元加每年{_fmt(recurring)}元乘该路径计费年数。")
-            if index:
-                notes.append(f"较首项一次性费用差{_fmt(difference)}元，累计差还需分别计入各方案日常年费乘各自计费年数。")
-    if recurring_by_plan:
-        warnings.append("日常养护起算年、实施当年及实施后计费年数待核。")
-    if limits:
-        warnings.append("按明确的分年额度分别复核，未给额度的年度留空。")
-    elif budget:
-        warnings.append("年度额度按各年同额假设分别核对，追加费用是否共用该额度待核。")
+    if horizon and any(x.year and x.year > horizon for flows in events.values() for x in flows):
+        raise ValueError("有费用发生在分析终点之后，需统一比较期。")
+    if None in recurring:
+        common = recurring.pop(None)
+        for name in events:
+            recurring.setdefault(name, common)
+    compare_cashflows(events, recurring, limits, length, horizon, out, notes, warnings, pending)
     return True
 
 

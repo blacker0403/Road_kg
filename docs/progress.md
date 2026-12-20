@@ -2415,3 +2415,17 @@ R08 在 `7e929ce` 上重新随机抽取 100 题。种子为 `07aa0f74eddde6b4cad
 使用隔离目录在 18791 端口接入内网 Qwen，以合成表验证改价、年度上限和交通修正。两方案初投从 12、23 万元变为 10、23 万元，额度由 23 调至 12 万元后分别余 2、超 11 万元。两份 CSV 均为 26 行。两个视口、年份滑杆、历史回放与交通增长率变更均通过。四次请求正常，临时工作台已关闭，未切换 8782。随机合成复算种子 2026122009，四组各 250 例通过，覆盖 12,854 行递推、计价、分项和恢复效果。合成检查独立于 Qwen 抽样。
 
 验证使用仓库外独立临时目录。运行 `uv run --offline --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$D" --tb=short -W error::FutureWarning -q tests/agent_v5 -o addopts=''`。开发中一次在测试进程尚未退出时更新候选清单，导致该次运行 161 项失败、12 项异常，旧进程报告清单摘要已变更。固定清单后新进程全量 **1,835 项通过**，V5.5 专项 1,096 项通过。未修改上游清单或略过完整性检查。`CHROME_CHANNEL=chromium node --test tests/agent_v5/test_v55_ui.mjs` 使用临时 Chromium，7 项通过。`uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only` 核验主线 406 项、评估 376 项，均为 `drift=[]`。候选清单摘要 `d04bc5ce47a061ec74d4df99d07501eb56018d11e0083633d50c89d7d4e041d1`。下一步按既定规则重新随机抽取 100 题，不重复执行 R08。
+
+## Agent V5.5 随机评测 R09 与主项核验（2026-12-20）
+
+在 `264af84` 上用 `qwen4-35b-a3b` 抽取并运行新一批 100 题，种子 `40bac2d858c9b0bc1b1f1ba0cf5975f0dab48d3ecdb643ac38d4a6551bd7bbbe`。运行 `uv run --offline --no-sync python -B "$B/程序/assess.py" R09 --check` 核对本机 `results/research/road_benchmark/qwen4_random_20261220_v1` 下的归档。主模型 161 次，控制端 67 次。A37、B23、C39、Q1、F0、E0，主要交付 60/100，L1 必要核验 22/24，无阻断或技术异常。保留三段首审及两处证据勘误。大表 28 项可核字段相符，但第 51 题原分级优良率未交付且不在旧探针内，大表与主项两项均未过门槛。历史已见 97 题，不作独立泛化推断。细节见 [V5.5 记录](agent_v5_5.md)。
+
+候选新增一次模型调用内的主项选择、逐行配对与核验、分用途资金冲突、现金流比较、指定桩号交集、跨年窗口、口述分项及复测计划。原始数据和旧批次均未改动。新版核对程序 `large_check_v3.py`、`readback_v3.py` 在本机单独留存，用 `large_check_v3_tests.py` 核原始分级、分子、有效分母、配对及异常输入，14 项通过。各批继续沿用同一试用门槛。
+
+开发验证使用独立临时状态、模拟传输和合成表。以下命令在 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src` 下执行，`$D` 每次指向独立临时目录。
+
+- `uv run --offline --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$D" --tb=short -W error::FutureWarning -q tests/agent_v5 -o addopts=''` 全量 1,938 项通过。单独运行 `tests/agent_v5/test_v55_*.py` 1,199 项通过。
+- `CHROME_CHANNEL=chromium node --test tests/agent_v5/test_v55_ui.mjs` 在隔离浏览器通过 8 项。临时 18792 工作台用真实内网 Qwen 调用 4 次，账本均正常，观察到非零纵缝与原始零值分开，口述减原表 PCI 为 1、RQI 为 −2。首次下载定位脚本超时，修正测试选择器并重新选择同一临时项目后，验证 CSV、撤销两项及重新载入，覆盖 1366 与 390 视口。未重答已有样本。工作台已关闭，8782 保持原状。
+- 两组独立措辞的合成委托各有 7/8 选中预期主项。第一组遗漏调级，第二组遗漏病害处置。后补交付核验，合成用例和上述工作台已验证。该记录不计入随机评测。
+- 在本机临时目录运行 `uv run --offline --no-sync python -B "$H/independent10.py"`，种子 2026122010，以整数栅格、分级计数、直接枚举及剩余额度分别复算 250 组，共 1,000 组通过。
+- `uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only` 主线 417 和评估 376 项均无漂移。V5.5 候选清单摘要 `091ba810d71d5d21e76c10e40717f9d2bf2537c79b49a88073a974ccc137ce2b`。下一轮以新提交重新锁定随机样本。

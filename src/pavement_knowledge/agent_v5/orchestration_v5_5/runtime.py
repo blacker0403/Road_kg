@@ -13,10 +13,11 @@ from .anchors import analyze_anchors
 from .alternatives_matrix import analyze_alternatives
 from .history import History, encode
 from .changes import compare_turns
+from .claim_comparison import TITLE as CLAIM_TITLE, analyze_claims
 from .delivery import compose
 from .briefing import briefing
 from .scope import select
-from . import incident_scope, tradeoffs
+from . import commission_actions, incident_scope, tradeoffs
 from .routing import label_references, route, scope_issue, selected_documents, topic
 from .private_qwen import InferenceError
 from .sources import Sources, file_hash
@@ -37,6 +38,7 @@ from .longitudinal import analyze_longitudinal
 from . import review_actions
 from .operation_windows import analyze_operations
 from .decision_review import TITLE as REVIEW_TITLE, review_decision
+from .program_comparison import TITLE as PROGRAM_TITLE, analyze_program
 from .projection import aliases_for, project_evidence, project_text
 from .constraint_audit import audit as audit_constraints
 from .interpretation import plan_for, render_plan
@@ -68,8 +70,8 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
                         ("年度资金约束与分配", funding_choices),
                         ("基准与假设对照", analyze_scenarios), ("委托假设核验", analyze_closed_scenarios),
                         ("跨期变化与情景取舍", analyze_longitudinal), ("通行与施工安排对照", analyze_operations),
-                        ("工法与分期条件对照", analyze_alternatives),
-                        (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision),
+                        ("工法与分期条件对照", analyze_alternatives), (PROGRAM_TITLE, analyze_program),
+                        (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision), (CLAIM_TITLE, analyze_claims),
                         ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
                         ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs),
                         ("跨年与成因核查", diagnose), ("逐项证据对照", review_records),
@@ -85,16 +87,16 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
     growth_handled = False
     for title, tool, args, extra in tasks:
         if provisional and tool is not analyze_table:
-            # Measurements may be described provisionally. Only a standalone annual
-            # balance sheet is independent of their uncertain location.
-            if tool is not analyze_worksheet or not re.search(r"(?m)^\s*\|?\s*新增额度\s*\|",plan.worksheet):
+            # A standalone budget or declared offer is independent of provisional measurements.
+            if tool is not analyze_worksheet or not re.search(r"(?m)^\s*\|?\s*(?:新增额度|代号)\s*\|",plan.worksheet):
                 continue
             args = (original, [])
+            extra["provisional"] = True
         if plan.table_only and tool not in (analyze_table, analyze_dossiers):
             continue
         if tool is analyze_unit_scenarios and owns_costs:
             continue
-        if tool in (analyze_longitudinal, analyze_operations, analyze_alternatives):
+        if tool in (analyze_longitudinal, analyze_operations, analyze_alternatives, analyze_program):
             extra["worksheet"] = worksheet
         if tool is analyze_worksheet and (plan.ambiguous or (issue := scope_issue(plan.worksheet,rows))):
             owns_costs = True
@@ -217,7 +219,7 @@ class Assistant(Sources):
         gaps=list(selection.missing_years) if rows else []
         if gaps:
             missing="、".join(map(str,gaps))
-            warnings.append(f"所选范围未见{missing}年的检测记录，不能计算涉及缺失年份的变化。其余年度按原表保留，不补零、不插值。")
+            warnings.append(f"所选范围未见{missing}年的检测记录，不能计算涉及缺失年份的实测变化。口述补充只可另列条件差额。其余年度按原表保留，不补零、不插值。")
         if selection.missing_pairs:
             absent="、".join(f"{year}年{direction}" for year,direction in selection.missing_pairs)
             warnings.append(f"所选范围未见{absent}的检测记录，已保留其余组合，不以其他方向代替。")
@@ -300,8 +302,14 @@ class Assistant(Sources):
         context["仍可询问"] = may_ask
         context["前轮已问"] = [project_text(t["result"]["clarification"],aliases) for t in thread
                                if t["result"].get("clarification")][-4:]
+        required_job = None
         if (rows and not constraint_issue and not selection.scope_note and len(rows)<=50000
                 and not route(requests,"").table_only):
+            if missions := commission_actions.offer(rows):
+                context["主项工具"] = missions
+                required_job = commission_actions.required_job(requests,missions,rows)
+                if required_job:
+                    context["已明确的逐项交付"] = required_job
             if menu := review_actions.catalogue(projected):
                 context["本地核查工具"] = menu
         decision, fault = None, None
@@ -325,6 +333,32 @@ class Assistant(Sources):
             summaries.insert(0,by_title[title])
             tables.sort(key=lambda t:t[0]!=title)
             steps.append(f"按本轮委托先列{title}，其余证据保留在后。")
+        mission_issue = ""
+        mission = getattr(decision,"assignment","")
+        if required_job and mission in ("",commission_actions.DEFAULT) and not fault:
+            mission=required_job
+            steps.append("本轮明示的对照尚需逐行核查，已补入交付。")
+        if mission and mission != commission_actions.DEFAULT and mission in context.get("主项工具",()):
+            steps.append(f"本轮主项选用{mission}，按当前范围逐行核对。")
+            try:
+                receipt = commission_actions.fulfil(mission,rows)
+                mission_issue = commission_actions.audit(receipt,rows,mission)
+                if not mission_issue:
+                    _validate(receipt)
+            except (ArithmeticError,ValueError,TypeError,IndexError,KeyError):
+                mission_issue = "主项核验未能完成"
+            if mission_issue:
+                warnings.append(mission_issue)
+                steps.append("未发布未通过核验的主项，保留独立成果。")
+            else:
+                title=commission_actions.TITLE
+                tools.append((title,receipt))
+                publish_item(title,receipt)
+                if title in by_title:
+                    summaries.remove(by_title[title])
+                    summaries.insert(0,by_title[title])
+                    tables.sort(key=lambda t:t[0]!=title)
+                    steps.append(f"已核对主项与{len(rows)}条输入的逐行对应。")
         if decision and decision.work and context.get("本地核查工具"):
             work = review_actions.work_list(list(decision.work),context["本地核查工具"])
             audit = review_actions.execute(work,rows,requests)
@@ -378,6 +412,8 @@ class Assistant(Sources):
         if guide and guide.question:
             parts.append(guide.question)
             result["clarification"] = guide.question
+        if mission_issue:
+            parts.append(mission_issue+"，本次只发布独立核准的内容。")
         if not evidence_brief and not constraint_issue:
             # No model or fallback provider can turn missing observations into a site finding.
             parts.append(brief.choices["consult"])
@@ -396,7 +432,7 @@ class Assistant(Sources):
             status = "needs_clarification"
         elif guide and (decision.outcome == "clarify" or not guide.explanation):
             status = "partial"
-        elif fault or constraint_issue or scope_warnings or selection.scope_note or any(row.get("_formula_missing") for row in rows) or any(not v["complete"] for _, v in tools) or (decision and decision.outcome == "partial"):
+        elif fault or mission_issue or constraint_issue or scope_warnings or selection.scope_note or any(row.get("_formula_missing") for row in rows) or any(not v["complete"] for _, v in tools) or (decision and decision.outcome == "partial"):
             status = "partial" if evidence or decision else "blocked_missing_data"
         elif evidence and (decision or self.client is None):
             status = "delivered"

@@ -279,11 +279,45 @@ def _assess(check,record,fields,decision):
     record["核对状态"]=decision or "，".join(notes) or ("字段相同" if check.pairs else "字段齐备，权限待核")
 
 
+def _reported_signatures(text):
+    """Commission-wide exceptions must never be repeated once per measurement."""
+    from .scenario_checks import _count
+    blanks=set()
+    roster=False
+    for clause in re.split(r"[。；;，,\n]",text):
+        if any(t in clause for t in ("是否","待查","未发现","如果","假设","？","?")):
+            continue
+        found=re.search(r"(?:有|出现|发现|共)([一二两三四五六七八九十]|\d{1,3})[处个项]签认栏(?:均|为)?空白",clause)
+        if found:
+            blanks.add(_count(found[1]))
+        if "开放通行" in clause and "签字人" in clause and "不在" in clause and "编制表" in clause:
+            roster=True
+    count=next(iter(blanks)) if len(blanks)==1 else 0
+    if count>100:
+        return []
+    items=[]
+    def add(kind,role,originals,action):
+        items.append(dict(核查事项="签认异常登记",事项序号=len(items)+1,来源="用户陈述，原件待核",异常类型=kind,
+                          核对状态="待核原件及授权",建议复核岗位=role,应核原件=originals,待补字段=originals,
+                          核查工作=action,对应范围="委托整体，未指向具体检测行"))
+    for _ in range(count):
+        add("签认栏空白","资料经办核页码，原责任岗核履职记录","签认页、栏名、责任分工和在任授权",
+            "定位原栏后由当时有权责任岗核实，缺授权或无法追认时交主管复核，不代签或倒签")
+    if roster:
+        add("开放通行签字人与编制表不符","通行管理责任岗和授权管理岗","开放通行记录、岗位编制表及临时授权或委托书",
+            "核签字当日岗位和授权范围。编制表之外不直接判越权，授权不明交有权岗位重新确认")
+    return items
+
+
 def review_sources(question,rows,*,followups=(),instructions=""):
     out=dict(applicable=False,complete=False,summary="",rows=[],evidence={},warnings=[])
     text="\n".join([question,*followups])
     checks=[c for c in _CHECKS if any(term in text for term in c.terms)]
     policy,statements=policy_sections(text,instructions)
+    reported=_reported_signatures(text)
+    if reported:
+        policy.extend(reported)
+        statements.append(f"用户陈述的签认异常单列{len(reported)}项，仅作追查序号，不能按检测行分摊或据此指名补签。")
     spatial,notes=scenario_review(text,rows,instructions)
     policy.extend(spatial)
     statements.extend(notes)

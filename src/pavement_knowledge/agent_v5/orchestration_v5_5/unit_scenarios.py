@@ -11,7 +11,7 @@ from .defect_costs import price_defects
 from .balance_options import balance_options
 from .scenario_checks import _count, _groups, _result
 from .scenario_quantities import _disjoint, _area, _lengths, _SYMMETRY, _DIRECTION_RATE
-from .cost_scopes import intervals, restrict, ratio_of, dated_costs, changes, structure_rates
+from .cost_scopes import intervals, restrict, ratio_of, dated_comparison, dated_costs, changes, structure_rates
 from .worksheet import _fmt, _num, _replay
 
 _N = r"\d+(?:\.\d+)?"
@@ -383,8 +383,8 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
                 return _owned([], [], warnings or ["缺方向计价行。"])
             _area(text, groups, out, notes, warnings, ratio=ratio)
             return _owned(out,notes,warnings)
-        plans, budget, test = _parameters(text)
-        timed = bool(re.search(r"追加|日常养护年费用|每年日常养护|年度[^，,。；;]{0,12}预算",text))
+        timed = dated_comparison(text)
+        plans, budget, test = ({}, None, None) if timed else _parameters(text)
         if not timed and len(plans)<2 and not any(
                 p.rate and (p.rate.unit=="平方米" or spans or ratio!=1) for p in plans.values()):
             return _result([], [], [])
@@ -423,7 +423,7 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
             if not width or area is not None and area != width * length:
                 raise ValueError("宽度无效或计价面积与长度乘宽度不一致，需核对工程量。")
             area = width * length
-        if ratio!=1 and any(p.rate and p.rate.unit!="平方米" for p in plans.values()):
+        if ratio!=1 and (timed or any(p.rate and p.rate.unit!="平方米" for p in plans.values())):
             raise ValueError("计量比例需明确绑定面积或长度，未跨单位套用。")
         if area is not None:
             area *= ratio
@@ -453,11 +453,19 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
         base = items[0]
         _coverage_case(text, units, items, budget, test, out, notes)
         for item in items:
+            comparable = all(not r["排除段数"] and not r["待核段数"] for r in (item, base))
+            if item["覆盖米"] is not None and base["覆盖米"] is not None:
+                comparable &= item["覆盖米"] == base["覆盖米"]
+            if "平方米" in (item["计价单位"], base["计价单位"]):
+                comparable &= item["面积平方米"] == base["面积平方米"]
+            if not comparable and item is not base:
+                warnings.append("覆盖范围、计价面积或排除条件未配齐，保留各项费用，不作差额优选。")
             for key, delta in (("首期含复测元", "首期较首项差额元"), ("费用元", "较首项差额元")):
-                item[delta] = item[key] - base[key] if item[key] is not None and base[key] is not None else None
+                item[delta] = item[key] - base[key] if comparable and item[key] is not None and base[key] is not None else None
             if item is not base and item["首期较首项差额元"] is not None:
                 notes.append(f"{item['方案']}较{base['方案']}首期差额{_money(item['首期较首项差额元'])}。")
-        if (len(items) == 2 and all(x["预算可行"] is True and x["覆盖米"] == length and x["费用元"] is not None for x in items)
+        if (len(items) == 2 and items[1]["较首项差额元"] is not None
+                and all(x["预算可行"] is True and x["覆盖米"] == length and x["费用元"] is not None for x in items)
                 and items[1]["费用元"] != base["费用元"]):
             low, high = sorted(items, key=lambda x: x["费用元"])
             notes.append(f"若适用性和目标效果相同，优先{low['方案']}，较{high['方案']}节省{_money(high['费用元'] - low['费用元'])}。")

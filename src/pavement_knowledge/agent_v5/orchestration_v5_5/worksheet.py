@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import combinations
 
 from .option_amendments import amendments
+from .work_coverage import declared_coverage, named_overlaps
 
 
 def _num(value, *, integer=False):
@@ -717,7 +718,7 @@ def _option_context(rows, data, text, notes, warnings):
         spans = {}
         try:
             for r in data:
-                key = tuple(r.get(k) for k in ("管理段","路线","方向","车道"))
+                key = tuple(r.get(k) for k in ("管理段","路线","地区","方向","车道"))
                 a,b = _num(r["起点m"]), _num(r["终点m"])
                 if b<=a:
                     raise ValueError
@@ -739,6 +740,8 @@ def _option_context(rows, data, text, notes, warnings):
                          覆盖性质="类比推断，不能替代实测" if inference else "按假设量测算，实际位置待核")
                 r["效果范围核验"] = "超出摘录长度" if nominal>extent else "未超摘录长度，待核实际覆盖"
             notes.append(f"按方向车道合并同桩重复区间后共{_fmt(extent)}米。表中缺口按工作量不重叠估算。")
+            if scope_note := declared_coverage(rows,data):
+                notes.append(scope_note)
             if any("推断" in r["覆盖性质"] for r in rows):
                 notes.append("类比推断不计为实测。")
             if any(r["假设工作量米"]>extent for r in rows):
@@ -787,7 +790,31 @@ def _option_context(rows, data, text, notes, warnings):
     return pending
 
 
-def _options(lines, text, data, changes, notes, out, warnings):
+def _unbound_comparison(out, notes, warnings):
+    """No measured records, pairs, physical coverage or feasibility assertions."""
+    ready=[]
+    for row in out:
+        reasons=[s for s in row["核验"].split("、") if s!="原表未配对"]
+        row["假设量化条件"]="、".join(reasons) or "满足附单数值条件"
+        row["假设目标并列第一"]=False
+        if not reasons and row["目标状态"]=="quantified" and not row["实际额度待核"]:
+            ready.append(row)
+    if ready:
+        objective=ready[0]["比选目标"]
+        key,fn={"资金效率":("单位资源效果",max),"劳力占用":("负担",min),"通行影响":("负担",min),
+                "资源节约":("资源",min),"效果":("效果",max),"覆盖面积":("效果",max),
+                "归因准确性":("效果",max)}[objective]
+        if all(r[key] is not None for r in ready):
+            best=fn(r[key] for r in ready)
+            for r in ready:
+                r["假设目标并列第一"]=r[key]==best
+            names="、".join(r["组合"] for r in ready if r["假设目标并列第一"])
+            notes.append(f"仅按附单假设，{objective}优先时数值排在首位的是{names}。")
+    warnings.append("原表桩号单位待核，仅独立比较附单单项数值，不能认定实际覆盖、范围配对或可合选。")
+    return False
+
+
+def _options(lines, text, data, changes, notes, out, warnings, *, provisional=False):
     header, body = _table(lines,"代号")
     if len(header)!=6 or not all(h.startswith(k) for h,k in zip(header[3:],("资源","效果","负担"))):
         raise ValueError("候选表缺少统一量纲的资源、效果或负担列。")
@@ -853,7 +880,8 @@ def _options(lines, text, data, changes, notes, out, warnings):
     annual_shortfall = any(k in text+changes for k in ("单年资金不足以覆盖全", "无法一次性覆盖全长"))
     if annual_shortfall:
         warnings.append("单年不能覆盖全长。分期方案只核合计，须按分界桩号、各年额度及施工量分解，逐期核应急通道和可用车道后再排期。")
-    for size in range(1,3 if pair else 2):
+    spatial_conflicts=named_overlaps(body,data) if pair and not provisional else set()
+    for size in range(1,3 if pair and not provisional else 2):
         for group in combinations(body,size):
             code = "+".join(r[0] for r in group)
             cost,load = [sum(_num(r[i]) for r in group) for i in (3,5)]
@@ -873,7 +901,7 @@ def _options(lines, text, data, changes, notes, out, warnings):
             paired = not any(r[0] in unmatched for r in group)
             if not paired:
                 reasons.append("原表未配对")
-            if paired and size==2 and _overlap(group,data):
+            if paired and size==2 and (frozenset(r[0] for r in group) in spatial_conflicts or _overlap(group,data)):
                 reasons.append("范围重叠，不能合选")
             state = "、".join(reasons) or "资源可行"
             out.append(dict(组合=code, 原表已配对=paired, 来源="+".join(r[2] for r in group), 工作="；".join(r[1] for r in group),
@@ -884,6 +912,8 @@ def _options(lines, text, data, changes, notes, out, warnings):
                             效率单位=f"{_dimension(effect)}/{_dimension(resource)}" if not mixed else "不可比",
                             负担单位=_dimension(burden), 负担上限=load_cap,
                             负担口径=burden, 负担=load, 核验=state,**amended))
+    if provisional:
+        return _unbound_comparison(out,notes,warnings)
     pending_edits=any(r.get("增费待核") or r.get("窗口待核") for r in out)
     if edits.constrained:
         notes.append("按调整后窗口核工期，工日和人日均不能替代实际工期。余量为负的排除，缺相应天数的保留待核。")
@@ -1092,7 +1122,7 @@ def _statistics(kind, out, warnings):
     return stats
 
 
-def analyze_worksheet(question: str, rows: list[dict], *, instructions: str = "", followups: list[str] | None = None) -> dict:
+def analyze_worksheet(question: str, rows: list[dict], *, instructions: str = "", followups: list[str] | None = None, provisional=False) -> dict:
     """Compute only supported, explicitly identified worksheet tables."""
     text = instructions.translate(str.maketrans("（）％｜","()%|"))
     changes = _replay(question,followups)
@@ -1136,8 +1166,8 @@ def analyze_worksheet(question: str, rows: list[dict], *, instructions: str = ""
             complete = _window(lines,changes,notes,out,warnings,rows,declared=declared)
         elif "代号" in keys and "候选工作" in text:
             kind = "候选比选"
-            complete = _options(lines,text,rows,changes,notes,out,warnings)
-            if "工程量" in question and "长度" in question:
+            complete = _options(lines,text,[] if provisional else rows,changes,notes,out,warnings,provisional=provisional)
+            if not provisional and "工程量" in question and "长度" in question:
                 _quantity(rows,notes,out,warnings)
                 complete = False
         elif rows and "工程量" in question and "计量单位" in question:

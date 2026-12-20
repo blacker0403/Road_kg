@@ -47,12 +47,17 @@ def cumulative_impact(text,out,notes):
     if not re.search(r"日均影响|每天影响|(?:日均|每天|每日)延误",text):
         return False
     states=defaultdict(dict)
+    modes={}
     for turn in text.splitlines():
         seen=defaultdict(set)
         for sentence in re.split("[。；;！？]",turn):
             sentence=re.sub(r"(?<![A-Z])([甲乙丙丁戊己庚辛壬癸A-Z])方案",r"方案\1",sentence)
             parts=_OPTION.split(sentence)
             for name,clause in zip(parts[1::2],parts[2::2]):
+                borrow=any(k in clause for k in ("借道","借用对向","借对向"))
+                merge=any(k in clause for k in ("保留一条","保留1条","留一条","单车道","留一道","封闭一条"))
+                if borrow or merge:
+                    modes[name]="借道" if borrow and not merge else "并道" if not borrow else "混合"
                 for key,pattern in _RATES.items():
                     for m in pattern.finditer(clause):
                         value=_num(m[1])*_FACTORS.get(m[2],1)
@@ -75,16 +80,22 @@ def cumulative_impact(text,out,notes):
         valid=d and factor is not None and 0<=factor<=1
         row["按保留比例的损失天"]=d*(1-factor) if valid else None
         row["按损失比例的损失天"]=d*factor if valid else None
+        row["组织核验"]={"借道":"作业前后各有一次流向转换，核对向余量、中央开口、双向隔离及标志标线恢复",
+                         "并道":"核并道瓶颈、排队回溢和剩余车道应急通行，保留车道数不能证明净宽达标",
+                         "混合":"先核分阶段流向、并道和对向分隔，再比较转换次数"}.get(modes.get(name),"待核车流组织及车道转换方式")
         results.append(row)
         detail=[f"{k}{_fmt(row[k])}" for k in ("工期天","累计影响辆次","累计延误成本元","标志标线元") if row[k] is not None]
         notes.append(row["方案"]+"，"+("，".join(detail) or "量值待核")+"。")
-    for key in ("累计影响辆次","累计延误成本元","工期天"):
+    for key in ("累计影响辆次","累计延误成本元","工期天","按保留比例的损失天","按损失比例的损失天"):
         if len(results)>1 and all(r[key] is not None for r in results):
             low=min(r[key] for r in results)
             winners="、".join(r["方案"] for r in results if r[key]==low)
             notes.append(f"按{key}最小比较，先核{winners}。")
     notes.append("按各方案日均量乘工期，影响车次不代表能力损失。标志标线为单列投入。"
                  "先核安全净空、分流和应急条件，纵向长度不能证明横向净空合格。")
+    if modes:
+        notes.append("组织取舍按转换节点和应急通道复核。借道需另核对向隔离，原幅并道重点检查瓶颈和回溢。"
+                     "总成本需统一计入布撤、每日管理和延误成本，未报标线费不能按零计。")
     if any(r["通行能力系数"] is not None for r in results):
         notes.append("折减系数含义待核，按保留比例和损失比例分别列等效损失天数，实际损失还需基准能力。")
     out.extend(results)

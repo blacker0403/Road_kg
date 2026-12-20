@@ -57,6 +57,7 @@ class Decision(BaseModel):
     primary: str = ""
     axis: str = ""
     work: tuple[str,...] = ()
+    assignment: str = ""
 
     @model_validator(mode="after")
     def validate_delivery(self):
@@ -165,6 +166,15 @@ def _request(context):
         system += ("\nprimary 从可作主项的成果中选择一份最能回答本轮委托的表。先辨认最终交付物，"
                    "将原表摘录、附带统计、背景资料和主要任务区分开。条件有更新时按最新有效要求选主表。"
                    "不得因此宣称完成了尚缺证据的业务。")
+    if missions:=context.get("主项工具"):
+        schema["properties"]={"assignment":{"type":"string","enum":missions},**schema["properties"]}
+        schema["required"].insert(0,"assignment")
+        system+=("\n先读用户原委托与有效补充，先选主项工具 assignment，再决定补核、意见与追问。"
+                 "只有主任务明确要求逐段调查、邻段排序、归并、核对或复测设计，且主项工具与任务吻合时才选择它。"
+                 "低分与邻段工具只按点名指标的原分由低到高，不适用于病因、衰减量、风险、单价或综合工程优先级。"
+                 "新旧结构布点用于加宽或接缝结构对照。原分级和调级核查在缺原等级或弯沉时也能逐行交付缺项。仅与任务背景相关的工具不要选。"
+                 "工作单比选、条件试算、摘录、汇总及没有合适工具时选沿用本轮已有成果。"
+                 "后续工具在本机执行，不预判它们的数值和核验状态。")
     return json.dumps(dict(model=MODEL, stream=False, max_tokens=1500, temperature=0, reasoning_effort="none",
                            thinking={"type": "disabled"},
                            messages=[dict(role="system", content=system), dict(role="user", content=text)],
@@ -259,6 +269,8 @@ class PrivateQwen:
                 if "primary" in reply and reply["primary"] not in context.get("可作主项的成果",[]):
                     raise InferenceError("invalid")
                 if ("axis" in reply or context.get("比较维度")) and reply.get("axis") not in context.get("比较维度",[]):
+                    raise InferenceError("invalid")
+                if "assignment" in reply and reply["assignment"] not in context.get("主项工具",[]):
                     raise InferenceError("invalid")
                 if "checks" in reply:
                     plan=context.get("判读任务",{})
