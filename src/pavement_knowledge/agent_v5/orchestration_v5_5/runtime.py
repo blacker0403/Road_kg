@@ -29,6 +29,9 @@ from .evidence_review import review_records
 from .dossiers import TITLE as DOSSIER_TITLE, analyze_dossiers
 from .unit_scenarios import analyze_unit_scenarios
 from .closed_scenarios import analyze_closed_scenarios
+from .longitudinal import analyze_longitudinal
+from . import review_actions
+from .operation_windows import analyze_operations
 from .decision_review import TITLE as REVIEW_TITLE, review_decision
 from .projection import aliases_for, project_evidence, project_text
 from .constraint_audit import audit as audit_constraints
@@ -58,6 +61,7 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
         tasks.append(("指标与原表核查", analyze_table, (active, rows), {"bound_scope": True, "bound_interval": interval}))
     for title, tool in (("工作单与情景试算", analyze_worksheet), ("分段费用与方案对照", analyze_unit_scenarios),
                         ("基准与假设对照", analyze_scenarios), ("委托假设核验", analyze_closed_scenarios),
+                        ("跨期变化与情景取舍", analyze_longitudinal), ("通行与施工安排对照", analyze_operations),
                         (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision),
                         ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
                         ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs),
@@ -66,7 +70,10 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
     tasks.append(("规范与随件核对", analyze_anchors, (active, rows), {}))
     bound = {analyze_table: plan.statistical, analyze_worksheet: plan.worksheet,
              analyze_anchors: plan.anchors, review_sources: instructions, analyze_dossiers: instructions}
+    # One owner per price basis. Even an invalid referenced estimate cannot fall
+    # back to multiplying the same quote by the full project length.
     owns_costs = False
+    worksheet = None
     for title, tool, args, extra in tasks:
         if provisional and tool is not analyze_table:
             # Measurements may be described provisionally. Only a standalone annual
@@ -76,7 +83,12 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
             args = (original, [])
         if plan.table_only and tool not in (analyze_table, analyze_dossiers):
             continue
+        if tool is analyze_unit_scenarios and owns_costs:
+            continue
+        if tool in (analyze_longitudinal, analyze_operations):
+            extra["worksheet"] = worksheet
         if tool is analyze_worksheet and (plan.ambiguous or (issue := scope_issue(plan.worksheet,rows))):
+            owns_costs = True
             if plan.ambiguous:
                 issue = "有多份或多类工作单符合委托。请指定一份随件的完整文件名，同一文件多类工作单请分开导入。"
             yield title,dict(applicable=True,complete=False,summary=issue,rows=[],
@@ -90,6 +102,10 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
             value = dict(applicable=True, complete=False, rows=[], evidence={}, summary="",
                          warnings=[f"{title}未能核准输入，请检查字段、单位或范围。"])
         if value["applicable"]:
+            if tool is analyze_worksheet:
+                owns_costs = value["evidence"].get("type") == "单项估价"
+                if value["rows"] and not audit_constraints([original, *followups], title, value):
+                    worksheet = value
             if tool is analyze_unit_scenarios:
                 owns_costs = bool(value["evidence"].get("owns_unit_costs"))
             yield title, value
@@ -212,18 +228,18 @@ class Assistant(Sources):
         # recommendations or inputs for a future turn. Keep independent work.
         conflicts = []
         by_title = {}
-        for title, value in tools:
+        def publish_item(title, value):
             if problem := audit_constraints(requests, title, value):
                 conflicts.append(f"{title}未通过独立核验，{problem}")
                 steps.append(f"{title}存在冲突，未发布该表。")
-                continue
+                return
             warnings.extend(value["warnings"])
             summary = value["summary"]
             if summary:
                 summaries.append(summary)
                 by_title[title] = summary
             if not value["rows"] and not value["evidence"]:
-                continue
+                return
             evidence_brief[title] = {"完成子任务": value["complete"], **value["evidence"]}
             if value["rows"] or (value["complete"] and value["evidence"]):
                 key = f"E{len(evidence)+1}"
@@ -234,25 +250,8 @@ class Assistant(Sources):
                     tables.append((title, dict(title=title, rows=value["rows"], project_id=pid, session_id=sid,
                          source_revision=rev, source_sha256=meta.source_sha256, sources=attachments,
                          source_file=meta.source_file, sheet=meta.overrides.get("sheet_name"), evidence_id=key)))
-        prior=thread[-1]["result"] if thread else None
-        # Deltas are a separate local view. They never become an input to later computation.
-        if prior and prior.get("source_revision")!=rev:
-            summaries.insert(0,"资料版本已更新，按当前原件重算。前后结果来自不同资料，不作为同源变更比较。")
-        elif prior and prior.get("artifacts") and tables:
-            before=[z for z in prior["artifacts"] if z["title"]!="与上轮差异"]
-            old={z["title"]:self.artifact(z["artifact_id"],sid)["rows"] for z in before}
-            delta=compare_turns(old, {title:payload["rows"]for title,payload in tables})
-            if delta["rows"]:
-                title="与上轮差异"
-                key=f"E{len(evidence)+1}"
-                evidence.append(dict(id=key,title=title,summary=delta["summary"],source_revision=rev,
-                    source_sha256=meta.source_sha256,material_hashes=[m["sha256"]for m in attachments]))
-                tables.append((title, dict(title=title,rows=delta["rows"],source_revision=rev,
-                    source_sha256=meta.source_sha256,sources=attachments,project_id=pid,session_id=sid,
-                    source_file=meta.source_file,sheet=meta.overrides.get("sheet_name"),evidence_id=key,
-                    previous_revision=session["revision"],previous_sources=[z["sha256"] for z in before])))
-                summaries.insert(0,delta["summary"])
-                steps.append("逐键对照上轮与本轮结果，变化项另表留存。")
+        for title, value in tools:
+            publish_item(title,value)
         aliases = aliases_for(meta, all_rows, attachments, requests)
         projected = [project_text(text, aliases) for text in requests]
         context = {"委托": projected[0], "已补充的用户条件（后者优先）": projected[1:],
@@ -277,6 +276,9 @@ class Assistant(Sources):
         context["仍可询问"] = may_ask
         context["前轮已问"] = [project_text(t["result"]["clarification"],aliases) for t in thread
                                if t["result"].get("clarification")][-4:]
+        if (rows and not constraint_issue and not selection.scope_note and len(rows)<=50000
+                and not route(requests,"").table_only):
+            context["本地核查工具"] = review_actions.catalogue(projected)
         decision, fault = None, None
         if self.client:
             try:
@@ -298,6 +300,38 @@ class Assistant(Sources):
             summaries.insert(0,by_title[title])
             tables.sort(key=lambda t:t[0]!=title)
             steps.append(f"按本轮委托先列{title}，其余证据保留在后。")
+        if decision and decision.work and context.get("本地核查工具"):
+            work = review_actions.work_list(list(decision.work),context["本地核查工具"])
+            audit = review_actions.execute(work,rows,requests)
+            if audit:
+                title=review_actions.TITLE
+                audit=_validate(audit)
+                tools.append((title,audit))
+                publish_item(title,audit)
+                if title in by_title:
+                    steps.append("按委托核对"+"、".join(work)+"，逐项保留原值与未决依据。")
+                    summaries.remove(by_title[title])
+                    summaries.insert(0,by_title[title])
+                    tables.sort(key=lambda t:t[0]!=title)
+        prior=thread[-1]["result"] if thread else None
+        # Deltas are a separate local view. They never become an input to later computation.
+        if prior and prior.get("source_revision")!=rev:
+            summaries.insert(0,"资料版本已更新，按当前原件重算。前后结果来自不同资料，不作为同源变更比较。")
+        elif prior and prior.get("artifacts") and tables:
+            before=[z for z in prior["artifacts"] if z["title"]!="与上轮差异"]
+            old={z["title"]:self.artifact(z["artifact_id"],sid)["rows"] for z in before}
+            delta=compare_turns(old, {title:payload["rows"]for title,payload in tables})
+            if delta["rows"]:
+                title="与上轮差异"
+                key=f"E{len(evidence)+1}"
+                evidence.append(dict(id=key,title=title,summary=delta["summary"],source_revision=rev,
+                    source_sha256=meta.source_sha256,material_hashes=[m["sha256"]for m in attachments]))
+                tables.append((title, dict(title=title,rows=delta["rows"],source_revision=rev,
+                    source_sha256=meta.source_sha256,sources=attachments,project_id=pid,session_id=sid,
+                    source_file=meta.source_file,sheet=meta.overrides.get("sheet_name"),evidence_id=key,
+                    previous_revision=session["revision"],previous_sources=[z["sha256"] for z in before])))
+                summaries.insert(0,delta["summary"])
+                steps.append("逐键对照上轮与本轮结果，变化项另表留存。")
         parts = []
         infeasible = any(v["evidence"].get("status") == "infeasible" for _, v in tools)
         guide = compose(decision, thread, allow_question=may_ask) if decision else None
@@ -320,7 +354,8 @@ class Assistant(Sources):
         if not evidence_brief and not constraint_issue:
             # No model or fallback provider can turn missing observations into a site finding.
             parts.append(brief.choices["consult"])
-        elif guide and guide.explanation and guide.explanation != brief.choices.get("check"):
+        elif (guide and guide.explanation and guide.explanation != brief.choices.get("check")
+              and not (review_actions.TITLE in by_title and guide.explanation==brief.choices.get("consult"))):
             parts.append(guide.explanation)
         if guide and guide.withheld:
             steps.append("数值以本地复算表为准，未引用模型生成的定量描述。")

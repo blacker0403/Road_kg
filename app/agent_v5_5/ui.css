@@ -128,3 +128,5 @@ td { white-space:pre-wrap; overflow-wrap:anywhere }
   #composer .row { gap:3px }
   #send { padding-inline:12px }
 }
+
+.auditText { white-space:pre-wrap; width:clamp(180px,34vw,310px); overflow-wrap:anywhere }

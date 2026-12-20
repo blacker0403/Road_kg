@@ -8,6 +8,7 @@ from statistics import median
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
+from .tabular_checks import direction_checks, field_checks, paired_thresholds, precision_columns, precision_plan
 from .tabular_evidence import build_evidence
 from .tabular_plan import (
     annotate_completeness, compile_plan, dimensions, geometry_counts, missing_lengths, operation_text,
@@ -34,6 +35,7 @@ ALIASES = {
     "起点m": ("start_m", "start_chainage_m", "起点桩号m", "起桩m"),
     "终点m": ("end_m", "end_chainage_m", "终点桩号m", "止桩m"),
     "长度m": ("length_m", "segment_length_m", "路段长度m", "检测长度m"),
+    "路面等级": (), "完工状态": ("项目状态", "施工状态"),
     "技术等级": ("technical_grade",), "签认状态": ("签认记录",),
     "温度": ("检测温度",), "车速": ("检测车速",), "标定状态": ("仪器标定状态",),
     **{"原表" + f + "等级": (f + "等级",) for f in SCORES},
@@ -93,7 +95,7 @@ def _missing_state(value):
     return "空白" if not raw else "不可用"
 
 
-def _normalize(source, index, columns):
+def _normalize(source, index, columns, precision=()):
     row = {}
     for key, val in source.items():
         if key not in columns:
@@ -116,6 +118,8 @@ def _normalize(source, index, columns):
         field, scale = mapping
         if field in DIST or field in FIELDS:
             origin = val
+            if field in precision:
+                row.setdefault("_raw", {})[field] = str(val).strip() if val is not None else None
             val = _number(val)
             if val is None:
                 row[field + "原始状态"] = _missing_state(origin)
@@ -280,7 +284,7 @@ def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
         keys.append("地区")
     base = len(keys)
     route_year = re.search("按(?:年度?|年份)[和、与]路线|按路线[和、与](?:年度?|年份)", text)
-    if not annual and (not route_year or "方向" in dimensions(text) or re.search("分方向|按方向|各方向|所有方向|路线[、和与]方向", text)) and re.search("方向|上下行|上行|下行|全幅", text):
+    if not annual and (not route_year or "方向" in dimensions(text) or re.search("双向|分方向|按方向|各方向|所有方向|路线[、和与]方向", text)) and re.search("方向|双向|上下行|上行|下行|全幅", text):
         keys.append("方向")
     if "车道" in dimensions(text) or re.search("按车道|各车道|分车道|不同车道|方向和车道|方向、车道", text):
         keys.append("车道")
@@ -395,6 +399,10 @@ def _delta(a, b):
     return _round(a - b, 8) if a is not None and b is not None else None
 
 
+def _change_direction(value):
+    return "待核" if value is None else "上升" if value > 0 else "下降" if value < 0 else "持平"
+
+
 def _annotate(rows, text, fields, warnings):
     """Keep original observations, including duplicates. Only join unambiguous keys."""
     if re.search("重复|同桩|同起点|起点.*冲突|起点.*矛盾|查重", text):
@@ -440,8 +448,9 @@ def _annotate(rows, text, fields, warnings):
                             if f == "PCI":
                                 comparable &= r.get("PCI口径") == last.get("PCI口径")
                             r[f + "相邻差"] = _delta(r.get(f), last.get(f)) if gap == 0 and comparable else None
+                            r[f + "相邻方向"] = _change_direction(r[f + "相邻差"])
                 last = r
-    if re.search("跨年|逐年|年度变化|变化|退化|衰减|衰变|趋势|断裂|突变|历年|两年|两期|劣化|下降|年度衔接", text):
+    if re.search("相邻年度|相邻年份|年度间|跨年|逐年|年度变化|变化|退化|衰减|衰变|趋势|断裂|突变|历年|两年|两期|劣化|下降|年度衔接", text):
         for key, group in _group(rows, (*DIM[1:], *DIST[:2])).items():
             if None in key[-2:]:
                 warnings.add("桩号不全的记录未跨年配对。")
@@ -477,6 +486,7 @@ def _annotate(rows, text, fields, warnings):
                             continue
                         change = _delta(r.get(f), previous.get(f))
                         r[f + "变化"] = change
+                        r[f + "变化方向"] = _change_direction(change)
                         r[f + "年均变化"] = _round(change / gap, 6) if change is not None and gap > 0 else None
                 previous = r
 
@@ -604,7 +614,15 @@ def _detail(rows, text, fields, warnings, *, selected=None):
     if re.search(r"\d分",text):
         point_scores.update(candidates)
         point_scores.update(left for left,_,_ in predicates)
+    precision = precision_plan(text, fields) if any("_raw" in row for row in rows) else {}
     for r in rows:
+        if "已完工" in text:
+            status = r.get("完工状态")
+            if status and status not in ("已完工", "完工", "已竣工", "竣工"):
+                continue
+            r["完工核查"] = "已完工" if status else "待核"
+        if precision:
+            precision_columns(r, precision)
         score_fields = {key for key in point_scores if key in SCORES and r.get(UNITS[key])}
         invalid_units = {key for key in score_fields if r[UNITS[key]] not in ("分","百分制","分值","点","分数")}
         if invalid_units:
@@ -739,7 +757,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     grade_request = _GRADE.search(q)
     fields = _metrics(supplement or _GRADE.sub("",q))
     plan = compile_plan(q, fields)
-    if not supplement and (plan.geometry_counts or "极差" in operations or
+    period_range = "极差" in operations and bool(re.search("相邻年|逐年变化|历年变化", operations))
+    if not supplement and (plan.geometry_counts or ("极差" in operations and not period_range) or
                            (any(f.endswith("原列") for f in fields) and re.search("合计|总和|求和",operations))):
         stats = True
     if re.search("不做(?:其他)?统计|只要原始", q) or (not supplement and "距离关联" in q):
@@ -753,7 +772,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                 break
     applicable = bool(plan.order or interval or window is not None or stats or fields or grade_request or _GEOMETRY.search(q) or ledger_requested(q)
                       or ("覆盖" in q and "补测" in q) or re.search(
-        "桩号|方向字段|原表|摘录|核对.*重复|重复检测|逐段|逐条|查表|检测记录|检测数据|衰变趋势|技术状况数据", q))
+        "已完工|双向|路面等级|桩号|方向字段|原表|摘录|核对.*重复|重复检测|逐段|逐条|查表|检测记录|检测数据|衰变趋势|技术状况数据", q))
     result = dict(applicable=applicable, complete=False, rows=[], evidence={}, warnings=[], summary="")
     if not applicable:
         return result
@@ -770,7 +789,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     except ValueError:
         return {**result, "summary": "筛选条件无效，未扩大查询范围。", "warnings": ["请核对筛选字段或区间。"]}
     columns = {}
-    data = [r for i, source in enumerate(rows, 1) if matches(r := _normalize(source, i, columns)) and within(r)
+    precision = precision_plan(q, fields) if not supplement else {}
+    data = [r for i, source in enumerate(rows, 1) if matches(r := _normalize(source, i, columns, precision)) and within(r)
             and (not pairs or (r.get("年份"), r.get("方向")) in pairs)]
     if not data:
         return {**result, "summary": "授权范围内无匹配记录。", "warnings": ["无可供核对的记录。"], "evidence": {"matched": 0}}
@@ -786,7 +806,10 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         warnings.add(f"未提供原表{grade_request[1]}等级列，不能按评分补填。")
     if not fields and not stats and not grade_request and not _GEOMETRY.search(q) and not re.search("不涉及指标|仅核对桩号|仅查方向|方向字段|病害类型", q):
         fields = [f for f in FIELDS if f in present]
-    if absent := [f for f in fields if f not in present]:
+    if "各分项指标数值" in q and not supplement:
+        fields = list(dict.fromkeys([*fields, *(f for f in SCORES if f in present)]))
+    absent = [f for f in fields if f not in present]
+    if absent:
         warnings.add("未提供字段：" + "、".join(absent) + "。")
     if any(r.get("_unit_missing") for r in data):
         warnings.add("桩号或长度缺少明确单位，未推定为米或公里。")
@@ -824,7 +847,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         hits = [r for r in data if "组均值" in r]
         output.extend(_detail(hits, "", fields, warnings))
     output.extend(aggregates)
-    extra_note = ""
+    checks, extra_note = paired_thresholds(q, data, fields, warnings)
+    output.extend(checks)
     derived = {}
     if window is not None:
         measured = [f for f in FIELDS if f in present] if "各项" in q or not _metrics(q) else _metrics(q)
@@ -853,6 +877,28 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                                "missing_after":sum(r["匹配状态"]=="缺后期" for r in paired),
                                "requires_origin_check":True}
     summary = [f"范围内 {len(data)} 条，" + (f"分 {len(aggregates)} 组。" if stats else f"结果 {len(output)} 条。")]
+    observed = [r for r in output if r.get("类型") == "逐行核查"]
+    summary.extend(field_checks(q, data, observed, fields, present, warnings))
+    if precision and observed:
+        summary.append("原值按表保留，各列直接从原值四舍五入，缺值不补零。")
+    if "双向" in q and (observed or aggregates):
+        summary.append(direction_checks(observed or selected, fields, DIM, UNITS, warnings))
+    if any(f+"均值" in g for g in aggregates for f in fields):
+        summary.append("等权均值以组内各指标有效记录数为分母，零值计入。")
+    if any(f+"加权均值" in g for g in aggregates for f in fields):
+        summary.append("长度加权均值以各指标有值且长度为正的有效长度之和为分母。")
+    if period_range:
+        for f in fields:
+            trend = evidence.get("trend", {}).get(f)
+            if not trend:
+                warnings.add(f"{f}缺少同一可比区间的年度序列。")
+                continue
+            nums = [r[f] for r in data if r.get(f) is not None]
+            changes = [r[f+"变化方向"] for r in observed if r.get(f+"变化") is not None]
+            consistent = "一致" if len(set(changes)) == 1 else "不一致"
+            if len(changes) != len(data)-1 or len(changes)<2 or trend["missing_years"]:
+                consistent = "待核"
+            summary.append(f"观测期{f}极差{_delta(max(nums), min(nums)):g}分，逐年变化方向{consistent}。")
     if subset:
         summary.append(f"筛选命中{len(selected)}条，按命中记录统计。")
     if plan.whole and details and stats and detail_rows is not None and (n_hits:=sum(r.get("类型")=="逐行核查" for r in detail_rows)) < len(data):
@@ -864,7 +910,12 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     if grade := _GRADE.search(q):
         label = "原表"+grade[1]+"等级"
         filled = sum(bool(r.get(label)) for r in data)
-        summary.append(f"{label}已填{filled}条、未填{len(data)-filled}条。等级沿用原列，不由评分反推。")
+        if label in present:
+            summary.append(f"{label}已填{filled}条、未填{len(data)-filled}条。等级沿用原列，不由评分反推。")
+        else:
+            summary.append(f"未提供{label}列，不能按评分补填。")
+            for r in observed:
+                r[label+"填报"] = "未提供列"
     if any(r.get("签认核查") for r in output):
         summary.append("有值未见签认页的先核归档，空白项先查是否实测，再决定补测。")
     if any("应急判定" in r for r in output):
@@ -904,7 +955,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     if aggregates and any(len(group) > 1 and None not in key[-2:]
                           for key, group in _group(selected, (*DIM,*DIST[:2])).items()):
         summary.append("同年同方向同车道同区间有多条原始记录，按记录计，未去重。")
-    if not stats and "差值" in q and "相邻" in q:
+    if not stats and any("前段行号" in r for r in output):
         summary.append("相邻差按后段减前段计算。")
     if not stats and any("年度衔接" in r for r in output) and not ("差值" in q and "变化" not in q):
         summary.append("变化按本期减前期计算，年均变化按实际间隔年数折算。")
@@ -922,7 +973,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
             if re.search("偏差|误差|检测方法|口径变更",q):
                 summary.append("仅凭年度序列不能归因于检测偏差，需核方法版本、校准记录与同桩复测。")
     if fields and not stats:
-        summary.append("、".join(f"{f}有效{v}条" for f, v in evidence["valid"].items()) + "。")
+        summary.append("、".join(f"{f}未提供字段" if f in absent else f"{f}有效{v}条"
+                                for f, v in evidence["valid"].items()) + "。")
     if extra_note:
         summary.append(extra_note)
     if (not stats or "距离" in q) and window is None and not partial_bridge:

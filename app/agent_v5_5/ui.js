@@ -100,9 +100,26 @@ const tableLayout = new ResizeObserver(entries => {
 
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
-  if (!columns.includes("组合") || !columns.includes("核验")) return columns;
-  const first = ["组合", "核验", "用户点选", "目标优选", "余量", "资源", "资源单位", "效果", "效果单位", "负担", "负担单位"];
+  let first;
+  if (columns.includes("未核字段") && columns.includes("核查事项")) {
+    first = ["行号", "核查事项", "核验状态", "未核字段", "用户补充待核", "建议复核岗位", "复核办法", "等级对照", "PQI减PCI"];
+  } else if (columns.includes("方案") && columns.includes("费用元")) {
+    first = ["方案", "核查项", "年份", "来源", "覆盖米", "费用元", "追加费用元", "年度预算元", "余额元", "较首项差额元"];
+  } else if (columns.includes("组合") && columns.includes("核验")) {
+    first = ["组合", "核验", "用户点选", "目标优选", "余量", "资源", "资源单位", "效果", "效果单位", "负担", "负担单位"];
+  } else return columns;
   return [...first.filter(key => columns.includes(key)), ...columns.filter(key => !first.includes(key))];
+}
+
+function reviewJump(item, box) {
+  const target = box.querySelector(".scroll");
+  if (!target || item.title !== "委托事项逐段核验") return null;
+  const jump = element("button", "查看逐段核验 ↓", "worksheetJump");
+  jump.onclick = () => {
+    target.focus({preventScroll:true});
+    box.scrollIntoView({block:"start"});
+  };
+  return jump;
 }
 
 function worksheetJump(item, box) {
@@ -147,7 +164,8 @@ function artifact(item) {
         const value = Object.hasOwn(record, field) ? record[field] : null;
         const cell = row.insertCell();
         cell.textContent = value == null ? "—" : typeof value === "boolean" ? (value ? "是" : "否") : String(value);
-        if (field === "核验" || (value === true && ["用户点选", "目标优选"].includes(field))) cell.className = "emphasis";
+        if (["未核字段","复核办法","用户补充待核"].includes(field)) cell.classList.add("auditText");
+        if (field === "核验状态" || field === "核验" || (value === true && ["用户点选", "目标优选"].includes(field))) cell.className = "emphasis";
       }
     }
     scroll.append(table);
@@ -199,7 +217,7 @@ function showResult(turn, result, message) {
   const answer = turn.querySelector(".answer");
   for (const item of result.artifacts || []) {
     const box = artifact(item);
-    const jump = worksheetJump(item, box);
+    const jump = worksheetJump(item, box) || reviewJump(item, box);
     if (jump) answer.before(jump);
     turn.append(box);
   }

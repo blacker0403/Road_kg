@@ -1,0 +1,190 @@
+"""A model selects local read-only joins. No model-supplied field, value, path or assertion."""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from decimal import Decimal
+import re
+
+from .diagnosis import _score
+from .tabular import _text
+
+TITLE = "委托事项逐段核验"
+_LOCATION = ("行号","原表行号","文件物理行号","年份","路线","管理段","地区","方向","车道","起点m","终点m","长度m")
+_SCORES = ("PQI","PCI","RQI","RDI","PBI","SRI","PSSI")
+_LABELS = ("路面","构造物","技术等级","原表PQI等级","原表PCI等级")
+_MISSING = {"","空白","—","-","－","未提供","未记录","未知","缺测","未检测","未核","公式结果不可用"}
+
+
+@dataclass(frozen=True)
+class Review:
+    fields: tuple[str,...]
+    owner: str
+    rule: str
+    action: str
+
+
+# Each requirement specifies evidence to inspect, not a predicate authorizing work.
+REVIEWS = {
+    "分项一致性": Review(("PQI","PCI","RQI","原表PQI等级","原表PCI等级"), "检测复核岗",
+        "比对原列等级及分项差，综合分与分项不同不证明错评。", "复核原始病害量、评分版本和分项权重，再复算综合分。"),
+    "属性更正": Review(("路面","构造物","竣工路面类型","资产构造物","现场核实单"),"资产与现场复核岗",
+        "表面分数不能证实结构或构造物标错。保留原归类，未核前不据此更改工法。","对齐竣工图、桥涵台账与现场定位，核准后另立更正版本。"),
+    "预防养护": Review(("PCI","RQI","现场病害类型","病害深度","结构检测结论","适用判据"),"养护技术岗",
+        "表面指标只支持初筛。若结构稳定、病害浅且符合适用条件，可比较预防处治。若有深层损坏，转入修复调查。",
+        "逐段核裂缝深度、变形、排水和承载，再核对候选工法的适用范围。"),
+    "结构与工艺": Review(("路面","基层类型","结构层厚度","弯沉原列","结构检测结论","材料试验"),"结构检测岗",
+        "面层名称不能代替基层类型。基层稳定时比较表层修复与再生材料适配，承载不足时先核补强或基层处治。",
+        "分结构和接缝位置布设同桩检测，核温度、荷载及设备口径，再以钻芯、承载与材料试验复核。"),
+    "寿命与处治路径": Review(("弯沉原列","车辙深度","轴载","交通量","结构检测结论","恢复幅度","衰减参数","失效界限"),"规划与结构检测岗",
+        "补强路径先核承载不足和结构恢复。铣刨加铺路径先核病害是否限于面层。按同一失效界限比较达到界限的时间。",
+        "先按方向核轴载和重车占比，配对历年实测弯沉、车辙及干预时间。缺多期实测和恢复参数时不报寿命差。"),
+    "缺测与补测": Review(("检测批次","检测日期","原始记录编号","检测单位","复核记录"),"检测资料岗",
+        "区分未测与未归档。有批次底稿先追档核值，确认未测或原记录不可恢复时列入补测。", "按同址、同向、同车道和测年核原始记录。资料岗追档，检测岗复测，复核岗确认入库。"),
+    "荷载与归因": Review(("轴载","重车比例","交通量","结构类型","施工日期","养护记录","检测方法"),"交通调查与检测岗",
+        "同向同结构匹配低荷载对照，比较单位时间降幅。缺轴载、同期干预及对照不能分离荷载、老化或测量影响。",
+        "优先复测降幅大的分项。若荷载增长与持续超出对照的降幅同时成立，再评估加密频次。"),
+    "档案与版本": Review(("档案编号","归档版本","原始记录编号","变更日期","变更依据","复核记录"),"档案岗",
+        "检测年份不代表改造时间。分别查变更前后分项原件、版本、生效日期和接收记录。","按路线方向、车道和区间双向追溯，补齐缺版后再合并索引，原值独立保留。"),
+    "结构清单对照": Review(("基层类型","结构层厚度","年报结构层类型","竣工图编号"),"年报复核岗",
+        "面层与结构层分列。逐行核竣工图和年报基础信息，任一侧缺失均不能判一致。","按层位记录材料与厚度，核改造时间、年报版本和变更依据。"),
+    "独立签认": Review(("资料来源","出具单位标识","报告编号","抽检委托依据","复核人","签认授权"),"质量复核岗",
+        "来源或授权待核时暂不作为独立签认依据。自检与独立抽检分列。来源无法追溯、角色冲突或关键数据异常时启动独立复核。",
+        "回查盖章报告、委托关系、抽样单和授权范围。由独立复核岗核实原始记录或组织同点复测。"),
+    "完工与责任": Review(("项目编号","施工日期","完成状态","验收批次","验收凭证","责任条款","责任起止日"),"合同及验收岗",
+        "检测年、施工年与验收年分列。缺验收和责任条款时不以检测年判完工、归属年度或费用责任。","分项目对齐验收、移交与缺陷责任期，再按发生时点和有效条款核定归属。"),
+    "计划执行偏差": Review(("项目编号","计划内容","计划工期","计划起点m","计划终点m","完成内容","实际工期","验收凭证"),"计划复核岗",
+        "以原计划清单为母表，按项目核内容及全区间，另列交集、计划未实施与计划外部分。","核变更单生效时间、应急任务和实际完成凭证，再区分批准调整与未解释偏离。"),
+    "估算与结算": Review(("施工图预算","检测估值","工程量单位","金额单位","计量记录","变更单","支付凭证"),"造价复核岗",
+        "偏差按检测估值减施工图预算，偏差率以非零同口径预算为分母。估值仅作对照，不代替支付结算。",
+        "先核净工程量和单价口径。按有效变更单分出合理增减，未配对的计量与签认差异列为待核，按约定幅度复查。"),
+    "资金与分期": Review(("项目编号","分配额度","实施年度","施工窗口","养护措施","措施单价","净工程量"),"资金计划岗",
+        "先查分段额度和窗口。确认未获资金的项目后置，额度未知另列，不能据年度总额认定分段可用。",
+        "同一作业面先核重合量和工序依赖。分开列资金缺口、计划量与覆盖量，再按年度和可实施性复核。"),
+    "设计与复测": Review(("设计指标","设计目标值","验收值","验收日期","检测方法","施工日期"),"设计与验收岗",
+        "按同一指标和口径比较设计、验收与复测。恢复差为复测减处治前值，设计偏差为复测减设计目标。","核时点和评分版本。只用有对应目标与可比复测值的单元计算达标率，另列未核数量。"),
+    "标准适用": Review(("路面","技术等级","标准版本","适用条款","审核状态"),"规范复核岗",
+        "仅作随件字段对照。节选提到调查方式或指标名，不能推出完整指标清单或工法门槛。","逐条定位版本、原文、适用对象和审核状态。缺项先核条文适用条件，再确定是否漏测。"),
+}
+FIELDS = frozenset(k for spec in REVIEWS.values() for k in spec.fields)
+_IDENTITIES = {"复核人","检测单位","出具单位标识","签认授权"}
+
+
+def work_list(raw, allowed):
+    if not isinstance(raw,list) or len(raw)>2 or not all(type(k) is str and k in allowed and k in REVIEWS for k in raw):
+        return ()
+    return tuple(dict.fromkeys(raw))
+
+
+def _present(row,key):
+    if key in _SCORES:
+        return _score(row,key) is not None
+    return _text(row.get(key)) not in _MISSING
+
+
+def _score_card(row, item):
+    for metric in _SCORES:
+        if metric in row:
+            item[metric] = _score(row,metric)
+    for left,right in (("PQI","PCI"),("RQI","PCI")):
+        a,b = item.get(left),item.get(right)
+        if a is not None and b is not None:
+            item[left+"减"+right] = float(Decimal(str(a))-Decimal(str(b)))
+    p,q = "原表PQI等级","原表PCI等级"
+    different = _text(row.get(p)) != _text(row.get(q))
+    item["等级对照"] = ("原列分级不同" if different else "原列分级相同") if all(
+        _present(row,k) for k in (p,q)) else "原等级不齐，未反推"
+
+
+def _pair(row,item,name):
+    pairs = {"属性更正":(("路面","竣工路面类型"),("构造物","资产构造物")),
+             "结构清单对照":(("基层类型","年报结构层类型"),)}
+    for a,b in pairs.get(name,()):
+        item[a+"对照"] = ("同名" if _text(row[a])==_text(row[b]) else "原列不同，核对口径") if (
+            _present(row,a) and _present(row,b)) else "两侧未配齐"
+    if name == "估算与结算" and all(_present(row,k) for k in ("工程量单位","施工图预算","检测估值")):
+        from .tabular import _number
+        budget,value = (_number(row[k]) for k in ("施工图预算","检测估值"))
+        if budget is not None and value is not None and budget>=0 and value>=0 and _text(row.get("金额单位")) in {"元","万元"}:
+            item["偏差"] = round(value-budget,6)
+            item["金额单位"] = row["金额单位"]
+            item["偏差率百分数"] = round((value-budget)*100/budget,4) if budget else None
+
+
+def _corrections(requests,rows):
+    """Keep a uniquely identified, bounded user statement separate from the source."""
+    refs = Counter(_text(r.get("行号")) for r in rows)
+    claims = defaultdict(list)
+    for turn in requests[1:]:
+        for clause in re.split(r"[，,；;。\n]",turn):
+            if not 1<=len(clause)<=120:
+                continue
+            for ref in re.findall(r"摘\d+|第\d+行",clause):
+                if refs[ref]==1:
+                    claims[ref].append(clause)
+    return claims
+
+
+def execute(actions,rows,requests):
+    """Return a table of audit prerequisites. Presence does not verify a document."""
+    tasks = work_list(list(actions),REVIEWS)
+    if not rows or not tasks:
+        return None
+    notes, output = [], []
+    corrections = _corrections(requests,rows)
+    for name in tasks:
+        spec = REVIEWS[name]
+        missing = Counter()
+        different = 0
+        for r in rows:
+            item = {k:r[k] for k in (*_LOCATION,*_LABELS) if k in r}
+            item.update(核查事项=name,建议复核岗位=spec.owner)
+            absent = [k for k in spec.fields if not _present(r,k)]
+            if name=="缺测与补测":
+                measured = [k for k in _SCORES if k in r or k in requests[0]]
+                unavailable = [k for k in measured if not _present(r,k)]
+                item["缺测指标"] = "、".join(unavailable) or "所核列未见空值"
+                item["追查路径"] = ("先核批次原件，无法恢复时补测" if unavailable else "保留原列，核实来源")
+                absent.extend(unavailable)
+            for k in spec.fields:
+                if _present(r,k) and k not in _SCORES:
+                    item[k] = "有登记，权限待核" if k in _IDENTITIES else r[k]
+            missing.update(absent)
+            item.update(未核字段="、".join(absent) or "列值齐，原件待核",
+                        核验状态="缺字段待核" if absent else "记录齐，待核原件",复核办法=spec.action)
+            claim = corrections.get(_text(r.get("行号")))
+            if claim:
+                item["用户补充待核"] = "；".join(claim[-3:])
+            _score_card(r,item)
+            _pair(r,item,name)
+            different += item["等级对照"]=="原列分级不同"
+            output.append(item)
+        headline = f"{name}逐段核验{len(rows)}条。"
+        if name in ("分项一致性","预防养护"):
+            headline += f"原列PQI与PCI等级不同{different}条。"
+        if missing:
+            headline += "待核字段及缺项数为"+"、".join(f"{k} {n}条" for k,n in missing.most_common(7))+"。"
+        else:
+            headline += "字段有记录，原件及适用性仍待核。"
+        notes.append(headline + spec.rule + spec.action)
+    return dict(applicable=True,complete=False,rows=output,summary="\n".join(notes),
+                warnings=[],evidence={"row_count":len(output),"needs_review":True})
+
+
+def catalogue(requests):
+    """Rank operations by overlap with their own evidence descriptors, without inspecting data.
+
+    Prioritize exact field phrases. Generic titles remain available for paraphrases.
+    """
+    def grams(text):
+        words = re.findall(r"[一-龥]+",text)
+        return {word[i:i+2] for word in words for i in range(len(word)-1)}
+    query = grams(" ".join(requests))
+    docs = {name:grams(" ".join((name,*r.fields,r.rule,r.action))) for name,r in REVIEWS.items()}
+    frequency = Counter(term for doc in docs.values() for term in doc)
+    def relevance(name):
+        subject = REVIEWS[name]
+        lexical = sum(1/frequency[k] for k in query & docs[name])
+        anchored = sum(len(k) for k in subject.fields if len(k)>=3 and not k.isascii() and any(k in q for q in requests))
+        return lexical + anchored
+    return sorted(REVIEWS,key=relevance,reverse=True)

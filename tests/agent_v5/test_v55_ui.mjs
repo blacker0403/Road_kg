@@ -209,3 +209,31 @@ for (const [width, timezoneId, expected] of [
   }
   if (process.env.UI_PREVIEW) await page.screenshot({path:process.env.UI_PREVIEW+"/worksheet-"+width+".png"});
 });
+
+test("V5.5 review preview preserves source fields and keyboard navigation", async t => {
+  const browser = await chromium.launch({channel:process.env.CHROME_CHANNEL || "chrome", headless:true});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:390,height:844}, serviceWorkers:"block"});
+  page.setDefaultTimeout(5000);
+  const item = {title:"委托事项逐段核验",row_count:1,preview:[
+    {路线:"示例",行号:"甲",核查事项:"结构与工艺",未核字段:hostile,核验状态:"待核",复核办法:"保留原件"}]};
+  const sessions = [{session_id:"s0",project_id:"empty",title:"复核"}];
+  const turns = [{message:"复核工艺",result:{delivery_status:"partial",answer:"按原件核对。",artifacts:[item]}}];
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== base) return route.abort();
+    if (assets.has(url.pathname)) return route.fulfill({path:assets.get(url.pathname)});
+    const data = new Map([["/health",{mode:"offline"}],["/projects",{projects:[{project_id:"empty",display_name:"测试",materials:[]}]}],
+      ["/sessions",{sessions}],["/sessions/s0",{...sessions[0],turns}]]).get(url.pathname.replace("/api/v5_5",""));
+    return data ? route.fulfill({json:data}) : route.abort();
+  });
+  await page.goto(base);
+  await page.click("#menu");
+  await page.locator("#history button").click();
+  await page.getByRole("button",{name:"查看逐段核验 ↓"}).press("Enter");
+  assert.ok(await page.locator(".scroll").evaluate(el => document.activeElement === el));
+  assert.deepEqual(await page.locator("th").allTextContents(),["行号","核查事项","核验状态","未核字段","复核办法","路线"]);
+  assert.equal(await page.locator(".auditText").first().textContent(),hostile);
+  assert.equal(await page.locator("img").count(),0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),390);
+});

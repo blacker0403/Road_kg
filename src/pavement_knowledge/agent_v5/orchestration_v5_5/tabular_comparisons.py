@@ -320,6 +320,7 @@ def explain_results(question, rows, output, fields, evidence, warnings):
             r["方向比对"] = "待核" if not planning or not r.get("方向") else "一致" if planning == r["方向"] else "不一致"
             missing += int(r["方向比对"] == "待核")
         if missing:
+            notes.append("缺少可配对的规划方向或检测方向，无法确认是否误用。")
             warnings.add("缺少可配对的规划或检测方向，不能确认是否将单向数据用于双向。")
         notes.append(f"方向对照{len(details)}条，待核{missing}条。")
     if "病害类型" in question and "更正" in question:

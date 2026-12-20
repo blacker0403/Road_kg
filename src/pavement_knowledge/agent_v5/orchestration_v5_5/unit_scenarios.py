@@ -7,7 +7,8 @@ import re
 
 from .diagnosis import _score
 from .scenario_checks import _count, _groups, _result
-from .scenario_quantities import _disjoint
+from .scenario_quantities import _disjoint, _area, _SYMMETRY, _DIRECTION_RATE
+from .cost_scopes import intervals, restrict, ratio_of, dated_costs, changes
 from .worksheet import _fmt, _num, _replay
 
 _N = r"\d+(?:\.\d+)?"
@@ -106,7 +107,7 @@ def _parameters(text):
                 if _PRICE.search(phrase, quote.end()) and (name or quote[1] or quote[4] or _BUDGET.search(prefix)):
                     raise ValueError("同一分句有多项报价，需明确各方案及变更关系。")
                 before, raw, currency, after = quote.groups()
-                if before and after or phrase[quote.end():].startswith("/"):
+                if before and after or phrase[quote.end():].startswith(("/", "·", "⋅", "每年", "每月")):
                     raise ValueError("单价分母冲突或单位不支持，需核对计价口径。")
                 rate = _Rate(_num(raw) * (10000 if currency == "万元" else 1), before or after or "")
                 if _BUDGET.search(prefix):
@@ -118,10 +119,20 @@ def _parameters(text):
                 if not rate.unit and not (name and re.search("投入|造价|费用|成本|投资", prefix)):
                     continue
                 label = _label(prefix) or current
+                if not label and ("单价" in prefix or rate.unit=="平方米"):
+                    label = "单项"
                 if not label or label in {"上行", "下行", "桥梁段", "路基段", "隧道段"}:
                     continue
                 current = label
                 plan = plans.setdefault(current, _Plan())
+                if plan.rate is not None and plan.rate!=rate:
+                    # Replacing an established quote requires an affirmative assignment,
+                    # not a second mention, comparison or disputed proposal.
+                    action = prefix.partition(label)[2]
+                    if action.startswith(("不改","不调","维持","保持")):
+                        continue
+                    if not (_REPLACE.search(action) or change or action in ("单价","单价为","报价为")):
+                        raise ValueError("同一方案报价不唯一，未明确替换关系。")
                 plan.rate = rate
                 if "先" in prefix:
                     plan.staged = True
@@ -183,7 +194,7 @@ def _money(amount):
     return _fmt(amount / 10000) + "万元"
 
 
-def _evaluate(label, plan, units, length, area, width, budget, test, annual, out, notes, warnings):
+def _evaluate(label, plan, units, length, area, width, budget, test, annual, out, notes, warnings, ratio):
     rate = plan.rate
     ceiling = budget.amount(length, area) if budget else None
     item = dict(核查项="方案对照", 来源="委托假设", 方案=label, 全范围长度米=length, 全范围预算元=ceiling,
@@ -197,14 +208,14 @@ def _evaluate(label, plan, units, length, area, width, budget, test, annual, out
         coverage = _ZERO
         for row in units:
             meters = _num(row["长度m"])
-            size = meters * width if width else None
+            size = meters * width * ratio if width else None
             hit, reason = _exclude(plan, row)
             pending += hit is None
             excluded += hit is True
             if hit is False:
                 coverage += meters
             detail = dict(核查项="分段试算", 来源=str(row.get("行号", "待核")), 方案=label,
-                          年份=row["年份"], 长度米=meters, 宽度米=width, 面积平方米=size,
+                          年份=row["年份"], 起点米=row["起点m"], 终点米=row["终点m"], 长度米=meters, 宽度米=width, 面积平方米=size,
                           路面=row.get("路面"), 排除条件=plan.exclusion, 排除命中=hit if plan.exclusion else None, 排除依据=reason,
                           费用元=rate.amount(meters, size) if by_unit and hit is False else None,
                           分段预算元=budget.amount(meters, size) if budget and budget.unit else None)
@@ -216,7 +227,7 @@ def _evaluate(label, plan, units, length, area, width, budget, test, annual, out
         coverage = None
         warnings.append("缺逐段指标，无法确认排除条件和可覆盖范围。")
     if plan.exclusion and coverage != length:
-        area = width * coverage if width and coverage is not None else None
+        area = width * coverage * ratio if width and coverage is not None else None
     first = rate.amount(coverage, area) if rate else None
     if plan.piece_length is not None:
         first *= plan.pieces
@@ -232,7 +243,7 @@ def _evaluate(label, plan, units, length, area, width, budget, test, annual, out
     limit = budget.amount(coverage, area) if budget else None
     balance = limit - first if limit is not None and first is not None else None
     feasible = None if balance is None or pending or plan.staged or (plan.exclusion and not coverage) else balance >= 0
-    item.update(覆盖米=coverage, 面积平方米=area, 宽度米=width, 排除段数=excluded, 待核段数=pending,
+    item.update(计量比例=ratio, 每米宽费用元=coverage*rate.yuan*ratio if coverage and rate and rate.unit=="平方米" else None, 覆盖米=coverage, 面积平方米=area, 宽度米=width, 排除段数=excluded, 待核段数=pending,
                 首期含复测元=first, 费用元=total, 同范围预算元=limit, 余额元=balance, 预算可行=feasible)
     if annual or plan.life:
         if plan.life and 0 < plan.life[0] <= plan.life[1]:
@@ -246,6 +257,8 @@ def _evaluate(label, plan, units, length, area, width, budget, test, annual, out
     if not rate:
         warnings.append(f"{label}缺报价，不能判定费用或预算可行性。")
     elif first is None:
+        if item["每米宽费用元"] is not None:
+            notes.append(f"{label}每米计价宽度{_fmt(item['每米宽费用元'])}元。")
         warnings.append(f"{label}计价缺同口径工程量，面积单价需面积或长度与计价宽度。")
     else:
         notes.append(f"{label}{'首期' if plan.staged else '合计'}{_money(first)}。")
@@ -261,27 +274,72 @@ def _evaluate(label, plan, units, length, area, width, budget, test, annual, out
     return item
 
 
+def _owned(out, notes, warnings):
+    result = _result(out, notes, warnings)
+    if result["applicable"]:
+        result["evidence"]["owns_unit_costs"] = True
+    return result
+
+
 def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
     """Isolate user assumptions from attachment text and from structured worksheet tools."""
     text = _normalise(_replay(question, followups))
     out, notes, warnings = [], [], []
-    if not re.search(r"元/|每百米|每公里|每平方米|年均(?:养护)?成本|费用效益|(?:造价|投入)约?\d|互斥", text):
+    if not re.search(r"元/|每米|每百米|每公里|每平方米|年均(?:养护)?成本|费用效益|(?:造价|投入)约?\d|互斥", text):
         return _result([], [], [])
-    if re.search(r"预算单价|上下行对称|各路段长度均按|年分析期|每公里(?:造价)?约[\d.]+万元但有效期|总费用[\d.]+万元?|补测单价每公里", text):
+    if re.search(r"预算单价|各路段长度均按|年分析期|每公里(?:造价)?约[\d.]+万元但有效期|总费用[\d.]+万元?|补测单价每公里", text):
         return _result([], [], [])
     try:
-        plans, budget, test = _parameters(text)
-        if len(plans) < 2 and not (plans and any(p.rate and p.rate.unit == "平方米" for p in plans.values())):
-            return _result([], [], [])
+        directional = _DIRECTION_RATE.search(text)
+        symmetric = _SYMMETRY.search(text)
         if any(len({str(r[k]) for r in rows if r.get(k)}) > 1 for k in ("项目ID", "project_id")):
             raise ValueError("不同项目不能共用工程量。")
+        spans = intervals(text)
+        ratio = ratio_of(text)
+        if "第" in text and ("变更为" in text or "申请增加" in text):
+            groups = _groups(rows)
+            if groups and not _disjoint(groups, warnings):
+                return _owned([], [], warnings)
+            if changes(text, [g[-1] for g in groups], _count, out, notes, warnings):
+                return _owned(out, notes, warnings)
+        if (directional or symmetric) and "元/平方米" in text:
+            rows, _ = restrict(text, rows, spans[:1])
+            groups = _groups(rows)
+            if not groups or not _disjoint(groups, warnings):
+                return _owned([], [], warnings or ["缺方向计价行。"])
+            _area(text, groups, out, notes, warnings, ratio=ratio)
+            return _owned(out,notes,warnings)
+        plans, budget, test = _parameters(text)
+        timed = bool(re.search(r"追加|日常养护年费用|每年日常养护|年度[^，,。；;]{0,12}预算",text))
+        if not timed and len(plans)<2 and not any(
+                p.rate and (p.rate.unit=="平方米" or spans or ratio!=1) for p in plans.values()):
+            return _result([], [], [])
+        rows, span_length = restrict(text, rows, spans[-1:] if timed else spans)
         groups = _groups(rows)
         if groups and not _disjoint(groups, warnings):
-            return _result([], [], warnings)
+            return _owned([], [], warnings)
         units = [g[-1] for g in groups]
-        width = _measure(text, "宽度|净宽|路面宽", "米")
+        dimensions = {}
+        common_widths = []
+        for clause in re.split(r"[，,。；;\n]",text):
+            width = _measure(clause,"宽度|净宽|路面宽","米")
+            if width is None:
+                continue
+            if width <= 0:
+                raise ValueError("方案宽度须为正。")
+            if described := _NAME.search(clause):
+                dimensions[described[0]]=width
+            else:
+                common_widths.append(width)
+        width = common_widths[-1] if common_widths else None
         area = _measure(text, "面积", "平方米")
         length = _measure(text, "总长|全长|长度", "公里|米")
+        if dimensions and (area is not None or timed or not dimensions.keys()<=plans.keys()):
+            raise ValueError("分方案宽度未与面积或年份唯一配对。")
+        if span_length is not None:
+            if length is not None and length != span_length and not timed:
+                raise ValueError("声明长度与计价区间不一致。")
+            length = span_length
         if units:
             observed = sum(_num(r["长度m"]) for r in units)
             if length is not None and observed != length:
@@ -291,6 +349,14 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
             if not width or area is not None and area != width * length:
                 raise ValueError("宽度无效或计价面积与长度乘宽度不一致，需核对工程量。")
             area = width * length
+        if ratio!=1 and any(p.rate and p.rate.unit!="平方米" for p in plans.values()):
+            raise ValueError("计量比例需明确绑定面积或长度，未跨单位套用。")
+        if area is not None:
+            area *= ratio
+        if timed and dated_costs(text, _PRICE, spans, length, area, budget, out, notes, warnings):
+            return _owned(out, notes, warnings)
+        if not plans:
+            return _result([], [], [])
         for plan in plans.values():
             if plan.piece_length is not None and (plan.pieces < 1 or plan.piece_length * plan.pieces != length):
                 raise ValueError("分段长度合计与全段范围未配对，不能直接比价。")
@@ -305,8 +371,11 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
         if test is not None:
             notes.append(f"先检测再决策时，各方案首期仅加一次复测费{_money(test)}。")
             notes.append("若无紧急风险且窗口允许，先检测定位薄弱段再定范围；有即时风险时先现场核查。")
-        items = [_evaluate(k, p, units, length, area, width, budget, test, annual, out, notes, warnings)
-                 for k, p in plans.items()]
+        items=[]
+        for k,p in plans.items():
+            w=dimensions.get(k,width)
+            measured=length*w*ratio if k in dimensions and length is not None else area
+            items.append(_evaluate(k,p,units,length,measured,w,budget,test,annual,out,notes,warnings,ratio))
         base = items[0]
         for item in items:
             for key, delta in (("首期含复测元", "首期较首项差额元"), ("费用元", "较首项差额元")):
@@ -323,7 +392,4 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
             warnings.append("缺同口径恢复量和持续时间，不能据费用差认定净效益。")
     except (ArithmeticError, KeyError, TypeError, ValueError) as exc:
         warnings.append(str(exc) if isinstance(exc, ValueError) and str(exc).endswith("。") else "计价范围或参数待核。")
-    result = _result(out, notes, warnings)
-    if result["applicable"]:
-        result["evidence"]["owns_unit_costs"] = True
-    return result
+    return _owned(out, notes, warnings)

@@ -22,6 +22,7 @@ from .private_qwen import database
 from .review import BUSINESS_FIELDS
 from .dossiers import DOSSIER_FIELDS
 from .anchors import EXCERPT_FIELDS
+from .review_actions import FIELDS as REVIEW_FIELDS
 from .import_checks import csv_lines, excel_cells, metric_aliases, unit_hints
 
 # The imported view is canonical for validated numbers and metre conversion. The raw side
@@ -78,7 +79,7 @@ def _read_table(store, meta):
     for normalized in view:
         index = normalized["source_row"]
         original = raw[index - (1 if path.suffix.lower() == ".parquet" else 2)]
-        record = {k: v for k, v in original.items() if k not in aliases and (k in BUSINESS_FIELDS or k in DOSSIER_FIELDS or k in EXCERPT_FIELDS or k in _COMPARISON or (k not in cols and _key(k) in NAMES))}
+        record = {k: v for k, v in original.items() if k not in aliases and (k in BUSINESS_FIELDS or k in REVIEW_FIELDS or k in DOSSIER_FIELDS or k in EXCERPT_FIELDS or k in _COMPARISON or (k not in cols and _key(k) in NAMES))}
         for col, dest in cols.items():
             field, _, year = dest.partition("@")
             if year and str(normalized["as_of_year"]) != year:

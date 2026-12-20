@@ -5,6 +5,7 @@ import re
 from decimal import Decimal
 
 from .tabular import _text
+from .diagnosis import _score
 from .worksheet import _fmt, _num
 
 N = r"\d+(?:\.\d+)?"
@@ -68,6 +69,11 @@ def _costs(text, out, notes, warnings):
         out.append(dict(核查项="假设预算差额",来源="委托假设",计划万元=planned,批复万元=approved,
                         计划减批复万元=planned-approved))
         notes.append(f"计划减批复为{_fmt(planned-approved)}万元。按批复控制，优先保留必要作业，延期会延后效果。")
+        if "压缩" in text and ("延期" in text or "延至" in text):
+            for option,retained in (("压缩至批复",approved),("整体延期",Decimal(0))):
+                out.append(dict(核查项="资金调整",来源="委托假设",安排=option,本年保留万元=retained,
+                                可释放上限万元=approved-retained,实际可调剂万元=None))
+            notes.append(f"压缩至批复后未释放已批额度。整体延期最多释放{_fmt(approved)}万元，次年须另核资金、工期与延误风险。")
         warnings.append(f"差额不代表可调剂资金。即使整体延期，也只能核实批复{_fmt(approved)}万元中的未占用部分。")
     labour = re.findall(rf"([\u4e00-\u9fa5]{{1,15}})需({N})个?工日[、，,]每工日({N})元",text)
     for raw,days,price in labour:
@@ -92,42 +98,83 @@ def _costs(text, out, notes, warnings):
             warnings.append("调查提供诊断证据，不能折算为实施工程的延寿效果。")
 
 
-def _area(text, units, out, notes, warnings):
-    prices = {d:_num(p) for d,p in re.findall(rf"(上行|下行)({N})元/(?:m²|平方米|m2)",text)}
+_SYMMETRY = re.compile(r"(?:上下行|完全|假设的?[上下]行)(不?对称)")
+_DIRECTION_RATE = re.compile(rf"(上行|下行)(?:单价)?(?:为|改为|调整为|按)?([-−负]?{N})(万元|元)/([a-zA-Z²0-9]+|平方米|[一-龥])")
+
+
+def _area(text, units, out, notes, warnings, *, ratio=Decimal(1)):
+    prices = {}
+    symmetry = _SYMMETRY.findall(text)
+    mirror = bool(symmetry and symmetry[-1]=="对称")
+    for turn in text.splitlines():
+        updates = {}
+        for match in _DIRECTION_RATE.finditer(turn):
+            direction, raw, currency, unit = match.groups()
+            if unit not in ("平方米","m²","m2") or raw.startswith(("-", "−","负")):
+                warnings.append("分方向报价应为非负面积单价，需核对单位。")
+                return
+            rate = _num(raw)*(10000 if currency=="万元" else 1)
+            if direction in updates and updates[direction]!=rate:
+                warnings.append("同一方向存在多项单价，需指定生效价格。")
+                return
+            updates[direction]=rate
+        if not updates and symmetry:
+            shared = re.findall(rf"([-−负]?{N})(万元|元)/(?:平方米|m²|m2)", turn)
+            if len(set(shared))==1:
+                raw,currency=shared[0]
+                if raw.startswith(("-", "−","负")):
+                    warnings.append("共用面积报价不能为负数。")
+                    return
+                updates=dict.fromkeys(("上行","下行"),_num(raw)*(10000 if currency=="万元" else 1))
+            elif shared:
+                warnings.append("共用面积报价有多个版本，需核对。")
+                return
+        prices.update(updates)
     if not prices:
         return
-    width=_last(rf"(?:计价|路面|车道)宽度(?:为|改为)?({N})米",text)
+    widths = {}
+    for direction,raw in re.findall(rf"(上行|下行)?(?:(?:计价|路面|车道)?宽度|净宽)(?:为|改为)?({N})米",text):
+        widths[direction]=_num(raw)
     directions={g[-1].get("方向") for g in units}
-    if not width:
-        warnings.append("缺计价宽度，分方向费用为各自长度×宽度×单价。")
+    geometry = {}
+    combined = Decimal(0)
     for direction,price in prices.items():
+        width=widths.get(direction,widths.get(""))
+        if not width:
+            warnings.append(f"缺{direction}计价宽度，分方向费用为各自长度×宽度×单价。")
         matches = [g[-1] for g in units if g[-1].get("方向")==direction]
         mirrored=False
-        if not matches and re.search(r"(?:上下行|完全|假设上行)对称",text) and len(directions)==1 and directions<=set(prices):
+        if not matches and mirror and len(directions)==1 and directions<=set(prices):
             matches = [g[-1] for g in units]
             mirrored=True
             warnings.append(f"{direction}仅按对称假设，缺该方向原表。")
         if not matches:
             warnings.append(f"缺{direction}可绑定里程。")
             continue
-        values=[_num(r["PCI"]) if not mirrored and re.fullmatch(N,str(r.get("PCI"))) else None for r in matches]
+        geometry[direction]=sorted((_num(r["起点m"]),_num(r["终点m"])) for r in matches)
+        values=[None if mirrored else _score(r,"PCI") for r in matches]
         low=min((v for v in values if v is not None),default=None)
         amount=Decimal(0)
         for r,value in zip(matches,values):
             length=_num(r["长度m"])
-            amount+=length*price
+            amount+=length*price*ratio
             out.append(dict(核查项="假设面积费用",来源=str(r.get("行号","待核")),方向=direction,
                             对称假设=mirrored,起点米=_num(r["起点m"]),终点米=_num(r["终点m"]),长度米=length,
-                            单价元每平方米=price,每米宽费用元=length*price,宽度米=width,
-                            面积平方米=length*width if width else None,费用元=length*width*price if width else None,
+                            单价元每平方米=price,每米宽费用元=length*price*ratio,宽度米=width,
+                            面积平方米=length*width*ratio if width else None,费用元=length*width*price*ratio if width else None,
                             PCI=value,组内PCI最低=value==low if value is not None else None))
         notes.append(f"{direction}每米计价宽度{_fmt(amount)}元。")
         if width:
+            combined+=amount*width
             notes.append(f"按宽{_fmt(width)}米共{_fmt(amount*width)}元。")
         if low is not None and len(set(values)-{None})>1:
             refs="、".join(str(r.get("行号")) for r,v in zip(matches,values) if v==low)
-            notes.append(f"{direction}{refs}的PCI为{_fmt(low)}，组内最低，优先核查。")
-    if len(prices)>1:
+            notes.append(f"{direction}{refs}的PCI为{_fmt(Decimal(str(low)))}，组内最低，优先核查。")
+    if len(geometry)>1:
+        if geometry["上行"]!=geometry["下行"]:
+            warnings.append("两方向分段范围不一致，须核对缺段和分界。")
+        if all(widths.get(d,widths.get("")) for d in geometry):
+            notes.append(f"已匹配双向合计{_fmt(combined)}元。")
         notes.append("建议按方向拆分便于追溯。合并时保留方向单价及面积，各计一次则与拆分差额为0元。")
 
 

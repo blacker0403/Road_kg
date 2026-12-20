@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-20）
 
-> **阅读提示**　按时间正序追加。最新记录见 [V5.5 随机评测与交叉复核](#agent-v55-r02-20261220)，此前为 [V5.3 评审修复与复验](#agent-v53-review-20261217)，此前为 [V5.3 地区规划与人工确认](#agent-v53-20261217)、[V5.2 对话快捷命令](#agent-v5-slash-20261217)、[V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [V5.5 第三批随机样本](#agent-v55-r03-20261220)，此前为 [V5.5 随机评测与交叉复核](#agent-v55-r02-20261220)，此前为 [V5.3 评审修复与复验](#agent-v53-review-20261217)，此前为 [V5.3 地区规划与人工确认](#agent-v53-20261217)、[V5.2 对话快捷命令](#agent-v5-slash-20261217)、[V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -2346,3 +2346,20 @@ PYTHONPATH=.:src uv run --offline --no-sync python -B scripts/thesis_evaluation_
 ```
 
 合成示例使用 `PYTHONPATH=.:src uv run --offline --no-sync python -B scripts/agent_v5/run_v5_5_server.py --state-dir /private/tmp/roadkg-v55.hmY7Wptz/UI03/state --port 18785 --mode qwen`。Chrome 首次验证脚本在第二轮同时命中结果表和差异表，改用表题定位后从已有历史回放完成检查，未重新提问。
+
+<a id="agent-v55-r03-20261220"></a>
+
+## Agent V5.5 随机评测 R03 与核验工具（2026-12-20）
+
+R03 对 `1f66703` 重新随机抽题。100 题共 151 轮，产品 Qwen 调用 151 次，控制端 54 次，有效模型题数 100。异常、超时、跨项目写入、模型错用及未结算均为零。受限封存 1334 个文件，离线重放成功。本批 26 道 L1、45 道 L2、29 道 L3，主要交付分别为 20、14、13 道。三组并行首审后由不同评阅者交叉复核 61 题，最终主要交付 47/100。两处计价阻断，未达试用要求。首审、勘误、分路面补核及复核脚本结果见本机 `results/research/road_benchmark/qwen4_random_20261220_v1/R03/`。详见[批次说明](agent_v5_5.md)。仅使用已实际送达的信息，开发复核不能替代工程师盲评。
+
+新一轮按《AI Agents in Depth》1.2.4、6.5.3、7.4.2 与 10.5.3 节拆分执行与验证。模型用受约束的任务列表发起本地逐段核查，不能提供未经核实的表值。修复工作单与通用计价争用范围、方向单价与分期预算、未来观测影响指定基期、变化趋势覆盖方向字段、四舍五入、分段阈值与缺方向。增加跨期情景和通行组织工具。单项费用、无效范围、计费期间、分档、小数与延期边界均先以合成样本复现。工作台补充核验表定位与移动端字段顺序。
+
+全量回归初次运行期间更新了界面和候选清单。原进程持有旧摘要，触发封存检查失败。锁定最终清单并新开进程后，Agent 1590 项全过，用时 200.06 秒。浏览器 6 项通过，Phase E 登记 369 项、评估清单 376 项，无漂移。独立工作台的三轮合成委托、CSV 核对与会话回放见 [V5.5 说明](agent_v5_5.md)。本次未切换正式服务。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src uv run --offline --no-sync python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-v55.hmY7Wptz/check.GAw7RWxg --tb=short -W error::FutureWarning -q tests/agent_v5 -o addopts='' -x
+NODE_PATH="$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules" node --test tests/agent_v5/test_v55_ui.mjs
+PYTHONPATH=.:src uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+PYTHONPATH=.:src uv run --offline --no-sync python -B scripts/agent_v5/run_v5_5_server.py --state-dir /private/tmp/roadkg-v55.hmY7Wptz/UI04/state --port 18786 --mode qwen
+```
