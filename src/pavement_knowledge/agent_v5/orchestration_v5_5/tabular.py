@@ -11,7 +11,8 @@ from .tabular_comparisons import (
     cumulative, describe_comparisons, explain_results, ledger_requested, structure_ledger, supplemental_details,
 )
 
-from .tabular_spatial import adjacent_screen, bridge_scenario, local_window, partially_weighted, ramp_comparison
+from .scope import declared_interval
+from .tabular_spatial import check_extent, adjacent_screen, bridge_scenario, local_window, partially_weighted, ramp_comparison
 
 SCORES = ("PQI", "PCI", "RQI", "RDI", "PBI", "SRI", "PSSI", "PWI", "MQI")
 RAW = ("IRI", "RD", "横缝", "纵缝", "坑槽", "弯沉", "抗滑系数")
@@ -406,6 +407,7 @@ def _annotate(rows, text, fields, warnings):
                                for k in ("技术等级", "路面", "构造物", "PCI口径") if previous.get(k) != r.get(k)]
                     if changed:
                         r["属性变更"] = "、".join(changed)
+                        r["可比性"] = "属性变化，指标差仅作描述，逐项核对测评口径和变更依据后再归因"
                     for f in fields:
                         comparable = ("路面", "构造物", "PCI口径") if f == "PCI" else ("路面", "构造物")
                         if any(r.get(k) != previous.get(k) for k in (*comparable, UNITS[f])):
@@ -551,14 +553,23 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     if partial_bridge or ramp or (window is not None and not supplement):
         stats = False
     fields = _metrics(supplement or q)
-    applicable = bool(window is not None or stats or fields or ledger_requested(q) or re.search(
+    interval = None
+    for line in reversed(lines):
+        if re.search("不限桩号|全部桩号|取消桩号限制", line):
+            break
+        if interval := declared_interval(line):
+            break
+    applicable = bool(interval or window is not None or stats or fields or ledger_requested(q) or re.search(
         "桩号|方向字段|原表|摘录|核对.*重复|逐段|逐条|查表|检测记录|检测数据|衰变趋势|技术状况数据", q))
     result = dict(applicable=applicable, complete=False, rows=[], evidence={}, warnings=[], summary="")
     if not applicable:
         return result
     try:
         matches = _scope(filters)
-        within = _scope({} if bound_scope else _requested_scope(q))
+        requested = {} if bound_scope else _requested_scope(q)
+        if interval and not bound_scope:
+            requested.update(start_m=interval[0], end_m=interval[1])
+        within = _scope(requested)
     except ValueError:
         return {**result, "summary": "筛选条件无效，未扩大查询范围。", "warnings": ["请核对筛选字段或区间。"]}
     columns = {}
@@ -606,7 +617,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         output, extra_note, derived["bridge_scenario"] = bridge_scenario(data, q, fields, DIM, UNITS, warnings)
     elif ramp:
         extra_note, derived["interval_comparison"] = ramp_comparison(output, q, fields, DIM, warnings)
-    elif supplement or re.search("桩号(?:编码)?(?:对照|映射|起算基准)|连续.{0,8}(?:区段边界|桩号边界|段落边界)", q):
+    elif supplement or re.search("桩号(?:编码)?(?:对照|映射|起算基准)|连续.{0,8}(?:区段边界|桩号边界|段落边界)|划出区段", q):
         measured = [f for f in FIELDS if f in present] if "突变" in q else fields
         extra, extra_note = supplemental_details(data, q, DIM, measured, UNITS, warnings)
         output.extend(extra)
@@ -621,6 +632,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                                "missing_after":sum(r["匹配状态"]=="缺后期" for r in paired),
                                "requires_origin_check":True}
     summary = [f"范围内 {len(data)} 条，" + (f"分 {len(aggregates)} 组。" if stats else f"结果 {len(output)} 条。")]
+    summary.extend(check_extent(q, interval, data, DIM, warnings))
     for g in aggregates[:8]:
         title = " ".join(str(g[k]) for k in (*DIM, "路面", "PCI口径") if k in g)
         items = [f"{k}={v if v is not None else '无有效值'}" for k, v in g.items()

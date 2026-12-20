@@ -99,6 +99,11 @@ def describe_comparisons(output, fields, question, warnings):
     changes = sorted({r["属性变更"] for r in output if r.get("属性变更")})
     if changes:
         notes.append("存在属性变更，可比性受限：" + "、".join(changes[:3]) + "。")
+        locations = [r for r in output if r.get("属性变更") and r.get("前期年份") and r.get("年份")
+                     and r.get("起点m") is not None and r.get("终点m") is not None]
+        for r in locations[:3]:
+            notes.append(f"{r.get('前期行号','')}至{r.get('行号','')}（{r['前期年份']}至{r['年份']}年，"
+                         f"[{r['起点m']},{r['终点m']})米）{r['属性变更']}，分项差异须分别核查，不能统一归因。")
     gaps = sorted({r["缺失年份"] for r in output if r.get("缺失年份")})
     if gaps:
         notes.append("区间内未见记录的年份为" + "、".join(gaps[:6]) + "，未插值。")
@@ -235,6 +240,9 @@ def supplemental_details(data, question, dimensions, fields, units, warnings):
         chains = _chains(data, dimensions)
         if "弯沉" in question and not any(r.get("弯沉原列") is not None for r in data):
             warnings.add("未提供弯沉原值，不能以平整度替代。")
+            for row in chains:
+                row["复核建议"] = "同桩补核弯沉与结构、病害记录，确认结构适用后再划预防养护范围"
+                row["划分依据"] = "仅检测相接，方向、车道、材料或结构改变须另核分界"
         return chains, f"按同年度、方向、车道及桩号相接整理出{len(chains)}个连续检测范围，养护边界另核。"
     if re.search("按方向分别列出|逐段列出|分方向列出", question):
         keys = ("行号", *dimensions, "起点m", "终点m", "长度m", "路面", "构造物", *fields)
@@ -251,6 +259,12 @@ def explain_results(question, rows, output, fields, evidence, warnings):
     details = [r for r in output if r.get("类型") == "逐行核查"]
     if not output and re.search("筛|列出|找出|清单", question) and not re.search("为空|空白|缺测|缺项|缺失", question):
         notes.append("符合指定条件的记录为0条。" if not warnings else "未筛出可核实的匹配记录。")
+    if "技术等级" in question and re.search("临界|定级|交界",question):
+        grades = sorted({str(r["技术等级"]) for r in rows if r.get("技术等级")})
+        labels = "、".join(grades[:8]) or "未提供"
+        notes.append(f"可见技术等级为{labels}。分组最小值不能定位临界段，也不能据此改定公路技术等级。"
+                     "先按行号或起终桩定位，核实原定级依据及适用分界，再比同桩历年和相邻段。")
+        warnings.add("临界段定级依据及适用界限待核。")
     equality = re.search(r"([A-Z]{2,6})(?:与|和|、)([A-Z]{2,6})(?:是否)?均为(\d+(?:\.\d+)?)", question)
     if equality and all(f in fields for f in equality.groups()[:2]):
         left, right, raw = equality.groups()
@@ -298,6 +312,20 @@ def explain_results(question, rows, output, fields, evidence, warnings):
         evidence["geometry"] = {"checked": len(checked), "missing_direction": missing, "inconsistent":inconsistent}
         if "方向" in question or "校核" in question:
             notes.append(f"方向缺失{missing}条，需复核{inconsistent}条。")
+        if "保通单元" in question:
+            keys = ("年份","路线","管理段","地区","方向","车道","路面","技术等级","构造物")
+            single = len({tuple(r.get(k) for k in keys) for r in checked}) == 1
+            if (single and not inconsistent and len(checked)==len(rows)>1
+                    and sum(r.get("衔接")=="连续" for r in checked)==len(rows)-1):
+                notes.append("原表同组相接、长度闭合，可先按整体保通候选协调，不剔除局部段。"
+                             "若局部降分仅为假设，先单列复测；实测确认且工法、封闭窗口或绕行条件不兼容时再拆分。")
+            else:
+                notes.append("现有记录未形成单一连续同类范围，按断点及属性分开核对，保通边界须核实交通组织。")
+        if re.search("变更前后|未同步更新|更新前后",question) and len({r.get("年份") for r in checked})==1:
+            notes.append("同年相邻段差值只反映空间差异。须另核同段变更前后版本、交接时间和变更依据，不能仅凭相邻差判定未同步更新。")
+            warnings.add("相邻检测表不能独立证明版本变更。")
+            for r in checked:
+                r["版本核对"] = "仅空间对照，另核同段前后版本"
     if any(r.get("类型") == "桥梁减路基" for r in output):
         notes.append("逐项按桥梁减路基计算。")
         spans = {}

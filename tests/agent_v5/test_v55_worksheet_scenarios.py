@@ -235,3 +235,67 @@ def test_stated_no_rush_fee_replaces_previous_premium():
     result = solve(ROLLING, RUSH, "G路段无赶工费")
     assert result["complete"]
     assert result["evidence"]["alternatives"][0]["costs"]["G"] == 20
+
+
+def test_intervention_timeline_distinguishes_years_and_observation_count():
+    q=("连续四年PCI从82降到70，年均衰变约3分。单元C当前PCI 60，单次投入约20万元、延缓衰变2年、恢复约6分；"
+       "单元D当前PCI 50，单次投入约40万元、恢复约10分、有效期4年。均从2030年起可启动。年度可用预算上限50万元。")
+    r=solve(q)
+    assert r["rows"][1]["D介入年"] == 2031 and r["rows"][1]["D假设末年"] == 2034
+    assert r["rows"][0]["C假设末年"] == 2031
+    assert "3个间隔" in r["summary"] and "4分/年" in r["summary"]
+    assert "D先行" in r["summary"] and "优先复核" in r["summary"]
+    assert "D假设末年" not in solve(q.replace("有效期4年","期限未知"))["rows"][1]
+
+
+def test_handover_missing_scope_without_inventing_segments():
+    q = "共四段移交，核查PCI允许偏差±3。"
+    r = solve(q,"A段基准日PCI为90，移交前目视预估PCI为87；B段基准日PCI为82，移交前目视预估PCI为77。")
+    assert not r["complete"] and "缺2段" in r["summary"] and len(r["rows"])==2
+    assert "复评" in r["rows"][1]["适用意见"] and "同口径" in r["rows"][0]["适用意见"]
+    assert "缺4段" in solve(q)["summary"]
+
+
+def test_labor_recommendation_depends_on_first_phase_and_missing_surface():
+    q = "按路面类型审查，先沥青后水泥。单次审查周期为4个工作日，审查人力投入为3人；分阶段审查需2个工作日投入1人，需额外4个工作日投入2人。"
+    rows = [dict(行号="摘1",路面="沥青",PQI=95)]
+    r = analyze_worksheet(q,rows)
+    assert "先完成" in r["summary"] and "阈值" in r["summary"]
+    assert r["rows"][1]["首阶段人日"]==2 and "缺水泥" in r["summary"]
+    assert "缺水泥" not in analyze_worksheet(q,rows+[dict(行号="摘2",路面="水泥")])["summary"]
+
+
+def test_conflicts_per_project_do_not_promote_old_plan_to_new_price():
+    q=("补充需求：A路段K1+100至K2+300，原计划铣刨加铺，计划实施时间2032年9月；"
+       "B路段K3+100至K4+300，原计划基层补强，计划实施时间2032年10月。"
+       "年度计划方案：A路段同桩号范围，铣刨加铺厚6cm，预算单价12元/㎡，计划面积100㎡；"
+       "B路段同桩号范围，基层补强厚12cm，预算单价20元/㎡，计划面积70㎡。")
+    r=solve(q,"B路段改为全段置换，厚度调整为21cm。")
+    a,b=r["rows"]
+    assert a["重叠长度米"]==1200 and a["计划月份"]=="2032年9月"
+    assert "候选" in a["合并意见"] and "重核" in b["合并意见"]
+    assert b["变更后价款元"] is None and "待核" in a["预算容量"]
+    assert "重叠长度米" not in solve(q.replace("同桩号范围","范围待定"))["rows"][0]
+
+
+def test_delay_recommendation_reverses_and_life_selection_does_not_waive_eligibility():
+    q="材料延迟到货需要额外等45天，插排工序调度费增加1万元，顺延窝工费每月2万元。"
+    assert solve(q)["rows"][0]["条件优选"]=="插排"
+    assert solve(q,"调度费改为4万元")["rows"][0]["条件优选"]=="顺延"
+    assert solve(q,"调度费改为3万元")["rows"][0]["条件优选"]=="费用相同"
+    life="铣刨加铺每公里造价约12万元但有效期可达3到6年，预防性养护每公里约8万元但有效期只有2到4年。"
+    assert "仅预防性养护" in solve(life,"资金上限是每公里9万元")["summary"]
+    assert "均超限" in solve(life,"资金上限是每公里6万元")["summary"]
+
+
+def test_handover_count_can_follow_end_station_but_does_not_manufacture_rows():
+    r=solve("K21+900至K28+100六段路面移交，PCI允许偏差±4。")
+    assert "缺6段" in r["summary"] and not r["rows"]
+    assert "缺1段" not in solve("K21+900至K28+100段路面移交，PCI允许偏差±4。")["summary"]
+
+
+def test_handover_summary_keeps_only_exception_and_tolerance():
+    q="共三段移交，核查PCI允许偏差±3。"
+    r=solve(q, "A段基准日PCI为90，移交前目视预估PCI为87；B段基准日PCI为82，移交前目视预估PCI为77；C段基准日PCI为85，移交前目视预估PCI为84。")
+    assert "1段超差" in r["summary"] and "B" in r["summary"] and "3分" in r["summary"]
+    assert "A差" not in r["summary"] and len(r["rows"])==3

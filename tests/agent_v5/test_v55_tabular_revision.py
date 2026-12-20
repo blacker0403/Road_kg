@@ -224,3 +224,46 @@ def test_bridge_split_explanation_prefix_and_nonclosing_target():
     g = result["rows"][0]
     assert (g["已分配长度m"],g["待核长度m"],g["桥梁加权均值"],g["纯路基均值"]) == (120,80,80,85)
     assert not result["complete"] and "未补造" in str(result["warnings"])
+
+
+def test_declared_length_and_extent_are_checked_without_inventing_coverage():
+    data = [row(1,路线="G66"),row(3,路线="G66")]
+    result = analyze_table("G66上行K0+000至K0+320这两段，调查时保持通行。",data,bound_scope=True)
+    assert result["applicable"] and not result["complete"]
+    assert "起点" in result["summary"] and "80米" in result["summary"] and "空档" in result["summary"]
+    result = analyze_table("逐段核查PCI。覆盖100%里程共120米。",data)
+    assert "160米" in result["summary"] and "120米" in result["summary"] and "40米" in result["summary"]
+    assert not result["complete"]
+    years = [row(1),row(1,年份=2024)]
+    assert "160米" not in analyze_table("逐段核查PCI，总长80米。",years)["summary"]
+
+
+def test_adjacent_records_and_management_split_are_not_revision_proof():
+    data = [row(1),row(2)]
+    r = analyze_table("逐段核对连续段间PCI变更前后技术参数差异，查未同步更新。",data)
+    assert "同年" in r["summary"] and "版本" in r["summary"] and not r["complete"]
+    r = analyze_table("桩号连续性核查，整体保通单元还是拆分？假设局部PCI下降。",data)
+    assert "整体" in r["summary"] and "单列" in r["summary"]
+    broken = analyze_table("核查桩号连续性和保通单元拆分。",[row(1),row(3)])
+    assert "分开" in broken["summary"] and "整体保通候选" not in broken["summary"]
+
+
+def test_attribute_change_marks_exact_boundary_and_does_not_infer_causality():
+    r = analyze_table("跨年度按桩号拼接，标注PCI可比性受限位置。",[
+        row(1,年份=2021,技术等级="一级"), row(1,年份=2023,技术等级="二级")])
+    assert "80" in r["summary"] and "160" in r["summary"] and "一级→二级" in r["summary"]
+    assert "归因" in r["summary"] and "可比性" in r["rows"][-1]
+
+
+def test_grade_of_road_not_inferred_from_minimum_and_no_deflection_no_treatment_boundary():
+    data = [row(1,技术等级="一级"),row(2,技术等级="二级")]
+    r = analyze_table("临界路段技术等级复核，按方向给出RQI最小值",data)
+    assert "技术等级" in r["summary"] and "一级" in r["summary"] and "二级" in r["summary"]
+    r = analyze_table("从弯沉和RQI连续检测记录划出区段边界，交分段养护建议。",data)
+    assert "复核建议" in r["rows"][-1] and "弯沉" in r["rows"][-1]["复核建议"]
+
+
+def test_partial_bridge_recalculation_does_not_turn_a_score_difference_into_a_grade():
+    data = [row(1),row(2),row(3,构造物="桥梁")]
+    result = analyze_table("桥梁和路基PCI比较，单元2按50%长度加权并入桥梁，影响局部异常扣分和等级评定吗？",data)
+    assert "扣分规则" in result["summary"] and not result["complete"]

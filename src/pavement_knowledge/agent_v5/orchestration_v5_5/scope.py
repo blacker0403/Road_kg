@@ -4,18 +4,50 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
-from .tabular import _requested_scope
 
 _ROUTE = re.compile(r"(?<![A-Z0-9])([GS]\d{1,6})(?!\d)", re.I)
 _DIRECTION = re.compile(r"上行|下行|全幅")
 _LANE = re.compile(r"([A-Z]|第?[一二三四五六七八九1-9])车道", re.I)
-_MARK = re.compile(r"(?:实际(?:为|是|需要更正的区段是)|改为|更正为|换成|改查|请按|应为)")
-_INTERVAL = re.compile(r"(?:仅查|只看|只查|区间限定为|范围改为|按桩号筛选|改为|改查|更正为)\s*"
-                       r"([kK]?\d+(?:\+\d+|\.\d+)?)\s*(?:至|到|[-—~])\s*"
-                       r"([kK]?\d+(?:\+\d+|\.\d+)?)\s*(公里|千米|km|米|m)?", re.I)
+_MARK = re.compile(r"(?:实际(?:为|是|需要更正的区段是)|改为|改成|更正为|换成|改查|请按|应为|而是)")
+_EXPLICIT = re.compile(r"(?:仅查|只看|只查|区间限定为|范围改为|按桩号筛选|改为|改查|更正为)\s*$")
+_POINT = r"K?\d{1,9}(?:\+\d{1,4}(?:\.\d+)?|\.\d+)?"
+_INTERVAL = re.compile(rf"(?<![\dA-Z+.])({_POINT})\s*(公里|千米|KM|米|M)?\s*(?:至|到|[-—~～])\s*"
+                       rf"({_POINT})\s*(公里|千米|KM|米|M)?(?![\d+.])", re.I)
+
+
+def declared_interval(text):
+    """A named corridor at the start of a request differs from a local comparison."""
+    q = text.upper()
+    candidates = [m for m in _INTERVAL.finditer(q) if m[2] or m[4] or "K" in m[1] or "+" in m[1]]
+    for match in candidates:
+        first, u, last, v = match.groups()
+        prefix = q[max(0,match.start()-90):match.start()].rstrip()
+        if not _EXPLICIT.search(prefix):
+            # With multiple ranges, a comparison is not a selection. An
+            # explicitly nested example may follow a whole extract.
+            if len(candidates)>1 and (match is not candidates[0] or not re.search(
+                    "其中|包含|内含", q[match.end():candidates[1].start()])):
+                continue
+            context = re.split(r"[。；;\n]",prefix[-75:])[-1]
+            if not _ROUTE.search(context) or not (_DIRECTION.search(context) or _LANE.search(context)
+                                                 or "桩号" in context):
+                continue
+            if re.search(r"其中|假设|对照段|摘\d+|相邻段|局部|匝道|补充需求|仅举例", context):
+                continue
+            if re.search(r"匝道|对照段|假设段|与相邻", q[match.end():match.end()+14].split("其中")[0]):
+                continue
+        if not (u or v) and not (last.startswith("K") or "+" in last):
+            continue
+        lo,hi = _station(first,u or v),_station(last,v or u)
+        if lo >= hi:
+            raise ValueError("所选桩号范围的起点须小于终点。")
+        return lo,hi
+    return None
 
 
 def _station(value, unit):
+    if re.fullmatch(r"[Kk]\d{6,9}", value) and (unit or "").lower() not in ("公里","千米","km"):
+        return float(value[1:])
     if value[:1].upper() == "K" or "+" in value:
         km, _, m = value.lstrip("kK").partition("+")
         if float(m or 0) >= 1000:
@@ -26,13 +58,122 @@ def _station(value, unit):
     return float(value)*(1000 if unit.lower() in ("公里", "千米", "km") else 1)
 
 
-_YEAR_QUERY = re.compile(
-    r"(?:计算|统计|核算|查一下|列出|查看|对比|查询|比较)\s*(20\d{2})年?"
-    r"(?:(至|到|—|-|~|、|和|与)(20\d{2})年?)?(?:的)?"
-    r"(?=(?:检测(?:表|结果|指标|记录|数值|原表|数据)|[PRSM][A-Z]{1,3}(?:的)?(?:值|均值|平均|最|缺|有效|数据|明细|原值)))"
-)
-_YEAR_ADD = re.compile(r"(?:纳入|加入|补入|加上|补查|增加|追加|同时查)(20\d{2})年?(?!度?(?:预算|投资|规划|养护|计划|情景))"
-                       r"|(20\d{2})年(?:的检测记录|数据)?(?:也|一并|同时)?(?:纳入|加入|加进|计入)")
+_YEARS = re.compile(r"(?<![A-Z0-9+])20\d{2}(?!\d)年?(?:(?:至|到|—|-|~|、|和|与|及|或)20\d{2}(?!\d)年?)*")
+_PLANNING = re.compile("预算|投资|规划|养护|计划|情景|施工|外推|完工|实施|资金|开工|预测")
+_EDIT = re.compile(r"(?:改为|改成|更正为|换成|改查|应为|实际是|实际为|而是|改成了)$")
+_QUERY = re.compile(r"(?:只查|仅查|只看|仅看|只算|仅算|只统计|仅统计|仅对|限定为|查一下|请查|查询|查看|"
+                    r"计算|核算|统计|汇总|比较|对比|列出|检查|筛选)(?:检测)?(?:年份|年度)?[:：]?$")
+_JOIN = re.compile(r"^(?:、|和|与|及|以及|跟|或|还是|或者|及其)$")
+
+
+def _years(q, previous):
+    """Parse complete year lists once. A replacement and an addition have different semantics."""
+    selected, extra, edits = set(),set(),[]
+    exclusive = None
+    unresolved = False
+    matches = list(_YEARS.finditer(q))
+    for i,m in enumerate(matches):
+        prefix = q[max(0,m.start()-28):m.start()]
+        suffix = q[m.end():m.end()+18]
+        clause = re.split("[，,。；;]",prefix)[-1]
+        if _PLANNING.match(suffix.removeprefix("度").removeprefix("的")):
+            continue
+        added = (re.search("纳入$|加入$|补入$|加上$|补查$|增加$|追加$|同时查$",prefix)
+                 or re.match("(?:的检测记录|数据)?(?:也|一并|同时)?(?:纳入|加入|加进|计入)",suffix))
+        edited = _EDIT.search(prefix) or re.search("不是20[0-9]{2}年?[，,]是$",prefix)
+        query = _QUERY.search(prefix)
+        if not (query or edited or added):
+            continue
+        if edited and _PLANNING.search(clause) and "检测" not in clause:
+            continue
+        if edited and ("年" not in m[0] and not re.search("年份|年度|改查",clause)):
+            continue
+        if edited and suffix.startswith(("万","元","米","公里","天","%","个","人")):
+            continue
+        years = [int(y) for y in re.findall(r"20\d{2}",m[0])]
+        values = set(years)
+        for start, end, sep in zip(years,years[1:],re.findall("[至到—~、和与及或-]",m[0])):
+            if sep in "至到—~-":
+                if end<start:
+                    unresolved=True
+                values.update(range(start,end+1))
+        unresolved |= "或" in m[0]
+        if added:
+            extra.update(values)
+        elif edited:
+            old = matches[i-1] if i else None
+            if old and re.fullmatch("(?:改为|改成|更正为|换成|而是|[，,]是)",q[old.end():m.start()]):
+                removed = {int(y) for y in re.findall(r"20\d{2}",old[0])}
+                if len(removed)==2 and re.search("[至到—~-]",old[0]):
+                    removed=set(range(min(removed),max(removed)+1))
+                if previous and removed.isdisjoint(previous):
+                    unresolved=True
+                values.update(set(previous)-removed)
+            edits.append(values)
+        else:
+            if re.search("只查$|仅查$|只看$|仅看$|只统计$|仅统计$",prefix):
+                unresolved |= exclusive is not None and exclusive!=values
+                exclusive=values
+            selected.update(values)
+    if edits:
+        selected=edits[-1]
+        unresolved |= any(x!=selected for x in edits)
+    return selected,extra,unresolved
+
+
+def _lane_labels(values):
+    names=[]
+    for label in values:
+        value=label.removeprefix("第")
+        names.extend((value,value+"车道"))
+        for n,digit in enumerate("一二三四五六七八九",1):
+            if value in (str(n),digit):
+                names.extend(x for v in (str(n),digit) for x in (v,v+"车道","第"+v+"车道","第"+v))
+    return list(dict.fromkeys(names))
+
+
+def _dimensions(q, spec, unresolved, follow):
+    """Resolve route, direction and lane independently, including corrections in one turn."""
+    q = re.sub(r"(车道(?:改为|更正为|改成|换成))([A-Z1-9一二三四五六七八九])(?=$|[，。；,;])",r"\1\2车道",q)
+    for key,pattern in (("route_id",_ROUTE),("direction",_DIRECTION),("lane",_LANE)):
+        mentions=list(pattern.finditer(q))
+        if not mentions:
+            continue
+        values = [m[1] if pattern.groups else m[0] for m in mentions]
+        targets=[]
+        exclusive=set()
+        for i,m in enumerate(mentions):
+            lead=q[max(0,m.start()-20):m.start()]
+            # A single correction can name the full new tuple, e.g. route + direction + lane.
+            lead = re.sub(r"(?:20\d{2}年)?(?:[GS]\d{1,6})?(?:上行|下行|全幅)?$", "", lead)
+            if re.search("只查$|仅查$|只看$|仅看$|只统计$|仅统计$",lead):
+                exclusive.add(values[i])
+            if _EDIT.search(lead) or (i and "不是" in lead and re.search("[，,]是$",lead)):
+                target={values[i]}
+                for left,right,value in zip(mentions[i:],mentions[i+1:],values[i+1:]):
+                    if not _JOIN.fullmatch(q[left.end():right.start()]):
+                        break
+                    target.add(value)
+                targets.append(target)
+        joins=[q[l.end():r.start()] for l,r in zip(mentions,mentions[1:])]
+        if len(exclusive)>1 or any(join in ("或","或者","还是") for join in joins) or any(t!=targets[0] for t in targets):
+            unresolved.add(key)
+            continue
+        if targets:
+            values=sorted(targets[0])
+        elif len(set(values))>1 and key!="route_id" and not any(_JOIN.fullmatch(j) for j in joins):
+            if follow and _MARK.search(q):
+                unresolved.add(key)
+            continue
+        elif key=="direction" and len(set(values))==1 and not follow and re.search("各方向|所有方向|不同方向|分方向|上下行",q):
+            continue
+        spec[key]=_lane_labels(values) if key=="lane" else sorted(set(values))
+    if "上下行" in q:
+        spec["direction"]=["上行","下行"]
+    if "所有方向" in q:
+        spec["direction"]=[]
+
+
 _PLACE = re.compile(r"(?:只看|只查|仅查|仅看|换成|改查|仅统计|只统计|限定为)([^，。,、；\s]{1,32})")
 _NAMES = {"direction":"方向","route_id":"路线","lane":"车道","years":"年份","region":"地区","section":"管理段"}
 
@@ -55,46 +196,15 @@ def _places(q,rows):
     return result
 
 
-def _filter(text, follow):
-    q = text.upper()
+def _filter(text, follow, previous):
+    from .tabular import _requested_scope
+    q = re.sub(r"\s+","",text.upper())
     spec = _requested_scope(q)
-    # When correcting a typo use the part after the correction, not the rejected value.
-    parts = _MARK.split(q)
-    tail = q
-    if follow and len(parts) > 1:
-        tail = next((s for s in reversed(parts[1:]) if _ROUTE.search(s) or _DIRECTION.search(s)
-                     or _LANE.search(s)), q)
-    update = re.search(r"(?:(?:检测)?年[度份](?:改为|更正为|换成)|改查)\s*(20\d{2})(?!\d)", q)
-    if update:
-        spec["years"] = [int(update[1])]
-    if not spec.get("years"):
-        years=[]
-        for first,join,last in _YEAR_QUERY.findall(re.sub(r"\s+","",q)):
-            if last and join in ("至","到","—","-","~"):
-                if int(last)<int(first):
-                    raise ValueError("检测年份范围的起年不得晚于末年。")
-                years.extend(range(int(first),int(last)+1))
-            else:
-                years.extend(int(y) for y in (first,last) if y)
-        if years:
-            spec["years"]=sorted(set(years))
-    routes = set(_ROUTE.findall(tail))
-    if routes:
-        spec["route_id"] = sorted(routes)
-    directions = set(_DIRECTION.findall(tail))
-    if len(directions) == 1 and (follow or not re.search("各方向|所有方向|不同方向|分方向|上下行", q)):
-        spec["direction"] = sorted(directions)
-    if "上下行" in tail or "所有方向" in tail:
-        spec["direction"] = []
-    lanes = _LANE.findall(tail)
-    if len(set(lanes)) == 1:
-        value = lanes[0].removeprefix("第")
-        names = [value, value+"车道"]
-        for n, digit in enumerate("一二三四五六七八九", 1):
-            if value in (str(n), digit):
-                names.extend(label for v in (str(n), digit)
-                             for label in (v, v+"车道", "第"+v+"车道", "第"+v))
-        spec["lane"] = list(dict.fromkeys(names))
+    years,extra,conflict = _years(q,previous)
+    unresolved = {"years"} if conflict else set()
+    if years:
+        spec["years"]=sorted(years)
+    _dimensions(q,spec,unresolved,follow)
     if follow:
         for key,label in _NAMES.items():
             if any(tag+label in q for tag in ("全部","所有","不限")) or label+"不限" in q:
@@ -103,14 +213,9 @@ def _filter(text, follow):
             spec["lane"]=[]
         if any(tag in q for tag in ("不限桩号","全部桩号","取消桩号限制")):
             spec["interval"]=None
-    match = _INTERVAL.search(q)
-    if match and (match[3] or "K" in match[0] or "+" in match[0]):
-        lo = _station(match[1], match[3])
-        hi = _station(match[2], match[3])
-        if lo >= hi:
-            raise ValueError("所选桩号范围的起点须小于终点。")
-        spec["interval"] = (lo, hi)
-    return spec
+    if interval := declared_interval(q):
+        spec["interval"] = interval
+    return spec,extra,unresolved
 
 
 @dataclass
@@ -136,8 +241,9 @@ def select(requests, rows):
             active.append(message)
     requested_years=set()
     original_years=None
+    unresolved=set()
     for i, text in enumerate(active):
-        current = _filter(text, bool(i))
+        current,extra,conflicts = _filter(text, bool(i),requested_years)
         current.update(_places(text,rows))
         if i and "原始年份" in text:
             current["years"]=original_years or []
@@ -145,7 +251,8 @@ def select(requests, rows):
             requested_years=set(current["years"])
         if not i:
             original_years=current.get("years")
-        extra={int(a or b) for a,b in _YEAR_ADD.findall(text)}
+        unresolved.difference_update(current)
+        unresolved.update(conflicts)
         if extra:
             requested_years.update(extra)
             if current.get("years") or filters.get("years"):
@@ -155,6 +262,9 @@ def select(requests, rows):
                 filters[field] = values
             else:
                 filters.pop(field, None)
+    if unresolved:
+        issue="、".join(_NAMES[k] for k in sorted(unresolved))
+        return Selection([],filters,issue+"条件冲突待核，请明确最终范围",active,[])
     names = _NAMES
     selected, labels = list(rows), []
     for key, choices in filters.items():

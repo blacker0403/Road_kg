@@ -169,6 +169,9 @@ def bridge_scenario(data, text, fields, dimensions, units, warnings):
                        "桥梁加权均值": round(x, 6) if x is not None else None, "纯路基有效长度m": v,
                        "纯路基均值": round(y, 6) if y is not None else None, "桥梁减纯路基": delta})
     notes.append("差值为桥梁减纯路基，未据此推定异常扣分或评定等级。")
+    if re.search("异常扣分|等级评定|评定等级",text):
+        warnings.add("需核定适用评价单元、扣分规则和等级界限。")
+        notes.append("相邻差值不是扣分量。须核定局部扣分规则、分项汇总方法与等级界限，再按同范围比较调整前后等级。")
     notes.extend(f"{r['指标']}差值{r['桥梁减纯路基']:+g}。" for r in output if r["桥梁减纯路基"] is not None)
     stats = {"assigned_m": assigned, "gap_m": gap, "metrics": {r["指标"]:r["桥梁减纯路基"] for r in output}}
     return output, "".join(notes), stats
@@ -232,3 +235,45 @@ def ramp_comparison(data, text, fields, dimensions, warnings):
             notes.append("用户补充的历年均值单列为陈述，未用作本期实测，也不能替代逐年序列。")
     notes.append("现有差异不能单独证明病因、施工责任或费用归属。")
     return "".join(notes), stats
+
+
+_TOTAL_LENGTH = re.compile(r"(?:总长(?:度)?|总里程|里程共|合计长度|长度合计|全长|合计里程|共计)\s*(?:为|约|是)?\s*(\d+(?:\.\d+)?)\s*(公里|千米|KM|米|M)(?![²2])")
+
+
+def check_extent(question, interval, rows, dimensions, warnings):
+    """Compare like-for-like record lengths and the union of observed intervals separately."""
+    notes = []
+    total = _TOTAL_LENGTH.search(question)
+    if not (total or interval):
+        return notes
+    if total:
+        stated = float(total[1]) * (1000 if total[2] in ("公里","千米","KM") else 1)
+        if len({tuple(r.get(k) for k in dimensions) for r in rows}) != 1:
+            notes.append("涉及多个年份或空间分组，未将各组长度累加核对口述总长。")
+        elif any(not r.get("长度m") or r["长度m"] <= 0 for r in rows):
+            warnings.add("部分记录缺有效长度，无法核实口述总长。")
+        else:
+            actual = math.fsum(r["长度m"] for r in rows)
+            note = f"口述总长{stated:g}米，原表记录长度合计{actual:g}米，原表减口述{actual-stated:+g}米。"
+            notes.append(note)
+            if not math.isclose(actual,stated,rel_tol=0,abs_tol=1e-6):
+                warnings.add("口述总长与原表记录合计不一致，按原表列示，覆盖范围待核。")
+    if interval:
+        lo,hi = interval
+        spans = sorted((min(r["起点m"],r["终点m"]),max(r["起点m"],r["终点m"]))
+                       for r in rows if r.get("起点m") is not None and r.get("终点m") is not None)
+        if not spans:
+            return notes
+        front = lo
+        gaps = 0
+        for a,b in spans:
+            gaps += max(0,min(a,hi)-front)
+            front = max(front,min(b,hi))
+        gaps += hi-front
+        start,end = spans[0][0],max(b for _,b in spans)
+        if gaps > 1e-6 or start<lo or end>hi:
+            notes.append(f"委托[{lo:g},{hi:g})米，所选记录外界[{start:g},{end:g})米。"
+                         f"原表起点减委托起点{start-lo:+g}米，终点差{end-hi:+g}米，区间内未覆盖空档共{gaps:g}米。"
+                         "按相交完整记录列示，空档不补算。")
+            warnings.add("区间边界或覆盖存在差异，不能将委托全长作为检测长度。")
+    return notes

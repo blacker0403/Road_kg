@@ -115,3 +115,16 @@ td { white-space:pre-wrap; overflow-wrap:anywhere }
 #sampleQuestion { background:var(--paper); border-radius:8px; padding:10px 13px; user-select:all }
 #guideHint:empty { display:none }
 #tryExample { width:100% }
+.answer > span { display:block }
+.answer > span + span { margin-top:.55em }
+.worksheetJump { display:flex; flex-wrap:wrap; align-items:center; gap:3px 13px; max-width:100%; margin:8px 0; text-align:left; color:var(--green); background:var(--paper); font-size:14px; font-weight:550; overflow-wrap:anywhere }
+.emphasis { font-weight:650 }
+@media (max-width:800px) {
+  button, article summary, #files summary, figure a { min-height:44px }
+  #menu, #close, #closeGuide, #refresh { min-width:44px }
+  article summary, #files summary { padding-block:10px }
+  figure a { margin:0; padding:11px 13px }
+  th, td { padding-inline:9px }
+  #composer .row { gap:3px }
+  #send { padding-inline:12px }
+}

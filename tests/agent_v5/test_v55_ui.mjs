@@ -149,3 +149,63 @@ for (const width of [1366, 825, 360]) test("V5.5 offline workflow " + width, asy
   assert.equal(await ui("heading").textContent(), "无项目咨询");
   assert.deepEqual(errors, []);
 });
+
+for (const [width, timezoneId, expected] of [
+  [360, "Asia/Shanghai", "2026-01-02 09:20"],
+  [1100, "America/New_York", "2026-01-01 20:20"]
+]) test("Worksheet and local history " + width, async t => {
+  const browser = await chromium.launch({channel:process.env.CHROME_CHANNEL || "chrome", headless:true});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width,height:750}, timezoneId, serviceWorkers:"block"});
+  page.setDefaultTimeout(3500);
+  const project = {project_id:"p1", display_name:"模拟路段", years:[2025], unit_count:2,
+    materials:[{filename:"核对工作单.md",kind:"other"}]};
+  const sessions = ["2026-01-02T01:20:00.123456Z", "2026-01-02T03:20:00+02:00",
+    "2026-01-02T01:20:00", "2026-02-30T10:00:00Z", 123].map((updated_at, i) =>
+      ({updated_at, session_id:"s"+i, project_id:"p1", title:"模拟对话 "+i}));
+  const answer = "保留原始工作单。\n\n" + "甲资源充足，乙超限，当前只做假设试算。".repeat(12) + hostile;
+  const columns = ["组合","来源","工作","资源单位","资源","余量","效果","核验","用户点选","目标优选"];
+  const preview = [
+    {组合:"C",来源:1,工作:"作业一",资源单位:"万元",资源:25,余量:0,效果:9,核验:"资源可行",用户点选:false,目标优选:true},
+    {组合:"D",来源:2,工作:"作业二",资源单位:"万元",资源:28,余量:-3,效果:12,核验:"超限3",用户点选:true,目标优选:null}
+  ];
+  const worksheet = {columns, preview, row_count:2, title:"工作单与情景试算", download_url:route+"csv", preview_url:route+"html"};
+  const turns = [{message:"比较模拟方案",result:{answer,delivery_status:"partial",model_used:false,artifacts:[worksheet]}}];
+  await page.route("**/*", request => {
+    const url = new URL(request.request().url());
+    if (url.origin !== base) return request.abort();
+    if (assets.has(url.pathname)) return request.fulfill({path:assets.get(url.pathname)});
+    const json = new Map([["/health",{mode:"offline"}],["/projects",{projects:[project]}],
+      ["/sessions",{sessions}],["/sessions/s0",{...sessions[0],turns}]]).get(url.pathname.replace("/api/v5_5",""));
+    return json ? request.fulfill({json}) : request.abort();
+  });
+  await page.goto(base);
+  if (width < 800) await page.click("#menu");
+  await page.locator("#history button").first().waitFor();
+  assert.deepEqual(await page.locator("#history small").allTextContents(),[expected,expected,expected,"时间未知","时间未知"]);
+  assert.equal(await page.locator("#materials").textContent(), "核对工作单.md");
+  await page.locator("#history button").first().click();
+  await page.locator("article .answer").waitFor();
+  assert.equal(await page.locator(".answer").textContent(),answer);
+  assert.equal(await page.locator(".meta").textContent(),"本地处理");
+  assert.ok(await page.locator(".answer > span").count()>1);
+  assert.equal(await page.locator("img").count(),0);
+  const headers=await page.locator("th").allTextContents();
+  assert.deepEqual(headers.slice(0,4),["组合","核验","用户点选","目标优选"]);
+  assert.deepEqual([...headers].sort(),[...columns].sort());
+  assert.deepEqual((await page.locator("tbody tr").last().locator("td").allTextContents()).slice(0,4),["D","超限3","是","—"]);
+  assert.equal(await page.locator("figure a[download]").getAttribute("href"),base+route+"csv");
+  const jump=page.locator("article .worksheetJump");
+  assert.match(await jump.textContent(),/点选 D/);
+  assert.match(await jump.textContent(),/超限3/);
+  assert.doesNotMatch(await jump.textContent(),/甲|乙/);
+  assert.ok(await jump.evaluate(el=>el.getBoundingClientRect().bottom<document.querySelector("footer").getBoundingClientRect().top));
+  if (process.env.UI_PREVIEW) await page.screenshot({path:process.env.UI_PREVIEW+"/summary-"+width+".png"});
+  await jump.press("Enter");
+  assert.ok(await page.locator(".scroll").evaluate(el=>document.activeElement===el));
+  assert.ok(await page.locator("th").nth(3).evaluate(el=>el.getBoundingClientRect().right<=el.closest(".scroll").getBoundingClientRect().right));
+  if (width < 800) for (const sel of ["#menu","#upload","#examples","#send","figure a",".worksheetJump"]) {
+    assert.ok(await page.locator(sel).first().evaluate(el=>el.getBoundingClientRect().height>=44),sel);
+  }
+  if (process.env.UI_PREVIEW) await page.screenshot({path:process.env.UI_PREVIEW+"/worksheet-"+width+".png"});
+});

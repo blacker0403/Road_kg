@@ -1,7 +1,7 @@
 """Permit a model to choose an interpretation only within the available evidence.
 
-Free-form prose is reserved for general discussion. An interpretation of a table is a
-choice among checks, never another source of calculated facts or feasibility.
+Guidance is a choice among checks. Missing project evidence permits only
+method advice and clarification, never a site finding or an action.
 """
 from __future__ import annotations
 
@@ -70,6 +70,24 @@ def _decisions(data,choices):
         choices["criterion_"+str(i)]=f"若以{key}{target}为目标，已通过核算的选项中可优先复核{names}。其余目标按表中差额权衡。"
 
 
+def _consultation(text, followups):
+    """A glossary and a data request are useful without measurements or authority."""
+    names={"PQI":"路面技术状况","PCI":"路面损坏状况","RQI":"行驶质量","RDI":"车辙",
+           "PBI":"跳车","SRI":"抗滑能力","PSSI":"路面结构强度"}
+    items=[k+"反映"+v for k,v in names.items() if k in text.upper()]
+    notes=["，".join(items)+"。"] if items else []
+    if items or _any(text,("基层","结构","大修","补测","病害","处治")):
+        notes.append("仅凭表面评分不能确认基层病害或确定处治等级。需核同桩病害、结构检测和维修时间。")
+    if _any(text,("预算","费用","资金","造价")):
+        notes.append("分段列净工程量、计价单位、适用单价和资金上限，区分估算、合同与实际支付。")
+    if not notes:
+        notes.append("先按路线、方向、车道、起终桩和检测时间整理原始记录。保留缺测状态，另列维修记录、版本和来源。")
+    notes.append("当前未取得可核查的项目结果。具体路段判断需提供对应检测表或明确的试算条件。")
+    ask=not followups and not (items and _any(text,("反映","含义","分别表示","解释","指什么")))
+    questions=("要核查哪段路、哪期检测，可以提供相应资料或试算条件吗？",) if ask else ()
+    return Brief({"consult":"".join(notes)},questions,ask)
+
+
 def briefing(requests,evidence,warnings):
     """Only bounded locally generated statements enter the enum. No attachment text."""
     original=requests[0]
@@ -81,8 +99,10 @@ def briefing(requests,evidence,warnings):
     review=evidence.get("跨资料核对底稿",{})
     ranking=evidence.get("分项复核顺序",{})
     if not evidence:
-        return Brief({},(),accept_questions(requests[1:]))
+        return _consultation(text,requests[1:])
     if sheet:
+        if sheet.get("source_conflict"):
+            questions.append("请问本轮采用哪份工作单的完整文件名？")
         _decisions(sheet,choices)
         kind=sheet.get("type")
         if kind=="分期投资":

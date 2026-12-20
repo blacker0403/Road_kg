@@ -15,6 +15,7 @@ from .changes import compare_turns
 from .delivery import compose
 from .briefing import briefing
 from .scope import select
+from .routing import label_references, route, scope_issue, topic
 from .private_qwen import InferenceError
 from .sources import Sources, file_hash
 from .tabular import analyze_table
@@ -23,32 +24,8 @@ from .scenario_checks import analyze_scenarios
 from .reconcile import compare_registers, compare_positions
 from .review import review_sources
 from .screening import screen_needs
-
-
-def _aliases(meta, rows, attachments):
-    aliases = {v: "当前项目" for v in (meta.project_id, meta.display_name, meta.source_file) if v}
-    for attr, prefix in (("路线", "线路"), ("管理段", "区段"), ("地区", "片区")):
-        values = sorted({str(r[attr]) for r in rows if r.get(attr)})
-        for i, value in enumerate(values, 1):
-            if len(value) >= 2:
-                aliases[value] = f"{prefix}{i}"
-    aliases.update({m["filename"]:"项目随件" for m in attachments if m["filename"]})
-    return aliases
-
-
-_PROJECT_CODE = re.compile(r"((?:项目|合同|任务|标段|工单)(?:编号|编码|号|代码)\s*(?:[:：]|改为|为|是)?\s*)[A-Z0-9][A-Z0-9_./-]*", re.I)
-_STATION = re.compile(r"[KkＫｋ]\s*\d{1,9}(?:\s*\+\s*\d{1,4})?(?:\.\d+)?")
-_SPAN = re.compile(r"(?<![\d.])\d{3,9}(?:\.\d+)?\s*(?:至|到|~|—|-)\s*\d{3,9}(?:\.\d+)?(?!\d|年)")
-_ROAD_CODE = re.compile(r"(?<![A-Za-z0-9])[GS]\d{1,6}(?!\d)",re.I)
-
-
-def _project_text(text,aliases):
-    """Resolve identifiers locally. The model only needs the semantics of an interval."""
-    clean=screen(text,aliases).text
-    clean=_PROJECT_CODE.sub(r"\1内部编号",clean)
-    clean=_STATION.sub("桩位",clean)
-    clean=_SPAN.sub("所选区间",clean)
-    return _ROAD_CODE.sub("本线路",clean)
+from .diagnosis import diagnose
+from .projection import aliases_for, project_evidence, project_text
 
 
 def _validate(item):
@@ -65,19 +42,31 @@ def _validate(item):
     return item
 
 
-def _calculate(original, followups, rows, instructions):
+def _calculate(original, followups, rows, instructions, attachments=()):
     active = "\n".join(dict.fromkeys([original, *followups]))
+    plan = route([original, *followups], instructions, attachments)
     tasks = []
     if rows:
         tasks.append(("指标与原表核查", analyze_table, (active, rows), {"bound_scope": True}))
     for title, tool in (("工作单与情景试算", analyze_worksheet), ("基准与假设对照", analyze_scenarios),
                         ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
-                        ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs)):
+                        ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs),
+                        ("跨年与成因核查", diagnose)):
         tasks.append((title, tool, (original, rows), {"followups": followups}))
     tasks.append(("规范与随件核对", analyze_anchors, (active, rows), {}))
+    bound = {analyze_table: plan.statistical, analyze_worksheet: plan.worksheet,
+             analyze_anchors: plan.anchors, review_sources: instructions}
     for title, tool, args, extra in tasks:
+        if plan.table_only and tool is not analyze_table:
+            continue
+        if tool is analyze_worksheet and (plan.ambiguous or (issue := scope_issue(plan.worksheet,rows))):
+            if plan.ambiguous:
+                issue = "有多份或多类工作单符合委托。请指定一份随件的完整文件名，同一文件多类工作单请分开导入。"
+            yield title,dict(applicable=True,complete=False,summary=issue,rows=[],
+                             evidence={"source_conflict":plan.ambiguous,"scope_conflict":not plan.ambiguous},warnings=[issue])
+            continue
         try:
-            value = _validate(tool(*args, instructions=instructions, **extra))
+            value = _validate(tool(*args, instructions=bound.get(tool, ""), **extra))
         except (ArithmeticError, ValueError, TypeError, IndexError, KeyError, OverflowError):
             value = dict(applicable=True, complete=False, rows=[], evidence={}, summary="",
                          warnings=[f"{title}未能核准输入，请检查字段、单位或范围。"])
@@ -149,6 +138,10 @@ class Assistant(Sources):
         rows = self.read_rows(meta)
         steps.append(f"核对项目原件，共 {len(rows)} 行、{len(attachments)} 份随件。" if rows else "按本次委托核对假设。")
         all_rows = rows
+        offset, requests = topic(label_references(requests,attachments))
+        thread = session["turns"][offset:]
+        if offset and not thread:
+            steps.append("已切换问题，保留原对话，本轮重新确定范围和条件。")
         selection = select(requests, rows)
         requests = selection.active
         if rows:
@@ -166,7 +159,7 @@ class Assistant(Sources):
             warnings.append(f"所选范围未见{missing}年的检测记录，不能计算涉及缺失年份的变化。其余年度按原表保留，不补零、不插值。")
         if any(row.get("_formula_missing") for row in rows):
             warnings.append("存在未保存计算结果的公式单元格，已标记不可用。请在原表软件中重新计算并另存后导入。")
-        tools = list(_calculate(requests[0], requests[1:], rows, instructions))
+        tools = list(_calculate(requests[0], requests[1:], rows, instructions, attachments))
         tables, summaries, evidence_brief = [], [], {}
         for title, value in tools:
             warnings.extend(value["warnings"])
@@ -185,7 +178,7 @@ class Assistant(Sources):
                     tables.append((title, dict(title=title, rows=value["rows"], project_id=pid, session_id=sid,
                          source_revision=rev, source_sha256=meta.source_sha256, sources=attachments,
                          source_file=meta.source_file, sheet=meta.overrides.get("sheet_name"), evidence_id=key)))
-        prior=session["turns"][-1]["result"] if session["turns"] else None
+        prior=thread[-1]["result"] if thread else None
         # Deltas are a separate local view. They never become an input to later computation.
         if prior and prior.get("source_revision")!=rev:
             summaries.insert(0,"资料版本已更新，按当前原件重算。前后结果来自不同资料，不作为同源变更比较。")
@@ -204,10 +197,10 @@ class Assistant(Sources):
                     previous_revision=session["revision"],previous_sources=[z["sha256"] for z in before])))
                 summaries.insert(0,delta["summary"])
                 steps.append("逐键对照上轮与本轮结果，变化项另表留存。")
-        aliases = _aliases(meta, all_rows, attachments)
-        projected = [_project_text(text, aliases) for text in requests]
+        aliases = aliases_for(meta, all_rows, attachments, requests)
+        projected = [project_text(text, aliases) for text in requests]
         context = {"委托": projected[0], "已补充的用户条件（后者优先）": projected[1:],
-                   "本地计算摘要（指标仅统计有效值）": evidence_brief,
+                   "本地计算摘要（指标仅统计有效值）": project_evidence(evidence_brief),
                    "已载入检测表": bool(rows), "补充资料份数": len(attachments)}
         if gaps:
             context["所选范围未见记录的检测年"]=gaps
@@ -218,7 +211,7 @@ class Assistant(Sources):
         if brief.questions:
             context["备选问题"] = list(brief.questions)
         context["仍可询问"] = may_ask
-        context["前轮已问"] = [_project_text(t["result"]["clarification"],aliases) for t in session["turns"]
+        context["前轮已问"] = [project_text(t["result"]["clarification"],aliases) for t in thread
                                if t["result"].get("clarification")][-4:]
         decision, fault = None, None
         if self.client:
@@ -235,14 +228,17 @@ class Assistant(Sources):
             steps.append("离线核算，未调用模型。")
         parts = []
         infeasible = any(v["evidence"].get("status") == "infeasible" for _, v in tools)
-        guide = compose(decision, session["turns"], allow_question=may_ask) if decision else None
+        guide = compose(decision, thread, allow_question=may_ask) if decision else None
         if infeasible:
             guide = None
             steps.append("全部排期未通过资金核验，只列本地验算与缺口。")
         if guide and guide.question:
             parts.append(guide.question)
             result["clarification"] = guide.question
-        if guide and guide.explanation and guide.explanation != brief.choices.get("check"):
+        if not evidence_brief:
+            # No model or fallback provider can turn missing observations into a site finding.
+            parts.append(brief.choices["consult"])
+        elif guide and guide.explanation and guide.explanation != brief.choices.get("check"):
             parts.append(guide.explanation)
         if guide and guide.withheld:
             steps.append("数值以本地复算表为准，未引用模型生成的定量描述。")

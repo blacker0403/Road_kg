@@ -5,7 +5,8 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 import re
 
-from .tabular import _number
+from .tabular import _number, _text
+from .priorities import continuous_review, emergency, joint_priority
 
 _COHORT = ("路线","管理段","地区","方向","车道","技术等级","路面","构造物")
 _SPAN = ("起点m","终点m")
@@ -31,7 +32,7 @@ def _at(r,fields):
 
 
 def _basis(r,f):
-    return (r.get(f+"单位"), r.get("PCI口径") if f=="PCI" else None)
+    return (_text(r.get(f+"单位")), _text(r.get(f+"口径")))
 
 
 def _group(r):
@@ -42,12 +43,17 @@ def _unit(r):
     return (_group(r), *(_number(r.get(k)) for k in _SPAN))
 
 
+def _has_span(r):
+    _,a,b = _unit(r)
+    return a is not None and b is not None and a<b and r.get("路线") and r.get("方向")
+
+
 def _timeline(rows,measures,out,warnings):
     spans=defaultdict(lambda:defaultdict(list))
     for i,row in enumerate(rows):
         key=_unit(row)
         year=_number(row.get("年份"))
-        if None not in key[1:] and year is not None and year.is_integer():
+        if _has_span(row) and year is not None and year.is_integer():
             spans[key][int(year)].append(i)
     for years in spans.values():
         previous=()
@@ -83,7 +89,7 @@ def _ranks(rows,measures,out):
             for indices in candidates.values():
                 valid=[i for i in indices if out[i][f] is not None]
                 eligible=[i for i in valid if counts[(_unit(rows[i]),year)]==1
-                          and None not in _unit(rows[i])[1:] and year and group[0] and group[3]]
+                          and _has_span(rows[i]) and year and group[0] and group[3]]
                 ranks={}
                 if len(eligible)>=2:
                     for k,value in enumerate(sorted(out[i][f]for i in eligible),1):
@@ -109,23 +115,32 @@ def _treatment(followups):
     return None
 
 
-def _joint_checks(out,measures):
+def _joint_checks(out,measures,rows):
     # Use ranks within the same cohort. Do not use an external threshold or compare raw scales.
     result=[]
-    for row in out:
+    paired=defaultdict(list)
+    for raw,row in zip(rows,out,strict=True):
         row["较前期下降项"]="、".join(k for k in measures if row.get(k+"年均变化",0)<0) or (
             "未见下降" if "对照年份" in row else "缺同口径前期")
-        if ("PCI" in row["先核指标"] and (row.get("RQI低值位次") or 0)>1
-                and row["PCI可比数"]==row["RQI可比数"]):
-            row["交叉复核"]="PCI在同组最低，RQI并非最低。先查实际破损及结构，不能因行驶质量较好推迟。"
-            result.append(row)
+        if row.get("PCI低值位次") and row.get("RQI低值位次"):
+            paired[(_group(raw),raw["年份"],_basis(raw,"PCI"),_basis(raw,"RQI"))].append(row)
+    for members in paired.values():
+        values={r["PCI"] for r in members}
+        if len(values)<2:
+            continue
+        damage=min(values)
+        comfort=min(r["RQI"] for r in members)
+        for row in members:
+            if row["PCI"]==damage and row["RQI"]>comfort:
+                row["交叉复核"]="两项齐全的同组中PCI最低，RQI并非最低。先查实际破损及结构，不能因行驶质量较好推迟。"
+                result.append(row)
     return result
 
 
 def _traffic(text,followups):
     """Apply a relative perturbation to the specified direction only. No load-response law."""
     for line in reversed(followups):
-        hint=re.search(r"(重载方向|上行|下行|全幅)(?:的重载比例|方向)?(?:整体)?(?:上调|提高|增加|提升)(\d+(?:\.\d+)?)%",line.replace("％","%"))
+        hint=re.search(r"(重载方向|上行|下行|全幅)(?:的?重载比例|方向)?(?:整体)?(?:上调|提高|增加|提升)(\d+(?:\.\d+)?)%",line.replace("％","%"))
         if hint:
             rate=1+Decimal(hint[2])/100
             target=hint[1]
@@ -147,12 +162,15 @@ def _skid_report(followups):
 
 def screen_needs(question,rows,*,followups=(),instructions=""):
     text="\n".join((question,*followups))
-    structure=_any(text,_STRUCTURE)
+    continuous="连续" in text and "预防" in text and _any(text,("区段","区间","分段","边界"))
+    joint=_any(text,("多指标综合判定","排序出现矛盾","多指标冲突","路段优先处置排序","剩余需求",
+                     "规模复核","维持原规模","结合技术状况指标筛选","分段优先顺序"))
+    structure=_any(text,_STRUCTURE) or continuous
     budget=_any(text,_BUDGET)
     skid="抗滑" in text and _any(text,("等级","降级","处置"))
     traffic=_any(text,("重载方向","养护频次","重载车辆比例","加密频次")) and _any(text,("重载","荷载","交通量"))
     treatment=_treatment(followups)
-    active=bool(rows) and (structure or budget or skid or traffic or treatment or _any(text,_SCREEN))
+    active=bool(rows) and (joint or structure or budget or skid or traffic or treatment or _any(text,_SCREEN))
     result=dict(applicable=bool(active),complete=False,rows=[],summary="",evidence={},warnings=[])
     if not active:
         return result
@@ -163,7 +181,16 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
     out=result["rows"]
     for row in rows:
         item={k:row[k] for k in ("原表行号","行号","年份",*_COHORT,*_SPAN,"长度m","PCI口径") if k in row}
-        item.update({f:_valid(row.get(f)) for f in measures})
+        for f in measures:
+            unit, scale = _basis(row,f)
+            standard = unit in ("","分","点","百分制","指数","无量纲")
+            item[f] = _valid(row.get(f)) if standard else None
+            if not standard:
+                warnings.add(f"{f}含非分值单位，相关记录未纳入位次和跨期变化。")
+            if unit:
+                item[f+"单位"]=unit
+            if scale:
+                item[f+"口径"]=scale
         item.update({"低项":[],"待核指标":"、".join(f for f in measures if item[f] is None) or "无"})
         out.append(item)
     _timeline(rows,measures,out,warnings)
@@ -188,6 +215,11 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
                 r["结构核验"]="有弯沉记录，先核温度、荷载和修正口径"
             else:
                 r["结构核验"]="缺结构检测依据"
+        if traffic:
+            r["车辙风险依据"]="有RDI，须核槽深、温度和轮迹位置" if r.get("RDI") is not None else "缺车辙分项，需同桩槽深和轮迹记录"
+            r["疲劳风险依据"]="核疲劳裂缝的形态、范围和层位，不能用综合分代替"
+            r["结构风险等级"]=None
+            r["情景判别"]="补基准轴载谱、交通组成、结构层参数及响应判据后重评"
         if skid:
             r["抗滑依据"]="有SRI，另核适用判据" if r.get("SRI") is not None else "缺有效SRI"
         if budget:
@@ -200,10 +232,18 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
                               for r in [v for v in out if v["先核指标"]!="无相对低项"][:5])+"。")
     if any("对照年份" in r for r in out):
         facts.append("年均变化按同一区间末值减前值，除以实际间隔年数。")
-    cross=_joint_checks(out,measures)
+    cross=_joint_checks(out,measures,rows)
+    if joint:
+        facts.append(joint_priority(text,rows,out,_group,_basis))
+        if "RQI" in text and "PCI" in text:
+            facts.append("破损排查以PCI为主，舒适性复核以RQI为主，PQI用于定位综合短板。"
+                         "分项排序不一致时复查各自原始检测，平整度高不能排除深层破坏。"
+                         "结构或安全专项异常属于例外，先核专项，缺项不按正常处理。")
+    if continuous:
+        facts.append(continuous_review(rows,out,_group,_basis,_number))
     if cross:
         example=cross[0]
-        facts.append(f"{len(cross)}条记录的PCI同组最低，但RQI并非最低。例如{example.get('行号','首条')}的PCI为{example['PCI']:g}、RQI为{example['RQI']:g}。"
+        facts.append(f"{len(cross)}条记录在两项齐全的同组中PCI最低，但RQI并非最低。例如{example.get('行号','首条')}的PCI为{example['PCI']:g}、RQI为{example['RQI']:g}。"
                      "先查局部破损及结构，不能因行驶质量较好就推迟复核。")
     if treatment:
         declines=sum("PCI" in r["较前期下降项"] for r in out)
@@ -212,10 +252,17 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
     if structure:
         facts.append("表面损坏和行驶质量不能代替承载力检测。先核同桩弯沉或结构强度序列，再区分表层修复和基层补强需求。")
         if _any(text,("需求合并","合并升级","合并处治","分立","合并实施")):
-            facts.append("同址且结构性处治能覆盖表层需求时，合并可减少重复进场，前期资金更集中。"
+            if any(re.search(r"(?:以|由|按)结构层(?:需求)?单独决定(?:养护)?层级上限[，。！]?",m)
+                   and "？" not in m and "?" not in m for m in (question,*followups)):
+                facts.append("按你给定的约束，由结构层单独决定养护层级上限，功能需求只改变同层内的范围与次序。")
+            facts.append("合并时按结构施工窗口统筹并从共同完工点跟踪两类需求，表面功能可能先到复查期。"
+                         "分立时各按独立周期复核，若需开挖宜先结构后表面。"
+                         "同址且结构性处治能覆盖表层需求时，合并可减少重复进场，前期资金更集中。"
                          "分立可错开支出，但要核对工序，避免后续开挖损失已完成的表层投入。寿命差还需工法和交通资料。")
     if traffic:
         facts.append(_traffic(text,followups))
+        facts.append("车辙先核轮迹槽深和温度，疲劳先核裂缝形态、层位及轴载谱。"
+                     "缺响应曲线与分界规则，重载比例上调不能直接折算为结构风险升档。")
         facts.append("先按轴载、交通量和路面结构匹配低交通量对照段。缺少同条件对照或荷载响应模型时，宜复测车辙和裂缝，暂不确定加密周期或风险等级。")
     if skid:
         facts.append(_skid_report(followups))
@@ -225,6 +272,8 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
             facts.append(f"原表的{labels}未与隧道洞口配对，洞口条件只作单独复核。")
         facts.append("以同点位、同方法的抗滑实测与适用限值为依据。若单项确有不足，先保留处置需求，不能仅因综合指标较高降级。具体工法和等级另核。")
     if budget:
+        if "应急" in text:
+            facts.append(emergency([question,*followups]))
         if any(_any(m,("多做一段","多做一个","增加一段","新增一段")) for m in followups):
             facts.append("按增量情景，新增预算等于新增段的净工程量乘适用单价。未给出基准预算、追加区间和单价，暂不能重排资金和桩号分配。")
         facts.append("先核预算、适用工法、净工程量和单价。释放额按原安排减调整后投入核算，"

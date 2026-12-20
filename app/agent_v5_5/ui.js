@@ -98,10 +98,36 @@ const tableLayout = new ResizeObserver(entries => {
   }
 });
 
+// Only the chat preview changes order. Keep every supplied column and the original files.
+function previewColumns(columns) {
+  if (!columns.includes("组合") || !columns.includes("核验")) return columns;
+  const first = ["组合", "核验", "用户点选", "目标优选", "余量", "资源", "资源单位", "效果", "效果单位", "负担", "负担单位"];
+  return [...first.filter(key => columns.includes(key)), ...columns.filter(key => !first.includes(key))];
+}
+
+function worksheetJump(item, box) {
+  const rows = item.preview || [];
+  const scroll = box.querySelector(".scroll");
+  if (!scroll || !rows.some(row => Object.hasOwn(row, "组合") && Object.hasOwn(row, "核验"))) return null;
+  const facts = [];
+  for (const [field, label] of [["用户点选", "点选"], ["目标优选", "目标优选"]]) {
+    const selected = rows.filter(row => row[field] === true && row.组合 != null);
+    if (selected.length) facts.push(label + " " + selected.map(row => [row.组合, row.核验].filter(v => v != null).join(" · ")).join("、"));
+  }
+  const jump = element("button", null, "worksheetJump");
+  jump.append(element("span", "方案预览 ↓"));
+  for (const fact of facts) jump.append(element("span", fact));
+  jump.onclick = () => {
+    scroll.focus({preventScroll:true});
+    box.scrollIntoView({block:"start"});
+  };
+  return jump;
+}
+
 function artifact(item) {
   const box = element("figure");
   const rows = item.preview || [];
-  const fields = item.columns?.length ? item.columns : Object.keys(rows[0] || {});
+  const fields = previewColumns(item.columns?.length ? item.columns : Object.keys(rows[0] || {}));
   box.append(element("figcaption", (item.title || "核算结果") + " · 共 " + (item.row_count ?? "未知") + " 行 · 预览 " + rows.length + " 行"));
   if (fields.length) {
     const scroll = element("div", null, "scroll");
@@ -119,7 +145,9 @@ function artifact(item) {
       const row = body.insertRow();
       for (const field of fields) {
         const value = Object.hasOwn(record, field) ? record[field] : null;
-        row.insertCell().textContent = value == null ? "—" : String(value);
+        const cell = row.insertCell();
+        cell.textContent = value == null ? "—" : typeof value === "boolean" ? (value ? "是" : "否") : String(value);
+        if (field === "核验" || (value === true && ["用户点选", "目标优选"].includes(field))) cell.className = "emphasis";
       }
     }
     scroll.append(table);
@@ -147,13 +175,34 @@ function question(message) {
   return turn;
 }
 
+function answerText(text) {
+  const answer = element("div", null, "answer");
+  // Keep every character, including original whitespace. Break only at sentence boundaries.
+  let chunk = "";
+  for (const sentence of String(text ?? "").split(/(?<=[。！？])/u)) {
+    if (chunk.length >= 76 && !sentence.startsWith("\n") && sentence) {
+      answer.append(element("span", chunk));
+      chunk = "";
+    }
+    chunk += sentence;
+  }
+  answer.append(element("span", chunk));
+  return answer;
+}
+
 function showResult(turn, result, message) {
   const ok = result.delivery_status === "delivered";
   turn.append(element("span", statusNames.get(result.delivery_status) || "状态未知", ok ? "badge" : "badge pending"),
     element("span", result.model_used ? "模型参与" : "本地处理", "meta"),
-    element("div", result.answer, "answer"));
+    answerText(result.answer));
   for (const warning of result.warnings || []) turn.append(element("p", warning, "warning"));
-  for (const item of result.artifacts || []) turn.append(artifact(item));
+  const answer = turn.querySelector(".answer");
+  for (const item of result.artifacts || []) {
+    const box = artifact(item);
+    const jump = worksheetJump(item, box);
+    if (jump) answer.before(jump);
+    turn.append(box);
+  }
   const evidence = result.evidence || [];
   const steps = result.steps || [];
   if (evidence.length || steps.length) {
@@ -185,6 +234,20 @@ function drawer(open) {
   else if (matchMedia("(max-width:800px)").matches) $("menu").focus();
 }
 
+function localTimestamp(value) {
+  // Legacy sessions stored UTC without a zone. Explicit offsets always take precedence.
+  const match = typeof value === "string" && /^(\d{4}-\d{2}-\d{2})[T ]([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.exec(value);
+  if (!match) return "时间未知";
+  const [, day, hour, minute, second = "00", zone = "Z"] = match;
+  const date = new Date(day + "T" + hour + ":" + minute + ":" + second + zone);
+  const calendarDay = new Date(day);
+  if (!Number.isFinite(date.getTime()) || !Number.isFinite(calendarDay.getTime()) ||
+      calendarDay.toISOString().slice(0,10) !== day) return "时间未知";
+  const two = n => String(n).padStart(2, "0");
+  return [date.getFullYear(), two(date.getMonth()+1), two(date.getDate())].join("-") + " " +
+    two(date.getHours()) + ":" + two(date.getMinutes());
+}
+
 function renderHistory() {
   const history = $("history");
   history.replaceChildren();
@@ -193,7 +256,9 @@ function renderHistory() {
     const button = element("button", item.title || "新对话");
     button.title = item.title || "新对话";
     if (sessionId === item.session_id) button.setAttribute("aria-current", "page");
-    if (item.updated_at) button.append(element("small", item.updated_at.slice(0,16).replace("T", " ")));
+    const timestamp = element("small", localTimestamp(item.updated_at));
+    timestamp.title = "设备本地时间";
+    button.append(timestamp);
     button.onclick = () => {
       drawer(false);
       run("正在读取历史…", () => restore(item.session_id));
@@ -246,7 +311,7 @@ function renderProject(p) {
   $("stats").textContent = empty ? (offline ? "可试算排期，或导入检测表" : "可直接咨询，或导入检测表") :
     [p.sheet_name, (p.years || []).join("、") || "年份待核", (p.unit_count ?? "未知") + " 条记录"].filter(Boolean).join(" · ");
   $("count").textContent = (p.materials || []).length;
-  $("materials").replaceChildren(...(p.materials || []).map(m => element("div", [m.filename, m.kind].filter(Boolean).join(" · "))));
+  $("materials").replaceChildren(...(p.materials || []).map(m => element("div", [m.filename, m.kind === "other" ? "" : m.kind].filter(Boolean).join(" · "))));
   $("attach").hidden = empty;
   $("upload").textContent = empty ? "＋ 导入检测表" : "＋ 补充资料";
   const trial = empty && offline;

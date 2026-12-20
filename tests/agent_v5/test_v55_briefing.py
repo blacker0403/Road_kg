@@ -79,7 +79,7 @@ def test_claims_of_execution_do_not_get_a_prose_channel():
     for query in ("仅计算PCI均值。","原表各项单位统一吗？","逐行按RDI从高到低排序。","估算推迟维修的资金。"):
         r=brief(query,{"指标与原表核查":{"matched":5,"valid":{"PCI":5}}})
         assert r.choices
-    assert not brief("没有项目时如何梳理养护资料？",{}).choices
+    assert "consult" in brief("没有项目时如何梳理养护资料？",{}).choices
 
 
 def test_specific_questions_need_choices_or_critical_missing_input():
@@ -146,3 +146,47 @@ def test_tentative_intervention_and_provenance_are_visible_uncertainties():
     assert r.ask and any("工程" in q and "核" in q for q in r.questions)
     r=brief("有两个清单，重叠段最终归属我来定。",{"工作单与情景试算":{"type":"重叠扣减"}})
     assert r.ask and any("归属" in q for q in r.questions)
+
+
+def test_no_evidence_cannot_manufacture_a_project_outcome(tmp_path,monkeypatch):
+    ep=q.Endpoint("unit.invalid",443,"192.168.2.2","test-session")
+    a=Assistant(tmp_path/"engine",client=q.PrivateQwen(tmp_path/"usage.db",ep))
+    seen=[]
+    def send(ep,body):
+        request=json.loads(body)
+        seen.append(request["response_format"]["json_schema"]["schema"]["properties"])
+        reply={"outcome":"answer","question":"","explanation":"已经复核过了，直接安排大修。"}
+        return 200,json.dumps({"model":q.MODEL,"choices":[{"finish_reason":"stop","message":{
+            "content":json.dumps(reply)}}]}).encode()
+    monkeypatch.setattr(q,"_exchange",send)
+    result=a.chat("本段是否应该立即大修？",session_id=a.create_session("empty"))
+    assert seen and seen[0]["explanation"]["enum"] and seen[0]["question"]["enum"]
+    assert "直接安排" not in result["answer"] and "未" in result["answer"]
+    assert result["local_only"] and not result["model_used"]
+
+
+def test_general_definitions_do_not_confirm_observations_offline(tmp_path):
+    a=Assistant(tmp_path/"engine")
+    r=a.chat("PCI与RQI反映什么？能否仅据这两项确认基层已坏？",session_id=a.create_session("empty"))
+    assert "路面损坏" in r["answer"] and "行驶质量" in r["answer"]
+    assert "基层" in r["answer"] and "不能" in r["answer"] and not r["artifacts"]
+
+
+def test_prompt_projection_excludes_source_row_labels_and_separate_station_values(tmp_path):
+    from test_v55_runtime import LocalStub
+    model=LocalStub()
+    a=Assistant(tmp_path/"engine",client=model)
+    raw="""行号,年份,路线,方向,车道,起点m,终点m,长度m,PCI,RQI
+独有编号甲,2024,S88,上行,A,102000,102100,100,63.157,89.945
+独有编号乙,2025,S88,上行,A,102000,102100,100,91.13,95.02
+"""
+    pid=a.import_project("表.csv",raw.encode(),"合成","m")["project_id"]
+    sid=a.create_session(pid)
+    turn=a.chat("只查2024年，核对独有编号甲的起点102000米，终点102100米，按年算PCI和RQI均值。",session_id=sid)
+    assert turn["artifacts"]
+    text=json.dumps(model.seen[-1],ensure_ascii=False)
+    for key in ("独有编号","102000","102100","63.157","89.945","min_index","max_index","63.16"):
+        assert key not in text
+    a.chat("补入2025年，原表行号444267另核。",session_id=sid)
+    assert "444267" not in json.dumps(model.seen[-1],ensure_ascii=False)
+    assert "63.157" not in json.dumps(model.seen[-1],ensure_ascii=False)

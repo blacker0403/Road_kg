@@ -19,7 +19,9 @@ OPTIONS = """按本次推演约定，可选一个或两个互不重叠的项目�
 
 
 def solve(sheet, *changes):
-    return analyze_worksheet("", DATA, instructions=sheet, followups=list(changes))
+    # The candidate fixtures reference 摘7 through 摘10. Supply all four distinct units.
+    data = [dict(DATA[0], 行号=f"摘{i}", 起点m=i*75, 终点m=i*75+75) for i in range(7,11)] if "候选工作" in sheet else DATA
+    return analyze_worksheet("", data, instructions=sheet, followups=list(changes))
 
 
 def test_carry_and_revisions():
@@ -346,3 +348,145 @@ def test_choice_remains_primary_when_effect_maximizer_differs():
     assert r["evidence"]["objective"] == "effect"
     assert r["evidence"]["objective_status"] == "quantified"
     assert "未替换" in r["summary"]
+
+
+def test_currency_shorthand_ends_before_assumption_and_preserves_unit_checks():
+    sheet = OPTIONS.replace("可选一个或两个互不重叠的项目","各方案互斥")
+    assert solve(sheet,"经费上限10万假设，需要比较")["evidence"]["resource_cap"] == 10
+    assert not solve(sheet,"经费上限10万美元假设")["complete"]
+    assert not solve(sheet,"经费上限10元假设")["complete"]
+
+
+def test_unpaired_and_ambiguous_references_keep_costs_but_no_recommendation():
+    for data in (DATA, DATA+DATA):
+        r = analyze_worksheet("效果优先",data,instructions=OPTIONS)
+        assert len(r["rows"]) == 6 and not r["complete"]
+        assert r["evidence"]["unmatched_count"] == 6 and not r["evidence"]["preferred"]
+        assert r["rows"][2]["资源"] == 6 and "未配对" in r["rows"][2]["核验"]
+
+
+def test_next_period_pressure_is_relative_to_selected_infeasible_base():
+    r=solve(PLAN+"\n丁 | 35 | 30 | 1 | 2","以丁方案为基准")
+    assert r["rows"][1]["较基准支出差"] == 18
+    assert r["rows"][1]["较基准可用差"] == 10
+    assert r["rows"][1]["较基准余额差"] == -8
+    assert r["rows"][1]["额度占用率百分数"] == 96
+    assert "不能自动" in r["summary"]
+
+
+def test_ambiguous_winter_date_requires_second_window_check():
+    sheet="""建议年度 | 最早开工日序 | 最迟交件日序 | 每日可用班组上限
+2032 | 50 | 62 | 3
+安排 | 开工日序 | 作业天数 | 每日班组数 | 复核天数 | 可覆盖摘录行数
+乙 | 51 | 3 | 2 | 1 | 1
+甲 | 55 | 2 | 3 | 1 | 1"""
+    r=solve(sheet,"甲方案与冬歇期结束后的首个可用日序58冲突，甲方案不再作为可行安排")
+    assert r["rows"][0]["冬歇后最早交件日序"] == 61
+    assert not r["complete"] and "适用范围" in r["summary"]
+    assert "排除" in r["rows"][1]["核验"]
+    assert solve(sheet)["rows"][0]["核验"] == "窗口内可行"
+
+
+def test_forecast_missing_threshold_does_not_decide_intervention():
+    sheet="""基期摘录 | 指标 | 向后年数
+摘7 | PCI | 2
+情景 | 年度算法 | 首年参数 | 第二年起逐年参数 | 假定误差（分） | 假定覆盖率（%）
+甲 | 固定扣分（分） | 1 | 1 | 3 | 60
+乙 | 固定扣分（分） | 2 | 2 | 4 | 80"""
+    r=solve(sheet,"没有养护触发阈值，能否启动养护？")
+    assert "不能判定是否启动" in r["summary"] and not r["complete"]
+    assert "(87.5,89.5]" in r["summary"]
+    assert "资金" in r["summary"] and "漏" in r["summary"]
+
+
+def test_method_advice_does_not_convert_design_features_to_accuracy_scores():
+    sheet=(DUAL.replace("工作一","逐指标比对").replace("工作二","整体归因")
+           .replace("工作三","逐指标比对及技术等级变更归因"))
+    r=solve(sheet,"归因准确性优先")
+    assert "合并" in r["summary"] and "逐指标" in r["summary"] and "丙" in r["rows"][2]["方法核查"]
+    assert not r["evidence"]["preferred"]
+    assert "方法核查" not in solve(DUAL,"归因准确性优先")["rows"][0]
+
+
+def test_grade_and_declared_output_remain_distinct_from_actual_extent():
+    sheet=DUAL.replace("性能恢复量(分)","完成路段(百米)")
+    r=solve(sheet,"技术等级字段缺失，请给归类意见")
+    assert "技术等级" in r["summary"] and "PQI等级" in r["summary"]
+    assert "超出" in r["rows"][0]["效果范围核验"] and r["rows"][0]["效果"]==15
+    assert not r["complete"]
+    assert "效果范围核验" not in solve(DUAL)["rows"][0]
+
+
+def test_quantity_claims_are_separated_from_hypothetical_service_counts():
+    sheet=DUAL.replace("工作一","全线沥青路面预防养护").replace("工作二","局部修复")
+    data=[dict(DATA[0],行号=f"摘{i}",起点m=i*75,终点m=i*75+75,路面="沥青") for i in range(7,11)]
+    r=analyze_worksheet("按路面和措施分类统计工程量，说明长度",data,instructions=sheet)
+    assert r["rows"][0]["假设全线长度米"]==300
+    assert r["rows"][1]["假设全线长度米"] is None
+    assert "待分配" in r["rows"][1]["长度口径"]
+    assert all(x["未覆盖行数"]==0 for x in solve(PLAN)["rows"])
+
+
+def test_hypothetical_performance_below_threshold_uses_actual_latest_observation():
+    data=[dict(DATA[0],年份=y,行号=f"摘{i}",PQI=q,RQI=v) for i,(y,q,v) in enumerate(
+        [(2030,94,96),(2031,None,97),(2032,96,95.8)],1)]
+    r=analyze_worksheet("PQI缺测，年度恶化率约0.1，推算RQI降至95以下。",data)
+    assert "可靠" in r["summary"] and "回升" in r["summary"] and "96" in r["summary"]
+    assert r["rows"][0]["首次低于年份"]==2041
+
+
+def test_length_aggregation_is_optional_and_does_not_discard_other_computations():
+    rows=[dict(行号=f"摘{i}",长度m="空白") for i in range(7,11)]
+    r=analyze_worksheet("效果优先",rows,instructions=DUAL)
+    assert r["complete"] and len(r["rows"])==4
+
+
+def test_out_of_scope_declared_service_does_not_imply_met_demand():
+    sheet = PLAN+"\n丙 | 50 | 30 | 1 | 2"
+    r=solve(sheet)
+    assert "丙0行" not in r["summary"]
+    assert r["rows"][-1]["未覆盖行数"] is None
+
+
+def test_summary_prioritizes_selection_and_units_not_rows():
+    r=solve(DUAL,"我选甲方案，效果优先")
+    s=r["summary"]
+    assert "点选甲" in s[:40] and "余300工时" in s and "800车次" in s
+    assert "18分" in s and "18.0000" not in s
+    assert "互斥单选" in s and "资源可行" in s
+    assert "丁资源900" not in s and len(r["rows"])==4
+    assert "负担超限120车次" in solve(DUAL,"负担上限改为1000车次")["summary"]
+
+
+def test_large_projection_keeps_steps_in_table_and_summary_bounded():
+    sheet="""基期摘录 | 指标 | 向后年数
+摘7 | PCI | 25
+情景 | 年度算法 | 首年参数 | 第二年起逐年参数 | 假定误差（分） | 假定覆盖率（%）
+甲 | 比例折减（%） | 2 | 3 | 1 | 80"""
+    r=solve(sheet)
+    assert len(r["summary"])<350 and len(r["rows"])==25
+    assert r["rows"][-1]["算式"] and "2055年" in r["summary"]
+
+
+def test_installment_summary_keeps_gap_and_does_not_compare_baseline_to_itself():
+    r=solve(PLAN+"\n丙 | 35 | 22 | 1 | 2","以丙为基准")
+    assert "缺口5万元" in r["summary"] and "丙在2032年较基准丙" not in r["summary"]
+    assert "同覆盖下" not in r["summary"]
+    assert r["rows"][0]["余额算式"]=="30+0−20=10"
+
+
+def test_window_summary_distinguishes_work_and_postwork_review():
+    sheet="""建议年度 | 最早开工日序 | 最迟交件日序 | 每日可用班组上限
+2032 | 50 | 62 | 3
+安排 | 开工日序 | 作业天数 | 每日班组数 | 复核天数 | 可覆盖摘录行数
+乙 | 51 | 3 | 2 | 1 | 1"""
+    r=solve(sheet)
+    assert "日序54交件" in r["summary"] and "复核不占" in r["summary"]
+    assert r["summary"].count("乙")==1 and "冬歇" not in r["summary"]
+
+
+def test_budget_filename_dot_is_not_a_numeric_edit_but_invalid_amounts_fail():
+    sheet=OPTIONS.replace("可选一个或两个互不重叠的项目","各方案互斥")
+    assert solve(sheet,"采用新预算.md")["evidence"]["resource_cap"]==10
+    for msg in ("预算改为.5万元","预算改为2.3.5万元","预算改为-2万元","预算改为10.万元"):
+        assert not solve(sheet,msg)["complete"]

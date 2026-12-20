@@ -198,3 +198,186 @@ def test_xlsx_native_date_cells_are_compared_as_calendar_dates(tmp_path):
     x=review("核查资金留底",rows=rows)["rows"][0]
     assert x["留底相对审批天数"]==21 and x["时序"]=="晚于审批"
     assert x["项目编号"]=="012"
+
+
+def test_earmarks_are_distinct_and_expenditure_is_not_permission():
+    q="分设路面、桥涵和安全设施专项，跨类调拨如何影响支付与结算？"
+    doc="""专项|可用余额万元|拟调出万元|用途变更依据
+路面|80|90|未提供
+桥涵|40|20|待核"""
+    r=review(q,instructions=doc)
+    assert [x["专项"] for x in r["rows"]]==["路面","桥涵","安全设施"]
+    assert r["rows"][0]["调后余额万元"]==-10
+    assert "超" in r["rows"][0]["核对状态"]
+    assert "调后余额万元" not in r["rows"][2]
+    assert not r["complete"] and "支付" in r["summary"] and "结算" in r["summary"]
+    assert not review("路面和桥涵分别统计PCI。")["applicable"]
+
+
+def test_overlap_length_is_a_conditional_bound_not_observed_location():
+    q="已完项目和新增需求清单比对。假设新增长度约150米，起讫待定，落在已完范围内，比较剔除和外移。"
+    r=review(q)
+    assert "150米" in r["summary"] and "200米" in r["summary"]
+    assert "连续性" in r["summary"] and "重复投入" in r["summary"]
+    assert all("重叠长度m" not in x for x in r["rows"])
+    split=review(q,rows=[road(),road(1,方向="下行")])
+    assert "不足" in split["summary"]
+    assert "150米" not in review("已完项目范围及新增需求清单核查。")["summary"]
+
+
+def test_partial_overlap_keeps_new_work_and_disjoint_lengths():
+    r=review("已完成养护项目与新增需求清单核查。",rows=[
+        road(已完起点m=100,已完终点m=260,新增起点m=210,新增终点m=310,已完内容="补坑",新增内容="补坑")])
+    x=r["rows"][0]
+    assert x["重复候选区间"]=="210–260米" and x["新增未覆盖m"]==50
+    assert "时点" in x["复核意见"] and not r["complete"]
+
+
+def test_grade_memo_obeys_limit_and_never_converts_pci():
+    r=review("核对申报养护等级，计量报告备注最多80字，另附一页差异表。")
+    memo=r["evidence"]["memo"]
+    assert len(memo)<=80 and "RQI" in memo and "附表" in memo
+    assert "技术" in r["summary"] and "80字" in r["summary"] and "76" in r["summary"]
+    assert all("不能" in x["等级判断"] for x in r["rows"])
+    assert "memo" not in review("申报等级备注栏最多2字")["evidence"]
+
+
+def test_roles_and_emergency_worksheet_give_separate_resolution_conditions():
+    r=review("审查结论缺少签认依据，是否有人代作决定或安全记录缺少签认？")
+    x=r["rows"][0]
+    assert "原审查结论" in x["待补字段"] and "决策底稿" in x["待补字段"]
+    assert "授权" in x["现场复核"] and "安全" in x["安全记录复核"]
+    r=review("应急履约和应急保通合同核查","按项目整体比对",rows=[
+        road(计划起点m=100,计划终点m=250,实际起点m=120,实际终点m=300,计划内容="补坑",实际内容="补坑")])
+    x=r["rows"][0]
+    assert x["桩号偏离"]=="有差异" and x["内容偏离"]=="一致" and x["工期偏离"]=="待补"
+    assert x["计划未覆盖m"]==20 and x["实际超出m"]==50
+    assert "合理性" in x["应急意见"]
+
+
+def test_handover_pairs_by_version_and_keeps_adjacent_differences_separate():
+    r=review("交接时技术参数未同步更新，逐项比较变更前后技术参数。",instructions="""行号|变更前版本|变更后版本|变更前PCI|变更后PCI
+行0|v1|v2|79|76""")
+    x,y=r["rows"]
+    assert x["PCI版本差"]==-3 and "PCI版本差" not in y
+    assert "相邻" in r["summary"] and "版本" in y["待补字段"]
+    assert not review("同一年度相邻两段的PCI差异")["applicable"]
+
+
+def test_cross_trade_conflicts_are_pairs_not_confirmed_schedule():
+    r=review("绿化修剪、交安设施与路面补测断道冲突，请排交叉作业。")
+    assert len(r["rows"])==3 and not r["complete"]
+    assert all(x["并行前提"] and x["错开条件"] and x["先后建议"] for x in r["rows"])
+    assert "绿化" not in str(review("交安设施和路面补测断道冲突，请排交叉作业。")["rows"])
+    assert not review("路面补测的工时成本。")["applicable"]
+
+
+def test_cost_assignment_is_conditional_unless_defect_and_basis_available():
+    r=review("核对分项归属和重复列支。","本项目PBI纳入路面科目。",rows=[road(PBI=90,RDI=92)])
+    x=r["rows"][0]
+    assert "路基" in x["病害归属条件"] and "路面" in x["病害归属条件"]
+    assert "RDI" in x["未定科目指标"] and "PBI" not in x["未定科目指标"]
+    assert "病害编号" in x["待补字段"]
+
+
+def test_ambiguous_or_negative_fund_amount_never_authorizes_transfer():
+    q="路面和桥涵分设专项，跨类调拨如何核查？"
+    doc="专项|可用余额万元|拟调出万元\n路面|5|1\n路面|7|3\n桥涵|9|-2"
+    r=review(q,instructions=doc)
+    assert all("调后余额万元" not in x for x in r["rows"])
+    assert "多条" in r["rows"][0]["核对状态"]
+
+
+def test_review_same_version_invalid_stations_and_duplicate_identity_are_not_findings():
+    bad=review("应急项目工期及内容核查",rows=[road(计划起点m="未确认",计划终点m=100,实际起点m=0,实际终点m=100)])
+    assert bad["rows"][0]["桩号偏离"]=="待补"
+    same=review("技术参数未同步",rows=[road(变更前版本="A",变更后版本="A",变更前PCI=50,变更后PCI=70)])
+    assert "差异项" not in same["rows"][0] and "版本差" not in str(same["rows"][0].keys())
+    assert same["evidence"]["difference_items"]==0
+    dup=review("已完项目范围重叠",rows=[road(已完起点m=0,已完终点m=20,新增起点m=5,新增终点m=30)],
+               instructions="行号|新增起点m\n行0|2\n行0|3")
+    assert "重叠长度m" not in dup["rows"][0]
+
+
+def test_intersection_only_is_not_full_project_deviation():
+    result=review("应急保通项目整体还是重叠区间？","按重叠区间比对。",rows=[
+        road(计划起点m=100,计划终点m=300,实际起点m=200,实际终点m=400,计划内容="补坑",实际内容="补坑")])
+    x=result["rows"][0]
+    assert x["重叠长度m"]==100 and x["桩号偏离"]=="仅核交集"
+    assert "差异项" not in x and "实际超出m" not in x
+
+
+def test_level_memo_counts_unknown_and_cost_rule_is_conditional():
+    r=review("计量报告备注栏不超过60字，核对申报等级。",rows=[road(RQI="未检测"),road(1,RQI=96)])
+    assert "RQI缺1条" in r["evidence"]["memo"]
+    assert "申报" in r["rows"][1]["等级判断"] and "技术" in r["summary"]
+
+
+def test_only_declared_funds_and_no_implied_trade_rules():
+    r=review("景观和排水专项跨类调拨，请核支付结算。")
+    assert [x["专项"] for x in r["rows"]]==["景观","排水"]
+    assert not review("核对两次路面检测的有效值，交安设施本次不涉及。")["applicable"]
+    assert not review("比较绿化作业与路面检测断道时窗。")["summary"].count("互斥")
+
+
+def test_documented_grade_pair_is_separate_from_missing_measurements_and_price():
+    doc="""行号|等级映射依据|RQI对应等级|申报等级|申报单价
+行0|模拟表V2|二级|一级|80
+行1|模拟表V2|二级|一级|80"""
+    r=review("比对申报养护等级，编计量报告备注。",instructions=doc,rows=[road(RQI=87),road(1)])
+    assert "不一致" in r["rows"][0]["等级判断"] and "不能" in r["rows"][1]["等级判断"]
+    assert r["evidence"]["difference_items"]==1
+    assert "单价待核" in r["summary"] and "高报已确认" not in r["summary"]
+
+
+def test_earmark_register_separates_incoming_capacity_and_documentary_authority():
+    doc="""专项|可用余额万元|拟调出万元|调入专项|调入可用空间万元|用途变更依据|接收专项限额依据
+排水|63|42|绿化|37|批件甲|方案乙"""
+    x=review("核对专项调拨的支付风险。",instructions=doc)["rows"][0]
+    assert x["调后余额万元"]==21 and x["调入剩余空间万元"]==-5
+    assert "调入" in x["核对状态"] and "超" in x["核对状态"]
+    assert x["调入专项"]=="绿化"
+
+
+def test_optional_handover_metrics_are_not_required_without_evidence():
+    r=review("逐项核对交接参数差异",rows=[road(变更前版本="v1",变更后版本="v2",变更前PCI=76,变更后PCI=76)])
+    assert "SRI" not in r["rows"][0]["待补字段"]
+    assert "交接签收依据" in r["rows"][0]["待补字段"]
+    assert not r["complete"]
+
+
+def test_multiple_senders_share_receiver_space_and_missing_values_do_not_net():
+    doc="""专项|可用余额万元|拟调出万元|调入专项|调入可用空间万元
+路面|63|42|绿化|50
+排水|13|11|绿化|50"""
+    r=review("核对专项调拨的支付风险。",instructions=doc)
+    assert all(x["调入剩余空间万元"]==-3 and "超限" in x["核对状态"] for x in r["rows"])
+    r=review("核对专项调拨的支付风险。",instructions=doc.replace("|11|","|-|"))
+    assert all("调入剩余空间万元" not in x for x in r["rows"])
+
+
+def test_supplemental_decision_evidence_is_registered_without_copying_people():
+    r=review("编制者是否代作决定？",instructions="行号|原审查结论|决策底稿|安全记录签认\n行0|示例结论|示例页|模拟姓名")
+    assert "决策底稿" not in r["rows"][0]["待补字段"]
+    assert "模拟姓名" not in str(r)
+
+
+def test_invalid_numbers_cannot_confirm_version_equality():
+    r=review("交接参数差异",rows=[road(变更前版本="a",变更后版本="b",交接签收依据="回执",变更前PCI="核对中",变更后PCI=90)])
+    assert not r["complete"] and "差异项" not in r["rows"][0] and "变更前PCI" in r["rows"][0]["待补字段"]
+
+
+def test_local_chat_keeps_evidence_separate_from_conditional_ledger(tmp_path):
+    from pavement_knowledge.agent_v5.orchestration_v5_5.runtime import Assistant
+    a=Assistant(tmp_path/"isolated")
+    source=("行号,年份,路线,方向,车道,起点m,终点m,长度m,路面,PCI\n"
+            "行0,2034,S78,上行,A,1000,1100,100,沥青,82\n")
+    pid=a.import_project("demo.csv",source.encode(),"模拟项目","m")["project_id"]
+    doc="专项|可用余额万元|拟调出万元|调入专项|调入可用空间万元\n排水|21|11|绿化|9"
+    a.add_material(pid,"假设台账.md",doc.encode())
+    result=a.chat("核对专项调拨的支付和结算影响。",session_id=a.create_session(pid))
+    artifact=next(x for x in result["artifacts"] if x["title"]=="跨资料核对底稿")
+    x=artifact["preview"][0]
+    assert x["调后余额万元"]==10 and x["调入剩余空间万元"]==-2
+    assert "超限" in x["核对状态"] and result["delivery_status"]!="delivered"
+    assert "PCI" not in x and not result["model_used"]

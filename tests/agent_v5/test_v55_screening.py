@@ -134,3 +134,103 @@ def test_resurvey_priorities_distinguish_missing_scores_and_user_assumptions():
     assert "车辙" in a["rows"][0]["延后判断"] and "跳车" in a["rows"][1]["延后判断"]
     assert "PCI" in a["rows"][1]["可先核查"] and "PBI" not in a["rows"][1]["可先核查"]
     assert "4个工作日" in a["summary"] and "2.3万元" in a["summary"] and "假设" in a["summary"]
+
+
+def test_structure_ceiling_is_a_choice_not_a_fact():
+    rows=[obs(1,74,81),obs(2,81,78)]
+    q="比较结构层承载力和表面功能合并升级与分立的周期及资金节奏。"
+    a=check(rows,q,["以结构层需求单独决定养护层级上限，功能需求不拉高层级。"])
+    assert "结构层单独" in a["summary"] and "独立周期" in a["summary"] and "前期资金" in a["summary"]
+    assert "结构层单独" not in check(rows,q,["能否由结构层单独决定？"])["summary"]
+
+
+def test_ordinal_skyline_layers_ties_and_no_comparison_across_missing_scales():
+    rows=[obs(1,70,89,PQI=65),obs(2,81,90,PQI=81),obs(3,77,94,PQI=85),
+          obs(4,77,94,PQI=85),obs(5,87,70,PQI=91),obs(6,90,93,PQI=None)]
+    q="按PCI、PQI给出路段优先处置排序，比较各方案覆盖和剩余需求。"
+    a=check(rows,q)
+    assert [r["联核批次"] for r in a["rows"]]==[1,2,2,2,3,None]
+    assert "PCI" in a["summary"] and "PQI" in a["summary"]
+    assert "覆盖行数" in a["summary"] and "行1" in a["summary"]
+    assert all(r.get("联核批次") is None for r in check([rows[0],dict(rows[1],PCI口径="其他")],q)["rows"])
+
+
+def test_no_false_conflict_from_different_sets_or_units():
+    q="请对PCI和RQI排序矛盾建立多指标综合判定规则，列例外。"
+    raw=[obs(1,70,95),obs(2,75,None),obs(3,None,90)]
+    s=check(raw,q)
+    assert s["evidence"]["discordant"]==0
+    assert all(x["联核批次"] is None for x in s["rows"])
+    rows=[obs(1,80,74),obs(2,71,89),obs(3,86,95),obs(4,65,70,PCI单位="毫米")]
+    a=check(rows,q)
+    assert [r["联核批次"]for r in a["rows"]]==[1,1,2,None]
+    assert "交叉复核" in a["rows"][1] and "破损" in a["rows"][1]["交叉复核"]
+    assert "PCI" in a["summary"] and "RQI" in a["summary"] and "例外" in a["summary"]
+
+
+def test_emergency_cap_is_neither_cash_nor_a_spending_request():
+    rows=[obs(1,79,83),obs(2,83,84)]
+    q="评估应急养护预算是否需追加，说明挤占影响。"
+    a=check(rows,q,["预留资金上限是36万元。"])
+    assert "36万元" in a["summary"] and "下界" in a["summary"] and "应急" in a["summary"]
+    assert all(z.get("挤占下界万元") is None for z in a["rows"])
+    b=check(rows,q,["预留资金上限是36万元。","应急净需求为43万元。"])
+    assert "至少7万元" in b["summary"]
+    c=check(rows,q,["应急净需求为32万元，预留资金上限是36万元。"])
+    assert "至少0万元" in c["summary"] and "可用" in c["summary"]
+    d=check(rows,q,["预留资金上限是36万元。","预留资金上限改为24万元，应急净需求为43万元。"])
+    assert "至少19万元" in d["summary"]
+    for txt in ("预留资金上限是36万元吗？","预留资金上限是36元。","原方案上限为36万元。"):
+        assert "36万元" not in check(rows,q,[txt])["summary"]
+
+
+def test_relative_scale_review_is_conditional_and_preserves_disagreement():
+    rows=[obs(1,76,60,PQI=69),obs(2,70,90,PQI=81),obs(3,86,94,PQI=90),obs(4,98,98,PQI=97)]
+    a=check(rows,"按PQI、PCI和RQI做规模复核，哪些可降级或推迟，能否资金释放？")
+    assert "维持" in a["rows"][0]["规模复核"] and "维持" in a["rows"][1]["规模复核"]
+    assert "推迟" in a["rows"][3]["规模复核"] and "核" in a["rows"][3]["规模复核"]
+    assert all(z["可释放万元"] is None for z in a["rows"])
+    assert "净工程量" in a["summary"]
+
+
+def test_traffic_perturbation_does_not_turn_a_proxy_into_fatigue_or_rutting():
+    rows=[obs(1,87,86),obs(2,82,89,RDI=78)]
+    a=check(rows,"重载车辆比例调整后，评估车辙与疲劳的结构响应风险等级。",["上行重载比例上调10%。"])
+    assert "1.1" in a["summary"]
+    assert "缺" in a["rows"][0]["车辙风险依据"] and "RDI" in a["rows"][1]["车辙风险依据"]
+    assert all(z["结构风险等级"] is None and "裂缝" in z["疲劳风险依据"] for z in a["rows"])
+
+
+def test_continuous_review_is_cut_by_gaps_directions_and_local_evidence():
+    a=[obs(i,85,80,年份=2022) for i in range(5)]
+    b=[obs(i,81,79)for i in (0,1,3,4)]
+    q="逐年分方向确定预防性养护的连续桩号区间，核对弯沉，列出处理先后。"
+    z=check(a+b+[obs(0,81,79,方向="下行")],q)
+    records=z["rows"]
+    assert records[5]["复核区段"]==records[6]["复核区段"]!=records[7]["复核区段"]
+    assert records[-1]["复核区段"]!=records[5]["复核区段"]
+    assert "下降" in records[5]["复核条件"] and "前期" in records[-1]["复核条件"]
+    assert "缺" in records[5]["结构核验"] and "养护边界" in z["summary"]
+
+
+def test_zero_and_negative_spans_have_no_demand_rank():
+    q="按PCI与RQI说明多指标综合判定规则。"
+    rows=[obs(0,60,78,终点m=0),obs(1,72,79,终点m=90),obs(2,68,75)]
+    out=check(rows,q)["rows"]
+    assert len(out)==3 and all(z.get("联核批次") is None and z["PCI低值位次"] is None for z in out)
+
+
+def test_fast_ordinal_layers_equal_slow_pareto_removal():
+    from random import Random
+    from pavement_knowledge.agent_v5.orchestration_v5_5.priorities import layers
+    rng=Random(17221)
+    for _ in range(80):
+        points=[(rng.randrange(8),rng.randrange(9)) for _ in range(35)]
+        left=set(points)
+        reference={}
+        while left:
+            tier=1+max(reference.values(),default=0)
+            border={p for p in left if not any(q!=p and q[0]<=p[0] and q[1]<=p[1] for q in left)}
+            reference.update(dict.fromkeys(border,tier))
+            left-=border
+        assert layers(points)==reference==layers(reversed(points))

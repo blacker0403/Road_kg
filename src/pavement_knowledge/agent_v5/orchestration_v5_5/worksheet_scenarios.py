@@ -116,6 +116,17 @@ def _interventions(units, text, notes, out, warnings):
     year = int(start[1])
     cap = _changed(text,"年度(?:可用)?预算上限",_num(budget[1]),"万元")
     immediate = {}
+    durations = {}
+    for code,clause in re.findall("单元"+CODE+r"([^；。\n]+)",text):
+        found = re.search(r"(?:延缓衰变|有效期)(\d+)年",clause)
+        if found and 0<int(found[1])<=100:
+            durations[code] = int(found[1])
+    history = re.search(r"连续([一二三四五六七八九十]|\d+)年PCI从"+N+"降到"+N,text)
+    if history:
+        count = _count(history[1])
+        if count>1:
+            decline = _num(history[2])-_num(history[3])
+            notes.append(f"若为{count}次连续年度观测，实际{count-1}个间隔，年降{_fmt(decline/(count-1))}分/年；若经过{count}整年则为{_fmt(decline/count)}分/年。须核实首末日期。")
     for code,base,cost,gain in units:
         immediate[code] = _num(cost)
         notes.append(f"{code}当前PCI按即时恢复试算{base}+{gain}={_fmt(_num(base)+_num(gain))}分，需{cost}万元。")
@@ -129,12 +140,36 @@ def _interventions(units, text, notes, out, warnings):
         out.append(dict(来源="委托单元",方案=name,首年=year,次年=year+1,年度上限万元=cap,次年余量万元=cap-(total-cost),首年投入万元=cost,次年投入万元=total-cost,
                         首年余量万元=cap-cost,总投入万元=total,核验=state))
         notes.append(f"{name}：{year}年投入{_fmt(cost)}万元，次年{_fmt(total-cost)}万元，{state}。")
+        for code in immediate:
+            begin = year+int(first is not None and first!=code)
+            out[-1][code+"介入年"] = begin
+            if code in durations:
+                end = begin+durations[code]-1
+                out[-1][code+"假设末年"] = end
+    if durations:
+        notes.append("假设作用期从介入年起算，各单元起止年份见表。")
+    if total<=cap:
+        notes.append("同等总投入下，若工期和保通允许，建议同期介入，避免任一单元多等一年。")
+    elif max(immediate.values())<=cap:
+        lowest = min(_num(base) for _,base,_,_ in units)
+        early = [code for code,base,_,_ in units if _num(base)==lowest]
+        if len(early)==1:
+            notes.append(f"同期超限，按当前PCI较低者优先复核{early[0]}先行，另一单元等待一年。")
+    else:
+        warnings.append("至少一项单独投入已超过年额度，整项错年仍不可行。")
+    notes.append("错年使后做单元的恢复推迟一年，等待期间损失需该单元未处治曲线，不能把即时恢复量作为次年实测值。")
     notes.append(f"各单元仅做一次，未折现总额均为{_fmt(total)}万元。")
     warnings.append("有效期不等于性能不降，整体年均衰变不能直接作为各单元干预后曲线。")
     return False
 
 
 def _quantities(text, notes, out, warnings):
+    from .reconcile import _PAIR
+    from .scope import _station
+    demand = {}
+    if "补充需求" in text and "年度计划方案" in text:
+        for code,detail in re.findall(CODE+r"路段([^；。\n]+)",text.split("年度计划方案")[0]):
+            demand.setdefault(code,[]).append(detail)
     for code,scope in re.findall(CODE+r"路段([^；。\n]+)",text):
         unit = re.search("预算单价"+N+r"元/(㎡|平方米|延米)",scope)
         quantity = re.search(r"(?:计划面积|总长)"+N+"(㎡|平方米|延米)",scope)
@@ -162,6 +197,25 @@ def _quantities(text, notes, out, warnings):
         out.append(dict(来源=f"年度计划/{code}",变更后价款元=None if changed else amount,
                         变更后厚度厘米=_num(thickness[1]) if changed and thickness else None,
                         计价状态="旧计划对照" if changed else "原计划",工程量=count,单位=quantity[2],单价单位="元/"+unit[2],单价元=price,计划费用元=amount))
+        if len(demand.get(code,[]))==1:
+            detail = demand[code][0]
+            span = _PAIR.search(detail)
+            month = re.search(r"计划实施时间(\d{4}年\d{1,2}月)",detail)
+            proposed = re.search(r"原计划([^，,；。]+)",detail)
+            work = scope.split("，")[1] if scope.startswith("同桩号范围，") else scope.split("，")[0]
+            method = re.split(r"厚|总长|预算单价",work)[0]
+            same = bool(method and proposed and method in proposed[1])
+            row = out[-1]
+            row.update(计划月份=month[1] if month else "待核",窗口核验="需核实双方开工时段、工期与保通",
+                       处治核验="内容已变更" if changed else "工法名称对应" if same else "工法待核",
+                       预算容量="新增净量及剩余额度待核")
+            if span and "同桩号范围" in scope:
+                lo,hi = (_station(x,None) for x in span.groups())
+                if hi>lo:
+                    row.update(起点米=lo,终点米=hi,重叠长度米=hi-lo)
+            row["合并意见"] = ("内容变更，单列重核设计和量价" if changed else
+                                "可作合并候选，先扣除已覆盖工作量" if same and "重叠长度米" in row else "范围或工法未核准，暂不合并")
+            notes.append(f"{code}计划{row['计划月份']}，{row['处治核验']}，{row['合并意见']}。")
     if out:
         notes.append(f"已匹配计划费用共{_fmt(sum(r['计划费用元'] for r in out)/10000)}万元。")
     warnings.append("仅按原计划量价试算，缺新增净量、剩余额度和双方可用窗口，不足以判定可直接合并。")
@@ -237,6 +291,10 @@ def scenario(text, data, notes, out, warnings, *, initial=""):
         notes.append(f"调度费{_fmt(fee)}万元，窝工费{_fmt(rate)}万元/月，平衡点为{threshold:.3f}月。按每月{basis}天线性折算仅作敏感性比较，{_fmt(days)}天顺延约{rate*days/basis:.3f}万元。")
         warnings.append("不足月计价规则待核，插排须确认工序独立。")
         out.append(dict(来源="委托延迟条件",延迟天数=days,调度万元=fee,月窝工万元=rate,盈亏平衡月=threshold,计费月天数=basis,计费依据="委托" if months else "敏感性假设",顺延试算万元=rate*days/basis))
+        difference = rate*days/basis-fee
+        choice = "插排" if difference>0 else "顺延" if difference<0 else "费用相同"
+        out[-1].update(条件优选=choice,顺延减调度万元=difference)
+        notes.append(f"若费用覆盖同一范围、工序独立且窗口允许，按给定增量费用比较，{choice}"+("。" if not difference else f"少支{_fmt(abs(difference))}万元，建议优先复核。"))
         scopes = re.findall(r"(?:整体顺延[，,]?(?:这|共|合计)?|顺延范围(?:改为|调整为))"+N+"米",text)
         if scopes:
             out[-1]["顺延范围米"] = _num(scopes[-1])
@@ -248,7 +306,7 @@ def scenario(text, data, notes, out, warnings, *, initial=""):
     single = re.search(r"单次审查周期为(\d+)个工作日，审查人力投入为(\d+)人",text)
     phases = re.findall(r"需(?:额外)?(\d+)个工作日投入(\d+)人",text)
     if single and phases:
-        return "审查人日",_labor(single,phases,notes,out,warnings)
+        return "审查人日",_labor(single,phases,notes,out,warnings,data,text)
     life = re.findall("每公里(?:造价)?约"+N+"万元但有效期(?:可达|只有)?"+N+"[至到]"+N+"年",text)
     if life:
         return "简单年均成本",_life_cost(life,text,notes,out,warnings)
@@ -258,26 +316,51 @@ def scenario(text, data, notes, out, warnings, *, initial=""):
     return "",False
 
 
+def _count(value):
+    return int(value) if value.isdigit() else "零一二三四五六七八九十".index(value)
+
+
 def _handover(text, tol, notes, out, warnings):
     pairs = re.findall(CODE+r"(?:路段|段)基准日PCI为?\s*"+N+r"[，,]移交前(?:目视)?预估PCI为?\s*"+N,text)
-    notes.append(f"按假设口径，|移交前预估PCI−基准日PCI|>{_fmt(tol)}才超差。")
+    notes.append(f"移交前目视预估PCI减基准日PCI，绝对差大于{_fmt(tol)}分才超差。")
+    from .reconcile import _PAIR
+    requested = re.search(r"(?<![十百\d])([一二三四五六七八九十]|\d+)段(?:路面|移交|评定|路段)",_PAIR.sub(" ",text))
+    expected = _count(requested[1]) if requested else None
+    if len({p[0] for p in pairs})!=len(pairs):
+        raise ValueError("同一段存在多个PCI配对版本，请先核对批次。")
     for code,old,new in pairs:
+        if max(_num(old),_num(new))>100:
+            raise ValueError("PCI配对值超过百分制，需复核。")
         delta = _num(new)-_num(old)
         state = "超差" if abs(delta)>tol else "未超差"
-        out.append(dict(来源=f"委托/{code}",基准PCI=_num(old),目视预估PCI=_num(new),差值=delta,偏差核验=state))
-        notes.append(f"{code}差{_fmt(delta)}分，{state}。")
-    if not pairs:
+        out.append(dict(来源=f"委托/{code}",基准PCI=_num(old),目视预估PCI=_num(new),差值=delta,偏差核验=state,
+                        适用意见="暂缓沿用，复评后调整" if abs(delta)>tol else "同口径复核后可作编制参考"))
+    if pairs:
+        deviations = [r for r in out if r["偏差核验"]=="超差"]
+        detail = "、".join(f"{r['来源'].split('/')[-1]}段{_fmt(r['差值'])}分" for r in deviations[:5])
+        notes.append(f"{len(deviations)}段超差"+(f"（{detail}）" if detail else "")+"。")
+    if expected and len(pairs)!=expected:
+        warnings.append(f"委托{expected}段，已配对{len(pairs)}段，"+(f"缺{expected-len(pairs)}段，逐段待补。" if expected>len(pairs) else "记录超出委托范围。"))
+    notes.append("按同桩号、方向、车道和时点关联两份证据，重复记录保留来源，冲突不平均。未超差须核实同口径后参考，超差复评后调整，缺配对暂不沿用。")
+    if not pairs and not expected:
         warnings.append("缺逐段基准PCI与移交前目视预估PCI配对值，不能按全段统一判定。")
-    warnings.append("目视估计不能替代同口径实测，超差段优先复评。")
-    return bool(pairs)
+    warnings.append("目视估计不能替代同口径实测。")
+    return bool(pairs) and (expected is None or expected==len(pairs))
 
 
-def _labor(single, phases, notes, out, warnings):
+def _labor(single, phases, notes, out, warnings, data, text):
     for name, work in (("一次审查",[single.groups()]),("分阶段审查",phases)):
         days = sum(int(d) for d,_ in work)
         labor = sum(int(d)*int(n) for d,n in work)
         out.append(dict(来源="委托审查条件",方案=name,净作业日=days,人日=labor))
         notes.append(f"{name}净作业{days}天，占用{labor}人日。")
+    out[-1]["首阶段人日"] = int(phases[0][0])*int(phases[0][1])
+    if "沥青" in text and "水泥" in text and data:
+        asphalt = sum("沥青" in str(r.get("路面")) for r in data)
+        concrete = sum("水泥" in str(r.get("路面")) for r in data)
+        notes.append(f"当前沥青{asphalt}条、水泥{concrete}条。分类型核准适用阈值和版本后再判定，原表等级不能替代审查依据。")
+        if asphalt and not concrete:
+            notes.append(f"缺水泥记录，建议分阶段，先完成沥青{asphalt}条的审查，补齐水泥数据后单列复核，最后合并成果。统一审查须确认两类适用同一标准。")
     warnings.append("分阶段历时另加资料等待时间，先期成果仅限已覆盖部分。")
     return True
 
@@ -294,6 +377,14 @@ def _life_cost(pairs, text, notes, out, warnings):
             out[-1].update(上限万元每公里=cap,余量万元每公里=cap-price,资金核验="超限" if price>cap else "额度内")
             notes.append(f"第{i}项按初始单价核对每公里上限{_fmt(cap)}万元，余{_fmt(cap-price)}万元/公里，{out[-1]['资金核验']}。")
         notes.append(f"第{i}项每公里{p}万元÷{lo}至{hi}年，简单年均约{price/high:.3f}至{price/low:.3f}万元/公里。")
+    if cap is not None:
+        within = [i for i,r in enumerate(out) if r["资金核验"]=="额度内"]
+        labels = [m[1] or f"第{i}项" for i,m in enumerate(re.finditer(r"(铣刨加铺|预防性养护)?(?:假设)?每公里(?:造价)?约[\d.]+万元但有效期",text),1)]
+        if not within:
+            notes.append("各项初始单价均超限，需调整范围或另核资金。")
+        elif len(within)==1:
+            label = labels[within[0]] if len(labels)==len(out) else f"第{within[0]+1}项"
+            notes.append(f"仅{label}进入预算内复核。病害类型、深度和结构承载满足适用条件后再调整原计划，结构不足时不能为压低费用直接替换。")
     warnings.append("未计折现、期间养护及残值；病害与措施适用性需独立校核。")
     return True
 
@@ -313,6 +404,15 @@ def _crossing(data,match,notes,out,warnings):
         if len(latest)!=1:
             raise ValueError("最近年度同一空间单元不唯一，基期值待核。")
         base = _num(latest[0].get(metric))
+        ordered = sorted(group,key=lambda r:_num(r["年份"]))
+        if "PQI" in match.string and any(str(r.get("PQI")) in {"","None","空白","-"} for r in ordered):
+            values = [_num(r[metric]) for r in ordered if str(r.get(metric)) not in {"","None","空白","-"}]
+            if any(b>a for a,b in zip(values,values[1:])):
+                notes.append(f"{metric}期间有回升，不能按单调下降认定紧迫性。")
+            observed = latest[0].get("PQI")
+            if str(observed) not in {"","None","空白","-"}:
+                notes.append(f"末年PQI实测{_fmt(_num(observed))}分，历史缺测假设不得覆盖该值。")
+            notes.append("时机外推可靠程度低。建议先用同期同类记录复核，缺可比参数不补值。过早介入会挤占窗口，推迟可能漏掉局部劣化，先预留复核窗口再按新证据调整。")
         years = (base-threshold)/rate
         steps = 0 if years<0 else math.floor(years)+1
         out.append(dict(来源=latest[0]["行号"],指标=metric,基期年=last_year,基值分=base,假设年降幅分=rate,
