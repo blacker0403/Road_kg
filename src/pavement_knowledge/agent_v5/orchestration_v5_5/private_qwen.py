@@ -1,0 +1,243 @@
+"""One bounded structured decision per turn. The ledger never stores prompt or completion text."""
+from __future__ import annotations
+
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from hashlib import sha256
+from http.client import HTTPSConnection, HTTPException
+from ipaddress import ip_address, ip_network
+import json
+from pathlib import Path
+import shlex
+import socket
+import sqlite3
+import ssl
+from threading import Lock
+import time
+from typing import Literal
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .. import ROOT
+from ..orchestration_v5_4.preflight import isolated
+from ..orchestration_v5_4.privacy import private_payload
+
+MODEL = "qwen4-35b-a3b"
+_LAN = tuple(map(ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
+# Local Surge intercepts the configured private DNS name in this reserved virtual range.
+_SURGE = ip_network("198.18.0.0/15")
+_SERIAL = Lock()
+SYSTEM = """你是道路养护研究助手，直接给委托人一份中文意见。只返回一个 JSON 对象。按顺序填写三个字段。
+question 只写一个以问号结束、四十字以内的具体问题，或者留空。仍可询问为假或前轮已经问过的条件不要再问。用户明示另有情况、暂未决定、需由他确认，或缺少决定方案的关键条件时，直接问那一件事。只对仍可补充的实质缺口提问。已提供、已澄清、已说明无法提供、纯抄表核算或可直接条件判断的，填空字符串。
+outcome 填 answer 或 partial。委托可满足填 answer，缺关键依据填 partial。用户能直接查看本地输出的表和算式。没有本地结果时不可声称已生成。
+explanation 只写三句简洁的定性意见，每句不超过六十个汉字且以句号结尾。只解释定性差异及决策条件，禁止转述数值、排名明细、中文数字、桩号、路线名、方向名或逐行抄表。所有数值和明细均由程序另附。先答委托，再说明比较和限制。禁止列表、表格、换行、标题和重复提问。直接摘录或算术题一句即可，不作技术判断。多方案说明彼此差异及条件取舍，不开列新排期。工作单可行性和先后次序以计算摘要为准。后续变更先说新条件如何改变原建议，再保留未改变的部分。禁止代人确认、签发、改台账和报送。
+PQI 是路面技术状况指数，PCI 是路面损坏状况指数，RQI 反映行驶质量，RDI 反映车辙，PBI 反映跳车，SRI 反映抗滑，PSSI 反映结构强度。只能使用用户已提供的情景和本地计算摘要。优先依照核验数据，指出题面矛盾。详细计算由程序交付，不重抄数字、编造缺项或自行口算。匿名代号不能映射为具体路线或方向。指标有效数为零即缺测。假设并非实测，相关性不证明因果，综合指标不能确定病害类别。无明确依据不得认定达标、病因、规范阈值或实际工程效果。只写用户需要的结论，不输出推理过程。"""
+
+
+GUIDED_SYSTEM = """你是道路养护研究助手。工具已完成本轮可复算的工作，程序会将原表、算式和缺口直接交给用户。你负责识别重要歧义，并从可选意见中选择最符合当前委托和已有证据的一项。仅返回JSON对象。
+question 只填一个四十字以内的短问句，或填空字符串。不附前言、算式、数字、陈述、结论或第二个问题。仍可询问为假时必须留空。用户明确留待确认的条件优先于其他资料缺口，保留用户的决定权。比较不同假设时优先确认基准、适用对象、目标和约束中足以改变结论的一项。若用户明确另有信息或需要询问再定，用他给出的原意提问。有备选问题时必须逐字选择其中之一或留空，避免重复用户已给的事实。已有条件足够或只是摘抄统计时留空。
+outcome 填 answer 或 partial。只在委托已经满足时用 answer。不能把检测表、假设或交接说明当作签字原件，不能由表面指标推断病害或承载力，不能代办签批、调拨、派工。
+explanation 从可选意见中挑一个键。优先回应委托的关键取舍、改动后的约束或重要证据缺口。若只要数字、摘录或无适合意见，选 check。不得添加文字或推理过程。"""
+
+
+class InferenceError(RuntimeError):
+    """Stable, safe failure code, with no network details."""
+
+
+class Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    outcome: Literal["answer", "partial", "clarify"]
+    explanation: str = Field(min_length=1, max_length=3000)
+    question: str = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def validate_delivery(self):
+        text = (self.explanation + self.question).casefold()
+        if ("<think" in text or "</think" in text or private_payload(self.model_dump())
+                or bool(self.question) != (self.outcome == "clarify")):
+            raise ValueError("Invalid delivery")
+        return self
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    host: str = field(repr=False)
+    port: int
+    address: str = field(repr=False)
+    secret: str = field(repr=False)
+
+    @classmethod
+    def load(cls, path=ROOT/".env", *, surge=False):
+        keys = ("QWEN_MODEL", "QWEN_URL", "QWEN_APIKEY")
+        config = {}
+        try:
+            for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
+                key, sep, value = line.partition("=")
+                key = key.strip()
+                if key in keys and sep and key not in config:
+                    config[key] = shlex.split(value.strip(), comments=False)[0]
+            name, base, secret = (config[k] for k in keys)
+            url = urlsplit(base.rstrip("/"))
+            if (url.scheme != "https" or not url.hostname or url.path != "/v1" or url.username is not None
+                    or url.password is not None or url.query or url.fragment or not secret or name != MODEL
+                    or not secret.isascii() or any(c.isspace() for c in secret) or url.port == 0):
+                raise ValueError
+            port = url.port or 443
+            ips = {a[4][0] for a in socket.getaddrinfo(url.hostname, port, type=socket.SOCK_STREAM)}
+            allowed = _LAN + ((_SURGE,) if surge and Path(path).resolve() == ROOT/".env" else ())
+            if not ips or not all(any(ip_address(ip) in n for n in allowed) for ip in ips):
+                raise ValueError
+            return cls(url.hostname, port, sorted(ips)[0], secret)
+        except (OSError, ValueError, KeyError, IndexError):
+            raise ValueError("请核对内网 Qwen 配置和域名解析。") from None
+
+
+def _exchange(endpoint, body):
+    # The numeric destination is pinned before credentials are sent. TLS still checks the DNS name.
+    context = ssl.create_default_context()
+    with closing(HTTPSConnection(endpoint.host, endpoint.port, context=context, timeout=120)) as conn:
+        with socket.create_connection((endpoint.address, endpoint.port), timeout=10) as raw:
+            conn.sock = context.wrap_socket(raw, server_hostname=endpoint.host)
+            conn.sock.settimeout(120)
+            conn.request("POST", "/v1/chat/completions", body=body, headers={
+                "Content-Type": "application/json", "Authorization": "Bearer " + endpoint.secret})
+            with conn.getresponse() as response:
+                return response.status, response.read(2_000_001)
+
+
+def _unique(pairs):
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("Duplicate field")
+    return out
+
+
+def _request(context):
+    if private_payload(context):
+        raise InferenceError("privacy")
+    text = json.dumps(context, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    if len(text) > 24000:
+        raise InferenceError("context")
+    # Keep the wire schema small. Local validation additionally enforces bounds and cross-field rules.
+    schema = {"type": "object", "additionalProperties": False,
+              "properties": {"question": {"type": "string"},
+                             "outcome": {"type": "string", "enum": ["answer", "partial"]},
+                             "explanation": {"type": "string"}},
+              "required": ["question", "outcome", "explanation"]}
+    choices = context.get("可选意见", {})
+    if choices:
+        schema["properties"]["explanation"]["enum"] = list(choices)
+    if context.get("仍可询问") is False:
+        schema["properties"]["question"]["enum"] = [""]
+    elif choices and context.get("备选问题"):
+        schema["properties"]["question"]["enum"]=["",*context["备选问题"]]
+    return json.dumps(dict(model=MODEL, stream=False, max_tokens=1500, temperature=0, reasoning_effort="none",
+                           thinking={"type": "disabled"},
+                           messages=[dict(role="system", content=GUIDED_SYSTEM if choices else SYSTEM), dict(role="user", content=text)],
+                           response_format=dict(type="json_schema",
+                                                json_schema=dict(name="Delivery", strict=True, schema=schema))),
+                      ensure_ascii=False, allow_nan=False).encode()
+
+
+@contextmanager
+def database(path):
+    path = isolated(path)
+    for suffix in ("-wal", "-shm", "-journal"):
+        isolated(path.with_name(path.name + suffix))
+    with closing(sqlite3.connect(path, timeout=30)) as db, db:
+        db.row_factory = sqlite3.Row
+        yield db
+
+
+class PrivateQwen:
+    def __init__(self, path, endpoint, *, max_calls=500, scope="workbench"):
+        if type(max_calls) is not int or not 1 <= max_calls <= 500 or not scope:
+            raise ValueError("无效的批次或额度。")
+        self.path, self.endpoint, self.limit = isolated(path), endpoint, max_calls
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with database(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS budget(id INTEGER PRIMARY KEY,scope TEXT,cap INTEGER)")
+            db.execute("INSERT OR IGNORE INTO budget VALUES(1,?,?)", (scope, max_calls))
+            if tuple(db.execute("SELECT scope, cap FROM budget WHERE id=1").fetchone()) != (scope, max_calls):
+                raise ValueError("不可更换既有账本的用途或额度。")
+            db.execute("""CREATE TABLE IF NOT EXISTS calls(seq INTEGER PRIMARY KEY, started_at TEXT,
+                       session_id TEXT, turn_idx INTEGER, model TEXT, request_hash TEXT, outcome TEXT,
+                       code INTEGER, returned TEXT, finish TEXT, prompt_tokens INTEGER, completion_tokens INTEGER,
+                       total_tokens INTEGER, latency_ms REAL, response_hash TEXT)""")
+
+    @property
+    def calls(self):
+        with database(self.path) as db:
+            return db.execute("SELECT count(*) FROM calls").fetchone()[0]
+
+    def records(self, after=0):
+        with database(self.path) as db:
+            return [dict(r) for r in db.execute("SELECT * FROM calls WHERE seq>? ORDER BY seq", (after,))]
+
+    def _reserve(self, sid, turn, body):
+        with database(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT count(*) FROM calls").fetchone()[0] >= self.limit:
+                raise InferenceError("quota")
+            return db.execute("""INSERT INTO calls(started_at,session_id,turn_idx,model,request_hash,outcome)
+                               VALUES(?,?,?,?,?,'reserved')""",
+                              (datetime.now(timezone.utc).isoformat(), sid, turn, MODEL,
+                               sha256(body).hexdigest())).lastrowid
+
+    def decide(self, context, sid, turn):
+        body = _request(context)
+        with _SERIAL:
+            seq = self._reserve(sid, turn, body)
+            start = time.monotonic()
+            outcome, usage, code, model, finish, digest = "interrupted", {}, None, None, None, None
+            try:
+                code, data = _exchange(self.endpoint, body)
+                if code != 200:
+                    raise InferenceError(f"http_{code}")
+                if len(data) > 2_000_000:
+                    raise InferenceError("oversize")
+                digest = sha256(data).hexdigest()
+                obj = json.loads(data, object_pairs_hook=_unique)
+                if obj["model"] != MODEL:
+                    raise InferenceError("wrong_model")
+                model = MODEL
+                usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else {}
+                choice, = obj["choices"]
+                if choice["finish_reason"] != "stop":
+                    raise InferenceError("incomplete")
+                finish = "stop"
+                msg = choice["message"]
+                if msg.get("tool_calls") or self.endpoint.secret in msg["content"]:
+                    raise InferenceError("invalid")
+                reply = json.loads(msg["content"], object_pairs_hook=_unique)
+                # Incomplete work may also need a specific follow-up. It is the presence of that
+                # question, never the model's delivery claim, that sets the interactive state.
+                if isinstance(reply, dict) and reply.get("outcome") in ("answer", "partial") and reply.get("question"):
+                    reply["outcome"] = "clarify"
+                choices = context.get("可选意见")
+                if choices:
+                    reply["explanation"] = choices[reply["explanation"]]
+                    if context.get("备选问题") and reply.get("question") and reply["question"] not in context["备选问题"]:
+                        raise InferenceError("invalid")
+                if context.get("仍可询问") is False and reply.get("question"):
+                    raise InferenceError("invalid")
+                result = Decision.model_validate(reply)
+                outcome = "ok"
+                return result
+            except InferenceError as exc:
+                outcome = str(exc)
+                raise
+            except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+                outcome = "transport" if isinstance(exc, (OSError, HTTPException)) else "invalid"
+                raise InferenceError(outcome) from None
+            finally:
+                tokens = [v if type(v := usage.get(k)) is int and 0 <= v <= 10_000_000 else None
+                          for k in ("prompt_tokens", "completion_tokens", "total_tokens")]
+                with database(self.path) as db:
+                    db.execute("""UPDATE calls SET outcome=?,code=?,returned=?,finish=?,prompt_tokens=?,
+                               completion_tokens=?,total_tokens=?,latency_ms=?,response_hash=?
+                               WHERE seq=? AND outcome='reserved'""",
+                               (outcome, code, model, finish, *tokens, (time.monotonic()-start)*1000, digest, seq))

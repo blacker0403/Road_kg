@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none'">
+  <title>道路养护研究助手 · V5.5</title>
+  <link rel="stylesheet" href="/v55-static/ui.css">
+  <script defer src="/v55-static/ui.js"></script>
+</head>
+<body>
+  <button id="shade" aria-label="收起侧栏" hidden></button>
+  <aside id="sidebar">
+    <div class="brand">
+      <svg width="31" height="31" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="#125a50"/>
+        <path d="M5 26C4 14 22 14 21 6M20 26C19 17 27 14 25 6" stroke="white" stroke-width="2"/>
+        <path d="M12 26C11 15 25 14 23 6" stroke="#ffce78" stroke-width="1.8" stroke-dasharray="4 3"/>
+      </svg>
+      养护研究助手 <small>V5.5</small>
+      <button id="close" class="mobile" aria-label="收起侧栏">×</button>
+    </div>
+    <div class="row">
+      <label for="project">当前项目</label>
+      <button class="link" id="import">＋ 导入检测表</button>
+    </div>
+    <select id="project" disabled></select>
+    <div id="stats" class="muted"></div>
+    <details id="files">
+      <summary>项目资料 <span id="count"></span></summary>
+      <div id="materials"></div>
+      <button id="attach" class="link">＋ 补充资料</button>
+    </details>
+    <button id="new" class="solid">＋　新建对话</button>
+    <div class="row">历史对话 <button id="refresh" class="link">刷新</button></div>
+    <nav id="history" aria-label="历史对话"></nav>
+    <div class="foot">研究结果供人工复核</div>
+  </aside>
+  <main>
+    <header>
+      <button id="menu" class="mobile" aria-label="项目与历史对话" aria-controls="sidebar" aria-expanded="false">☰</button>
+      <strong id="heading">道路养护研究</strong>
+      <span id="mode">正在连接</span>
+    </header>
+    <section id="feed" aria-label="对话记录" tabindex="0">
+      <div id="welcome" class="wrap">
+        <svg viewBox="0 0 340 92" aria-hidden="true" fill="none" stroke-linecap="round">
+          <g stroke="#b0c8bd" stroke-width="1.2">
+            <path d="M2 64 55 32 72 40 121 12 173 43 201 28 245 49 270 33 335 63"/>
+            <path d="M5 70 55 40 72 48 121 20 173 51 201 36 245 57 270 41 335 71"/>
+            <path d="M14 74 55 48 72 56 121 28 173 59 201 44 245 65 270 49 328 76"/>
+          </g>
+          <circle cx="232" cy="20" r="10" fill="#e6a858"/>
+          <path d="M101 88C100 66 211 70 158 48Q140 40 169 35Q150 40 166 46C230 69 151 73 162 88Z" fill="#216957"/>
+          <path d="M130 87C125 68 222 69 161 47" stroke="#fff" stroke-width="2" stroke-dasharray="7 6"/>
+        </svg>
+        <h1>想核查哪一项养护数据？</h1>
+        <p id="hint"></p>
+        <div id="prompts"></div>
+      </div>
+      <div id="turns" class="wrap"></div>
+    </section>
+    <footer class="wrap">
+      <div role="status" id="status"></div>
+      <form id="composer">
+        <textarea rows="2" id="message" aria-label="输入问题" placeholder="输入问题，或补充路线、年份与桩号…" required></textarea>
+        <div class="row">
+          <button type="button" class="link" id="upload">＋ 补充资料</button>
+          <button type="button" class="link" id="examples" aria-haspopup="dialog">输入示例</button>
+          <span class="key">Shift + Enter 换行</span>
+          <button class="solid" id="send" disabled>发送 ↑</button>
+        </div>
+      </form>
+    </footer>
+  </main>
+  <dialog id="importDialog" aria-labelledby="dialogTitle">
+    <form id="importForm">
+      <h2 id="dialogTitle"></h2>
+      <fieldset id="fields">
+        <label>项目名称<input name="display_name" required></label>
+        <label>桩号单位<select name="stake_unit"><option value="m">米（m）</option><option value="km">千米（km）</option></select></label>
+        <label>工作表名称（多表时必填）<input name="sheet_name"></label>
+      </fieldset>
+      <label id="format" for="file"></label>
+      <input id="file" name="file" type="file" required>
+      <p id="error" role="alert"></p>
+      <div class="row"><button id="cancel" type="button">取消</button><button class="solid" id="confirm">导入</button></div>
+    </form>
+  </dialog>
+  <dialog id="guide" aria-labelledby="guideTitle">
+    <div class="row">
+      <h2 id="guideTitle">用合成数据试算</h2>
+      <button id="closeGuide" aria-label="关闭示例" autofocus>×</button>
+    </div>
+    <ol>
+      <li>下载并导入<a id="sampleCsv" download="示例检测表.csv">检测表 CSV</a>，新建独立项目，桩号选米。已有项目时从侧栏导入。</li>
+      <li>下载<a id="sampleSheet" download="示例候选工作单.md">候选工作单 MD</a>，在新项目点「补充资料」上传。保留六列表头、行号和单位，只写一个资源上限。</li>
+      <li>发送下方问题后，可追问「经费上限改为65万元，效果优先，请复算。」</li>
+    </ol>
+    <p id="sampleQuestion">请按随件比较互斥候选方案，效果优先，列出各方案的预算余量。</p>
+    <p class="muted">示例预算 50 万元，覆盖面积为假设值。仅比较给定方案，不能据此判断工法是否适用。</p>
+    <p id="guideHint" class="muted"></p>
+    <button class="solid" id="tryExample">填入问题</button>
+  </dialog>
+</body>
+</html>

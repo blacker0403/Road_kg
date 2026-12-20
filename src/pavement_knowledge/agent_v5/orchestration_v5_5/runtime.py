@@ -1,0 +1,271 @@
+"""Bind source scope locally, compute, ask for a constrained interpretation, then publish atomically."""
+from __future__ import annotations
+
+import math
+import re
+
+import portalocker
+
+from .. import EMPTY
+from ..orchestration_v5_4.preflight import isolated
+from ..orchestration_v5_4.privacy import screen
+from .anchors import analyze_anchors
+from .history import History, encode
+from .changes import compare_turns
+from .delivery import compose
+from .briefing import briefing
+from .scope import select
+from .private_qwen import InferenceError
+from .sources import Sources, file_hash
+from .tabular import analyze_table
+from .worksheet import analyze_worksheet
+from .scenario_checks import analyze_scenarios
+from .reconcile import compare_registers, compare_positions
+from .review import review_sources
+from .screening import screen_needs
+
+
+def _aliases(meta, rows, attachments):
+    aliases = {v: "当前项目" for v in (meta.project_id, meta.display_name, meta.source_file) if v}
+    for attr, prefix in (("路线", "线路"), ("管理段", "区段"), ("地区", "片区")):
+        values = sorted({str(r[attr]) for r in rows if r.get(attr)})
+        for i, value in enumerate(values, 1):
+            if len(value) >= 2:
+                aliases[value] = f"{prefix}{i}"
+    aliases.update({m["filename"]:"项目随件" for m in attachments if m["filename"]})
+    return aliases
+
+
+_PROJECT_CODE = re.compile(r"((?:项目|合同|任务|标段|工单)(?:编号|编码|号|代码)\s*(?:[:：]|改为|为|是)?\s*)[A-Z0-9][A-Z0-9_./-]*", re.I)
+_STATION = re.compile(r"[KkＫｋ]\s*\d{1,9}(?:\s*\+\s*\d{1,4})?(?:\.\d+)?")
+_SPAN = re.compile(r"(?<![\d.])\d{3,9}(?:\.\d+)?\s*(?:至|到|~|—|-)\s*\d{3,9}(?:\.\d+)?(?!\d|年)")
+_ROAD_CODE = re.compile(r"(?<![A-Za-z0-9])[GS]\d{1,6}(?!\d)",re.I)
+
+
+def _project_text(text,aliases):
+    """Resolve identifiers locally. The model only needs the semantics of an interval."""
+    clean=screen(text,aliases).text
+    clean=_PROJECT_CODE.sub(r"\1内部编号",clean)
+    clean=_STATION.sub("桩位",clean)
+    clean=_SPAN.sub("所选区间",clean)
+    return _ROAD_CODE.sub("本线路",clean)
+
+
+def _validate(item):
+    """Fail a single malformed computation without discarding other verified deliverables."""
+    for r in item["rows"]:
+        if not isinstance(r, dict) or not r:
+            raise ValueError("空表行")
+        for k, v in r.items():
+            if (not isinstance(k, str) or not k or
+                    (v is not None and type(v) not in (int, float, str, bool))
+                    or (isinstance(v, float) and not math.isfinite(v))):
+                raise ValueError("无效表格值")
+    encode(item)
+    return item
+
+
+def _calculate(original, followups, rows, instructions):
+    active = "\n".join(dict.fromkeys([original, *followups]))
+    tasks = []
+    if rows:
+        tasks.append(("指标与原表核查", analyze_table, (active, rows), {"bound_scope": True}))
+    for title, tool in (("工作单与情景试算", analyze_worksheet), ("基准与假设对照", analyze_scenarios),
+                        ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
+                        ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs)):
+        tasks.append((title, tool, (original, rows), {"followups": followups}))
+    tasks.append(("规范与随件核对", analyze_anchors, (active, rows), {}))
+    for title, tool, args, extra in tasks:
+        try:
+            value = _validate(tool(*args, instructions=instructions, **extra))
+        except (ArithmeticError, ValueError, TypeError, IndexError, KeyError, OverflowError):
+            value = dict(applicable=True, complete=False, rows=[], evidence={}, summary="",
+                         warnings=[f"{title}未能核准输入，请检查字段、单位或范围。"])
+        if value["applicable"]:
+            yield title, value
+
+
+def _explain_error(code):
+    if code == "quota":
+        return "本批模型额度已用完，仅显示本地处理结果。"
+    if code == "privacy":
+        return "内容含敏感信息，已保留在本地。"
+    if code == "context":
+        return "条件过长，请另开对话或精简委托。"
+    if code == "transport" or code.startswith("http_"):
+        return "内网模型当前不可用，本次只保留本地处理结果。"
+    return "未取得符合格式与隐私要求的模型回复，仅保留本地处理结果。"
+
+
+class Assistant(Sources):
+    """A project-scoped research session. No permissioned, remote or production write tools."""
+    def __init__(self, db_dir, *, projects_root=None, client=None):
+        super().__init__(db_dir, projects_root)
+        self.history = History(self.root)
+        self.client = client
+
+    def create_session(self, project_id=EMPTY, session_id=None):
+        return self.history.create(self.metadata(project_id), session_id)
+
+    def sessions(self, project_id):
+        self.metadata(project_id)
+        return self.history.list(project_id)
+
+    def session(self, sid):
+        return self.history.read(sid)
+
+    def artifact(self, key, sid):
+        return self.history.artifact(key, sid)
+
+    def chat(self, message, *, session_id):
+        if not isinstance(message, str) or not 0 < len(message.strip()) <= 12000:
+            raise ValueError("请填写不超过 12000 字的委托。")
+        if not re.fullmatch(r"[a-f0-9]{32}", session_id):
+            raise KeyError("无效会话编号。")
+        lock = isolated(self.root/(session_id+".lock"))
+        try:
+            with portalocker.Lock(lock, mode="a", timeout=0, fail_when_locked=True):
+                return self._answer(message.strip(), self.session(session_id))
+        except portalocker.exceptions.LockException:
+            raise ValueError("当前会话仍在核算，请稍后刷新。") from None
+
+    def _answer(self, message, session):
+        sid, pid = session["session_id"], session["project_id"]
+        meta, rev, instructions, attachments = self.snapshot(pid)
+        if meta.data_version != session["data_version"]:
+            raise ValueError("项目版本已变化，请开启新对话。")
+        result = dict(session_id=sid, project_id=pid, source_revision=rev, answer="", delivery_status="partial",
+                      evidence=[], artifacts=[], warnings=[], steps=[], model_used=False, local_only=False)
+        warnings, steps, evidence = result["warnings"], result["steps"], result["evidence"]
+        screened = screen(message)
+        if not screened.allowed:
+            result.update(local_only=True, delivery_status="blocked_missing_data",
+                          answer="未发送或保存这段内容。请移除凭据及个人信息，原始表格或规范请通过本地导入后再提问。")
+            return result
+        history = [t["message"] for t in session["turns"]]
+        requests = history + [message]
+        if len(requests) > 32 or sum(map(len, requests)) > 18000:
+            raise ValueError("本会话已达到可核对的上下文上限，请另开对话。")
+        rows = self.read_rows(meta)
+        steps.append(f"核对项目原件，共 {len(rows)} 行、{len(attachments)} 份随件。" if rows else "按本次委托核对假设。")
+        all_rows = rows
+        selection = select(requests, rows)
+        requests = selection.active
+        if rows:
+            rows = selection.rows
+            if not rows:
+                result.update(delivery_status="blocked_missing_data", local_only=True,
+                              answer=f"当前原表中无匹配记录（{selection.description}）。请核对范围或另行导入对应检测表。原范围的结果保留在上一轮，未转记为本次数据。")
+                self.history.publish(session, message, result, [])
+                return result
+            if selection.description:
+                steps.append(f"本轮范围为{selection.description}，匹配 {len(rows)} 条。")
+        gaps=list(selection.missing_years) if rows else []
+        if gaps:
+            missing="、".join(map(str,gaps))
+            warnings.append(f"所选范围未见{missing}年的检测记录，不能计算涉及缺失年份的变化。其余年度按原表保留，不补零、不插值。")
+        if any(row.get("_formula_missing") for row in rows):
+            warnings.append("存在未保存计算结果的公式单元格，已标记不可用。请在原表软件中重新计算并另存后导入。")
+        tools = list(_calculate(requests[0], requests[1:], rows, instructions))
+        tables, summaries, evidence_brief = [], [], {}
+        for title, value in tools:
+            warnings.extend(value["warnings"])
+            summary = value["summary"]
+            if summary:
+                summaries.append(summary)
+            if not value["rows"] and not value["evidence"]:
+                continue
+            evidence_brief[title] = {"完成子任务": value["complete"], **value["evidence"]}
+            if value["rows"] or (value["complete"] and value["evidence"]):
+                key = f"E{len(evidence)+1}"
+                steps.append(f"{title}，生成 {len(value['rows'])} 行。")
+                evidence.append(dict(id=key, title=title, summary=summary[:420], source_revision=rev,
+                                     source_sha256=meta.source_sha256, material_hashes=[m["sha256"] for m in attachments]))
+                if value["rows"]:
+                    tables.append((title, dict(title=title, rows=value["rows"], project_id=pid, session_id=sid,
+                         source_revision=rev, source_sha256=meta.source_sha256, sources=attachments,
+                         source_file=meta.source_file, sheet=meta.overrides.get("sheet_name"), evidence_id=key)))
+        prior=session["turns"][-1]["result"] if session["turns"] else None
+        # Deltas are a separate local view. They never become an input to later computation.
+        if prior and prior.get("source_revision")!=rev:
+            summaries.insert(0,"资料版本已更新，按当前原件重算。前后结果来自不同资料，不作为同源变更比较。")
+        elif prior and prior.get("artifacts") and tables:
+            before=[z for z in prior["artifacts"] if z["title"]!="与上轮差异"]
+            old={z["title"]:self.artifact(z["artifact_id"],sid)["rows"] for z in before}
+            delta=compare_turns(old, {title:payload["rows"]for title,payload in tables})
+            if delta["rows"]:
+                title="与上轮差异"
+                key=f"E{len(evidence)+1}"
+                evidence.append(dict(id=key,title=title,summary=delta["summary"],source_revision=rev,
+                    source_sha256=meta.source_sha256,material_hashes=[m["sha256"]for m in attachments]))
+                tables.append((title, dict(title=title,rows=delta["rows"],source_revision=rev,
+                    source_sha256=meta.source_sha256,sources=attachments,project_id=pid,session_id=sid,
+                    source_file=meta.source_file,sheet=meta.overrides.get("sheet_name"),evidence_id=key,
+                    previous_revision=session["revision"],previous_sources=[z["sha256"] for z in before])))
+                summaries.insert(0,delta["summary"])
+                steps.append("逐键对照上轮与本轮结果，变化项另表留存。")
+        aliases = _aliases(meta, all_rows, attachments)
+        projected = [_project_text(text, aliases) for text in requests]
+        context = {"委托": projected[0], "已补充的用户条件（后者优先）": projected[1:],
+                   "本地计算摘要（指标仅统计有效值）": evidence_brief,
+                   "已载入检测表": bool(rows), "补充资料份数": len(attachments)}
+        if gaps:
+            context["所选范围未见记录的检测年"]=gaps
+        brief = briefing(requests, evidence_brief, warnings)
+        may_ask = brief.ask
+        if brief.choices:
+            context["可选意见"] = brief.choices
+        if brief.questions:
+            context["备选问题"] = list(brief.questions)
+        context["仍可询问"] = may_ask
+        context["前轮已问"] = [_project_text(t["result"]["clarification"],aliases) for t in session["turns"]
+                               if t["result"].get("clarification")][-4:]
+        decision, fault = None, None
+        if self.client:
+            try:
+                decision = self.client.decide(context, sid, session["revision"]+1)
+                result["model_used"] = True
+                steps.append("Qwen 根据核算摘要整理答复。")
+            except InferenceError as exc:
+                fault = str(exc)
+                warnings.append(_explain_error(fault))
+                result["local_only"] = True
+        else:
+            result["local_only"] = True
+            steps.append("离线核算，未调用模型。")
+        parts = []
+        infeasible = any(v["evidence"].get("status") == "infeasible" for _, v in tools)
+        guide = compose(decision, session["turns"], allow_question=may_ask) if decision else None
+        if infeasible:
+            guide = None
+            steps.append("全部排期未通过资金核验，只列本地验算与缺口。")
+        if guide and guide.question:
+            parts.append(guide.question)
+            result["clarification"] = guide.question
+        if guide and guide.explanation and guide.explanation != brief.choices.get("check"):
+            parts.append(guide.explanation)
+        if guide and guide.withheld:
+            steps.append("数值以本地复算表为准，未引用模型生成的定量描述。")
+        if gaps:
+            parts.append(warnings[0])
+        parts.extend(summaries)
+        if guide and guide.question:
+            status = "needs_clarification"
+        elif guide and (decision.outcome == "clarify" or not guide.explanation):
+            status = "partial"
+        elif fault or gaps or any(row.get("_formula_missing") for row in rows) or any(not v["complete"] for _, v in tools) or (decision and decision.outcome == "partial"):
+            status = "partial" if evidence or decision else "blocked_missing_data"
+        elif evidence and (decision or self.client is None):
+            status = "delivered"
+        elif decision:
+            status = "partial"
+        else:
+            status = "blocked_missing_data"
+        if not parts:
+            parts.append("本次未取得可核查结果。请导入带路线、年份及桩号的检测表，或给出可计算的情景条件。")
+        if self.snapshot(pid)[1] != rev or (meta.source_sha256 and file_hash(self.store.source_path(meta)) != meta.source_sha256):
+            raise ValueError("作答期间资料发生变化，本轮未发布，请按最新资料重新核对。")
+        result.update(answer="\n\n".join(parts), delivery_status=status,
+                      warnings=list(dict.fromkeys(warnings)), model_error=fault)
+        self.history.publish(session, message, result, tables)
+        return result

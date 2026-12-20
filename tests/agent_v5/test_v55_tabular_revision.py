@@ -1,0 +1,226 @@
+import json
+
+import pytest
+
+from pavement_knowledge.agent_v5.orchestration_v5_5.tabular import analyze_table
+
+
+def row(i, score=90, **extra):
+    return {"行号": f"单元{i}", "路线": "原始线路", "方向": "上行", "车道": "C", "年份": 2025,
+            "起点m": i*80, "终点m": (i+1)*80, "长度m": 80, "PCI": score, "RQI": 80,
+            "构造物": "路基", **extra}
+
+
+def test_window_revision_replaces_temporal_screen_and_preserves_supplement():
+    data = [row(i, 90 if i < 4 else 60) for i in range(8)]
+    r = analyze_table("排查突变区段待复核清单\n修订规则，相邻段指标变化幅度超过前后各两个记录点的标准差才列入。",
+                      data, instructions="附带统计要求\nRQI，按检测长度加权均值和有效长度。")
+    assert r["rows"][0]["RQI有效长度m"] == 640
+    candidates = [g for g in r["rows"] if g["类型"] == "相邻突变候选"]
+    assert [(g["行号"], g["指标"], g["绝对变化"], g["窗口标准差"]) for g in candidates] == [
+        ("单元3、单元4", "PCI", 30, 15)]
+    assert "四分位" not in r["summary"] and r["evidence"]["screening"]["candidates"] == 1
+    assert "原始线路" not in str(r["evidence"]) and "单元3" not in str(r["evidence"])
+
+
+def test_window_does_not_cross_segment_break_lane_or_missing_value():
+    data = [row(i, 90 if i < 2 else 15) for i in range(4)]
+    for change in ({"车道": "B"}, {"起点m": 181}, {"PCI": "-"}):
+        r = analyze_table("按相邻PCI差值超过前后各2个点的标准差筛查突变清单",
+                          [data[0],data[1],{**data[2], **change},data[3]])
+        assert not r["rows"] and "完整窗口" in r["summary"] and not r["complete"]
+
+
+def test_bridge_weighted_partial_scope_uses_only_declared_shares():
+    data = [row(1, 70), row(2, 90), row(3, 100, 构造物="桥梁")]
+    r = analyze_table("将桥梁与路基的PCI逐项对比，给出差值\n假设单元长度改为160米，单元2按25%长度并入桥梁段重新计算均值，再与纯路基段对比", data)
+    g = r["rows"][0]
+    assert g["桥梁有效长度m"] == 100 and g["桥梁加权均值"] == 98
+    assert g["纯路基均值"] == 70 and g["桥梁减纯路基"] == 28 and g["待核长度m"] == 60
+    assert not r["complete"] and "160" in r["summary"]
+    assert "单元2" not in json.dumps(r["evidence"], ensure_ascii=False)
+
+
+def test_plain_bridge_comparison_has_no_spurious_cross_metric_difference():
+    r = analyze_table("桥梁与路基的PCI、RQI逐项计算差值", [row(1, 88), row(2, 92, 构造物="桥梁")])
+    assert "PCI-RQI" not in r["rows"][0] and r["rows"][0]["PCI差值"] == 4
+    assert "桥梁减路基" in r["summary"]
+
+
+def test_interval_group_from_question_comparison_separate_from_declared_history():
+    data = [row(i,v) for i,v in enumerate([75, 90, 85, 80, 100, 90])]
+    q = "K0+160至K0+320为匝道，列明PCI与主线相邻段差异\n补充历年PCI均值分别为88和75，主线相邻段历年均值保持在95以上。"
+    r = analyze_table(q, data)
+    assert len(r["rows"]) == 6
+    assert "82.5" in r["summary"] and "95" in r["summary"] and "-12.5" in r["summary"]
+    assert "用户补充" in r["summary"] and "历年" in r["summary"]
+    assert [g.get("位置分类") for g in r["rows"]][1:5] == ["相邻主线", "匝道", "匝道", "相邻主线"]
+
+
+def test_missing_case_without_spurious_mapping_and_direction_only():
+    r = analyze_table("逐段更正病害类型，提供桩号-病害对照表", [row(1)])
+    assert "跨期" not in str(r["warnings"]) and r["rows"][0]["更正状态"] == "待现场核实"
+    r = analyze_table("逐行摘出方向字段，与养护规划的方向标注比对", [row(1)])
+    assert "PCI" not in r["rows"][0] and r["rows"][0]["规划方向"] is None and not r["complete"]
+
+
+def test_strict_greater_years_and_temporal_rebound():
+    data = [row(1,v,年份=y) for y,v in enumerate([90,70,95,90],2020)]
+    r = analyze_table("按年计算PCI与RQI差值，列出哪一年PCI高于RQI",data)
+    assert "2020、2022、2023" in r["summary"]
+    assert r["evidence"]["comparison"]["greater_count"] == 3
+    d = analyze_table("列出各年PCI累计劣化和退化速率", data)
+    assert "首末相同" in d["summary"] and "波动" in d["summary"]
+
+
+def test_sort_request_is_not_diagnostic_or_merged_across_fields():
+    r = analyze_table("按PCI降序排列，汇总长度并给出清单", [row(0),row(1,95)])
+    assert "降序" in r["summary"] and "严重程度" in r["summary"]
+    assert r["evidence"]["sorting"]["descending"]
+
+
+def test_explicit_no_missing_and_aggregated_percentage():
+    r = analyze_table("逐行列出PCI值并统计缺测条数占该组总条数的百分比，保留一位小数", [row(0),row(1)])
+    assert "0/2" in r["summary"] and "0.0%" in r["summary"]
+
+
+def test_quantitative_direction_and_geometry_contradictions():
+    r = analyze_table("逐段核对桩号连续性、长度换算和方向是否缺失，标记矛盾并给出修正建议", [row(0),row(1)])
+    assert "方向缺失0" in r["summary"] and r["evidence"]["geometry"]["inconsistent"] == 0
+    assert r["rows"][0]["修正建议"] == "无须更正"
+
+
+def test_no_match_is_not_no_observation():
+    r = analyze_table("筛出PCI低于50的行", [row(0),row(1)])
+    assert r["complete"] and not r["rows"] and "符合" in r["summary"]
+
+
+def test_unit_safe_raw_density_without_assuming_measurement_unit():
+    r = analyze_table("横缝密度相邻差值与异常", [row(0,横缝原列=10), row(1,横缝原列=8)])
+    assert "单位" in r["summary"] and "异常" in r["summary"]
+
+
+def test_revision_changes_metric_and_sort_order():
+    r = analyze_table("按PCI升序列出各段\n更正为按RQI降序", [row(0,95,RQI=90),row(1,75,RQI=85)])
+    assert r["rows"][0]["RQI"] == 90 and "PCI" not in r["rows"][0]
+
+
+def test_mapping_includes_regions_with_one_survey_and_missing_campaign():
+    data = [row(1,年份=2021,地区="甲"), row(1,年份=2022,地区="甲"), row(2,年份=2022,地区="乙")]
+    data[0]["行号"] = "甲一"
+    data[1]["行号"] = "甲二"
+    data[2]["行号"] = "乙二"
+    r = analyze_table("建立两期桩号编码对照映射表", data,
+                      instructions="附带统计要求\nRQI，最小值和有效记录数。")
+    mapping = [g for g in r["rows"] if g["类型"] == "桩号对照"]
+    assert len(mapping) == 2 and {g["匹配状态"] for g in mapping} == {"同桩候选","缺前期"}
+    assert r["evidence"]["mapping"]["missing_before"] == 1
+
+
+def test_missing_direction_does_not_label_no_data_as_full_coverage():
+    r = analyze_table("方向字段与规划方向比对", [row(0,方向="",规划方向="双向")])
+    assert not r["complete"] and r["rows"][0]["方向比对"] == "待核"
+
+
+def test_row_wise_equality_and_shortlist_not_confused_with_no_evidence():
+    data = [row(1,90,RQI=90),row(2,60,RQI=90),row(3,90,RQI="-")]
+    r = analyze_table("逐行核对PCI与RQI是否均为90，列出PCI或RQI低于90的区段", data)
+    assert r["evidence"]["equality"] == {"equal":1,"unknown":1,"other":1}
+    assert [g["行号"] for g in r["rows"]] == ["单元2"]
+    assert "无法判断1条" in r["summary"]
+
+
+def test_followup_history_preserves_original_measurements():
+    data = [row(i,v) for i,v in enumerate([75, 90, 85, 80, 100, 90])]
+    q = "K0+160至K0+320为匝道，列明PCI与主线相邻段差异\n匝道历年PCI均值分别为88和75，主线相邻段历年均值保持在95以上。"
+    r = analyze_table(q, data)
+    assert "88" in r["summary"] and "75" in r["summary"] and "95" in r["summary"]
+    assert r["rows"][2]["PCI"] == 85
+
+
+def test_user_supplied_weight_row_must_not_match_an_unrelated_suffix():
+    rows = [row(1), row(2), row(3, 构造物="桥梁")]
+    r = analyze_table("桥梁与路基的PCI比较，其他2按25%长度并入桥梁段", rows)
+    assert not r["complete"] and not r["rows"]
+
+
+def test_cross_unit_and_cross_scope_neighbors_are_excluded():
+    rows = [row(i,v) for i,v in enumerate([75,90,85,80,100,90])]
+    rows[2]["PCI口径"] = "独立版本"
+    r = analyze_table("K0+160至K0+320为匝道，列明PCI与主线相邻段差异", rows)
+    assert not r["complete"] and not r["evidence"]["interval_comparison"]
+
+
+def test_specific_component_change_not_conflated_with_constant_endpoints():
+    rows = [row(1,v,年份=i) for i,v in enumerate([95,78,95],2020)]
+    r = analyze_table("计算PCI退化速率",rows)
+    assert r["evidence"]["trend"]["PCI"]["constant"] is False
+    assert r["evidence"]["trend"]["PCI"]["direction_changes"] == 1
+
+
+def test_adjacent_threshold_keeps_signed_change_and_does_not_count_equal():
+    data = [row(1,80),row(2,80)]
+    r = analyze_table("相邻PCI变化超过前后各一个点的标准差才是突变", data)
+    assert not r["rows"] and "有效指标窗口" in r["summary"]
+
+
+def test_no_data_does_not_claim_frequency():
+    r = analyze_table("筛出PCI低于42的段落", [row(0,score="-")])
+    assert not r["complete"] and "未筛出可核实" in r["summary"]
+
+
+def test_window_summary_discloses_homogeneous_pavement_and_counts_unique_locations():
+    data = [row(i, 95 if i < 3 else 30, RQI=95 if i < 3 else 30) for i in range(6)]
+    r = analyze_table("突变复核，以相邻各项指标超过前后各3点标准差者为候选", data)
+    assert r["evidence"]["screening"]["candidate_boundaries"] == 1
+    assert "同路面" in r["summary"] and len(r["rows"]) == 2
+    data[0]["路面"] = "水泥"
+    assert not analyze_table("相邻各项超过前后各3点标准差为突变", data)["rows"]
+
+
+def test_nonadjacent_bridge_scenario_rejects_unrelated_partial_segment():
+    data = [row(1,70),row(2,75),row(8,90,构造物="桥梁")]
+    r = analyze_table("桥梁与路基PCI差值，单元1按50%长度加权并入桥梁段",data)
+    assert not r["complete"] and "衔接" in str(r["warnings"])
+
+
+def test_nonmatching_measurement_units_cannot_be_used_to_make_same_year_delta():
+    r = analyze_table("逐段计算PCI减RQI的差值",[row(0, PCI单位="百分制", RQI单位="十分制")])
+    assert not r["complete"] and r["rows"][0].get("PCI-RQI") is None
+
+
+def test_raw_zero_is_not_reported_as_missing_in_summary():
+    r = analyze_table("列出PCI为零的行", [row(1,0),row(2,20),row(3,"-")])
+    assert [g["行号"] for g in r["rows"]] == ["单元1"]
+
+
+def test_latest_threshold_supersedes_first_and_scopes_only_selected_metric():
+    r = analyze_table("筛出PCI低于90的段落\n阈值改为低于75", [row(0,88),row(1,65)])
+    assert [g["行号"] for g in r["rows"]] == ["单元1"]
+
+
+def test_preserve_supervised_measured_pairs_without_unfounded_grade():
+    r = analyze_table("列出桥梁与路基RQI差值，判断是否异常扣分", [row(0, RQI=78),row(1,RQI=75,构造物="桥梁")])
+    assert r["rows"][0]["RQI算式"] == "75−78=-3"
+    assert not r["complete"]
+
+
+def test_approved_sort_projection_does_not_leak_unrequested_indicators():
+    r = analyze_table("逐段列出PCI，不做其他统计", [row(0, RQI="-")])
+    assert "RQI原始状态" not in r["rows"][0]
+
+
+@pytest.mark.parametrize("label", ["其他单元2", "XA2"])
+def test_bridge_split_must_match_the_whole_label(label):
+    data = [row(1), row(2, 行号="A2" if label == "XA2" else "单元2"), row(3, 构造物="桥梁")]
+    result = analyze_table(f"桥梁与路基的PCI比较，{label}按25%长度并入桥梁段", data)
+    assert not result["rows"] and result["warnings"]
+
+
+def test_bridge_split_explanation_prefix_and_nonclosing_target():
+    data = [row(0, 80), row(1, 90), row(2, 60), row(3, 90, 构造物="桥梁")]
+    result = analyze_table("桥梁和路基PCI比较。假设评定单元长度从80米改为200米，"
+                           "桥梁段覆盖单元3整段及单元2后半段，即单元2需按50%长度加权并入桥梁段。", data)
+    g = result["rows"][0]
+    assert (g["已分配长度m"],g["待核长度m"],g["桥梁加权均值"],g["纯路基均值"]) == (120,80,80,85)
+    assert not result["complete"] and "未补造" in str(result["warnings"])

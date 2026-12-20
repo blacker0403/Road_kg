@@ -1,0 +1,667 @@
+"""Local, pure tabulation. Only the bounded evidence object may leave the project."""
+from __future__ import annotations
+
+import math
+import re
+from collections import defaultdict
+from decimal import Decimal, ROUND_HALF_UP
+
+from .tabular_evidence import build_evidence
+from .tabular_comparisons import (
+    cumulative, describe_comparisons, explain_results, ledger_requested, structure_ledger, supplemental_details,
+)
+
+from .tabular_spatial import adjacent_screen, bridge_scenario, local_window, partially_weighted, ramp_comparison
+
+SCORES = ("PQI", "PCI", "RQI", "RDI", "PBI", "SRI", "PSSI", "PWI", "MQI")
+RAW = ("IRI", "RD", "横缝", "纵缝", "坑槽", "弯沉", "抗滑系数")
+ALIASES = {
+    "年份": ("year", "年度", "检测年份", "检测年度", "eval_year", "survey_year"),
+    "路线": ("route_id", "route", "路线编号", "路线编码", "路线代码", "route_code"),
+    "管理段": ("section", "section_id", "管理区段"), "地区": ("region",),
+    "方向": ("direction", "行车方向", "direction_id"), "车道": ("lane", "lane_id", "车道号"),
+    "路面": ("surface", "路面类型", "pavement_type", "surface_type"),
+    "构造物": ("structure", "构造物类型", "structure_type"),
+    "行号": ("row_id", "source_row", "序号", "记录号"), "原表行号": ("source_row_number",),
+    "起点m": ("start_m", "start_chainage_m", "起点桩号m", "起桩m"),
+    "终点m": ("end_m", "end_chainage_m", "终点桩号m", "止桩m"),
+    "长度m": ("length_m", "segment_length_m", "路段长度m", "检测长度m"),
+    "技术等级": ("technical_grade",), "原表PQI等级": ("PQI等级",), "原表PCI等级": ("PCI等级",),
+    "规划方向": ("养护规划方向", "plan_direction"), "现场核实病害": ("核实后病害类型", "现场病害类型"),
+    "资料号": ("source_id",), "病害类型": ("distress_type", "病害名称"),
+    "养护记录": ("maintenance_record", "养护标注"),
+    "PCI口径": ("pci_basis", "pci_definition", "PCI计算口径"),
+    **{name: (name + "值",) for name in SCORES},
+    **{name + "原列": (name, name + "密度") for name in RAW},
+}
+DIST = ("起点m", "终点m", "长度m")
+DIM = ("年份", "路线", "管理段", "地区", "方向", "车道")
+FIELDS = (*SCORES, *(s + "原列" for s in RAW))
+
+
+UNITS = {f: f.removesuffix("原列") + "单位" for f in FIELDS}
+ALIASES.update({unit: (f.removesuffix("原列") + "_unit",) for f, unit in UNITS.items()})
+UNSCALED = {"起点": "起点m", "起点桩号": "起点m", "终点": "终点m", "终点桩号": "终点m",
+            "长度": "长度m", "路段长度": "长度m", "检测长度": "长度m"}
+
+
+def _key(name):
+    return re.sub(r"[\s（）()\[\]\ufeff]", "", str(name)).lower().replace("公里", "km").replace("千米", "km").replace("米", "m")
+
+
+NAMES = {_key(alias): (name, 1) for name, aliases in ALIASES.items() for alias in (name, *aliases)}
+NAMES.update({k[:-1] + "km": (v, 1000) for k, (v, _) in list(NAMES.items()) if v in DIST})
+
+
+def _text(value):
+    s = "" if value is None else str(value).strip()
+    return "" if s.lower() in {"", "-", "--", "—", "–", "空白", "未检测", "未提供", "缺测", "nan", "null", "n/a", "none", "/"} else s
+
+
+def _number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        n = float(value)
+        return n if math.isfinite(n) and abs(n) < 1e15 else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _round(value, places=2):
+    if value is None:
+        return None
+    return float(Decimal(str(value)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+
+
+def _missing_state(value):
+    raw = str(value).strip() if value is not None else ""
+    if raw in {"未检测", "未提供", "缺测", "空白", "公式结果不可用"}:
+        return raw
+    if raw in {"-", "--", "—", "–"}:
+        return "短横线"
+    return "空白" if not raw else "不可用"
+
+
+def _normalize(source, index, columns):
+    row = {}
+    for key, val in source.items():
+        if key not in columns:
+            columns[key] = NAMES.get(_key(key))
+        mapping = columns[key]
+        if not mapping:
+            if key not in UNSCALED:
+                continue
+            field = UNSCALED[key]
+            station = re.fullmatch(r"[Kk](\d+)\+(\d{1,3}(?:\.\d+)?)", str(val).strip())
+            if field != "长度m" and station:
+                val = int(station[1]) * 1000 + float(station[2])
+                mapping = (field, 1)
+            else:
+                unit = _key(source.get("长度单位" if field == "长度m" else "桩号单位", ""))
+                if unit not in ("m", "km"):
+                    row["_unit_missing"] = True
+                    continue
+                mapping = (field, 1000 if unit == "km" else 1)
+        field, scale = mapping
+        if field in DIST or field in FIELDS:
+            origin = val
+            val = _number(val)
+            if val is None:
+                row[field + "原始状态"] = _missing_state(origin)
+            if val is not None:
+                val = round(val * scale, 9)
+        else:
+            val = _text(val)
+            if field == "年份" and (n := _number(val)) is not None and n.is_integer():
+                val = int(n)
+        if field in row and row[field] != val:
+            row[field] = None
+            row["_conflict"] = True
+        else:
+            row[field] = val
+    row["行号"] = row.get("行号") or row.get("原表行号") or str(index)
+    return row
+
+
+def _scope(filters):
+    checks = []
+    for key, value in (filters or {}).items():
+        if value is None or value == "":
+            continue
+        name, scale = NAMES.get(_key({"years": "year", "directions": "direction", "lanes": "lane",
+                                     "route_ids": "route_id"}.get(key, key)), ("", 1))
+        if name in DIST[:2]:
+            if (bound := _number(value)) is None:
+                raise ValueError
+            checks.append((name, bound * scale))
+        elif name in (*DIM, "路面", "构造物", "行号"):
+            values = value if isinstance(value, (list, set, tuple)) else [value]
+            checks.append((name, {_text(v) for v in values}))
+        else:
+            raise ValueError
+    bounds = {k: v for k, v in checks if k in DIST}
+    if bounds.get("起点m", -math.inf) >= bounds.get("终点m", math.inf):
+        raise ValueError
+
+    def matches(row):
+        for key, value in checks:
+            if key in DIST:
+                a, b = row.get("起点m"), row.get("终点m")
+                if a is None or b is None or (max(a, b) <= value if key == "起点m" else min(a, b) >= value):
+                    return False
+            elif _text(row.get(key)) not in value:
+                return False
+        return True
+    return matches
+
+
+def _requested_scope(question):
+    """Consume explicit restrictions; plans, forecasts and budgets do not scope observations."""
+    q = re.sub(r"\s+", "", question)
+    marker = r"(?:仅查|只查|只看|仅看|只算|仅算|仅限|只取|仅取|只统计|仅统计|限定为|筛选|限于|(?<!上)(?<!下)限)"
+    scope = {}
+    year_spec = r"(20\d{2})(?:年)?(?:(至|到|—|-|~|、|和|与)(20\d{2})年?)?"
+    for match in re.finditer(marker + r"(?:检测年度|年份|年度)?[:：]?" + year_spec, q):
+        if re.match("度?(?:养护)?(?:预算|规划|计划|投资|预测|情景|施工|外推)", q[match.end():]):
+            continue
+        a, sep, b = match.groups()
+        years = [int(a)]
+        if b:
+            if sep in {"、", "和", "与"}:
+                years.append(int(b))
+            elif int(b) >= int(a):
+                years = list(range(int(a), int(b) + 1))
+            else:
+                raise ValueError
+        scope.setdefault("years", []).extend(years)
+    # Bind the direction/lane to the same explicit filter, or a separate filter clause.
+    lead = marker + r"(?:" + year_spec + r")?"
+    directions = re.findall(lead + r"(?:方向[:：]?)?(上行|下行|全幅)(?!(?:和|与|、)(?:上行|下行))", q)
+    if directions:
+        scope["direction"] = [m[-1] for m in directions]
+    lanes = re.findall(lead + r"(?:(?:上行|下行|全幅)(?:方向)?)?([A-Z]|第?[一二三四五六七八九1-9])车道", q)
+    if lanes:
+        scope["lane"] = [name for m in lanes for name in (m[-1], m[-1] + "车道")]
+    routes = re.findall(marker + r"(?:路线(?:编号|编码)?)?[:：]?([GS]\d{1,6})(?![0-9])", q)
+    if routes:
+        scope["route_id"] = routes
+    return scope
+
+
+def _validate_grain(rows, text, warnings):
+    # Never infer an absent length from chainage. A declared length remains a
+    # distinct measurement, even if its discrepancy requires reconciliation.
+    groups = _group(rows, (*DIM[:5], *DIST[:2]))
+    for key, members in groups.items():
+        if None not in key[-2:] and len({bool(r.get("车道")) for r in members}) > 1:
+            warnings.add("同区间同时出现分车道与未标车道记录，不宜解释为去重覆盖长度。")
+            break
+    if not re.search("长度|加权|里程|闭合", text):
+        return
+    for r in rows:
+        a, b, length = (r.get(k) for k in DIST)
+        if None not in (a, b, length) and not math.isclose(abs(b - a), length, rel_tol=0, abs_tol=1e-6):
+            warnings.add("部分记录的长度与起终桩差不一致，暂按原列长度列报，需核对。")
+            break
+
+
+def _group(rows, keys):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[tuple(row.get(key) for key in keys)].append(row)
+    return groups
+
+
+def _metrics(text):
+    matches = [(m.start(), s if s in SCORES else s + "原列") for s in (*SCORES, *RAW)
+               if (m := re.search(r"(?<![A-Z])" + s + r"(?![A-Z])", text))]
+    return [s for _, s in sorted(matches)]
+
+
+def _length(row):
+    length = row.get("长度m")
+    return length if length is not None and length > 0 else None
+
+
+def _distance(value, scale, digits):
+    if value is None:
+        return None
+    scaled = value / scale
+    rounded = _round(scaled, digits if scale == 1000 else 6)
+    return rounded if rounded or not scaled else scaled
+
+
+def _aggregate(rows, text, fields, warnings, *, annual=False, view="default"):
+    surface_group = re.search("按路面|各路面类型|每类|各类路面|分类型", text)
+    if view == "default" and not annual:
+        # This changes reporting grain only. Route, management section, year,
+        # direction and metric basis still come from the scoped input rows.
+        direct = re.search(r"整条(?:指定)?路线|整条线路|全路线|全线|整条[GS]\d+|按路线(?:编码)?[、和与]?年度?分方向", text)
+        commission = "附带统计要求" in text and re.search("各年所有方向|逐年各方向|各年各方向", text)
+        if ((direct or commission) and "方向" in text and all(r.get("路线") for r in rows)
+                and any(r.get("地区") for r in rows)
+                and not re.search("仅按地区|只按地区|不跨地区|禁止合并地区", text)):
+            totals = _aggregate(rows, text, fields, warnings, view="route")
+            totals.extend(_aggregate(rows, text, fields, warnings, view="region"))
+            return totals
+        # A share of the supplied segments has one denominator per year,
+        # route and management section. Region is optional in this view.
+        selected = (surface_group or re.search("按路线|各路线|分路线", text)
+                    or ("占" in text and re.search("这几段|所选路段|全部路段|所附路段", text)))
+        regional = re.search("按地区|分地区|各地区|不跨地区|禁止合并地区|按地市|各地市|分地市|地区分别|地区和|地区、", text)
+        if selected and not regional and all(r.get("路线") for r in rows):
+            view = "selection"
+    whole_group = view == "default" and ("该组总条数" in text or "全部记录合计" in text)
+    keys = ["路线", "管理段"] if whole_group else ["年份", "路线", "管理段"]
+    if view not in {"route", "selection"}:
+        keys.append("地区")
+    base = len(keys)
+    route_year = re.search("按(?:年度?|年份)[和、与]路线|按路线[和、与](?:年度?|年份)", text)
+    if not annual and (not route_year or re.search("分方向|按方向|各方向|所有方向", text)) and re.search("方向|上下行|上行|下行|全幅", text):
+        keys.append("方向")
+    if re.search("按车道|各车道|分车道|不同车道|方向和车道|方向、车道", text):
+        keys.append("车道")
+    if surface_group:
+        keys.append("路面")
+    if "PCI" in fields:
+        keys.append("PCI口径")
+    for f in fields:
+        if any(r.get(UNITS[f]) for r in rows):
+            keys.append(UNITS[f])
+    groups = _group(rows, keys)
+    denominator_keys = [*keys[:base], *(k for k in keys[base:] if k == "PCI口径" or k in UNITS.values())]
+    totals = {k: math.fsum(_length(r) or 0 for r in rs) for k, rs in _group(rows, denominator_keys).items()}
+    weighted = "加权" in text
+    equal = "等权" in text or "算术" in text or (not weighted and re.search("平均|均值", text))
+    km = bool(re.search("按公里|以公里|千米列报|长度KM|单位(?:为|用|是|：)?(?:公里|千米|KM)", text))
+    unit, scale = ("km", 1000) if km else ("m", 1)
+    digits = 1 if "一位小数" in text else 2
+    results = []
+    for key, group in sorted(groups.items(), key=lambda x: str(x[0])):
+        values = {k: v for k, v in zip(keys, key) if v not in ("", None)}
+        lengths = [_length(r) for r in group if _length(r) is not None]
+        length = math.fsum(lengths) if lengths else None
+        record = {"类型": "年度汇总" if annual else "地区明细" if view == "region" else "分组统计", **values, "行号": "、".join(r["行号"] for r in group),
+                  "记录数": len(group), "长度有效数": len(lengths),
+                  "长度" + unit: _distance(length, scale, digits)}
+        units = _group(group, (*DIM, *DIST[:2]))
+        duplicates = sum(len(rs) for k, rs in units.items() if len(rs) > 1 and None not in k[-2:])
+        if duplicates:
+            record["同区间多记录数"] = duplicates
+        if len(lengths) < len(group) and (weighted or "长度" in text):
+            warnings.add("缺失或非正长度未参与长度统计及加权。")
+        if "占" in text and "长度" in text:
+            denominator = totals[tuple(group[0].get(k) for k in denominator_keys)]
+            record["长度分母" + unit] = _distance(denominator, scale, digits) if denominator else None
+            record["长度占比%"] = _round(length / denominator * 100, digits) if length and denominator else None
+        for field in fields:
+            valid = [r for r in group if r.get(field) is not None]
+            nums = [r[field] for r in valid]
+            record[field + "有效数"] = len(nums)
+            record[field + "缺测数"] = len(group) - len(nums)
+            record[field + "缺测占比%"] = _round(100 * (1 - len(nums) / len(group)), digits)
+            if equal:
+                record[field + "均值"] = _round(math.fsum(nums) / len(nums), digits) if nums else None
+            if weighted or "有效长度" in text or "检测长度" in text:
+                pairs = [(r[field], _length(r)) for r in valid if _length(r)]
+                weight = math.fsum(w for _, w in pairs)
+                record[field + "有效长度" + unit] = _distance(weight, scale, digits) if pairs else None
+                if weighted:
+                    record[field + "加权有效数"] = len(pairs)
+                    record[field + "加权均值"] = _round(math.fsum(x * w for x, w in pairs) / weight, digits) if weight else None
+                    if not weight:
+                        warnings.add("部分组无有效加权分母。")
+            if "最小" in text:
+                record[field + "最小值"] = min(nums, default=None)
+            if "最大" in text:
+                record[field + "最大值"] = max(nums, default=None)
+            if not nums and (equal or "最小" in text or "最大" in text):
+                warnings.add("部分组无可用指标值，均值或极值不能计算。")
+        results.append(record)
+    if (not annual and view != "region" and "方向" in keys and re.search("所有方向|全方向|各年整体|年度整体|年度合计", text)
+            and not re.search("禁止合并方向|方向不(?:要)?合并|不合并方向|仅分方向|不要汇总", text)):
+        # A second view over the source, never an average of directional averages.
+        annual_keys = [k for k in keys if k != "方向"]
+        for group in _group(rows, annual_keys).values():
+            if len({r.get("方向") for r in group if r.get("方向")}) > 1:
+                results.extend(_aggregate(group, text, fields, warnings, annual=True, view=view))
+    return results
+
+
+def _delta(a, b):
+    return _round(a - b, 8) if a is not None and b is not None else None
+
+
+def _annotate(rows, text, fields, warnings):
+    """Keep original observations, including duplicates. Only join unambiguous keys."""
+    if re.search("重复|同桩|同起点|起点.*冲突|起点.*矛盾|查重", text):
+        for key, group in _group(rows, (*DIM[:4], "起点m")).items():
+            differences = [f for f in ("方向", "车道", "终点m", *fields)
+                           if len({r.get(f) for r in group}) > 1]
+            for r in group:
+                if key[-1] is not None and len(group) > 1:
+                    r["同起点差异"] = "、".join(differences) or "无"
+                r["同起点数"] = len(group) if key[-1] is not None else None
+                r["核查"] = "起点缺失" if key[-1] is None else "同起点" if len(group) > 1 else "起点唯一"
+        for key, group in _group(rows, (*DIM, *DIST[:2])).items():
+            if len(group) > 1 and None not in key[-2:]:
+                different = [f for f in (*FIELDS, "路面", "构造物", "长度m") if len({r.get(f) for r in group}) > 1]
+                for r in group:
+                    r["核查"] = "同区间冲突：" + "、".join(different) if different else "同区间重复"
+    if re.search("相邻|桩号连续|长度闭合|长度换算|桩号衔接|连续段间", text):
+        for group in _group(rows, DIM).values():
+            last = None
+            signs = {1 if r["终点m"] > r["起点m"] else -1 for r in group
+                     if r.get("起点m") is not None and r.get("终点m") is not None}
+            if len(signs) > 1:
+                warnings.add("同组桩号增减方向不一致，衔接需复核。")
+            sign = -1 if signs == {-1} else 1
+            for r in sorted(group, key=lambda row: sign * row["起点m"] if row.get("起点m") is not None else math.inf):
+                a, b = r.get("起点m"), r.get("终点m")
+                span = _delta(b, a)
+                r["桩差m"] = span
+                r["长度闭合差m"] = _delta(r.get("长度m"), abs(span) if span is not None else None)
+                if span is None or _length(r) is None:
+                    warnings.add("部分记录缺少可用起终点或长度，不能核对闭合。")
+                if not r.get("方向"):
+                    r["方向核查"] = "未提供"
+                if last:
+                    gap = _delta(a, last.get("终点m"))
+                    gap = gap * sign if gap is not None and len(signs) == 1 else None
+                    r["与前段间距m"] = gap
+                    r["衔接"] = "未知" if gap is None else "连续" if gap == 0 else "重叠" if gap < 0 else "断开"
+                    if "相邻" in text or "连续段间" in text:
+                        r["前段行号"] = last["行号"]
+                        for f in fields:
+                            comparable = r.get(UNITS[f]) == last.get(UNITS[f])
+                            if f == "PCI":
+                                comparable &= r.get("PCI口径") == last.get("PCI口径")
+                            r[f + "相邻差"] = _delta(r.get(f), last.get(f)) if gap == 0 and comparable else None
+                last = r
+    if re.search("跨年|逐年|年度变化|变化|退化|衰减|衰变|趋势|断裂|突变|历年|两年|两期|劣化|下降|年度衔接", text):
+        for key, group in _group(rows, (*DIM[1:], *DIST[:2])).items():
+            if None in key[-2:]:
+                warnings.add("桩号不全的记录未跨年配对。")
+                continue
+            if re.search("累计劣化|累计退化|退化速率|衰减速率", text):
+                cumulative(group, fields, UNITS, warnings)
+            previous = None
+            years = _group(group, ["年份"])
+            for (year,), annual in sorted(years.items(), key=lambda item: str(item[0])):
+                if len(annual) != 1 or not isinstance(year, int):
+                    previous = None
+                    warnings.add("同段同年多条记录或年份不明，未强行配对。")
+                    continue
+                r = annual[0]
+                if previous:
+                    gap = year - previous["年份"]
+                    r["前期行号"] = previous["行号"]
+                    r["前期年份"] = previous["年份"]
+                    r["年度衔接"] = "相邻年度" if gap == 1 else f"间隔{gap}年"
+                    if gap > 1:
+                        r["缺失年份"] = ("、".join(map(str, range(previous["年份"] + 1, year))) if gap < 30
+                                        else f"{previous['年份']+1}至{year-1}")
+                    changed = [f"{k}{previous.get(k) or '未给出'}→{r.get(k) or '未给出'}"
+                               for k in ("技术等级", "路面", "构造物", "PCI口径") if previous.get(k) != r.get(k)]
+                    if changed:
+                        r["属性变更"] = "、".join(changed)
+                    for f in fields:
+                        comparable = ("路面", "构造物", "PCI口径") if f == "PCI" else ("路面", "构造物")
+                        if any(r.get(k) != previous.get(k) for k in (*comparable, UNITS[f])):
+                            r["年度衔接"] = "口径或路段属性变化，待核对"
+                            warnings.add("属性或口径变化的指标未算差值。")
+                            continue
+                        change = _delta(r.get(f), previous.get(f))
+                        r[f + "变化"] = change
+                        r[f + "年均变化"] = _round(change / gap, 6) if change is not None and gap > 0 else None
+                previous = r
+
+
+_SCORE_PATTERN = "(" + "|".join(SCORES) + ")"
+_PAIR = re.compile(_SCORE_PATTERN + r"\s*(?:与|和|减|或|、|-|跟)\s*" + _SCORE_PATTERN)
+_SUBTRACT = re.compile(_SCORE_PATTERN + r"\s*(?:减去|减|-)\s*" + _SCORE_PATTERN)
+
+
+def _detail(rows, text, fields, warnings):
+    ledger = ledger_requested(text)
+    if not ledger:
+        _annotate(rows, text, fields, warnings)
+    pair = _SUBTRACT.search(text) or _PAIR.search(text)
+    diff = "差值" in text or "差额" in text or bool(_SUBTRACT.search(text))
+    if "桥梁" in text and "路基" in text and diff:
+        pair = None
+    missing = re.search("为空的|为空白的|缺测.*单独|仅摘录缺测|筛出.*空|空白.*筛|筛.*缺失", text)
+    candidates = []
+    prefix = ""
+    text = re.sub(r"(?:等于|为)零(?=的|[，。]|$)", "等于0", text)
+    condition = re.search(r"(低于|超过|小于|大于|不低于|不超过|等于|>=|<=|<|>)\s*(\d+(?:\.\d+)?)", text)
+    if condition:
+        prefix = re.split("[，。；：]", text[:condition.start()])[-1]
+        candidates = _metrics(prefix)
+        if candidates:
+            pair = _SUBTRACT.search(prefix) or _PAIR.search(prefix)
+    if condition and (not candidates or not re.search("筛|列出|找出|清单", text)):
+        condition = None
+    revised = re.findall(r"(?:阈值|界限|标准)?(?:改为|更正为|调整为)\s*(低于|超过|小于|大于|不低于|不超过|等于|>=|<=|<|>)\s*(\d+(?:\.\d+)?)", text)
+    if condition:
+        op, val = revised[-1] if revised else condition.groups()
+        threshold = float(val)
+    output = []
+    for r in rows:
+        omitted = [s for s in fields if r.get(s) is None]
+        if missing and not omitted:
+            continue
+        if "均不缺测" in text and omitted:
+            continue
+        compare = [r.get(f) for f in candidates] if condition else []
+        if pair:
+            left, right = pair.groups()
+            compare = [r.get(left), r.get(right)]
+            if diff:
+                a_unit, b_unit = r.get(UNITS[left]), r.get(UNITS[right])
+                if a_unit != b_unit:
+                    warnings.add("两项指标单位不一致或未同时注明，未计算跨指标差值。")
+                    v = None
+                else:
+                    v = _delta(*compare)
+                r[left + "-" + right] = v
+                r["绝对差"] = abs(v) if v is not None else None
+                r[left + "高于" + right] = None if v is None else ("是" if v > 0 else "否")
+                compare = [r["绝对差"]]
+        if condition:
+            if re.search("下降|降幅|降低|退化|衰减|劣化", prefix):
+                compare = [-r[f+"变化"] for f in candidates if r.get(f+"变化") is not None]
+                if not compare:
+                    continue
+            matches = [x for x in (compare or [r.get(f) for f in fields]) if x is not None]
+            if not any({"等于": x == threshold, "低于": x < threshold, "小于": x < threshold, "<": x < threshold,
+                        "超过": x > threshold, "大于": x > threshold, ">": x > threshold,
+                        "不低于": x >= threshold, ">=": x >= threshold,
+                        "不超过": x <= threshold, "<=": x <= threshold}[op] for x in matches):
+                continue
+        record = {"类型": "逐行核查", **{k: v for k, v in r.items()
+                                        if k not in FIELDS and not k.startswith("_")
+                                        and (not k.endswith("原始状态") or k[:-4] not in FIELDS or k[:-4] in fields)}}
+        record.update({f: r.get(f) for f in fields})
+        if omitted or "缺" in text:
+            record["缺项"] = "、".join(omitted) or "无"
+        if omitted and re.search("缺失|缺项|空白", text) and "影响" in text:
+            record["缺失影响"] = "、".join(omitted) + "无法作本段同期核对，相关指标从有效分母中排除。"
+        output.append(record)
+    if ledger:
+        return structure_ledger(output, DIM, fields, warnings)
+    if "桥梁" in text and "路基" in text and diff:
+        pairs = []
+        for group in _group(output, DIM).values():
+            bridges = [r for r in group if "桥" in str(r.get("构造物"))]
+            bases = [r for r in group if "路基" in str(r.get("构造物"))]
+            if len(bridges) * len(bases) > 10000:
+                warnings.add("桥梁与路基组合较多，需指定对照段，已保留原值。")
+                return output
+            for bridge in bridges:
+                for base in bases:
+                    row = {**bridge, "类型": "桥梁减路基", "对照行号": base["行号"],
+                           "对照起点m": base.get("起点m"), "对照终点m": base.get("终点m")}
+                    for f in fields:
+                        row["对照" + f] = base[f]
+                        comparable = bridge.get(UNITS[f]) == base.get(UNITS[f])
+                        if f == "PCI":
+                            comparable &= bridge.get("PCI口径") == base.get("PCI口径")
+                        row[f + "差值"] = _delta(bridge[f], base[f]) if comparable else None
+                        if row[f + "差值"] is not None:
+                            row[f + "算式"] = f"{bridge[f]:g}−{base[f]:g}={row[f + '差值']:g}"
+                    pairs.append(row)
+        if pairs:
+            return pairs
+        warnings.add("没有可对照的同年同方向同车道桥梁和路基记录。")
+    if fields and ("降序" in text or "升序" in text):
+        by = re.search(r"([A-Z]{2,5})(?:值)?(?:从高到低|降序|升序)", text)
+        field = by[1] if by and by[1] in fields else fields[0]
+        sign = -1 if "降序" in text else 1
+        output.sort(key=lambda r: math.inf if r.get(field) is None else sign * r[field])
+        for position, row in enumerate(output, 1):
+            row["序位"] = position if row.get(field) is not None else None
+    if re.search("变化幅度最大|最大变动|最大变化|变动最大", text):
+        for f in fields:
+            peak = max((abs(r[f + "变化"]) for r in output if r.get(f + "变化") is not None), default=None)
+            if peak is not None:
+                for r in output:
+                    if r.get(f + "变化") is not None:
+                        r[f + "最大变化"] = "是" if abs(r[f + "变化"]) == peak else "否"
+    return output
+
+
+def analyze_table(question: str, rows: list[dict], *, instructions: str = "", filters: dict | None = None, bound_scope: bool = False) -> dict:
+    """Tabulate already-authorized rows. Spatial filters select overlapping whole records."""
+    q = question.upper()
+    # Later corrections replace an earlier operation, while contextual follow-ups add constraints.
+    lines = [line.strip() for line in q.splitlines() if line.strip()]
+    if len(lines) > 1 and re.search("更正为|改为|改按|改成", lines[-1]) and re.search("升序|降序", lines[-1]) and _metrics(lines[-1]):
+        q = lines[-1]
+    note = "\n".join(line for line in instructions.upper().splitlines() if "|" not in line)
+    supplement = note.split("附带统计要求")[-1] if "附带统计要求" in note else (note if _metrics(note) and re.search("加权的均值|等权的均值|有效记录数", note) else "")
+    text = q + "\n" + note
+    stats = bool(supplement or re.search("统计(?!口径)|加权|等权|均值|平均值|占比|百分比|长度汇总|汇总.{0,15}长度|有效记录数|长度.*合计|长度.*汇总|长度.*加总|分组汇总|最小值|最大值", q))
+    if re.search("不做均值|不计算均值|不做(?:其他)?统计|只要原始", q) or (not supplement and "距离关联" in q):
+        stats = False
+    window = local_window(q)
+    partial_bridge = partially_weighted(q)
+    ramp = "匝道" in q and "主线" in q and "相邻" in q
+    if partial_bridge or ramp or (window is not None and not supplement):
+        stats = False
+    fields = _metrics(supplement or q)
+    applicable = bool(window is not None or stats or fields or ledger_requested(q) or re.search(
+        "桩号|方向字段|原表|摘录|核对.*重复|逐段|逐条|查表|检测记录|检测数据|衰变趋势|技术状况数据", q))
+    result = dict(applicable=applicable, complete=False, rows=[], evidence={}, warnings=[], summary="")
+    if not applicable:
+        return result
+    try:
+        matches = _scope(filters)
+        within = _scope({} if bound_scope else _requested_scope(q))
+    except ValueError:
+        return {**result, "summary": "筛选条件无效，未扩大查询范围。", "warnings": ["请核对筛选字段或区间。"]}
+    columns = {}
+    data = [r for i, source in enumerate(rows, 1) if matches(r := _normalize(source, i, columns)) and within(r)]
+    if not data:
+        return {**result, "summary": "授权范围内无匹配记录。", "warnings": ["无可供核对的记录。"], "evidence": {"matched": 0}}
+    warnings = set()
+    _validate_grain(data, text if supplement else q, warnings)
+    present = {col[0] for col in columns.values() if col}
+    for dim, pattern in (("方向", "按方向|分方向|各方向|所有方向"), ("车道", "按车道|分车道|各车道"),
+                         ("年份", "逐年|分年度|按年|各年"), ("路线", "按路线|分路线|各路线"),
+                         ("地区", "按地区|分地区|各地区")):
+        if re.search(pattern, text if supplement else q) and any(not r.get(dim) for r in data):
+            warnings.add(f"部分记录缺少{dim}，无法确认所属组。")
+    if not fields and not stats and not re.search("不涉及指标|仅核对桩号|仅查方向|方向字段|病害类型", q):
+        fields = [f for f in FIELDS if f in present]
+    if absent := [f for f in fields if f not in present]:
+        warnings.add("未提供字段：" + "、".join(absent) + "。")
+    if any(r.get("_unit_missing") for r in data):
+        warnings.add("桩号或长度缺少明确单位，未推定为米或公里。")
+    for f in fields:
+        if len({r.get(UNITS[f]) for r in data}) > 1:
+            warnings.add(f"{f}的计量单位存在差异，分开列示。")
+    if any(r.get("_conflict") for r in data):
+        warnings.add("同一字段存在不同来源值，冲突值未参与统计。")
+    if re.search("单位是否|单位统一|核实.{0,8}单位|计量单位|单位一致", q) and any(not r.get(UNITS[f]) for r in data for f in fields):
+        warnings.add("指标原列未提供可独立核验的计量单位，不据此认定单位统一。")
+    if "病害类型" in q and "病害类型" not in present and "现场核实病害" not in present:
+        warnings.add("原表未给出病害类型，不能仅凭综合指数确定现场病害或更正记录。")
+    if re.search("维修记录|养护记录", q) and "衔接" in q and "养护记录" not in present:
+        warnings.add("仅能核对检测序列，缺少独立养护记录，不能推定未养护。")
+    if "按路面" in q and "路面" not in present:
+        warnings.add("缺少路面类型，无法完成分类。")
+    details = not stats or (not supplement and re.search("逐段|逐条|各段.*值|逐行|降序|升序|列出各段", q))
+    output = _detail(data, q, fields, warnings) if details and window is None and not partial_bridge else []
+    aggregates = _aggregate(data, text if supplement else q, fields, warnings) if stats else []
+    output.extend(aggregates)
+    extra_note = ""
+    derived = {}
+    if window is not None:
+        measured = [f for f in FIELDS if f in present] if "各项" in q or not _metrics(q) else _metrics(q)
+        extra, extra_note, derived["screening"] = adjacent_screen(data, window, measured, DIM, UNITS, warnings)
+        output.extend(extra)
+    elif partial_bridge:
+        output, extra_note, derived["bridge_scenario"] = bridge_scenario(data, q, fields, DIM, UNITS, warnings)
+    elif ramp:
+        extra_note, derived["interval_comparison"] = ramp_comparison(output, q, fields, DIM, warnings)
+    elif supplement or re.search("桩号(?:编码)?(?:对照|映射|起算基准)|连续.{0,8}(?:区段边界|桩号边界|段落边界)", q):
+        measured = [f for f in FIELDS if f in present] if "突变" in q else fields
+        extra, extra_note = supplemental_details(data, q, DIM, measured, UNITS, warnings)
+        output.extend(extra)
+    if not output and fields and all(all(r.get(f) is None for f in fields) for r in data):
+        warnings.add("所查指标均无可用值，筛选条件无法判定。")
+    evidence_fields = [f for f in FIELDS if f in present] if "突变" in q else fields
+    evidence = build_evidence(data, evidence_fields, aggregates, len(output))
+    evidence.update(derived)
+    if paired := [r for r in output if r.get("类型") == "桩号对照"]:
+        evidence["mapping"] = {"records":len(paired), "candidate_pairs":sum(r["匹配状态"]=="同桩候选" for r in paired),
+                               "missing_before":sum(r["匹配状态"]=="缺前期" for r in paired),
+                               "missing_after":sum(r["匹配状态"]=="缺后期" for r in paired),
+                               "requires_origin_check":True}
+    summary = [f"范围内 {len(data)} 条，" + (f"分 {len(aggregates)} 组。" if stats else f"结果 {len(output)} 条。")]
+    for g in aggregates[:8]:
+        title = " ".join(str(g[k]) for k in (*DIM, "路面", "PCI口径") if k in g)
+        items = [f"{k}={v if v is not None else '无有效值'}" for k, v in g.items()
+                 if k not in (*DIM, "类型", "行号", "路面", "PCI口径", "长度有效数") and ("占" in q or not k.endswith("缺测占比%"))]
+        label = "" if g["类型"] == "分组统计" else g["类型"] + " "
+        summary.append(label + title + " " + "，".join(items) + "。")
+    if any(g["类型"] == "年度汇总" for g in aggregates):
+        summary.append("年度汇总与分方向结果来自同一批记录，不可相加。")
+    if any("路面" in g for g in aggregates):
+        for surface in ("水泥", "沥青"):
+            if surface in q and not any(surface in str(g.get("路面")) for g in aggregates):
+                summary.append(f"{surface}路面无记录，不能计算该类均值。")
+    if any("长度闭合差m" in r for r in output):
+        breaks = sum(r.get("衔接") == "断开" for r in output)
+        overlaps = sum(r.get("衔接") == "重叠" for r in output)
+        inconsistent = sum(r.get("长度闭合差m") not in (None, 0) for r in output)
+        unknown = sum("长度闭合差m" in r and r["长度闭合差m"] is None for r in output)
+        summary.append(f"断开{breaks}处、重叠{overlaps}处、长度不闭合{inconsistent}条、无法核对闭合{unknown}条。")
+    if any("同起点数" in r for r in output):
+        repeat = sum((r.get("同起点数") or 0) > 1 for r in output)
+        summary.append(f"同起点多记录涉及{repeat}条，按年度、路线和管理范围核对。")
+    if any(g["类型"] == "地区明细" for g in aggregates):
+        summary.append("路线分方向统计按原始记录计算，地区明细为同一批记录的分解，两者不可相加。")
+    if aggregates and any("地区" not in g for g in aggregates) and any(
+            len({r.get("地区") for r in group}) > 1
+            for group in _group(data, ("年份","路线","管理段")).values()):
+        summary.append("同年度、路线和管理段内跨地区汇总，按所选原始记录计算。")
+    if aggregates and any(len(group) > 1 and None not in key[-2:]
+                          for key, group in _group(data, (*DIM,*DIST[:2])).items()):
+        summary.append("同年同方向同车道同区间有多条原始记录，按记录计，未去重。")
+    if not stats and "差值" in q and "相邻" in q:
+        summary.append("相邻差按后段减前段计算。")
+    if not stats and any("年度衔接" in r for r in output) and not ("差值" in q and "变化" not in q):
+        summary.append("变化按本期减前期计算，年均变化按实际间隔年数折算。")
+    if fields and not stats:
+        summary.append("、".join(f"{f}有效{v}条" for f, v in evidence["valid"].items()) + "。")
+    if extra_note:
+        summary.append(extra_note)
+    if (not stats or "距离" in q) and window is None and not partial_bridge:
+        summary.extend(describe_comparisons(output, fields, q, warnings))
+    if window is None and not partial_bridge:
+        summary.extend(explain_results(q, data, output, fields, evidence, warnings))
+    return {**result, "complete": not warnings, "rows": output, "evidence": evidence,
+            "summary": "".join(summary), "warnings": sorted(warnings)}

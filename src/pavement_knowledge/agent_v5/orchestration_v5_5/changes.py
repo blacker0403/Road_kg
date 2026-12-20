@@ -1,0 +1,176 @@
+"""Local deltas between validated tool outputs. Only counts leave this module as evidence."""
+from __future__ import annotations
+
+from collections import Counter
+
+_LIMIT = 200
+_TITLES = {"工作单与情景试算","指标与原表核查","分项复核顺序","基准与假设对照",
+           "跨资料核对底稿","数量台账差异","点位与区间距离"}
+_GROUP = ("分组统计", "年度汇总", "地区明细")
+_AREA = ("年份", "路线", "管理段", "地区", "方向", "车道")
+_SPAN = ("起点m", "终点m")
+_ROW = ("行号", "原表行号", *_AREA, *_SPAN)
+_PRIORITY = ("资源上限", "负担上限", "年度上限万元", "每日班组上限", "目标优选", "用户点选",
+             "余额", "余量", "核验", "当年核验", "整套核验", "先核指标", "核对状态")
+_KIND = {"changed":"值变化", "added":"范围新增", "removed":"范围移出", "introduced":"新增列",
+         "dropped":"移除列", "unpaired":"未配对", "membership":"组内范围变化"}
+
+
+def _key(title, row):
+    """Return named identity fields. Never use output position as a key."""
+    kind = row.get("类型")
+    if title in ("分项复核顺序","点位与区间距离","跨资料核对底稿") or kind in ("逐行核查","分段明细"):
+        if not (row.get("行号") or row.get("原表行号") or all(row.get(k) is not None for k in _SPAN)):
+            return ()
+    if title == "工作单与情景试算":
+        if "组合" in row:
+            fields = ("组合",)
+        elif "项目" in row and "调整年度" in row:
+            fields = ("方案","项目") if row["项目"] else ("方案","来源","调整年度")
+        elif "方案" in row:
+            fields = ("方案","年度","首年","次年")
+        elif "安排" in row:
+            fields = ("安排","年度")
+        elif "情景" in row:
+            fields = ("情景","指标","基期年份","情景年份","年份","来源")
+        else:
+            fields = ("来源","范围","指标","基期年","情景年份","计费月天数",*_AREA,"起点米","终点米")
+    elif title == "基准与假设对照":
+        fields = ("核查项","来源","指标","年份","检测年","基期年","末年")
+    elif title == "跨资料核对底稿":
+        fields = ("核查事项",*_ROW)
+    elif title == "数量台账差异":
+        fields = (*_AREA,*_SPAN,"指标")
+    elif title in ("分项复核顺序","点位与区间距离"):
+        fields = _ROW
+    elif title == "指标与原表核查":
+        if kind in _GROUP:
+            fields = ("类型",*_AREA,"路面")
+        elif kind == "假设长度加权":
+            fields = ("类型","指标")
+        elif kind in ("段落台账","连续记录范围"):
+            fields = ("类型",*_AREA,*_SPAN)
+        elif kind == "桩号对照":
+            fields = ("类型","前期年份","后期年份",*_AREA,*_SPAN)
+        else:
+            fields = ("类型",*_ROW,"对照行号","指标","分界桩m")
+    else:
+        return ()
+    key = tuple((k,row[k]) for k in fields if row.get(k) not in (None,""))
+    if not any(k not in ("类型","核查事项","核查项") for k,_ in key):
+        return ()
+    return key
+
+
+def _index(title, rows):
+    index = {}
+    for row in rows:
+        key = _key(title,row)
+        index[key] = row if key and key not in index else None
+    return index
+
+
+def _unit(field, row):
+    for prefix in ("资源","负担","效果","参数","指标"):
+        if field.startswith(prefix) or (prefix,field) in (("资源","余量"),("参数","当年参数")):
+            return row.get(prefix+"单位","")
+    if field in ("余额","支出","可用","转入","新增","累计支出"):
+        return row.get("金额单位") or row.get("单位","")
+    if field == "单位资源效果":
+        return row.get("效率单位","")
+    if field == "工程量":
+        return row.get("单位","")
+    if field == "单价元":
+        return row.get("单价单位","")
+    return next((v for k,v in row.items() if k.endswith("单位") and k!="单位" and field.startswith(k[:-2])), "")
+
+
+def _clip(value, size=120):
+    if isinstance(value,str) and len(value)>size:
+        return value[:size-1]+"…"
+    return value
+
+
+def _members(value):
+    return sorted(str(value or "").split("、"))
+
+
+def compare_turns(before: dict[str,list[dict]], after: dict[str,list[dict]]) -> dict:
+    """Report local changes without inferring that an instruction was applied."""
+    rows = []
+    counts = Counter()
+    examples = {}
+    columns = set()
+
+    def emit(category, field="", old=None, new=None, unit=""):
+        counts[category] += 1
+        if len(rows) >= _LIMIT and category != "changed":
+            return
+        if len(rows) >= _LIMIT and len(examples) >= 3:
+            return
+        label = _clip("，".join(f"{k}={v}" for k,v in key), 150)
+        if category == "changed" and field not in examples and len(examples)<3:
+            def show(v):
+                return "缺值" if v is None else ("是" if v else "否") if isinstance(v,bool) else str(_clip(v,16))
+            examples[field] = f"{_clip(label,24)} {field} {show(old)}→{show(new)}{unit or ''}"
+        if len(rows)<_LIMIT:
+            rows.append({"表名":title,"对象":label,"变化":_KIND[category],"字段":field,
+                         "上轮":_clip(old),"本轮":_clip(new),"单位":unit or ""})
+
+    for title in dict.fromkeys((*before,*after)):
+        if title not in _TITLES:
+            continue
+        left = _index(title,before.get(title,()))
+        right = _index(title,after.get(title,()))
+        for key, a in left.items():
+            if not key or a is None or (key in right and right[key] is None):
+                emit("unpaired","行键缺失或不唯一")
+                continue
+            if key not in right:
+                emit("removed")
+                continue
+            b = right[key]
+            if "组合" in a and a.get("来源")!=b.get("来源"):
+                emit("unpaired","组合来源不同")
+                continue
+            fields = a.keys() | b.keys()
+            if any(a.get(k)!=b.get(k) for k in fields if k.endswith(("单位","口径"))):
+                emit("unpaired","单位或口径不同")
+                continue
+            skip = {k for k,_ in key} | {"算式","桥梁算式","纯路基算式","随件合并行号","统一编号"}
+            if a.get("类型") in (*_GROUP,"假设长度加权","段落台账","连续记录范围","桩号对照"):
+                for k in ("行号","纯路基行号","前期行号","后期行号"):
+                    skip.add(k)
+                    if _members(a.get(k))!=_members(b.get(k)):
+                        emit("membership",k,a.get(k),b.get(k))
+            counts["paired"] += 1
+            for field in dict.fromkeys((*_PRIORITY,*a,*b)):
+                if field not in fields or field in skip:
+                    continue
+                if field == "目标优选" and "组合" in a:
+                    old,new = a.get(field,False),b.get(field,False)
+                elif field not in a or field not in b:
+                    category = "introduced" if field in b else "dropped"
+                    marker = title,a.get("类型"),category,field
+                    if marker not in columns:
+                        columns.add(marker)
+                        emit(category,field)
+                    continue
+                else:
+                    old,new = a[field],b[field]
+                if old!=new or isinstance(old,bool)!=isinstance(new,bool):
+                    emit("changed",field,old,new,_unit(field,b))
+        for key,b in right.items():
+            if key not in left:
+                emit("added") if key and b is not None else emit("unpaired","行键缺失或不唯一")
+    evidence = {k:counts[k] for k in (*_KIND,"paired")}
+    evidence["omitted"] = sum(counts[k] for k in _KIND)-len(rows)
+    summary = ""
+    if rows:
+        summary = "与上轮相比，"+"、".join(f"{v}{counts[k]}项" for k,v in _KIND.items() if counts[k])+"。"
+        if evidence["omitted"]:
+            summary += f"明细仅列前{_LIMIT}项。"
+        for example in examples.values():
+            if len(summary)+len(example)<300:
+                summary += example+"。"
+    return {"summary":summary, "rows":rows, "evidence":evidence}
