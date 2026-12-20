@@ -315,7 +315,11 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
     {title:"跨年与成因核查",preview:[{中间偏离分:0,核查项:"取样截面对照",指标:"RQI",两段反向:false}]},
     {title:"委托假设核验",preview:[{同段被支配:false,试算费用万元:0,区间:"区间甲",入选组合:"组合1、组合2",方案:"例甲"}]},
     {title:"跨期基准与外部条件复核",preview:[{关联记录数:0,证据性质:"待核",基准判断:"待定位",类型:"设施变更",设施:"互通"}]},
-    {title:"工作单与情景试算",preview:[{指标:"PQI",临界年均降幅:0,来源:"段甲",界值分:62,界值指标:"PCI",情景年份:2021}]}
+    {title:"工作单与情景试算",preview:[{指标:"PQI",临界年均降幅:0,来源:"段甲",界值分:62,界值指标:"PCI",情景年份:2021}]},
+    {title:"项目取舍与分期核查",preview:[{费用依据:"另核",待核段数:0,"记录覆盖率%":50,方案:"乙",覆盖段数:2,核查项:"方案覆盖核算"}]},
+    {title:"通行与施工安排对照",preview:[{未覆盖米:0,通行影响分级:"若采用甲为高",核查项:"逐段核验",行号:"段乙"}]},
+    {title:"指标与原表核查",preview:[{方向核对:"已识别",起点m:0,行号:"段甲",方向:"上行"}]},
+    {title:"指标与原表核查",preview:[{年份:2021,行号:"段甲",类型:"分组统计",RQI复算减陈述分:0}]}
   ];
   const sessions=[{session_id:"s0",project_id:"empty",title:"主项复核"}];
   const turns=[{message:"对照复核",result:{delivery_status:"partial",answer:"核对原表。",artifacts:items}}];
@@ -330,12 +334,16 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
   await page.goto(base);
   await page.click("#menu");
   await page.locator("#history button").click();
-  for (const [i,label] of ["主项复核","口述对照","项目取舍","分向判据","等待损失","病害跟踪","缺段与插补","覆盖与条件","介入时点","补测队列","工法与分期对照","情景试算","原表核查","跨年核查","假设核验","基准复核","情景试算"].entries()) {
-    await page.getByRole("button",{name:"查看"+label+" ↓"}).nth(i===16?1:0).press("Enter");
+  for (const [i,label] of ["主项复核","口述对照","项目取舍","分向判据","等待损失","病害跟踪","缺段与插补","覆盖与条件","介入时点","补测队列","工法与分期对照","情景试算","原表核查","跨年核查","假设核验","基准复核","情景试算","项目取舍","通行分级与安排","原表核查","原表核查"].entries()) {
+    await page.getByRole("button",{name:"查看"+label+" ↓"}).nth(({16:1,17:1,19:1,20:2})[i]||0).press("Enter");
     const box=page.locator(".scroll").nth(i);
     assert.ok(await box.evaluate(el=>document.activeElement===el));
     const keys=await box.locator("th").allTextContents();
-    assert.equal(keys[0],["行号","核查项","核查项","行号","来源","前期行号","核查项","核查项","候选介入年","行号","行号","情景","行号","核查项","区间","类型","来源"][i]);
+    assert.equal(keys[0],["行号","核查项","核查项","行号","来源","前期行号","核查项","核查项","候选介入年","行号","行号","情景","行号","核查项","区间","类型","来源","方案","核查项","行号","类型"][i]);
+    if (i===17) assert.deepEqual(keys.slice(0,4),["方案","核查项","覆盖段数","待核段数"]);
+    if (i===18) assert.deepEqual(keys.slice(0,3),["核查项","行号","通行影响分级"]);
+    if (i===19) assert.deepEqual(keys.slice(0,3),["行号","方向","方向核对"]);
+    if (i===20) assert.deepEqual(keys.slice(0,3),["类型","行号","RQI复算减陈述分"]);
     if (i===15) assert.deepEqual(keys.slice(0,3),["类型","设施","基准判断"]);
     if (i===16) assert.deepEqual(keys.slice(0,5),["来源","情景年份","界值指标","界值分","临界年均降幅"]);
     if (i===14) assert.deepEqual(keys.slice(0,4),["区间","方案","入选组合","试算费用万元"]);

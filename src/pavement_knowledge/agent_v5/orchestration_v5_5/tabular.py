@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import math
-import operator
 import re
 from statistics import median
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
-from .tabular_checks import direction_checks, field_checks, paired_thresholds, precision_columns, precision_plan
+from .tabular_checks import (
+    check_means, direction_checks, direction_field, field_checks, paired_thresholds, precision_columns, precision_plan,
+)
 from .tabular_evidence import build_evidence
 from .tabular_requests import mean_fields, site_mean, missing_note, score_distances, plan_interval, plan_coverage
 from .tabular_plan import (
@@ -21,7 +22,7 @@ from .tabular_comparisons import (
 
 from .scope import declared_interval
 from .review_scope import completed_projects, observation_text
-from .row_selection import compile_selection
+from .row_selection import OPS as _OPS, compile_selection
 from .station_anchors import FIELDS as STATION_FIELDS
 from .score_limits import named_limit
 from .tabular_scope import year_direction_pairs
@@ -553,10 +554,6 @@ _GEOMETRY = re.compile(_ADJACENT.pattern + r"|桩号连续|长度闭合|长度�
 _SCORE_PATTERN = "(" + "|".join(SCORES) + ")"
 _PAIR = re.compile(_SCORE_PATTERN + r"\s*(?:与|和|减|或|、|-|跟)\s*" + _SCORE_PATTERN)
 _SUBTRACT = re.compile(_SCORE_PATTERN + r"\s*(?:减去|减|-)\s*" + _SCORE_PATTERN)
-_OPS = {op: fn for fn, names in (
-    (operator.lt, ("低于","小于","<")), (operator.gt, ("高于","超过","大于",">")),
-    (operator.ge, ("不低于",">=","≥")), (operator.le, ("不超过","不高于","<=","≤")),
-    (operator.eq, ("等于","="))) for op in names}
 _OP = "(" + "|".join(map(re.escape,sorted(_OPS, key=len, reverse=True))) + ")"
 _LIMIT = re.compile(_OP + r"\s*(\d+(?:\.\d+)?)")
 _PREDICATE = re.compile(_SCORE_PATTERN + r"值?\s*" + _OP + r"\s*(?:该|规定的?)?(" +
@@ -566,15 +563,15 @@ _SCREEN = re.compile("筛|列出|找出|挑出|清单|只统计|仅统计|挑出
 
 
 def observation_rows(question, rows):
-    """Share global categorical restrictions with downstream evidence and review tools.
+    """Share explicit population restrictions with downstream evidence and review tools.
 
     Keep source dictionaries intact. A condition named for one option cannot
     narrow the data for every other alternative.
     """
     plan = compile_selection(observation_text(question).upper(), _PREDICATE)
-    if plan.issue:
+    if plan.issue or plan.pending:
         return []
-    if not plan.categories or plan.owner:
+    if not plan.restricted or plan.owner:
         return rows
     columns = {}
     return [row for i, row in enumerate(rows, 1) if plan.state(_normalize(row, i, columns)) is True]
@@ -782,6 +779,8 @@ def _detail(rows, text, fields, warnings, *, selected=None):
             record.setdefault("缺项", "、".join(omitted) or "无")
         if omitted and re.search("缺失|缺项|空白", text) and "影响" in text:
             record["缺失影响"] = "、".join(omitted) + "无法作本段同期核对，相关指标从有效分母中排除。"
+        if "方向字段" in text and any(k in text for k in ("填写","规范","缺失","完整","合规","空白")):
+            direction_field(r,record)
         output.append(record)
     if ledger:
         return structure_ledger(output, DIM, fields, warnings)
@@ -858,7 +857,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
             if interval := declared_interval(line):
                 break
     presence = column_selection(q, FIELDS)
-    applicable = bool(selection.categories or selection.issue or presence or plan.order or interval or window is not None or stats or fields or grade_request or _GEOMETRY.search(q) or ledger_requested(q)
+    applicable = bool(selection.restricted or selection.issue or presence or plan.order or interval or window is not None or stats or fields or grade_request or _GEOMETRY.search(q) or ledger_requested(q)
                       or ("覆盖" in q and "补测" in q) or re.search(
         "已完工|双向|路面等级|桩号|方向字段|原表|摘录|核对.*重复|重复检测|逐段|逐条|查表|检测记录|检测数据|衰变趋势|技术状况数据", q))
     result = dict(applicable=applicable, complete=False, rows=[], evidence={}, warnings=[], summary="")
@@ -919,17 +918,19 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     if "按路面" in q and "路面" not in present:
         warnings.add("缺少路面类型，无法完成分类。")
     population = data
-    category_note = ""
-    whole_category = False
-    if selection.categories and not provisional:
-        whole_category = bool(stats and (supplement or compile_plan(q, fields, len(data)).whole))
+    selection_note = ""
+    whole_population = False
+    if selection.restricted and not provisional and not selection.pending:
+        whole_population = bool(stats and (supplement or compile_plan(q, fields, len(data)).whole))
         data = [row for row in population if selection.state(row) is True]
-        category_note = selection.describe(population, data, warnings)
-        if not data and not whole_category:
-            return {**result, "complete": not warnings, "summary": category_note,
+        selection_note = selection.describe(population, data, warnings)
+        if not data and not whole_population:
+            return {**result, "complete": not warnings, "summary": selection_note,
                     "evidence": build_evidence([], fields, [], 0), "warnings": sorted(warnings)}
     # A missing predicate is neither a successful match nor an empty hit set.
-    pending = [field for field, _, value in _row_predicates(q,warnings) if value is None]
+    pending = [*selection.pending, *(field for field, _, value in _row_predicates(q,warnings) if value is None)]
+    if selection.pending:
+        warnings.add("分值筛选阈值缺失或有歧义，未按命中移交。")
     if pending and not provisional and not supplement:
         preview = _detail(data,"",fields,warnings)
         for row in preview:
@@ -969,7 +970,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     target_scores = [f for f in fields if f in SCORES] if re.search(r"满分[^，。]{0,5}\d", q) else []
     mean_filter = _mean_filter(q, fields) if stats else None
     plan = compile_plan(q, fields, len(data))
-    details = not stats or whole_category or (not supplement and (plan.order or plan.all_valid or plan.grade_gap or
+    details = not stats or whole_population or (not supplement and (plan.order or plan.all_valid or plan.grade_gap or
                re.search("逐段|逐条|各段.*值|逐行|降序|升序|列出各段|列出[^，。]*行号", q)))
     # An independently requested attachment summary retains its original denominator.
     subset = (stats and not mean_filter and not supplement and window is None and not partial_bridge
@@ -978,10 +979,10 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
               and not (plan.whole or plan.geometry_counts or plan.grade_gap))
     if overall and re.search("缺测|缺失|为空", q):
         subset = False
-    if whole_category:
+    if whole_population:
         subset = False
-        category_note += f"另列全表统计，按范围内{len(population)}条核对有效分母。"
-    selected = population if whole_category else [] if subset else data
+        selection_note += f"另列全表统计，按范围内{len(population)}条核对有效分母。"
+    selected = population if whole_population else [] if subset else data
     output = []
     detail_rows = None
     comparison_note = ""
@@ -1008,6 +1009,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     if mean_filter:
         hits = [r for r in data if "组均值" in r]
         output.extend(_detail(hits, "", fields, warnings))
+    mean_notes = check_means(q,selected,aggregates,fields,warnings) if stats and not supplement else []
     output.extend(aggregates)
     checks, extra_note = paired_thresholds(q, data, fields, warnings)
     output.extend(checks)
@@ -1054,7 +1056,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                                "missing_before":sum(r["匹配状态"]=="缺前期" for r in paired),
                                "missing_after":sum(r["匹配状态"]=="缺后期" for r in paired),
                                "requires_origin_check":True}
-    summary = [category_note, f"范围内 {len(data)} 条，" + (f"分 {len(aggregates)} 组。" if stats else f"结果 {len(output)} 条。")]
+    summary = [selection_note, f"范围内 {len(data)} 条，" + (f"分 {len(aggregates)} 组。" if stats else f"结果 {len(output)} 条。")]
     observed = [r for r in output if r.get("类型") == "逐行核查"]
     if presence:
         key = presence.field
@@ -1068,6 +1070,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
             summary.append(f"未提供{key}列，不能认定各行均为空白。")
     if comparison_note:
         summary.append(comparison_note)
+    summary.extend(mean_notes)
     summary.extend(field_checks(q, data, observed, fields, present, warnings))
     if precision and observed:
         summary.append("原值按表保留，各列直接从原值四舍五入，缺值不补零。")
@@ -1095,7 +1098,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
             summary.append(f"观测期{f}极差{_delta(max(nums), min(nums)):g}分，逐年变化方向{consistent}。")
     if subset:
         summary.append(f"筛选命中{len(selected)}条，按命中记录统计。")
-    if not whole_category and plan.whole and details and stats and detail_rows is not None and (n_hits:=sum(r.get("类型")=="逐行核查" for r in detail_rows)) < len(data):
+    if not whole_population and plan.whole and details and stats and detail_rows is not None and (n_hits:=sum(r.get("类型")=="逐行核查" for r in detail_rows)) < len(data):
         summary.append(f"筛选命中{n_hits}条。统计仍取范围内{len(data)}条，各指标按有效数作分母。")
     if mean_filter:
         summary.append("以有效记录的未舍入组均值筛选。长度为组内总长，命中长度仅累计满足条件的记录。")

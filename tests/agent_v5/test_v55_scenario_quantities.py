@@ -1,3 +1,5 @@
+import pytest
+
 from pavement_knowledge.agent_v5.orchestration_v5_5.scenario_checks import analyze_scenarios
 
 
@@ -280,3 +282,21 @@ def test_comparison_of_deferral_keeps_funding_and_effects_separate():
     assert a["本年保留万元"] == 20 and a["可释放上限万元"] == 5
     assert b["计划未覆盖万元"] == 20 and b["实际可调剂万元"] is None
     assert a["工期条件"] != b["工期条件"] and "本期无新增" in b["养护效果"]
+
+
+@pytest.mark.parametrize("a,b,budget,bounds",[
+    (120,20,41,(1,3)),(20,120,41,(2,5)),(60,60,31,(1,5)),(130,30,20,(None,None))])
+def test_equal_segment_budget_envelope_including_single_surcharge(a,b,budget,bounds):
+    q=(f"假设五路段，各路段长度均按100米计，资金上限为{budget}万元，"
+       f"重铺综合单价为每公里{a}万元，预养综合单价为每公里{b}万元。")
+    r=analyze_scenarios(q,[segment(0,2031),segment(1,2031)],
+        followups=["指定管理段需优先安排应急修复，重铺费用需额外分摊假设1万元。请更新排序和安排。"])
+    assert {x["方案一段数"] for x in r["rows"]}=={1,5,*[x for x in bounds if x]}
+    for item in r["rows"]:
+        assert (item["方案一可行最少段数"],item["方案一可行最多段数"])==bounds
+        n=item["方案一段数"]
+        assert item["合计万元"]==(a*n+b*(5-n))/10+1
+        assert item["预算可行"]==(item["合计万元"]<=budget)
+        assert "应急" in item["先后约束"]
+    assert "余下4段" in r["summary"] and "应急" in r["summary"] and "暂不" in r["summary"]
+    assert not any("行号" in x for x in r["rows"])

@@ -101,7 +101,15 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("基准判断") && columns.includes("证据性质")) {
+  if (columns.includes("记录覆盖率%") && columns.includes("费用依据")) {
+    first = ["方案","核查项","行号","本轮拟补入","覆盖段数","待核段数","记录覆盖率%","覆盖长度m","工时人日","费用万元","工时减全量人日","费用减全量万元","工时依据","费用依据","纳入状态","核对建议"];
+  } else if (columns.includes("通行影响分级")) {
+    first = ["核查项","行号","组合","通行影响分级","现场核对","条件判断","覆盖依据","未覆盖米","核验","工作"];
+  } else if (columns.includes("方向核对")) {
+    first = ["行号","方向","方向核对","缺项","年份","路线","车道","起点m","终点m"];
+  } else if (columns.some(key => key.endsWith("复算减陈述分"))) {
+    first = ["类型","行号",...columns.filter(key => /陈述均值|同精度复算|复算减陈述分/.test(key)),"记录数","方向","起点m","终点m"];
+  } else if (columns.includes("基准判断") && columns.includes("证据性质")) {
     first = ["类型","设施","行号","年份","基准判断","关联状态","关联记录数","前期行号","方向","起点m","终点m","关联设施","重叠m","证据性质"];
   } else if (columns.includes("临界年均降幅")) {
     first = ["来源","情景年份","界值指标","界值分","临界年均降幅","同组近界","边界状态","指标","下界","上界","推迟年数"];
@@ -164,7 +172,7 @@ function previewColumns(columns) {
 function reviewJump(item, box) {
   const target = box.querySelector(".scroll");
   const label = new Map([["工作单与情景试算","情景试算"],["指标与原表核查","原表核查"],["跨年与成因核查","跨年核查"],
-    ["委托事项逐段核验","逐段核验"],["工法与分期条件对照","工法与分期对照"],
+    ["委托事项逐段核验","逐段核验"],["通行与施工安排对照","通行分级与安排"],["工法与分期条件对照","工法与分期对照"],
     ["委托假设核验","假设核验"],["分段判断与复核依据","分段复核"],
     ["预测指标覆盖与检测条件复核","覆盖与条件"],["空间覆盖与插补核查","缺段与插补"],["同址病害与指标跟踪","病害跟踪"],
     ["抗滑介入时点与折现对照","介入时点"],["逐项追档与补测队列","补测队列"],

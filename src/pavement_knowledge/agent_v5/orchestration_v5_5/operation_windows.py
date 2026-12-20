@@ -129,6 +129,25 @@ def _options(sheet, out, notes):
     return bool(options)
 
 
+def _segment_impacts(sheet, out, notes):
+    """Conditional classes, never assignments inferred from nominal metres or a citation."""
+    candidates = [r for r in sheet.get("rows", ()) if r.get("组合") and r.get("核验")=="资源可行"
+                  and r.get("通行影响初筛") and "+" not in r["组合"]]
+    segments = [r for r in out if r["核查项"]=="逐段核验"]
+    if not candidates or not segments:
+        return
+    classes = []
+    for option in candidates:
+        label = option["通行影响初筛"].split("，")[0]
+        if label not in ("高","中","低"):
+            label = "待核（" + label + "）"
+        classes.append(option["组合"] + label)
+    for segment in segments:
+        segment.update(通行影响分级="、".join(classes), 覆盖依据="各方式若用于该段的条件初筛，未分派实际作业位置")
+    notes.append(f"按占道方式逐段列出{len(segments)}条条件分级。实际延误须结合现场流量、剩余容量及持续时间核算。"
+                 "方案工作量和引用行不能证明作业落点。")
+
+
 def _windows(text, out, notes):
     half = "半幅" if "半幅" in text else ""
     event = "活动" if "活动" in text else "高峰"
@@ -295,4 +314,6 @@ def analyze_operations(original, rows, *, followups=(), instructions="", workshe
             notes.append("各年同桩只计一处。以核实的病害边界作分界桩，首期优先紧迫段，恢复通行后再接续余段。逐期核额度、工程量和中断上限，合计不作均摊。")
         _segments(rows,out,"先保留应急通道，绕行和撤场条件核清后再比短封" if _TRAFFIC.search(text) else "按工序和窗口分组")
         warnings.append("逐段核分时流量、剩余通行能力、绕行及应急通道、许可窗口。检测分值不能证明允许封闭。")
+    if "通行影响" in text and any(k in text for k in ("分级","分层","等级")):
+        _segment_impacts(sheet,out,notes)
     return _result(out,notes,warnings)

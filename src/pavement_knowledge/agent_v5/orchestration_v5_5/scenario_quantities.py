@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 
 from .tabular import _text
 from .diagnosis import _basis, _score
@@ -394,11 +394,11 @@ def quantify(text, rows, group_rows, out, notes, warnings, *, unit_prices_handle
     if not unit_prices_handled and compare_lifecycle(raw, groups, out, notes, warnings):
         notes.insert(0, "以下按委托假设试算，不作为实测或批复。")
         return
-    _portfolio(text,groups,out,notes,warnings)
+    owns_prices = _portfolio(text,groups,out,notes,warnings)
     if groups:
         _visits(text,groups,out,notes,warnings)
         _delays(text,groups,out,notes,warnings)
-        if not unit_prices_handled and re.search(r"每(?:米|百米|公里)\d|元/(?:m²|平方米|m2)",text) and _disjoint(groups,warnings):
+        if not owns_prices and not unit_prices_handled and re.search(r"每(?:米|百米|公里)\d|元/(?:m²|平方米|m2)",text) and _disjoint(groups,warnings):
             _area(text,groups,out,notes,warnings)
             if not _alternatives(text,groups,out,notes,warnings):
                 _lengths(text,groups,out,notes,warnings)
@@ -424,16 +424,42 @@ def _portfolio(text,units,out,notes,warnings):
     extra=_last(rf"{re.escape(major)}费用需额外分摊(?:假设)?({N})万元",text)
     if "额外分摊" in text and extra is None:
         warnings.append("需核定附加费用的方案和计入次数。")
-        return
+        return True
     if len(units)!=n:
         warnings.append(f"原表仅匹配{len(units)}个单元，与假设{n}段不一致。不能据此给出逐段排序。")
-    for k in (1,n):
-        total=size*(k*_num(x)+(n-k)*_num(y))/1000+(extra or 0)
+    # Cost is affine on the declared integer domain 1 <= k <= n. Preserve
+    # the two requested examples and any intervening affordability boundary.
+    offset = size*n*_num(y)/1000 + (extra or 0)
+    slope = size*(_num(x)-_num(y))/1000
+    minimum = 1 if extra is not None else 0
+    lower,upper = minimum,n
+    if slope > 0:
+        upper = min(n, int(((budget-offset)/slope).to_integral_value(rounding=ROUND_FLOOR)))
+    elif slope < 0:
+        lower = max(minimum, int(((budget-offset)/slope).to_integral_value(rounding=ROUND_CEILING)))
+    elif offset > budget:
+        upper = -1
+    feasible = lower <= upper
+    domain = f"按至少1段采用{major}且分摊一次试算" if minimum else "按两种工法覆盖全部区段试算"
+    if feasible:
+        notes.append(f"{domain}，预算内可安排{major}{lower}至{upper}段，其余采用{minor}。")
+    else:
+        notes.append(f"{domain}，无可覆盖全部{n}段的预算内组合。")
+    priority = "无指定先后"
+    if any(w in text for w in ("优先安排应急","应急优先","先安排应急")):
+        priority = "先核委托指定的应急范围，普通项目随后复核"
+        notes.append(f"{priority}。若指定范围按1段试算，余下{n-1}段先分安全风险，再按同口径损伤程度分批，"
+                     "未配对的区段暂不强排序。" + ("应急分摊仅计一次。" if extra is not None else ""))
+    examples = {minimum, 1, n}
+    for k in sorted(examples | {lower,upper} if feasible else examples):
+        total=offset+k*slope
         out.append(dict(核查项="假设组合",来源="委托等长假设",方案一=major,方案二=minor,方案一段数=k,
                         方案二段数=n-k,每段米=size,附加万元=extra or 0,合计万元=total,余额万元=budget-total,
-                        预算可行=total<=budget))
+                        预算可行=total<=budget,先后约束=priority,方案一可行最少段数=lower if feasible else None,
+                        方案一可行最多段数=upper if feasible else None))
         notes.append(f"{major}{k}段、{minor}{n-k}段共{_fmt(total)}万元，余额{_fmt(budget-total)}万元。")
-    warnings.append("组合仅核预算，优先复核低PCI段病害，RQI尚可不能代替结构核验。混合方案保留资金，全量方案须逐段确认需要。")
+    warnings.append("组合仅核预算，优先复核低PCI段病害，RQI尚可不能代替结构核验。各段工法仍需逐项确认。")
+    return True
 
 
 def _visits(text,units,out,notes,warnings):

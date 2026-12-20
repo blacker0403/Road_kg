@@ -166,3 +166,123 @@ def test_all_unknown_categories_have_no_coverage_estimate():
     result=analyze_table("只看隧道，列出PCI。",[{**r,"构造物":None} for r in rows()])
     assert "记录占比" not in result["summary"] and "未能判定" in result["summary"]
     assert not result["complete"] and not result["rows"]
+
+
+@pytest.mark.parametrize("scope,wanted", [
+    ("本次评估范围缩小，只关注PCI低于80的路段。", [1,4]),
+    ("仅保留PCI不高于80分的记录。", [1,2,4]),
+    ("只看PCI<75或PQI低于15的区段。", [1,3,4]),
+    ("只看PCI>=73且PQI>20的区段。", [1]),
+    ("只看PCI低于75的记录。\n将PCI低于75改为PCI低于83。", [1,2,4]),
+    ("只看PCI低于75的记录。\n改为只保留PCI高于88。", [3]),
+    ("只看PCI低于75的记录。\n取消PCI限制。", [1,2,3,4]),
+    ("范围限定为PCI低于81的路段。", [1,2,4]),
+    ("只看桥梁段，且只关注PCI低于81的路段。", [2]),
+    ("只看PCI低于81的路段。\n改为只查桥梁段。", [2,3]),
+    ("只看PCI低于71的记录。", []),
+])
+def test_score_scope_is_shared_by_primary_and_dependent_tools(scope,wanted):
+    from pavement_knowledge.agent_v5.orchestration_v5_5.runtime import _calculate
+    source=rows()
+    query="逐段对照PCI和PQI，给出补测顺序及队列。"
+    tools=dict(_calculate(query,scope.splitlines(),source,""))
+    table=tools["指标与原表核查"]
+    expected=[f"点{i}" for i in wanted]
+    assert ids(table)==expected and table["evidence"]["matched"]==len(expected)
+    queue=tools.get("逐项追档与补测队列",{}).get("rows",[])
+    assert sorted({r["行号"] for r in queue})==expected
+    assert rows()==source
+
+
+@pytest.mark.parametrize("text",[
+    "方案甲覆盖全段，方案乙只关注PCI低于75的路段。",
+    "若PCI低于75则触发现场检查。",
+    "假设每年降低2分，测算何年PCI低于75。",
+    "统计PCI低于75的记录占比，另算全表均值。",
+    "先逐段评估，另列出PCI低于75的路段清单。",
+])
+def test_local_predicates_do_not_change_the_shared_population(text):
+    from pavement_knowledge.agent_v5.orchestration_v5_5.tabular import observation_rows
+    assert observation_rows(text,rows())==rows()
+
+
+def test_shared_scope_keeps_full_aggregate_separate():
+    out=analyze_table("只关注PCI低于75的路段，逐段列出PCI，另求全表PCI均值。",rows())
+    assert ids(out)==["点1","点4"]
+    group,=[r for r in out["rows"] if "PCI均值" in r]
+    assert (group["PCI均值"],group["记录数"])==(78.75,4)
+    out=analyze_table("仅保留PCI低于75的路段，统计PCI均值。",rows())
+    assert [r["PCI均值"] for r in out["rows"] if "PCI均值" in r]==[72]
+    assert out["evidence"]["matched"]==2
+
+
+@pytest.mark.parametrize("bad", [{"PCI":None},{"PCI":""},{"PCI值":15},{"PCI单位":"毫米"},{"PCI":"未检测"}])
+def test_unknown_score_not_a_hit_or_a_negative(bad):
+    from pavement_knowledge.agent_v5.orchestration_v5_5.tabular import observation_rows
+    data=rows()
+    data[0].update(bad)
+    prompt="只关注PCI低于80分的记录。"
+    out=analyze_table(prompt,data)
+    assert ids(out)==["点4"] and not out["complete"]
+    assert "待核1条" in "".join(out["warnings"])
+    assert observation_rows(prompt,data)==data[3:]
+
+
+def test_shared_scope_through_published_handoff_and_undo(tmp_path):
+    import csv
+    import io
+    source=rows()
+    text=io.StringIO()
+    writer=csv.DictWriter(text,fieldnames=source[0].keys())
+    writer.writeheader()
+    writer.writerows(source)
+    agent=Assistant(tmp_path/"isolated")
+    pid=agent.import_project("segments.csv",text.getvalue().encode(),"合成试算","m")["project_id"]
+    sid=agent.create_session(pid)
+    for prompt,wanted in (("评估各段养护投入效果，逐段对比PQI和PCI，分析偏差并列清单。",[1,2,3,4]),
+                          ("本轮范围缩小，只关注PCI低于80的路段。",[1,4]),
+                          ("把PCI低于80改为PCI低于90。",[1,2,4]),
+                          ("撤销上次修改",[1,4]),("恢复原始条件",[1,2,3,4])):
+        reply=agent.chat(prompt,session_id=sid)
+        tables={a["title"]:agent.artifact(a["artifact_id"],sid) for a in reply["artifacts"]}
+        expected=[f"点{i}" for i in wanted]
+        assert ids(tables["指标与原表核查"])==expected
+        assert sorted({r["行号"] for r in tables["委托事项逐段核验"]["rows"]})==expected
+
+
+def test_score_unknown_and_ambiguous_combinations_are_not_used_for_review():
+    from pavement_knowledge.agent_v5.orchestration_v5_5.tabular import observation_rows
+    for q in ("只看PCI低于75或PQI大于20且RQI小于85的记录。",
+              "仅看PCI低于120的路段。","只保留PCI低于75%的路段。",
+              "只看PCI低于75或路基段。","只关注PCI低于阈值的记录。"):
+        result=analyze_table(q,rows())
+        assert result["warnings"] and not result["complete"]
+        assert observation_rows(q,rows())==[]
+    pending=analyze_table("只关注PCI低于阈值的记录。",rows())
+    assert pending["evidence"]["provisional"] and len(pending["rows"])==4
+    assert all(r["筛选结论"]=="阈值待核" for r in pending["rows"])
+    assert ids(analyze_table("只关注PCI低于阈值的记录。\nPCI阈值为75。",rows()))==["点1","点4"]
+
+
+def test_replacing_limit_without_repeating_verb_and_without_mutating_other_categories():
+    from pavement_knowledge.agent_v5.orchestration_v5_5.tabular import observation_rows
+    q="只查桥梁，且只看PCI低于81的路段。\nPCI阈值调整为95。"
+    assert ids(analyze_table(q,rows()))==["点2","点3"]
+    assert observation_rows(q,rows())==rows()[1:3]
+    q="只看PCI低于75的路段。\n筛选条件改为PCI不低于80。"
+    assert observation_rows(q,rows())==rows()[1:3]
+
+
+def test_policy_comparison_is_scoped_to_its_own_clause():
+    from pavement_knowledge.agent_v5.orchestration_v5_5.tabular import observation_rows
+    q="只看PCI低于83的路段，逐段列出PCI及PQI。若PQI低于25则提示补测。"
+    assert ids(analyze_table(q,rows()))==["点1","点2","点4"]
+    assert observation_rows(q,rows())==[rows()[0],rows()[1],rows()[3]]
+
+
+def test_new_scope_with_implicit_verb_cannot_revert_to_every_row():
+    from pavement_knowledge.agent_v5.orchestration_v5_5.tabular import observation_rows
+    query="只看PCI低于76的段。\n改为PCI不低于80的段。"
+    assert observation_rows(query,rows())==rows()[1:3]
+    assert ids(analyze_table(query,rows()))==["点2","点3"]
+    assert observation_rows("假设今年的PCI改为PCI高于90，若不满足就补测。",rows())==rows()

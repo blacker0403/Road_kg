@@ -196,3 +196,95 @@ def test_historical_range_is_not_a_forecast_target():
     assert not any(r.get("核查项")=="目标年边界" for a in result.values() for r in a["rows"])
     updated=run(q,"请推演到2018年。",sheet=PROJECTION,rows=data)
     assert take(updated,"目标年边界")[0]["目标年分值"]==78
+
+
+COVER = ("请核对年度计划遗漏，比较方案覆盖率、工时和资源占用。"
+         "方案甲为全部四段补入年度计划，假设每段调查工时约7人日、资源占用约1.25万元；"
+         "方案乙为仅补入PCI低于93的区段，假设工时约9人日、资源占用约2万元。")
+REVISION = "请将方案乙改为仅补入含桥梁构造物的区段，重新比较费用和覆盖。"
+
+
+def coverage_records(*turns,rows=DATA,query=COVER):
+    result=run(query,*turns,sheet="",rows=rows)[TITLE]
+    return result, {r["方案"]:r for r in result["rows"] if r["核查项"]=="方案覆盖核算"}
+
+
+def test_named_coverage_per_segment_and_fixed_quotes():
+    orig=deepcopy(DATA)
+    first,options=coverage_records()
+    full,partial=options["方案甲"],options["方案乙"]
+    assert (full["覆盖段数"],full["工时人日"],full["费用万元"])==(4,28,5)
+    assert (partial["覆盖段数"],partial["工时人日"],partial["费用万元"])==(2,9,2)
+    assert partial["覆盖长度m"]==200 and partial["记录覆盖率%"]==50
+    revised,options=coverage_records(REVISION)
+    part=options["方案乙"]
+    assert (part["覆盖段数"],part["覆盖长度m"],part["记录覆盖率%"])==(1,100,25)
+    assert part["工时人日"] is None and part["费用万元"] is None
+    assert "另核" in part["费用依据"] and "2万元" in part["费用依据"]
+    assert "方案甲" in revised["summary"] and "28人日" in revised["summary"]
+    status=[r for r in revised["rows"] if r["核查项"]=="年度计划逐段核对"]
+    assert len(status)==4 and all(r["纳入状态"]=="待核" for r in status)
+    assert [r["行号"] for r in status if r["本轮拟补入"]=="是"]==["摘2"]
+    assert DATA==orig and not first["complete"]
+    assert coverage_records(REVISION,"撤销上次修改")[0]==first
+
+
+def test_enrollment_preserves_rates_but_rechecks_lump_sum_on_equal_count_substitution():
+    query=COVER.replace("PCI低于93","PCI低于92")
+    _,changed=coverage_records(REVISION,query=query)
+    assert changed["方案乙"]["费用万元"] is None
+    _,changed=coverage_records(REVISION,query=COVER.replace("假设工时约","假设每段工时约"))
+    assert changed["方案乙"]["费用万元"]==2
+    _,updated=coverage_records(REVISION,"方案乙工时改为4人日、费用改为8000元。")
+    assert (updated["方案乙"]["工时人日"],updated["方案乙"]["费用万元"])==(4,.8)
+    _,updated=coverage_records(REVISION,"方案乙费用改为8000元。","方案乙改为只纳入路基段。")
+    assert updated["方案乙"]["费用万元"] is None and updated["方案乙"]["工时人日"] is None
+
+
+@pytest.mark.parametrize("change", [{"构造物":None},{"行号":"摘2"},{"起点m":330000,"终点m":330100},{"年份":2024}])
+def test_plan_scope_uncertainty_is_visible_and_never_assigns_unverified_costs(change):
+    data=deepcopy(DATA)
+    data[0].update(change)
+    result,options=coverage_records(REVISION,rows=data)
+    assert not result["complete"] and result["warnings"]
+    assert options.get("方案乙",{}).get("费用万元") is None
+    if "构造物" in change:
+        assert options["方案乙"]["待核段数"]==1
+        assert options["方案乙"]["覆盖段数"]==1
+    else:
+        assert options.get("方案甲",{}).get("费用万元") is None
+
+
+def test_only_explicit_plan_fields_determine_reported_enrollment():
+    data=[dict(r,年度计划纳入状态=s) for r,s in zip(DATA,["已纳入","未纳入",None,"拟核准"])]
+    result,_=coverage_records(REVISION,rows=data)
+    coverage=[r for r in result["rows"] if r["核查项"]=="年度计划逐段核对"]
+    assert [r["纳入状态"] for r in coverage]==["原列已纳入","原列未纳入","待核","待核"]
+    assert "复核" in coverage[1]["核对建议"]
+    assert TITLE not in run("列出PCI",sheet=COVER)
+
+
+def test_explicit_total_breaks_per_segment_and_incompatible_units_never_transfer():
+    q=COVER.replace("资源占用约1.25万元","费用共1.25万元")
+    _,arms=coverage_records(query=q)
+    assert arms["方案甲"]["工时人日"]==28 and arms["方案甲"]["费用万元"]==1.25
+    # A prior per-segment quote cannot remain active when its unit changes.
+    _,arms=coverage_records("方案甲工时改为20人时，费用改为2万元/公里。",query=q)
+    assert arms["方案甲"]["费用万元"] is None and arms["方案甲"]["工时人日"] is None
+
+
+def test_multiple_rates_preserve_quantity_basis_and_isolate_whole_quote():
+    _,arms=coverage_records(query=COVER.replace("每段调查工时约7人日、资源占用约1.25万元","工时共7人日、每段需12500元"))
+    assert (arms["方案甲"]["工时人日"],arms["方案甲"]["费用万元"])==(7,5)
+    _,arms=coverage_records(REVISION,"方案乙工时由9人日改为6人日，费用从2万元改为1万元。")
+    assert (arms["方案乙"]["工时人日"],arms["方案乙"]["费用万元"])==(6,1)
+
+
+def test_no_savings_assumed_for_costlier_subset_and_no_coverage_if_unclassified():
+    query=COVER.replace("约9人日","约50人日").replace("约2万元","约12万元")
+    result,arms=coverage_records(query=query)
+    assert arms["方案乙"]["工时减全量人日"]==22 and arms["方案乙"]["费用减全量万元"]==7
+    assert "资源受限可先核方案乙" not in result["summary"] and "均未节省" in result["summary"]
+    result,arms=coverage_records(REVISION,rows=[dict(r,构造物=None) for r in DATA])
+    assert arms["方案乙"]["记录覆盖率%"] is None and arms["方案乙"]["待核段数"]==4
+    assert "资源受限可先核" not in result["summary"]

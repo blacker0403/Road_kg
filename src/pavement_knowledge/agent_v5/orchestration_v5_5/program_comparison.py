@@ -6,6 +6,7 @@ from decimal import Decimal
 import re
 
 from .diagnosis import _score
+from .plan_options import compare_enrollment
 from .scenario_checks import _result
 from .tabular import _number
 from .worksheet import _fmt, _refs, _replay
@@ -272,9 +273,10 @@ def _horizon(text,work,out,notes,warnings):
 
 def analyze_program(question,rows,*,followups=(),instructions="",worksheet=None):
     out,notes,warnings=[],[],[]
-    if not worksheet:
-        return _result(out,notes,warnings)
     text=_replay(question,followups)
+    if not worksheet:
+        compare_enrollment(text,rows,out,notes,warnings)
+        return _result(out,notes,warnings)
     work=worksheet["rows"]
     kind=worksheet["evidence"].get("type")
     records={str(r.get("行号")):r for r in rows}

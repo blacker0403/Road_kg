@@ -182,3 +182,25 @@ def test_work_dependencies_with_a_cycle_do_not_imply_a_valid_sequence():
 def test_reverse_requirements_in_one_message_need_a_resolution():
     x=analyze_operations("标线先于排水，排水先于标线。比较共用窗口和分开施工。",[])
     assert "相互前置" in x["summary"] and not x["complete"]
+
+
+def test_impact_classes_by_segment_preserve_resource_and_coverage_boundaries():
+    sheet={"complete":False, "rows":[
+        dict(组合="甲",工作="全段封道",核验="资源可行",通行影响初筛="高，须有替代通道"),
+        dict(组合="乙",工作="分段限速",核验="资源可行",通行影响初筛="中，需核剩余容量"),
+        dict(组合="丙",工作="夜间补测",核验="资源可行",通行影响初筛="若夜间流量较低可减轻干扰，需核照明和许可"),
+        dict(组合="丁",工作="全段封道",核验="超限",通行影响初筛="高，须有替代通道")]}
+    data=units()
+    data[0]["构造物"]="桥梁"
+    q="对三段比较作业方式，列出逐段通行影响分级和取舍。"
+    x=analyze_operations(q,data,worksheet=sheet)
+    segments=[r for r in x["rows"] if r["核查项"]=="逐段核验"]
+    assert len(segments)==3
+    for r in segments:
+        assert "甲高" in r["通行影响分级"] and "乙中" in r["通行影响分级"]
+        assert "丙" in r["通行影响分级"] and "待核" in r["通行影响分级"]
+        assert "丁" not in r["通行影响分级"] and "未分派" in r["覆盖依据"]
+    assert "桥面" in segments[0]["现场核对"] and "照明" in x["summary"]
+    assert x==analyze_operations(q,[dict(r,PCI=0) for r in data],worksheet=sheet)
+    assert not x["complete"] and "实际延误" in x["summary"]
+    assert not any("通行影响分级" in r for r in analyze_operations("按工序分批实施",data,worksheet=sheet)["rows"])

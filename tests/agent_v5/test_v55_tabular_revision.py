@@ -267,3 +267,43 @@ def test_partial_bridge_recalculation_does_not_turn_a_score_difference_into_a_gr
     data = [row(1),row(2),row(3,构造物="桥梁")]
     result = analyze_table("桥梁和路基PCI比较，单元2按50%长度加权并入桥梁，影响局部异常扣分和等级评定吗？",data)
     assert "扣分规则" in result["summary"] and not result["complete"]
+
+
+def test_direction_field_is_audited_without_relabeling_or_inferring():
+    data=[{"行号":str(i),"方向":v} for i,v in enumerate(["上行","下行","全幅","","右岸","—"])]
+    data.append({"行号":"x","方向":"上行","direction":"下行"})
+    result=analyze_table("逐行核对方向字段是否完整、填写规范，汇总不合规的行。",data)
+    assert [r["方向核对"] for r in result["rows"]]==[
+        "已识别","已识别","已识别","缺失","取值待核","缺失","来源冲突"]
+    assert "缺失2条" in result["summary"] and "取值待核1条" in result["summary"]
+    assert "来源冲突1条" in result["summary"] and not result["complete"]
+    assert result["rows"][4]["方向"]=="右岸" and result["rows"][3]["缺项"]=="方向"
+    clean=analyze_table("方向字段缺失和填写规范检查，逐条定位。",data[:3])
+    assert clean["complete"] and "缺失0条" in clean["summary"] and "取值待核0条" in clean["summary"]
+    assert "全幅" in clean["summary"]
+
+
+def test_arithmetic_claim_check_and_review_draft():
+    records=[dict(行号=f"行{i}",路线="S39",方向="上行",年份=2023,车道="A",起点m=i*80,终点m=(i+1)*80,
+                  RQI=x,PCI=98) for i,x in enumerate((95.66,94.28,92.14))]
+    query="比较按RQI的算术均值94.70只写整体等级和逐段列出RQI、PCI的取舍，写一份评估摘要初稿。"
+    out=analyze_table(query,records)
+    group,=[r for r in out["rows"] if "RQI均值" in r]
+    assert (group["RQI陈述均值"],group["RQI复算减陈述分"])==(94.7,-0.67)
+    assert "94.03" in out["summary"] and "94.70" in out["summary"] and "摘要初稿" in out["summary"]
+    assert "3.52" in out["summary"] and "逐段" in out["summary"] and not out["complete"]
+    assert "未推定" in out["summary"] and "下降" in out["summary"]
+    # No mismatch if rounded to the stated precision, including an exact tie.
+    ok=analyze_table("核对RQI算术均值94.0。",records)
+    assert not any("不一致" in s for s in ok["warnings"])
+    tie=analyze_table("核对RQI的均值为88.01。",[dict(RQI=88.005)])
+    assert next(r for r in tie["rows"] if "RQI均值" in r)["RQI复算减陈述分"]==0
+    data=[dict(r,方向=d) for r,d in zip(records,["上行","下行","下行"])]
+    split=analyze_table("按方向计算RQI均值，口述RQI均值94.70。",data)
+    assert not any("RQI复算减陈述分" in r for r in split["rows"])
+    assert any("分组" in w for w in split["warnings"])
+    unknown=analyze_table(query,[records[0],dict(records[1],RQI=None),records[2]])
+    assert "逐段下降" not in unknown["summary"]
+    mixed=analyze_table(query,[records[0],dict(records[1],车道="B"),records[2]])
+    assert "逐段下降" not in mixed["summary"]
+    assert not any("陈述均值" in k for r in analyze_table("RQI加权均值94.70。",records)["rows"] for k in r)

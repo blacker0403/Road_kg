@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import combinations
 
 from .option_amendments import amendments
+from .row_selection import clears_population
 from .score_limits import mark_crossings
 from .work_coverage import declared_coverage, named_overlaps
 
@@ -77,6 +78,9 @@ def _replay(question, followups):
             elif re.fullmatch(r"(?:撤销|取消|撤回)(?:上次|上一轮|刚才|上一次)(?:变更|修改|调整|补充)?", clause):
                 if turns:
                     turns.pop()
+            elif clears_population(clause):
+                # Already applied to the shared observation population.
+                continue
             elif clause.startswith(("撤销","取消","撤回")):
                 target = re.sub(r"(?:变更|修改|调整)$", "", clause[2:])
                 found = False

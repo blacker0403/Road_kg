@@ -4,6 +4,8 @@ from decimal import Decimal, ROUND_HALF_UP
 import re
 
 from .review_scope import completed_projects
+from .row_selection import POINT_UNITS
+from .scope import _DIRECTION
 
 
 def precision_plan(question, fields):
@@ -68,6 +70,12 @@ def direction_checks(rows, fields, dimensions, units, warnings):
 
 def field_checks(question, data, details, fields, present, warnings):
     notes = []
+    if any("方向核对" in r for r in details):
+        statuses = [r["方向核对"] for r in details if "方向核对" in r]
+        notes.append("方向按上行、下行、全幅核对，" +
+                     "、".join(f"{s}{statuses.count(s)}条" for s in ("已识别","缺失","取值待核","来源冲突")) + "。")
+        if any(s != "已识别" for s in statuses):
+            warnings.add("方向缺失、冲突或未识别的记录保留原行，需对照项目字典和检测原件。")
     if completed_projects(question):
         unknown = sum(not r.get("完工状态") for r in data)
         if unknown:
@@ -144,3 +152,77 @@ def paired_thresholds(question, data, fields, warnings):
     draft = ("建议分列，便于追溯超阈值位置，增加逐项复核工作量。" if exceeded else
              "未见可确认的超阈值项，保留分项核对表，等值边界按合同复核。")
     return output, "按委托假设试算。" + "".join(notes) + "审阅稿：" + draft + "仅列路面均值可简化审核，但会掩盖局部差异。支付前核合同与实测依据。"
+
+
+def direction_field(row, record):
+    """Check labels against the same vocabulary used for filters, without remapping."""
+    value = row.get("方向")
+    status = ("来源冲突" if "方向" in row.get("_conflict_fields", ()) else "缺失" if not value
+              else "已识别" if _DIRECTION.fullmatch(value) else "取值待核")
+    record["方向核对"] = status
+    if status == "缺失":
+        missing = [v for v in record.get("缺项", "").split("、") if v and v != "无"]
+        record["缺项"] = "、".join(dict.fromkeys([*missing, "方向"]))
+
+
+def _spatial_difference(data, field):
+    keys = ("年份","路线","管理段","地区","方向","车道","路面","构造物","PCI口径")
+    if (len(data) < 2 or any(len({r.get(k) for r in data}) != 1 for k in keys)
+            or any(not data[0].get(k) for k in ("年份","路线","方向"))
+            or any(r.get(field) is None or r.get("起点m") is None or r.get("终点m") is None
+                   or r["起点m"] >= r["终点m"] for r in data)):
+        return ""
+    records = sorted(data, key=lambda r:r["起点m"])
+    if any(x["终点m"] != y["起点m"] for x,y in zip(records,records[1:])):
+        return ""
+    values = [Decimal(str(r[field])) for r in records]
+    delta = values[-1] - values[0]
+    steps = [y-x for x,y in zip(values,values[1:])]
+    trend = ("逐段下降" if max(steps)<0 else "逐段上升" if min(steps)>0
+             else "各段相同" if max(steps)==min(steps)==0 else "有持平或波动")
+    return (f"按桩号递增，{field}从{values[0]:f}到{values[-1]:f}，{trend}，"
+            f"末段减首段{delta:+f}分。此处为空间对比。")
+
+
+_STATED_MEAN = re.compile(r"(?<![A-Z])([A-Z]{2,5})(?:的)?(?:算术|等权)?(?:平均值|均值)"
+                          r"(?:为|是|=|约为|取|改为|更正为)?\s*(\d{1,3}(?:\.\d{1,8})?)(?![\d.%％])")
+
+
+def check_means(question, data, aggregates, fields, warnings):
+    """Compare once at the precision of the claim, before formatting the output mean."""
+    claims = {}
+    for line in question.splitlines():
+        current = defaultdict(set)
+        for field,value in _STATED_MEAN.findall(line):
+            if field in fields and field.isascii() and Decimal(value) <= 100:
+                current[field].add(value)
+        claims.update(current)
+    notes = []
+    for field, values in claims.items():
+        groups = [g for g in aggregates if field+"均值" in g]
+        if len(values)!=1 or len(groups)!=1 or groups[0].get("记录数")!=len(data):
+            warnings.add(f"{field}口述均值未唯一对应原表分组，未合并比较。")
+            continue
+        numbers = [Decimal(str(r[field])) for r in data if r.get(field) is not None]
+        if (not numbers or any(not 0<=n<=100 for n in numbers)
+                or any(r.get(field+"单位") not in POINT_UNITS or field+"单位" in r.get("_conflict_fields",())
+                       for r in data)):
+            warnings.add(f"{field}缺有效分值或单位待核，未对照口述均值。")
+            continue
+        stated = Decimal(next(iter(values)))
+        computed = (sum(numbers)/len(numbers)).quantize(stated,rounding=ROUND_HALF_UP)
+        gap = computed-stated
+        groups[0].update({field+"陈述均值":float(stated), field+"同精度复算":float(computed),
+                          field+"复算减陈述分":float(gap)})
+        notes.append(f"{field}口述均值{stated:f}，按{len(numbers)}条有效值复算{computed:f}，复算减口述{gap:+f}分。")
+        if gap:
+            warnings.add(f"{field}口述均值与原表复算不一致，保留原表结果。")
+        if "摘要" in question and "逐段" in question:
+            notes.append(f"摘要初稿　{len(data)}条记录中{field}有效{len(numbers)}条，等权均值{computed:f}分。"
+                         +_spatial_difference(data,field))
+            if "等级" in question:
+                notes.append("等级按原列复核，未推定组合等级。")
+            if any(k in question for k in ("取舍","比较","两种","选择")):
+                notes.append("建议正文列均值和段间差异，附逐段表。单列均值便于快审，但会掩盖局部差异。"
+                             "时间受限时先阅正文，确定处置范围前回看逐段表。")
+    return notes

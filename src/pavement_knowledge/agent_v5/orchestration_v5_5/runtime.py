@@ -78,7 +78,7 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
     plan = route([original, *followups], instructions, attachments)
     tasks = []
     if table_rows:
-        # The table also needs the denominator before categorical selection.
+        # The table also needs the denominator before any explicit row selection.
         tasks.append(("指标与原表核查", analyze_table, (question, table_rows),
                       {"bound_scope": True, "bound_interval": interval, "provisional": provisional}))
     for title, tool in (("工作单与情景试算", analyze_worksheet), ("分段费用与方案对照", analyze_unit_scenarios),
@@ -263,7 +263,7 @@ class Assistant(Sources):
             table_rows = rows
             rows = observation_rows("\n".join(requests), table_rows)
             if len(rows) != len(table_rows):
-                steps.append(f"分类条件核验后，{len(rows)}条进入逐段分析。")
+                steps.append(f"筛选条件核验后，{len(rows)}条进入逐段分析。")
             tools.extend(_calculate(requests[0], requests[1:], rows, instructions, attachments,
                                     interval=interval,provisional=bool(selection.scope_note),table_rows=table_rows))
         if rows and not tools and scope_warnings:
