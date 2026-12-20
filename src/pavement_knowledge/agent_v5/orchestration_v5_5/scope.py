@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+from . import record_scope
 from .review_scope import baseline_requested, observation_text
 
 
@@ -383,12 +384,21 @@ def select(requests, rows):
         selected=subset
         labels.append("候选原表记录（桩号单位待核）" if note else
                       f"与 [{_metres(interval[0])}, {_metres(interval[1])}) 米重叠的完整记录")
+    missing_dimensions=[]
+    ids = record_scope.requested(survey)
+    if ids is not None:
+        if not ids:
+            return Selection([],filters,"行号范围待核，请按原表列出明确的行号或连续区间",active,[])
+        filters["record_labels"] = list(ids)
+        selected, missing_dimensions = record_scope.resolve(selected, ids)
+        labels.append("行号 " + "、".join(ids[:10]) + (f"等{len(ids)}条" if len(ids)>10 else ""))
+        if not selected and any("重号" in v for _,v in missing_dimensions):
+            return Selection([],filters,"所选行号存在重号待核，请补充年度和方向",active,[])
     # Apply scope exactly once. Retain the operation and the user's latest constraints.
     seen={str(r.get("年份")) for r in selected}
     missing=sorted(y for y in requested_years if str(y) not in seen)
     present={(str(r.get("年份")),r.get("方向")) for r in selected} if pairs else set()
     absent=tuple(sorted((y,d) for y,d in pairs if str(y) in seen and (str(y),d) not in present))
-    missing_dimensions=[]
     for key in ("route_id","direction","region","section"):
         values=filters.get(key,[])
         if len(values)>1:

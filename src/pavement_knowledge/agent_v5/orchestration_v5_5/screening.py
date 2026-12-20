@@ -214,7 +214,8 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
     skid="抗滑" in text and _any(text,("等级","降级","处置"))
     traffic=_any(text,("重载方向","养护频次","重载车辆比例","加密频次")) and _any(text,("重载","荷载","交通量"))
     treatment=_treatment(followups)
-    active=bool(rows) and (spatial or joint or structure or budget or skid or traffic or treatment or _any(text,_SCREEN))
+    sequencing = _any(text,("施工顺序","施工先后","处治顺序","先处治")) and _any(text,("干扰","保通","延误","交通影响"))
+    active=bool(rows) and (sequencing or spatial or joint or structure or budget or skid or traffic or treatment or _any(text,_SCREEN))
     result=dict(applicable=bool(active),complete=False,rows=[],summary="",evidence={},warnings=[])
     if not active:
         return result
@@ -239,6 +240,8 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
         out.append(item)
     _timeline(rows,measures,out,warnings)
     groups=_ranks(rows,measures,out)
+    if sequencing:
+        facts.append(_work_order(rows,out))
     if spatial:
         terms=re.findall(r"(PCI|PQI|RQI|RDI|PBI|SRI)(?:的)?(?:空间)?(?:梯度|相邻差|为主|作为主)",text)
         focus=terms[-1] if terms else "PCI"
@@ -341,3 +344,31 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
         "metrics":measures,"discordant":len(cross),"traffic_check":traffic,"user_scenario":treatment,"structure_check":structure,"skid_check":skid,"budget_check":budget,
         "structure_missing":sum(r.get("结构核验")=="缺结构检测依据"for r in out)}
     return result
+
+
+def _work_order(rows, out):
+    """Independent priorities. A missing delay cannot make a site appear preferable."""
+    from .comparison_scope import rank
+
+    groups = defaultdict(list)
+    for source, item in zip(rows,out,strict=True):
+        delay = _number(source.get("交通延误车时"))
+        item.update(病害复核位次=item.get("PCI低值位次"),低干扰位次=None,
+                    交通延误车时=delay if delay is not None and delay>=0 else None)
+        groups[_group(source),source.get("年份"),_basis(source,"PCI")].append(item)
+    for members in groups.values():
+        if len(members)<2 or any(r["交通延误车时"] is None or r["病害复核位次"] is None for r in members):
+            continue
+        index = [{"x":r["交通延误车时"]} for r in members]
+        rank(index,"x",min)
+        for r,entry in zip(members,index,strict=True):
+            r["低干扰位次"] = entry["目标位次"]
+    def leaders(axis):
+        return "、".join(str(r.get("行号","待定位")) for r in [x for x in out if x[axis]==1][:6])
+    distress, delay = leaders("病害复核位次"),leaders("低干扰位次")
+    a = (f"按同组PCI从低到高，先核{distress}，相同分并列。" if distress else "无同口径成组PCI，病害次序待核。")
+    b = (f"同口径延误车时从小到大，先核{delay}。" if delay else "")
+    if any(r["低干扰位次"] is None for r in out):
+        b += "未列干扰次序的组须补齐可比路段的同窗延误车时，核流量、占道时长与绕行能力。"
+    return (a+b+"建议按病害次序核实并预留窗口，先查紧急风险。排除紧急和快速发展风险后，"
+            "同等紧迫时可让低干扰段先行。高风险段如遇高峰应另排保通窗口，不按低干扰顺序径直后移。")

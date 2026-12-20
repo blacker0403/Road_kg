@@ -245,7 +245,8 @@ def diagnose(question, rows, *, followups=(), instructions=""):
                     notes.append("区间、归属或方向未唯一对应，须先按同一空间单元配对截面。")
                 years = sorted({_year(r) for r in rows if _year(r)})
                 requested = sorted({int(y) for y in re.findall(r"20\d{2}",text)}-set(years))
-                if len(years)>=2 and len(spatial)==1:
+                paired = basis.period_choices(question,followups,rows,_year,_basis,fields,_SITE,notes,out,counts)
+                if not paired and len(years)>=2 and len(spatial)==1:
                     notes.append(f"现有同址端点{years[0]}至{years[-1]}年，间隔{years[-1]-years[0]}年，优先核准现有记录对照。")
                     for y in requested[:5]:
                         notes.append(f"{y}年未见记录，与{years[-1]}年间隔{abs(years[-1]-y)}年，需另行调档，当前补测不能还原历史状态。")

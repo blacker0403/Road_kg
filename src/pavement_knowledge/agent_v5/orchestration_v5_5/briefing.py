@@ -188,6 +188,7 @@ def briefing(requests,evidence,warnings):
         if "不补测" in text:
             questions.insert(0,"补测窗口、费用和推迟决策哪一项优先，本轮选择补测还是暂缓？")
     if (_any(text,("两种口径","两种做法","两种方案")) and not review.get("scope_selected")
+            and not evidence.get("跨年与成因核查",{}).get("period_picked")
             and not sheet.get("selected") and not sheet.get("objective")):
         questions.append("本次采用哪种口径或方案，优先满足哪项约束？")
     if "基准与假设对照" in evidence:

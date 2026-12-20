@@ -121,3 +121,71 @@ def joint_projection(text, rows, groups, score, year, basis, notes, out, counts)
         out.append(dict(指标=f,基期年份=int(base[1]),推演年份=int(target[1]),假设下降分=loss,假设年末值=value,
                         历史最低分=low,低于历史最低=value<low,状态="用户假设，未作实测"))
         notes.append(f"假设降{loss:g}分，{target[1]}年{f}为{value:g}，{'低于' if value<low else '不低于'}历史最低{low:g}。")
+
+
+_PERIOD = re.compile(r"方案([甲乙丙丁戊己庚辛壬癸A-Z])[:：]?以(20\d{2})年为(?:基准|基期)"
+                     r"[，,、]?(?:向前|向后)?(?:假设)?(?:补取|调取|选取)?(20\d{2})年"
+                     r"(?:同址|同段|历史|检测|记录|数据)*(?:为|作|作为)对照")
+
+
+def period_choices(question, followups, rows, year, basis, fields, site_keys, notes, out, counts):
+    """Join each declared pair separately. A project-wide year list cannot validate a pair."""
+    from .comparison_scope import comparison
+
+    declarations = _PERIOD.findall("".join(question.split()))
+    if not declarations:
+        return False
+    periods = {code:(int(a),int(b)) for code,a,b in declarations if a!=b}
+    choice = comparison("\n".join((question,*followups)))
+    if len(periods)!=len(declarations):
+        notes.append("取样方案代号或端点年份重复，取样范围待核，未自动替换。")
+        return True
+    if choice.members is not None:
+        periods = {k:v for k,v in periods.items() if k in choice.members}
+    picked = choice.picked
+    if picked:
+        selected = periods.get(picked)
+        latest = next((q for q in reversed((question,*followups)) if comparison(q).picked==picked),"")
+        restated = {int(y) for y in re.findall(r"(20\d{2})年",latest)} if latest!=question else set()
+        changed = any(re.search(r"(?:改用|调整为|改为|更正为)(?:以)?20\d{2}年",q) for q in followups)
+        if not selected or changed or restated.difference(selected):
+            notes.append(f"点选{picked}，方案代号或端点与声明不一致，待核本轮基准年和对照年，不自动换案。")
+            picked = None
+    indexed = defaultdict(list)
+    for row in rows:
+        indexed[year(row)].append(row)
+    for code,(base,other) in periods.items():
+        dates = (base,other)
+        a,b = (indexed[y][0] if len(indexed[y])==1 else None for y in dates)
+        missing = "、".join(str(y) for y in dates if not indexed[y])
+        gap = abs(base-other)
+        span = None
+        state = "端点记录不唯一，待核"
+        action = "按路线、方向、车道和原始桩号消歧，复核同址与评定版本"
+        if missing:
+            state = "历史原件待核"
+            action = f"先按{base}年基准核对断面，调档{missing}年原表和测期，核验后按时间正序计算年均变化"
+        elif a and b:
+            same = all(a.get(k)==b.get(k) for k in site_keys if k not in ("管理段","地区"))
+            lo,hi = (_number(a.get(k)) for k in ("起点m","终点m"))
+            if same and a.get("路线") and a.get("方向") and None not in (lo,hi) and lo<hi:
+                span = round(hi-lo,9)
+                comparable = (all(a.get(k)==b.get(k) for k in ("管理段","地区")) and
+                              all(basis(a,f)==basis(b,f) for f in fields))
+                if comparable:
+                    state = "表内同址同口径候选"
+                    action = "先核检测时点及期间工程，再按时间正序计算分差和年均变化"
+                else:
+                    state = "管理归属或测评口径待核"
+                    action = "核移交映射及检测版本，未核前不直接计算跨期变化"
+            else:
+                state = "断面对应待核"
+        out.append(dict(核查项="历史取样衔接",取样方案=code,用户点选=code==picked,基准年=base,对照年=other,
+                        间隔年=gap,基准行=a.get("行号") if a else None,对照行=b.get("行号") if b else None,
+                        缺件年=missing or "无",同址候选长度m=span,口径状态=state,衔接安排=action,
+                        比较代价="需额外调档" if missing else "可查现有资料，先核口径"))
+        notes.append(f"{'点选' if code==picked else '方案'}{code}以{base}年为基准，对照{other}年，间隔{gap}年。{state}，{action}。")
+    counts["period_plans"] = len(periods)
+    counts["period_picked"] = bool(picked)
+    notes.append("跨度越长越需排查中途养护和改版。补测不能还原历史状态，缺年不插作实测。")
+    return True
