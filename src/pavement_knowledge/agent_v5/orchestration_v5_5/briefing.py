@@ -29,6 +29,9 @@ def _decisions(data,choices):
         "分期投资":("整套核验","逐年可行",[("覆盖行数",max),("累计支出",min),("占用天数",min)]),
         "年内交接":("核验","窗口内可行",[("余裕天数",max),("班组日",min),("覆盖行数",max)]),
     }
+    if data.get("pending_amendments"):
+        choices["pending"]="原方案仅作基准。先核调整后的可用时段、关键工序工期和新增费用，再复核可行范围。"
+        return
     if data.get("available_unconfirmed"):
         choices["funds"]="只能按所列假定上限比较。请先核定本期实际可动用额度，再确定可选范围。"
         return

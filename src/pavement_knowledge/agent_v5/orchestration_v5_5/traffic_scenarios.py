@@ -5,8 +5,8 @@ import re
 from collections import defaultdict
 from decimal import Decimal
 
-from .diagnosis import _score
-from .scenario_checks import _ID, _METRICS, _N, _SPAN, _count, _source
+from .diagnosis import _basis, _score, _year
+from .scenario_checks import _ID, _METRICS, _N, _SPAN, _count, _source, _value
 from .worksheet import _fmt
 
 _G = r"(?:年交通量?|交通量?(?:年均|年)?|年均交通量?)增长率"
@@ -56,8 +56,55 @@ def _losses(p, years):
     return [d*factor**(t if mode=="递增" else 1) for t in range(1,years+1)]
 
 
+def _conditional_history(rows, metric, base, out, notes, warnings):
+    """Observed slopes are descriptive. Neither counterfactual is identified by the slope."""
+    groups = defaultdict(lambda:defaultdict(list))
+    for row in rows:
+        year = _year(row)
+        if not year or (base and year>base):
+            continue
+        a,b = (_value(row,k) for k in _SPAN)
+        if None in (a,b) or a>=b or not row.get("路线") or not row.get("方向"):
+            continue
+        key = tuple(row.get(k) for k in ("项目ID","project_id",*_ID[:5]))
+        groups[key,a,b][year].append(row)
+    shown = 0
+    for years in groups.values():
+        first,last = min(years),max(years)
+        endpoints = years[first]+years[last]
+        records = [r for group in years.values() for r in group]
+        if (first==last or (base and last!=base) or len(records)!=len(years)
+                or len({(_basis(r,metric),r.get("口径")) for r in records})!=1
+                or any(_score(r,metric) is None for r in endpoints)):
+            warnings.append("部分区间缺唯一同口径起末观测，未借用相邻区间或年份。")
+            continue
+        initial,final = (_value(r,metric) for r in endpoints)
+        if initial is None or final is None:
+            continue
+        loss = (initial-final)/(last-first)
+        gaps = [str(y) for y in range(first+1,last) if y not in years or _score(years[y][0],metric) is None]
+        context = {k:endpoints[-1][k] for k in _ID+_SPAN if k in endpoints[-1]}
+        context.update(核查项="交通条件对照",性质="条件式，未标定",指标=metric,来源=_source(endpoints),
+                       首年=first,末年=last,首期分=initial,末次分=final,间隔年=last-first,
+                       缺测年份="、".join(gaps),历史年均降幅分=loss)
+        for scenario,rate in (("交通不增长","d"),("交通增长","(d+δ)")):
+            out.append(dict(context,情景=scenario,条件年降幅分=rate,条件轨迹=f"{_fmt(final)}−n×{rate}"))
+        if shown<4:
+            trend = "回升" if loss<0 else "下降" if loss>0 else "持平"
+            notes.append(f"{_source(endpoints)}的{metric}从{first}年{_fmt(initial)}到{last}年{_fmt(final)}，"
+                         f"端点{trend}，历史年均降幅{_fmt(round(loss,5))}分，按实际年距计算，缺年不插值。")
+        shown += 1
+    if shown:
+        notes.append("以末次分为起点，在评分有效范围内，若各情景年降幅恒定，交通不增长时每年降d分，"
+                     "增长时每年降d+δ分，n年后增长情景较不增长低n×δ分。δ为增长引起的年降幅差，符号与大小均待核。")
+    warnings.append("历史变化不能直接代表无增长情景。需按方向核轴载、交通量增长率、结构、养护史和对照段，"
+                    "标定两种速率及年限。估计资金缺口还要明确触发条件、工程量、单价和可用资金。")
+
+
 def traffic_projection(text, rows, out, notes, warnings):
-    if not (re.search(_G,text) and re.search("推演|预测|外推|递推|试算",text)):
+    dual = (re.search(r"交通量?(?:年均|年|持续)?增长",text)
+            and re.search(r"不增长|零增长|交通量?(?:保持)?不变",text))
+    if not ((dual or re.search(_G,text)) and re.search("推演|预测|外推|递推|试算",text)):
         return False
     text = text.replace("为基准年","为基期").replace("乘以","×").replace("＝","=")
     metrics = [k for k in _METRICS if k in text]
@@ -67,6 +114,10 @@ def traffic_projection(text, rows, out, notes, warnings):
         origin = int("".join(next(iter(bases))))
         for count in re.findall(r"未来(\d{1,3}|[一二两三四五六七八九十])年",text):
             targets.add(str(origin+_count(count)))
+    if dual and len(metrics)==1 and len(bases)<=1 and not (
+            len(bases)==len(targets)==1 and _losses(_parameters(text),1)):
+        _conditional_history(rows,metrics[0],origin if bases else None,out,notes,warnings)
+        return True
     if len(bases)!=1 or len(targets)!=1 or len(metrics)!=1:
         warnings.append("交通试算待核唯一指标、基期年和目标年，未以末次记录替代基期。")
         return True

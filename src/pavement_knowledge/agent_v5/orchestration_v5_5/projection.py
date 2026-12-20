@@ -41,6 +41,7 @@ _COUNTS = {"matched","returned","groups","screened","cohorts","relative_low","di
            "comparisons","reversals","sites","missing_rows","computed_count","feasible_count",
            "unmatched_count","verified","editions","excerpts","row_count","pending_items"}
 _FLAGS = {"完成子任务","source_conflict","scope_conflict","structure_check","traffic_check",
+          "available_unconfirmed","pending_amendments",
           "budget_check","skid_check","needs_review","mixed_effect_units","selected_feasible"}
 _METRICS = {"PCI","PQI","RQI","RDI","PBI","SRI","PSSI","PWI","MQI"}
 

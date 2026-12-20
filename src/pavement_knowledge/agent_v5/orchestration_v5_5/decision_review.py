@@ -165,7 +165,7 @@ def _diagnostic(text, rows, data, notes):
     if "反复损坏" in text or "成因排查" in text:
         for row,item in zip(rows,data,strict=True):
             item.update(病害明细=_text(row.get("病害类型")) or "待核",集中位置="需定位历次同类病害及构造物精确区间")
-        notes.append("以同类病害位置的跨期交集识别复发，再按实际调查长度或面积核密度。"
+        notes.append("先对同类病害位置求跨期交集，只列同址候选。按处治完成、恢复及再检时点区分持续损坏和修后复发，再按实际调查长度或面积核密度。"
                      "区间平均分和构造物名称不能定位局部反复损坏，先调取逐病害桩号及构造物分界。")
     if "隐性" in text or "落锤" in text:
         notes.append("建议先用同荷载同温度的弯沉复测确认响应及范围，雷达连续排查层间异常并用少量钻芯核层位。"

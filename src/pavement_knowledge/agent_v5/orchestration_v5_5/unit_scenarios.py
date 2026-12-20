@@ -7,6 +7,7 @@ import re
 
 from .diagnosis import _score
 from .itemized_costs import compare_itemized
+from .defect_costs import price_defects
 from .balance_options import balance_options
 from .scenario_checks import _count, _groups, _result
 from .scenario_quantities import _disjoint, _area, _SYMMETRY, _DIRECTION_RATE
@@ -335,7 +336,7 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
     """Isolate user assumptions from attachment text and from structured worksheet tools."""
     text = _normalise(_replay(question, followups))
     out, notes, warnings = [], [], []
-    if not re.search(r"元/|每米|每百米|每公里|每平方米|年均(?:养护)?成本|费用效益|(?:造价|投入)约?\d|互斥", text):
+    if not re.search(r"元/|每处|每延米|每米|每百米|每公里|每平方米|年均(?:养护)?成本|费用效益|(?:造价|投入)约?\d|互斥", text):
         return _result([], [], [])
     if re.search(r"预算单价|各路段长度均按|年分析期|每公里(?:造价)?约[\d.]+万元但有效期|总费用[\d.]+万元?|补测单价每公里", text):
         return _result([], [], [])
@@ -345,6 +346,8 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
         if any(len({str(r[k]) for r in rows if r.get(k)}) > 1 for k in ("项目ID", "project_id")):
             raise ValueError("不同项目不能共用工程量。")
         base = _normalise(question)
+        if priced := price_defects(text,rows):
+            return _owned(*priced)
         if uses := balance_options(text):
             return _owned(*uses, [])
         if comparison := compare_itemized(base, text[len(base):].splitlines()):

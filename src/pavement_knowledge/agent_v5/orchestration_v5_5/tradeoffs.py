@@ -62,6 +62,8 @@ class Plan:
 
 def prepare(requests,rows,info):
     kind=info.get("type")
+    if kind=="候选比选":
+        rows=[r for r in rows if r.get("类型")!="检测长度明细"]
     if kind not in _SPECS or not rows or len(rows)>4096 or any(info.get(k) for k in (
             "source_conflict","scope_conflict","mixed_effect_units","unmatched_count","available_unconfirmed")):
         return None
@@ -79,7 +81,8 @@ def prepare(requests,rows,info):
     out=[{"方案":r[label],"核验":r[state]} for r in rows]
     notes={}
     for key,goal,unit in spec:
-        if not all(_number(r.get(key)) for r in rows):
+        if not all(_number(r.get(key)) or (
+                key=="资源" and r.get(key) is None and r.get("增费待核") and r[state]!=passed) for r in rows):
             return None
         units={r.get(unit) if unit.endswith("单位") else unit for r in rows}
         if len(units)!=1 or not (u:=units.pop()) or u in ("混合待核","不可比"):
@@ -89,10 +92,10 @@ def prepare(requests,rows,info):
         winners="、".join(names[:6])+("等" if len(names)>6 else "")
         notes[key]=f"按{key}，可行项中{winners}{'最高' if goal is max else '最低'}（{best}{u}）。"
         for raw,view in zip(rows,out,strict=True):
-            delta=abs(Decimal(str(raw[key]))-Decimal(str(best)))
             view[key]=raw[key]
             view[key+"单位"]=u
-            view[key+"距最优"]=float(delta) if raw[state]==passed else None
+            view[key+"距最优"]=(float(abs(Decimal(str(raw[key]))-Decimal(str(best))))
+                              if raw[state]==passed else None)
     condition="按各维度分别比较，差距为与该项最优值的绝对差，不跨单位加总。"
     if selected:=info.get("selected") or info.get("baseline"):
         if not any(r[label]==selected for r in rows):

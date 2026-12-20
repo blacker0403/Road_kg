@@ -84,6 +84,7 @@ _EDIT = re.compile(r"(?:改为|改成|更正为|换成|改查|应为|实际是|�
 _QUERY = re.compile(r"(?:只查|仅查|只看|仅看|只算|仅算|只统计|仅统计|仅对|限定为|查一下|请查|查询|查看|"
                     r"计算|核算|统计|汇总|比较|对比|列出|检查|筛选)(?:检测)?(?:年份|年度)?[:：]?$")
 _JOIN = re.compile(r"^(?:、|和|与|及|以及|跟|或|还是|或者|及其)$")
+_YEAR_PARAMETER = re.compile(r"(?:参照|基准|对照|基期|目标)(?:年份|年度|年|期)?(?:改为|改成|换成|更正为|调整为)$")
 
 
 def _years(q, previous):
@@ -96,6 +97,8 @@ def _years(q, previous):
         prefix = q[max(0,m.start()-28):m.start()]
         suffix = q[m.end():m.end()+18]
         clause = re.split("[，,。；;]",prefix)[-1]
+        if _YEAR_PARAMETER.search(clause):
+            continue
         if _PLANNING.match(suffix.removeprefix("度").removeprefix("的")):
             continue
         added = (re.search("纳入$|加入$|补入$|加上$|补查$|增加$|追加$|同时查$",prefix)

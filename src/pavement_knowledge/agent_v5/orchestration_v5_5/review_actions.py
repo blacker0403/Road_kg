@@ -7,6 +7,7 @@ from decimal import Decimal
 import re
 
 from .diagnosis import _score
+from .evidence_tasks import enrich
 from .tabular import _text
 
 TITLE = "委托事项逐段核验"
@@ -26,6 +27,18 @@ class Review:
 
 # Each requirement specifies evidence to inspect, not a predicate authorizing work.
 REVIEWS = {
+    "计划变更与交接": Review(("变更前版本","变更后版本","交付引用版本","交付对应行号","变更依据","交接签收依据"),"计划与交付复核岗",
+        "仅按唯一行号与明确对应关系核引用。引用后版仍须核生效范围，不能据版本标签认定变更已批准或已签收。",
+        "计划岗追溯前后版和变更依据，交付岗核清单引用及影响范围，接收岗核签收和未结事项。"),
+    "引用时效": Review(("分析起年","分析止年","计划年度","编制截止日","资料可用日"),"计划资料岗",
+        "分析周期按起止年含端点核对。检测年和标准施行日均不能代替报告选期，年差不能直接判过期。",
+        "核报告原件选期、年度计划引用版本及资料可用日，晚于编制截止日的记录仅供后续复核。"),
+    "病害定位": Review(("病害桩号m","轮迹位置","车辙深度","检测日期","检测方法"),"现场检测岗",
+        "RDI和区间均值不能确定病害点、轮迹带或槽深。区间外及边界点先核桩号基准和归属。",
+        "同向同车道复位轮迹断面，分列左右轮迹槽深及单位，核设备标定、横断面原始曲线与重复测量偏差。"),
+    "检测间隔": Review(("检测日期","检测批次","检测方法","评分版本"),"检测计划岗",
+        "按同址观测年差核对，缺年不等于漏检。没有约定间隔时不判超期。",
+        "先查缺年原始批次。若超约定间隔或同口径下降持续且现场风险已核，优先加密；反之保留原周期并复查。"),
     "分项一致性": Review(("PQI","PCI","RQI","原表PQI等级","原表PCI等级"), "检测复核岗",
         "比对原列等级及分项差，综合分与分项不同不证明错评。", "复核原始病害量、评分版本和分项权重，再复算综合分。"),
     "属性更正": Review(("路面","构造物","竣工路面类型","资产构造物","现场核实单"),"资产与现场复核岗",
@@ -48,7 +61,7 @@ REVIEWS = {
         "检测年份不代表改造时间。分别查变更前后分项原件、版本、生效日期和接收记录。","按路线方向、车道和区间双向追溯，补齐缺版后再合并索引，原值独立保留。"),
     "结构清单对照": Review(("基层类型","结构层厚度","年报结构层类型","竣工图编号"),"年报复核岗",
         "面层与结构层分列。逐行核竣工图和年报基础信息，任一侧缺失均不能判一致。","按层位记录材料与厚度，核改造时间、年报版本和变更依据。"),
-    "独立签认": Review(("资料来源","出具单位标识","报告编号","抽检委托依据","复核人","签认授权"),"质量复核岗",
+    "独立签认": Review(("资料来源","出具单位标识","报告编号","抽检委托依据","复核人","签认授权","复核资格","回避记录"),"质量复核岗",
         "来源或授权待核时暂不作为独立签认依据。自检与独立抽检分列。来源无法追溯、角色冲突或关键数据异常时启动独立复核。",
         "回查盖章报告、委托关系、抽样单和授权范围。由独立复核岗核实原始记录或组织同点复测。"),
     "完工与责任": Review(("项目编号","施工日期","完成状态","验收批次","验收凭证","责任条款","责任起止日"),"合同及验收岗",
@@ -82,7 +95,7 @@ REVIEWS = {
         "复核前并列原值和口述差异，待同桩原件核准后另立版本、登记影响项目并回查既有决定。不能把更正产生的差值当作养护改善。"),
 }
 FIELDS = frozenset(k for spec in REVIEWS.values() for k in spec.fields)
-_IDENTITIES = {"复核人","检测单位","出具单位标识","签认授权"}
+_IDENTITIES = {"复核人","检测单位","出具单位标识","签认授权","复核资格","回避记录"}
 
 
 def work_list(raw, allowed):
@@ -146,7 +159,8 @@ def execute(actions,rows,requests):
     if not rows or not tasks:
         return None
     notes, output = [], []
-    corrections = _corrections(requests,rows)
+    private = bool({"独立签认","计划变更与交接"}.intersection(tasks))
+    corrections = {} if private else _corrections(requests,rows)
     for name in tasks:
         spec = REVIEWS[name]
         missing = Counter()
@@ -163,12 +177,13 @@ def execute(actions,rows,requests):
                 absent.extend(unavailable)
             for k in spec.fields:
                 if _present(r,k) and k not in _SCORES:
-                    item[k] = "有登记，权限待核" if k in _IDENTITIES else r[k]
+                    sensitive = private or k in _IDENTITIES or k.endswith(("编号","版本","依据","记录"))
+                    item[k] = "有登记，权限待核" if sensitive else r[k]
             missing.update(absent)
             item.update(未核字段="、".join(absent) or "列值齐，原件待核",
                         核验状态="缺字段待核" if absent else "记录齐，待核原件",复核办法=spec.action)
             claim = corrections.get(_text(r.get("行号")))
-            if claim:
+            if claim and name not in {"独立签认","引用时效","病害定位","检测间隔"}:
                 item["用户补充待核"] = "；".join(claim[-3:])
             _score_card(r,item)
             _pair(r,item,name)
@@ -183,7 +198,8 @@ def execute(actions,rows,requests):
             headline += "待核字段及缺项数为"+"、".join(f"{k} {n}条" for k,n in missing.most_common(7))+"。"
         else:
             headline += "字段有记录，原件及适用性仍待核。"
-        notes.append(headline + spec.rule + spec.action)
+        detail = enrich(name,requests,rows,output[-len(rows):],_present)
+        notes.append(headline + detail + spec.rule + spec.action)
     return dict(applicable=True,complete=False,rows=output,summary="\n".join(notes),
                 warnings=[],evidence={"row_count":len(output),"needs_review":True})
 
@@ -191,6 +207,10 @@ def execute(actions,rows,requests):
 def catalogue(requests):
     """Offer only audits with an identifiable object in the active user commission."""
     subjects = {
+        "计划变更与交接":("计划变更","计划修订","交接待办","交付清单","交付版本","交接底稿","计划前版","养护安排已调整"),
+        "引用时效":("报告周期","分析时段","分析周期","检测年度","年度计划引用","过期数据","数据时效","过时","编制依据"),
+        "病害定位":("轮迹","定位复测","同点复测","车辙位置","病害点位"),
+        "检测间隔":("检测周期","加密建议","加密检测","检测频次","复测间隔"),
         "分项一致性":("综合分","分项一致","分项等级","评级","等级差","指标冲突","分项背离","等级矛盾"),
         "属性更正":("类型标注","属性更正","构造物类型","路面类型差异"),
         "预防养护":("预防性养护","预防养护","预防处治","功能性处治"),
@@ -200,7 +220,7 @@ def catalogue(requests):
         "荷载与归因":("超载","轴载","归因","重载","交通量增长"),
         "档案与版本":("档案","归档","资料版本","跨版本"),
         "结构清单对照":("结构层","结构清单","竣工图"),
-        "独立签认":("签认","补签","独立复核","独立检测"),
+        "独立签认":("签认","补签","独立复核","独立检测","复核人选","复核人资格"),
         "完工与责任":("责任期","保修","缺陷责任","完工确认"),
         "计划执行偏差":("执行偏差","实际进度","计划偏差","执行情况"),
         "估算与结算":("决算","结算","计量偏差","造价偏差"),

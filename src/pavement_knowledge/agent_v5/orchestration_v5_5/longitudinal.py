@@ -8,6 +8,7 @@ from decimal import Decimal
 from .diagnosis import _basis, _score
 from .longitudinal_grades import compare_grades
 from .traffic_scenarios import traffic_projection
+from .reference_year import compare_reference
 from .scenario_checks import _groups, _ID, _METRICS, _N, _result, _source, _SPAN, _value, _year
 from .worksheet import _fmt, _num, _replay
 
@@ -287,6 +288,7 @@ def analyze_longitudinal(original, rows, *, followups=(), instructions="", works
         except ValueError:
             warnings.append("分档所需整数评分或段数待核。")
         return _result(out,notes,warnings)
+    compared = compare_reference(text, rows, out, notes, warnings)
     if traffic_projection(text,rows,out,notes,warnings):
         return _result(out,notes,warnings)
     if not rows:
@@ -298,6 +300,8 @@ def analyze_longitudinal(original, rows, *, followups=(), instructions="", works
     project = bool(re.search("恒定|固定速率|保持不变",text) and "年均" in text and re.search("推演|预测|外推",text))
     decrement = re.search(_DEC,text)
     temporal_range = "极差" in text and re.search(r"逐年|跨年|跨期|历年|[两二三四五六七八九十\d]年间|[两二三四五六七八九十]年|"+_PERIOD,text)
+    if compared and not (project or decrement or temporal_range or re.search("回归|拐点|逐年变化|变化方向", text)):
+        return _result(out,notes,warnings)
     if not (project or decrement or temporal_range or re.search(_TREND,text)):
         return _result(out,notes,warnings)
     metrics = [m for m in _METRICS if any(m in r for r in rows)]

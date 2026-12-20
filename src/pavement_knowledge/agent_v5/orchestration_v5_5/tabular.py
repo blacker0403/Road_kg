@@ -10,6 +10,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from .tabular_checks import direction_checks, field_checks, paired_thresholds, precision_columns, precision_plan
 from .tabular_evidence import build_evidence
+from .tabular_requests import mean_fields, site_mean, missing_note, score_distances, plan_interval, plan_coverage
 from .tabular_plan import (
     annotate_completeness, compile_plan, dimensions, geometry_counts, missing_lengths, operation_text,
     rank_rows, requested_pair, summarize_operations,
@@ -842,6 +843,9 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         return {**result, "complete":not warnings, "rows":output,
                 "summary":f"按原表行序和指定的指标次序摘录，共{len(output)}项。缺项保留原始状态。",
                 "evidence":build_evidence(data,fields,[],len(output)), "warnings":sorted(warnings)}
+    overall = mean_fields(q, fields) if stats and not supplement else []
+    bounds = plan_interval(q, warnings)
+    target_scores = [f for f in fields if f in SCORES] if re.search(r"满分[^，。]{0,5}\d", q) else []
     mean_filter = _mean_filter(q, fields) if stats else None
     plan = compile_plan(q, fields, len(data))
     details = not stats or (not supplement and (plan.order or plan.all_valid or plan.grade_gap or
@@ -851,6 +855,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
               and (plan.all_valid or (re.search(r"筛出|筛选|找出|列出|仅统计|只统计|命中记录|选中记录", q)
               and re.search(r"低于|高于|超过|小于|大于|等于|[<>≥≤]|为空|(?:缺失|缺测|空白)的(?!(?:记录)?条数)|等级为", q)))
               and not (plan.whole or plan.geometry_counts or plan.grade_gap))
+    if overall and re.search("缺测|缺失|为空", q):
+        subset = False
     selected = [] if subset else data
     output = []
     detail_rows = None
@@ -882,6 +888,22 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     if coverage_note:
         output.extend(gaps)
         extra_note += coverage_note
+    if overall or bounds or target_scores:
+        observed = [r for r in output if r.get("类型") == "逐行核查"]
+        if not observed or (bounds and len(observed) != len(data)):
+            observed = _detail(data, "", fields, warnings)
+            output = [r for r in output if r.get("类型") != "逐行核查"]
+            output.extend(observed)
+        if overall:
+            annual_rows, annual_note = site_mean(selected, q, overall, DIM, UNITS, warnings) if selected else ([], "")
+            output.extend(annual_rows)
+            extra_note += annual_note + missing_note(q, data, fields)
+        if target_scores:
+            extra_note += score_distances(q, observed, target_scores, warnings)
+        if bounds:
+            union, coverage_note = plan_coverage(observed, bounds, DIM, warnings)
+            output.extend(union)
+            extra_note += coverage_note
     if not output and fields and all(all(r.get(f) is None for f in fields) for r in data):
         warnings.add("所查指标均无可用值，筛选条件无法判定。")
     evidence_fields = [f for f in FIELDS if f in present] if "突变" in q else fields

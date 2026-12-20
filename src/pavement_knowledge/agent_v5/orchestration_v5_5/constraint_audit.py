@@ -119,6 +119,14 @@ def _candidate_checks(rows, evidence, clauses):
         code = r["组合"]
         chosen = code in preferred or r.get("目标优选")
         ranked = chosen or code in frontier or r.get("帕累托前沿")
+        if r.get("增费待核") and any(r.get(k) is not None for k in ("资源","余量","单位资源效果")):
+            return f"{code}的追加费用未核实，却交付了变更后的占用或结余。"
+        if (r.get("窗口待核") or r.get("增费待核") or (_number(r.get("窗口余量天")) and r["窗口余量天"]<0)) and (
+                ranked or r.get("核验")=="资源可行"):
+            return f"{code}的窗口或增费尚未通过核验，不能参加优选。"
+        if all(_number(r.get(k)) for k in ("资源","原资源","新增费用")) and not _same(
+                r["原资源"]+r["新增费用"],r["资源"]):
+            return f"{code}新增费用与原资源合计不一致。"
         if ranked and r.get("核验") and r["核验"]!="资源可行":
             return f"{code}未通过约束核验，却被列入前沿或优选。"
         for key,cap_name in (("资源","resource_cap"),("负担","burden_cap")):
@@ -159,7 +167,8 @@ def _arithmetic(r):
     code = r.get("安排") or r.get("方案") or r.get("组合") or r.get("情景") or "本行"
     def has(*keys):
         return all(_number(r.get(k)) for k in keys)
-    for a,b,c in (("可用","支出","余额"),("最迟交件日序","交件日序","余裕天数"),
+    for a,b,c in (("可用窗口天","方案工期天","窗口余量天"),
+                  ("可用","支出","余额"),("最迟交件日序","交件日序","余裕天数"),
                   ("每日班组上限","每日班组数","每日剩余班组数"),("假设值分","原值分","假设减原值分"),
                   ("声明终点米","声明起点米","桩差米"),("基期值","年末值","累计折减分"),
                   ("上年值","年末值","年度降幅分"),("当年到位万元","当年总支出万元","当年余量万元")):
