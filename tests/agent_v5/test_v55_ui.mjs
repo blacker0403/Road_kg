@@ -40,7 +40,7 @@ for (const width of [1366, 825, 360]) test("V5.5 offline workflow " + width, asy
     const key = req.method()+" "+url.pathname.replace("/api/v5_5", "");
     const send = json => request.fulfill({json});
     switch (key) {
-      case "GET /health": return send({mode:"offline", version:"5.5"});
+      case "GET /health": return send({mode:"offline", version:"5.5", upload_limits_mib:{project:100, material:10}});
       case "GET /projects": return send({projects});
       case "POST /projects":
         uploads.push(req.postData());
@@ -78,7 +78,19 @@ for (const width of [1366, 825, 360]) test("V5.5 offline workflow " + width, asy
   await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => document.activeElement.id), "examples");
   await ui("upload").click();
+  assert.match(await ui("format").textContent(), /CSV.*XLSX.*100 MiB/);
   await page.locator('[name="display_name"]').fill(project.display_name);
+  if (width === 1366) {
+    await ui("file").evaluate(input => {
+      const files = new DataTransfer();
+      const chunk = new Blob([new Uint8Array(1024 ** 2)]);
+      files.items.add(new File([...Array(100).fill(chunk), "x"], "over.csv"));
+      input.files = files.files;
+    });
+    await ui("confirm").click();
+    await ui("error").getByText(/超过 100 MiB/).waitFor();
+    assert.equal(uploads.length, 0);
+  }
   const file = name => ui("file").setInputFiles({name, mimeType:"text/plain", buffer:Buffer.from("PCI\n0")});
   await file("broken.csv");
   await ui("confirm").click();
@@ -96,6 +108,7 @@ for (const width of [1366, 825, 360]) test("V5.5 offline workflow " + width, asy
   await page.getByText("范围有误").waitFor();
   assert.equal(await ui("message").inputValue(), original);
   await ui("upload").click();
+  assert.match(await ui("format").textContent(), /DOCX.*10 MiB/);
   await file("note.txt");
   await ui("confirm").click();
   await page.getByText("资料已加入", {exact:false}).waitFor();

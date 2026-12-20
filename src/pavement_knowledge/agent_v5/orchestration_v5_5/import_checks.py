@@ -15,6 +15,15 @@ from .. import data_onboarding as onboarding
 from .tabular import FIELDS, NAMES, SCORES, _key
 
 
+class TableSizeError(ValueError):
+    """Fixed, non-sensitive messages for table limits independent of upload size."""
+
+
+def check_table_size(rows, columns):
+    if rows > 150_000 or columns > 512 or rows * columns > 4_000_000:
+        raise TableSizeError("单表最多 15 万行数据、512 列、400 万个数据单元格。请按年度或管理段拆分。")
+
+
 def _check_header(values):
     seen = set()
     for value in values:
@@ -58,9 +67,7 @@ def excel_cells(path, sheet, *, header_only=False):
         if sheet and sheet not in book.sheetnames:
             raise ValueError("请核对工作表名称。")
         page = book[sheet or book.sheetnames[0]]
-        if ((page.max_column or 0) > 512 or (page.max_row or 0) > 150001
-                or (page.max_column or 0) * (page.max_row or 0) > 4000512):
-            raise ValueError("工作表过大，请按年度或管理段拆分。")
+        check_table_size(max(0, (page.max_row or 0) - 1), page.max_column or 0)
         rows = page.iter_rows()
         header = [cell.value for cell in next(rows, ())]
         _check_header(header)

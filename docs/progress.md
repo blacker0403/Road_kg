@@ -2510,3 +2510,9 @@ uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_eva
 ```
 
 评测目录 `B=results/research/road_benchmark/qwen4_random_20261220_v1`，程序目录 `P="$B/程序_v2"`。本批依次执行抽样、挂载、项目准备、锁定、作答、独立账本检查、归档、回读、逐字段复算、可见材料导出及交付审读。复核命令为 `uv run --offline --no-sync python -B "$P/assess.py" R21 --check`，已与独立分组汇总核对。`randomize.py --verify`、`verify_trials.py` 及 `shasum -a 256 -c "$B/R21数值程序.sha256"` 均通过。下次若另行授权开发，保留本批并另抽新样本。
+
+### 2026-12-20　V5.5 原表上传上限
+
+- [8785 工作台](agent_v5_5.md#使用入口)的 CSV、XLSX 单文件上限由 20 调至 100 MiB。页面通过健康接口读取后端限制。请求体另留 64 KiB 表单空间，文件内容独立计量。XLSX 展开上限由 100 调至 500 MiB。补充资料仍限 10 MiB，DOCX 展开上限仍为 100 MiB。保留单表行列和单元格限制，超限时显示具体原因。
+- 临时离线服务 18835 及 Chromium 实传两份恰好 104,857,600 字节的合成文件。CSV 1,024 行、XLSX 2 行，均返回 200，刷新后可见。关闭服务后核对原件摘要与逐行读取结果。超限 1 字节在浏览器发送前被拦截，直接上传返回 413，项目数量不变。未调用模型或使用真实项目做测试。
+- 沿用上节临时目录与 pytest 参数，`tests/agent_v5/test_v55_*.py` 通过 1,800 项，`CHROME_CHANNEL=chromium node --test tests/agent_v5/test_v55_ui.mjs` 通过 8 项。仅登记 7 个变更文件，V5.5 活跃清单 SHA-256 为 `acc44efa72c9c21bef5cea976ff96167c21fc3f0bc73cdb6baca53bc3e725f24`。Phase E `--verify-only` 与改动前核验结果一致，主线及评估清单均无漂移。R21 保留原版本与原成绩。

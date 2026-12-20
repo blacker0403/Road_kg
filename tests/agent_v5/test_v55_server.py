@@ -83,7 +83,8 @@ def test_upload_and_validation_errors_are_safe(agent,monkeypatch):
         assert api.post(API+"/projects",data=FIELDS,files={"file":("../bad.csv",CSV)}).status_code == 422
         assert api.post(API+"/projects",data=FIELDS,files={"file":("bad.xlsx",b"not an archive")}).status_code == 422
         assert api.post(API+"/sessions",content=b"x"*70000,headers={"Content-Type":"application/json","Content-Length":"1"}).status_code == 413
-        assert api.post(API+"/projects",content=b"x",headers={"Content-Length":"99999999","Content-Type":"multipart/form-data; boundary=qq"}).status_code == 413
+        over = str(100 * 1024**2 + 65536 + 1)
+        assert api.post(API+"/projects",content=b"x",headers={"Content-Length":over,"Content-Type":"multipart/form-data; boundary=qq"}).status_code == 413
         secret = "private-testing-value"
         response = api.post(API+"/sessions",json={"project_id":"empty","secret":secret})
         assert response.status_code == 422 and secret not in response.text
@@ -137,16 +138,35 @@ def test_multipart_size_and_no_implicit_project(agent,monkeypatch):
         return {"project_id":"temporary"}
     monkeypatch.setattr(agent,"import_project",fake_import)
     with local(agent) as api:
-        limit = 20 * 1024**2
+        assert api.get(API+"/health").json()["upload_limits_mib"] == {"project":100, "material":10}
+        # Exercise the exact boundary without allocating a 100 MiB body on every test run.
+        monkeypatch.setattr(server, "MIB", 1024)
+        limit = 100 * server.MIB
         headers = {"Origin":BASE, "Sec-Fetch-Site":"same-origin"}
         response = api.post(API+"/projects", data={**FIELDS, "sheet_name":"年度检测"},
                             files={"file":("新表.csv", b"x"*limit)}, headers=headers)
         assert response.status_code == 200
         assert captured == [("新表.csv", limit, {**FIELDS,"sheet_name":"年度检测"})]
         response = api.post(API+"/projects", data=FIELDS, files={"file":("新表.csv", b"x"*(limit+1))})
-        assert response.status_code == 413 and len(captured) == 1
+        assert response.status_code == 413 and "100 MiB" in response.json()["detail"] and len(captured) == 1
+        response = api.post(API+"/projects/example/materials",files={"file":("附件.md",b"x"*(10*server.MIB+1))})
+        assert response.status_code == 413 and "10 MiB" in response.json()["detail"]
         response = api.post(API+"/projects/empty/materials",files={"file":("附件.md",b"text")})
         assert response.status_code == 422
+
+
+def test_oversized_sheet_reports_structure_instead_of_file_limit(agent):
+    from io import BytesIO
+    from openpyxl import Workbook
+    book = Workbook()
+    book.active.cell(150002, 1, "不可回显的原始值")
+    data = BytesIO()
+    book.save(data)
+    with local(agent) as api:
+        result = api.post(API+"/projects",data=FIELDS,files={"file":("表.xlsx",data.getvalue())})
+        assert result.status_code == 422
+        assert "15 万行" in result.json()["detail"] and "不可回显" not in result.text
+        assert len(agent.projects()) == 1
 
 
 def test_cli_defaults_reject_external_bind_and_production_ports(tmp_path,monkeypatch):

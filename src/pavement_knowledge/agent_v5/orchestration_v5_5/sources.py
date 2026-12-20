@@ -28,7 +28,14 @@ from .observation_coverage import CONDITION_FIELDS
 from .baseline_review import EXTERNAL_FIELDS
 from .criteria import EXTRA_FIELDS as CRITERIA_FIELDS
 from .defect_costs import FIELDS as DEFECT_QUANTITIES
-from .import_checks import check_project_identity, csv_lines, excel_cells, metric_aliases, unit_hints
+from .import_checks import (TableSizeError, check_project_identity, check_table_size, csv_lines,
+                            excel_cells, metric_aliases, unit_hints)
+
+MIB = 1024**2
+PROJECT_MIB = 100
+MATERIAL_MIB = 10
+# XLSX stores XML in a ZIP. Keep a separate finite bound for expanded workbooks.
+XLSX_EXPANDED_MIB = 500
 
 # The imported view is canonical for validated numbers and metre conversion. The raw side
 # preserves source labels, original blanks, domain columns, and additional measured fields.
@@ -50,16 +57,20 @@ _PHYSICAL = {"start_m", "end_m", "segment_length_m", "as_of_year"}
 
 def _file(name, data, extensions, mb):
     if (not isinstance(name, str) or not name or len(name) > 192 or re.search(r"[/\\:\x00-\x1f]", name)
-            or Path(name).suffix.lower() not in extensions or not 0 < len(data) <= mb * 1024**2):
+            or Path(name).suffix.lower() not in extensions or not 0 < len(data) <= mb * MIB):
         raise ValueError("请检查上传格式、文件名和大小。")
     if Path(name).suffix.lower() in {".xlsx", ".docx"}:
         try:
             with ZipFile(BytesIO(data)) as bundle:
                 entries = bundle.infolist()
-                if (len(entries) > 4096 or sum(i.file_size for i in entries) > 100 * 1024**2
-                        or any(i.flag_bits & 1 or ".." in Path(i.filename).parts or i.filename.startswith("/")
-                               or i.filename.casefold().endswith("vbaproject.bin") for i in entries)):
-                    raise ValueError("压缩文档异常或展开后过大。")
+                if len(entries) > 4096 or any(
+                    i.flag_bits & 1 or ".." in Path(i.filename).parts or i.filename.startswith("/")
+                    or i.filename.casefold().endswith("vbaproject.bin") for i in entries
+                ):
+                    raise ValueError("压缩文档异常。")
+                expanded = XLSX_EXPANDED_MIB if Path(name).suffix.lower() == ".xlsx" else 100
+                if sum(i.file_size for i in entries) > expanded * MIB:
+                    raise TableSizeError(f"Office 文件展开后超过 {expanded} MiB，请拆分后导入。")
         except BadZipFile:
             raise ValueError("请上传完整、未加密的 Office 文件。") from None
 
@@ -219,7 +230,7 @@ class Sources:
         return items
 
     def import_project(self, filename, content, display_name, stake_unit, sheet_name=None):
-        _file(filename, content, {".csv", ".xlsx"}, 20)
+        _file(filename, content, {".csv", ".xlsx"}, PROJECT_MIB)
         if stake_unit not in ("m", "km"):
             raise ValueError("请选择米或公里。")
         with TemporaryDirectory(dir=self.root) as tmp:
@@ -232,8 +243,7 @@ class Sources:
             else:
                 lines=csv_lines(path)
             raw, sheet, _ = onboarding._read(path, sheet_name or None)
-            if len(raw) > 150000 or len(raw.columns) > 512 or raw.size > 4000000:
-                raise ValueError("表格过大，请按年度或管理段拆分。")
+            check_table_size(*raw.shape)
             if lines is not None and len(raw)!=len(lines):
                 raise ValueError("无法核对 CSV 记录与原文件行号。")
             check_project_identity(raw, formulas)
@@ -262,7 +272,7 @@ class Sources:
             return self.describe(meta)
 
     def add_material(self, pid, filename, content):
-        _file(filename, content, {".txt", ".md", ".docx", ".pdf"}, 10)
+        _file(filename, content, {".txt", ".md", ".docx", ".pdf"}, MATERIAL_MIB)
         meta = self.metadata(pid)
         item = add_material(self.manager, meta, filename, content, MaterialScope(kind="other"))
         body = self.manager.project_dir(pid)/"materials"/item["id"]/"text.json"

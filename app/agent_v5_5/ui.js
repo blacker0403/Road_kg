@@ -10,6 +10,7 @@ const statusNames = new Map([
 ]);
 let project, sessionId, busy = false, offline = false;
 let projects = [], sessions = [];
+let uploadLimits;
 
 function element(tag, value, className) {
   const node = document.createElement(tag);
@@ -565,6 +566,7 @@ async function health() {
     throw error;
   }
   offline = data.mode === "offline";
+  uploadLimits = data.upload_limits_mib;
   $("mode").textContent = offline ? "本地离线" :
     [data.model || "Qwen", data.remaining_calls == null ? "" : "剩余 " + data.remaining_calls + " 次"].filter(Boolean).join(" · ");
   $("mode").title = data.version || "V5.5";
@@ -644,12 +646,17 @@ $("composer").onsubmit = event => {
 };
 
 function openImport(material) {
+  const limit = material ? uploadLimits?.material : uploadLimits?.project;
+  if (!Number.isSafeInteger(limit) || limit <= 0) {
+    notice("未读取到上传限制，请重启工作台并刷新页面。", true);
+    return;
+  }
   drawer(false);
   $("importForm").reset();
   $("fields").disabled = $("fields").hidden = material;
   $("dialogTitle").textContent = material ? "补充资料 · " + project.display_name : "导入检测表并新建项目";
   $("file").accept = material ? ".md,.txt,.pdf,.docx" : ".csv,.xlsx";
-  $("format").textContent = material ? "MD、TXT、PDF 或 DOCX，最多 10 MiB" : "CSV 或 XLSX，最多 20 MiB";
+  $("format").textContent = (material ? "MD、TXT、PDF 或 DOCX" : "CSV 或 XLSX") + `，最多 ${limit} MiB`;
   $("error").textContent = "";
   dialog.showModal();
 }
@@ -665,7 +672,8 @@ $("importForm").onsubmit = event => {
   const body = new FormData(event.currentTarget);
   run("正在导入…", async () => {
     const file = body.get("file");
-    if (file.size > (material ? 10 : 20) * 1024 ** 2) throw new Error("文件过大，请按提示调整。");
+    const limit = material ? uploadLimits.material : uploadLimits.project;
+    if (file.size > limit * 1024 ** 2) throw new Error(`文件超过 ${limit} MiB，请拆分后导入。`);
     if (!material) {
       if (!body.get("display_name").trim()) throw new Error("请填写项目名称。");
       if (!body.get("sheet_name").trim()) body.delete("sheet_name");

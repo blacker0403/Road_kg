@@ -144,3 +144,30 @@ def test_raw_dashes_blank_zero_and_unobserved_survive_project_import(src):
     output=analyze_table("逐条列出RQI、RDI、PBI、SRI原列及缺项",data)["rows"][0]
     assert output["RQI原始状态"]=="短横线" and output["PBI原始状态"]=="空白"
     assert output["SRI原始状态"]=="未检测" and output["RDI"]==0
+
+
+def test_project_upload_limit_reaches_source_validation(src,monkeypatch):
+    from pavement_knowledge.agent_v5.orchestration_v5_5 import sources
+    monkeypatch.setattr(sources,"MIB",1024)
+    data=f"{HEADER},备注\n{BASE},".encode()
+    payload=data.ljust(100*1024,b"x")
+    meta=src.import_project("检测.csv",payload,"上限","m")
+    assert src.read_rows(src.metadata(meta["project_id"]))[0]["PCI"]==81
+    with pytest.raises(ValueError, match="大小"):
+        src.import_project("超限.csv",payload+b"x","超限","m")
+    assert len(src.projects())==2
+
+
+def test_xlsx_expansion_budget_does_not_change_document_budget(monkeypatch):
+    from zipfile import ZipFile, ZIP_DEFLATED
+    from pavement_knowledge.agent_v5.orchestration_v5_5 import sources
+    monkeypatch.setattr(sources,"MIB",1024)
+    def bundle(size):
+        data=BytesIO()
+        with ZipFile(data,"w",ZIP_DEFLATED) as archive:
+            archive.writestr("part.xml",b"x"*size)
+        return data.getvalue()
+    sources._file("原表.xlsx",bundle(500*1024),{".xlsx"},100)
+    for ext,mb,expanded in ((".xlsx",100,500),(".docx",10,100)):
+        with pytest.raises(ValueError,match="展开"):
+            sources._file("资料"+ext,bundle(expanded*1024+1),{ext},mb)

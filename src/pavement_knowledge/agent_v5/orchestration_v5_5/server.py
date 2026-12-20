@@ -19,14 +19,14 @@ from starlette.datastructures import Headers
 from .. import ROOT
 from ..orchestration_v5_4.preflight import isolated, preflight
 from . import VERSION
-from .import_checks import ProjectIdentityError
+from .import_checks import ProjectIdentityError, TableSizeError
 from .private_qwen import Endpoint, MODEL, PrivateQwen
 from .runtime import Assistant
+from .sources import MATERIAL_MIB, MIB, PROJECT_MIB
 
 API = "/api/v5_5"
 UI = ROOT / "app/agent_v5_5"
 PAGE_SIZE = 100
-MIB = 1024**2
 IDENTIFIER = re.compile(r"[0-9a-f]{32}")
 HEADERS = {
     "Cache-Control": "no-store",
@@ -96,9 +96,11 @@ class LocalBoundary:
             required = "multipart/form-data" if project or material else "application/json"
             if len(headers.getlist("content-type")) != 1 or content != required or "content-encoding" in headers:
                 return await reject(415, "请使用正确的文件上传或 JSON 请求格式。")
-            limit = 65536 + (20*MIB if project else 10*MIB if material else 0)
+            file_mib = PROJECT_MIB if project else MATERIAL_MIB if material else 0
+            limit = 65536 + file_mib * MIB  # Form fields and multipart framing are separate.
+            too_large = f"文件上限为 {file_mib} MiB，请拆分后重试。" if file_mib else "请求过大，请缩短后重试。"
             if int(headers.get("content-length", "0")) > limit:
-                return await reject(413, "请求过大，请压缩或拆分后重试。")
+                return await reject(413, too_large)
 
             original = receive
             body = bytearray()
@@ -108,7 +110,7 @@ class LocalBoundary:
                     return
                 chunk = message.get("body", b"")
                 if len(body) + len(chunk) > limit:
-                    return await reject(413, "请求过大，请压缩或拆分后重试。")
+                    return await reject(413, too_large)
                 body.extend(chunk)
                 if not message.get("more_body", False):
                     break
@@ -165,8 +167,9 @@ def multipart(content_type, body, material):
         if key == "file":
             if not name or not data:
                 raise ValueError
-            if len(data) > (10 if material else 20)*MIB:
-                raise HTTPException(413, "文件超过大小限制。")
+            file_mib = MATERIAL_MIB if material else PROJECT_MIB
+            if len(data) > file_mib * MIB:
+                raise HTTPException(413, f"文件上限为 {file_mib} MiB，请拆分后重试。")
             values[key] = (name,data)
         else:
             if name is not None or len(data) > 1024:
@@ -253,6 +256,10 @@ def create_app(agent):
     async def mixed_projects(request, exc):
         return problem(422, "请核对项目标识。各行及同义列须一致且不含公式，涉及多个项目时请拆表导入。")
 
+    @app.exception_handler(TableSizeError)
+    async def table_size(request, exc):
+        return problem(422, str(exc))
+
     @app.exception_handler(ValueError)
     async def invalid(request, exc):
         if request.url.path.endswith("/chat"):
@@ -280,6 +287,7 @@ def create_app(agent):
     def health():
         client = agent.client
         return {"version":VERSION, "mode":"qwen" if client else "offline", "model":MODEL if client else None,
+                "upload_limits_mib":{"project":PROJECT_MIB, "material":MATERIAL_MIB},
                 "remaining_calls":max(0,client.limit-client.calls) if client else None}
 
     @app.get(API+"/projects")
