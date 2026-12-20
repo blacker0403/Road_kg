@@ -10,7 +10,8 @@ const statusNames = new Map([
 ]);
 let project, sessionId, busy = false, offline = false;
 let projects = [], sessions = [];
-let uploadLimits;
+let uploadLimits, multiSource = false, archived = false;
+let importCheck = false, adviceLimit = 0, autoAvailable = false;
 
 function element(tag, value, className) {
   const node = document.createElement(tag);
@@ -20,7 +21,8 @@ function element(tag, value, className) {
 }
 
 async function api(path, body) {
-  const options = {cache:"no-store", redirect:"error", signal:AbortSignal.timeout(180000)};
+  const importing = path.startsWith("/imports");
+  const options = {cache:"no-store", redirect:"error", signal:AbortSignal.timeout(importing ? 900000 : 180000)};
   if (body) {
     options.method = "POST";
     if (body instanceof FormData) options.body = body;
@@ -33,11 +35,14 @@ async function api(path, body) {
   try {
     response = await fetch(apiRoot + path, options);
   } catch (error) {
+    if (importing) throw new Error(path === "/imports/commit" ? "未收到导入结果，请先刷新项目核对，避免重复提交。" : "未收到文件处理结果，请检查本地连接后重试。");
     throw new Error(error.name === "TimeoutError" ? "等待超时，请刷新历史核对是否已完成。" : "无法连接本地服务，请检查连接后刷新。");
   }
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
-    throw new Error(typeof data?.detail === "string" ? data.detail : "服务响应异常（" + response.status + "），请刷新后重试。");
+    const error = new Error(typeof data?.detail === "string" ? data.detail : "服务响应异常（" + response.status + "），请刷新后重试。");
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -49,12 +54,13 @@ function notice(text, error = false) {
 
 function lock(value) {
   busy = value;
-  for (const id of ["project", "new", "upload", "attach", "send"]) $(id).disabled = busy || !project;
-  for (const id of ["import", "refresh", "confirm", "cancel", "examples"]) $(id).disabled = busy;
-  $("confirm").textContent = busy && dialog.open ? "正在导入…" : "导入";
+  for (const id of ["project", "new", "upload", "attach", "send", "sources", "append", "restart"]) $(id).disabled = busy || !project;
+  for (const id of ["import", "refresh", "cancel", "examples"]) $(id).disabled = busy;
+  $("importBody").inert = busy;
+  if (dialog.open) updateSelection();
   $("history").inert = $("prompts").inert = $("turns").inert = busy;
   input.readOnly = busy;
-  $("send").disabled ||= !input.value.trim();
+  $("send").disabled ||= archived || !input.value.trim();
 }
 
 async function run(label, task) {
@@ -69,9 +75,10 @@ async function run(label, task) {
     notice(error.message, true);
     if (dialog.open) {
       $("error").textContent = error.message;
-      $("file").focus();
+      $("error").focus();
     }
   } finally {
+    $("progress").hidden = true;
     lock(false);
   }
 }
@@ -102,7 +109,11 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("实测对照") && columns.includes("推演减实测分")) {
+  if (columns.includes("核查结果") && columns.includes("相邻年可比PCI对数")) {
+    first = ["核查项","核查结果","层级","检测年份","原文件","工作表","指标","有效数","缺测或不可用数","零值数"];
+  } else if (columns.includes("处理类型") && columns.includes("来源定位")) {
+    first = ["处理类型","字段","原值","说明","原文件","工作表","文件物理行号","年份","行号"];
+  } else if (columns.includes("实测对照") && columns.includes("推演减实测分")) {
     first = ["指标","推演年","推演分","实测分","推演减实测分","实测对照","来源","对照行","基期年","基期分","年降幅分"];
   } else if (columns.includes("复核区段")) {
     first = ["复核区段","区段起点m","区段终点m","区段记录数","复核条件","行号","年份","方向","车道","先核分项","核查顺序"];
@@ -336,7 +347,7 @@ function artifact(item) {
         const value = Object.hasOwn(record, field) ? record[field] : null;
         const cell = row.insertCell();
         cell.textContent = value == null ? "—" : typeof value === "boolean" ? (value ? "是" : "否") : String(value);
-        if (["未核字段","复核办法","用户补充待核","条件判断","核验路径","寿期核验","基准核验","现场核对","待补或复核","复测范围","对照布点","执行条件","暂记处理","补调处理","次年动作","取舍依据","待补项","核验条件","排查步骤","提前条件","偏差风险","应核原件"].includes(field)) cell.classList.add("auditText");
+        if (["核查结果","未核字段","复核办法","用户补充待核","条件判断","核验路径","寿期核验","基准核验","现场核对","待补或复核","复测范围","对照布点","执行条件","暂记处理","补调处理","次年动作","取舍依据","待补项","核验条件","排查步骤","提前条件","偏差风险","应核原件"].includes(field)) cell.classList.add("auditText");
         if (field === "核验状态" || field === "核验" || (value === true && ["用户点选", "目标优选", "比较重点"].includes(field))) cell.className = "emphasis";
       }
     }
@@ -396,13 +407,43 @@ function answerText(text, warnings) {
   return answer;
 }
 
+function modelStatus(result) {
+  const parts = [result.model_used ? "模型参与" : "本地处理"];
+  if (Number.isInteger(result.model_calls)) parts.push("模型调用 " + result.model_calls + " 次");
+  if (result.thinking_requested === true) parts.push("已请求思考");
+  if (result.thinking_requested === false && result.model_calls > 0) parts.push("未请求思考");
+  if (Number.isInteger(result.reasoning_tokens)) parts.push("推理用量 " + result.reasoning_tokens + " tokens");
+  else if (result.thinking_requested) parts.push("推理用量未返回");
+  return parts.join(" · ");
+}
+
+function actionLog(actions) {
+  const statuses = new Map([["ok","已完成"],["fallback","已回退"],["failed","失败"],["reused","已复用"]]);
+  const log = element("ol", null, "actionLog");
+  log.setAttribute("aria-label", "本轮执行动作");
+  for (const action of actions) {
+    const item = element("li");
+    const origin = action.origin === "model" ? "模型选用" :
+      action.origin === "local" ? (action.status === "fallback" ? "本地兜底" : "本地执行") : "来源未记录";
+    const heading = element("div", null, "actionHeading");
+    heading.append(element("span", origin), element("strong", action.title || action.tool),
+      element("span", statuses.get(action.status) || "状态未知", ["fallback","failed"].includes(action.status) ? "pending" : ""));
+    item.append(heading);
+    if (action.summary) item.append(element("div", action.summary, "muted"));
+    if (action.tool && action.title) item.title = action.tool;
+    log.append(item);
+  }
+  return log;
+}
+
 function showResult(turn, result, message) {
   const ok = result.delivery_status === "delivered";
   const warnings = new Set((result.warnings || []).filter(w => typeof w === "string" && w.trim()));
   const answer = answerText(result.answer, warnings);
   turn.append(element("span", statusNames.get(result.delivery_status) || "状态未知", ok ? "badge" : "badge pending"),
-    element("span", result.model_used ? "模型参与" : "本地处理", "meta"),
-    answer);
+    element("span", modelStatus(result), "meta"));
+  if (result.actions?.length) turn.append(actionLog(result.actions));
+  turn.append(answer);
   for (const warning of warnings) {
     if (!answer.textContent.includes(warning)) turn.append(element("p", warning, "warning"));
   }
@@ -429,7 +470,7 @@ function showResult(turn, result, message) {
     }
     turn.append(details);
   }
-  if (!ok) {
+  if (!ok && !archived) {
     const edit = element("button", "补充或修改原问题", "link");
     edit.onclick = () => usePrompt(message);
     turn.append(edit);
@@ -459,6 +500,10 @@ function localTimestamp(value) {
     two(date.getHours()) + ":" + two(date.getMinutes());
 }
 
+function outdated(version) {
+  return version != null && project.data_version != null && project.data_version !== version;
+}
+
 function renderHistory() {
   const history = $("history");
   history.replaceChildren();
@@ -467,7 +512,7 @@ function renderHistory() {
     const button = element("button", item.title || "新对话");
     button.title = item.title || "新对话";
     if (sessionId === item.session_id) button.setAttribute("aria-current", "page");
-    const timestamp = element("small", localTimestamp(item.updated_at));
+    const timestamp = element("small", localTimestamp(item.updated_at) + (outdated(item.data_version) ? " · 旧版" : ""));
     timestamp.title = "设备本地时间";
     button.append(timestamp);
     button.onclick = () => {
@@ -484,8 +529,12 @@ function remember() {
   } catch { /* 浏览器禁用存储时仍可手动恢复。 */ }
 }
 
-function showSession(id, turns = []) {
+function showSession(id, data = {}) {
   sessionId = id;
+  const turns = data.turns || [];
+  archived = Boolean(id && outdated(data.data_version ?? sessions.find(s => s.session_id === id)?.data_version));
+  $("composer").hidden = archived;
+  $("archived").hidden = !archived;
   tableLayout.disconnect();
   $("turns").replaceChildren();
   $("welcome").hidden = Boolean(turns.length);
@@ -502,7 +551,7 @@ function showSession(id, turns = []) {
 async function readSession(id, projectId) {
   const data = await api("/sessions/" + encodeURIComponent(id));
   if (data.project_id !== projectId || data.session_id !== id) throw new Error("对话与当前项目不符，请刷新。");
-  return data.turns;
+  return data;
 }
 
 async function restore(id) {
@@ -519,16 +568,23 @@ function renderProject(p) {
   $("project").value = p.project_id;
   $("heading").title = $("heading").textContent = p.display_name;
   const empty = p.project_id === "empty";
+  const count = p.sources?.length || 0;
+  $("dataActions").hidden = empty || (!count && !multiSource);
+  $("sources").hidden = !count;
+  $("sources").textContent = "查看原表（" + count + "）";
+  $("append").hidden = $("moreData").hidden = !multiSource || p.data_version == null;
   $("stats").textContent = empty ? (offline ? "可试算排期，或导入检测表" : "可直接咨询，或导入检测表") :
-    [p.sheet_name, (p.years || []).join("、") || "年份待核", (p.unit_count ?? "未知") + " 条记录"].filter(Boolean).join(" · ");
+    [count ? null : p.sheet_name, (p.years || []).join("、") || "年份待核", (p.unit_count ?? "未知") + " 条记录"].filter(Boolean).join(" · ");
+  if (!empty && p.quality) $("stats").append(element("div", qualityText(p.quality), p.quality.conflicts ? "pending" : ""));
   $("count").textContent = (p.materials || []).length;
   $("materials").replaceChildren(...(p.materials || []).map(m => element("div", [m.filename, m.kind === "other" ? "" : m.kind].filter(Boolean).join(" · "))));
   $("attach").hidden = empty;
   $("upload").textContent = empty ? "＋ 导入检测表" : "＋ 补充资料";
   const trial = empty && offline;
-  $("hint").textContent = trial ? "离线模式支持情景试算。可修改下方示例，或导入检测表核算。" : empty ? "先了解分析方法，或导入项目检测表开始核算。" : "选择一个问题，按项目需要修改后发送。";
+  $("hint").textContent = trial ? "离线模式支持情景试算。可修改下方示例，或导入检测表核算。" : empty ? "先了解分析方法，或导入项目检测表开始核算。" :
+    count > 1 ? "当前项目已汇集 " + count + " 张检测表，可按年份、路线或方向联合核查。" : "选择一个问题，按项目需要修改后发送。";
   const prompts = trial ? ["A路段大修（原计划2025年1至2月，预算530万元），2025年度到位资金100万元，2026年度维持600万元。给出滚动排期。"] : empty ? ["PCI 和 PQI 有什么区别？", "做路况年度对比，需要准备哪些字段？", "缺少车道信息时，哪些养护判断仍然可做？"] :
-    ["按年度和方向汇总检测长度、PCI 均值与缺测数", "逐段列出 PQI、PCI 和两者差值", "对比随件各方案的年度支出和可用余额，标明超限年份"];
+    ["按年度和方向汇总检测长度、PCI 均值与缺测数", "逐段列出 PQI、PCI 和两者差值", "盘点当前项目的原始检测资料，还缺什么？", "当前数据能否支持五年养护规划？", "对比随件各方案的年度支出和可用余额，标明超限年份"];
   $("prompts").replaceChildren(...prompts.map(text => {
     const button = element("button", text);
     button.onclick = () => usePrompt(text);
@@ -539,9 +595,9 @@ function renderProject(p) {
 async function choose(p, id, available = projects) {
   const next = await listSessions(p.project_id);
   const selected = id && next.some(s => s.session_id === id) ? id : null;
-  let turns;
+  let data;
   try {
-    turns = selected ? await readSession(selected, p.project_id) : [];
+    if (selected) data = await readSession(selected, p.project_id);
   } catch (error) {
     if (!project) {
       projects = available;
@@ -554,7 +610,7 @@ async function choose(p, id, available = projects) {
   projects = available;
   sessions = next;
   renderProject(p);
-  showSession(selected, turns);
+  showSession(selected, data);
 }
 
 async function health() {
@@ -567,6 +623,10 @@ async function health() {
   }
   offline = data.mode === "offline";
   uploadLimits = data.upload_limits_mib;
+  multiSource = Boolean(data.multi_source);
+  importCheck = Boolean(data.import_check);
+  adviceLimit = !offline && data.import_agent && Number.isSafeInteger(data.advice_columns) ? data.advice_columns : 0;
+  autoAvailable = Boolean(adviceLimit && data.auto_analysis && importCheck);
   $("mode").textContent = offline ? "本地离线" :
     [data.model || "Qwen", data.remaining_calls == null ? "" : "剩余 " + data.remaining_calls + " 次"].filter(Boolean).join(" · ");
   $("mode").title = data.version || "V5.5";
@@ -581,7 +641,7 @@ async function load() {
   const next = data.projects.find(p => p.project_id === saved.project) || data.projects[0];
   if (!next) throw new Error("暂无可用项目，请导入检测表。");
   await choose(next, saved.sessionId, data.projects);
-  if (draft && saved.project === project.project_id && saved.sessionId === sessionId) usePrompt(draft);
+  if (!archived && draft && saved.project === project.project_id && saved.sessionId === sessionId) usePrompt(draft);
 }
 
 $("project").onchange = () => {
@@ -591,7 +651,7 @@ $("project").onchange = () => {
   run("正在切换项目…", () => choose(next));
 };
 $("refresh").onclick = () => { drawer(false); run("正在刷新…", load); };
-$("new").onclick = () => { drawer(false); showSession(null); notice(""); input.focus(); };
+$("new").onclick = $("restart").onclick = () => { drawer(false); showSession(null); notice(""); input.focus(); };
 $("menu").onclick = () => drawer(true);
 $("shade").onclick = $("close").onclick = () => drawer(false);
 document.addEventListener("keydown", e => {
@@ -613,7 +673,7 @@ input.onkeydown = event => {
 $("composer").onsubmit = event => {
   event.preventDefault();
   const message = input.value.trim();
-  if (!message || !project || busy) return;
+  if (!message || !project || busy || archived) return;
   run("正在处理，完成后可查看依据和回执…", async () => {
     if (!sessionId) {
       const data = await api("/sessions", {project_id:project.project_id});
@@ -645,51 +705,635 @@ $("composer").onsubmit = event => {
   });
 };
 
-function openImport(material) {
+function qualityText(q) {
+  return "原始 " + q.input_rows + " 行 · 重复 " + q.duplicates + " 行 · 冲突 " + q.conflicts + " 项" +
+    (q.pending ? " · 待核 " + q.pending + " 行" : "");
+}
+
+function showSources() {
+  const filter = $("sourceFilter").value.trim().toLowerCase();
+  const rows = [];
+  for (const s of project.sources) {
+    const name = s.filename + (s.sheet_name ? " / " + s.sheet_name : "");
+    const years = s.years?.join("、") || "年份待核";
+    if (![name, years, s.source_id, s.sha256].join(" ").toLowerCase().includes(filter)) continue;
+    const block = element("details");
+    const head = element("summary", name);
+    head.append(element("span", [years, s.row_count + " 行", s.stake_unit && "桩号单位 " + s.stake_unit].filter(Boolean).join(" · "), "muted"));
+    block.append(head, element("div", "来源编号 " + s.source_id));
+    if (s.header_rows > 1) block.append(element("div", "表头 " + s.header_rows + " 行，数据从第 " + (s.header_rows + 1) + " 行开始"));
+    block.append(element("div", "SHA-256 " + s.sha256));
+    rows.push(block);
+  }
+  $("sourceList").replaceChildren(...(rows.length ? rows : [element("p", "未找到匹配的检测表。", "muted")]));
+  $("sourceCount").textContent = "显示 " + rows.length + " / " + project.sources.length + " 张表";
+}
+$("sources").onclick = () => {
+  $("coverage").textContent = [project.display_name, project.unit_count + " 条可用记录",
+    project.quality && qualityText(project.quality)].filter(Boolean).join(" · ");
+  $("sourceFilter").value = "";
+  showSources();
+  $("sourceDialog").showModal();
+};
+$("sourceFilter").oninput = showSources;
+$("closeSources").onclick = () => $("sourceDialog").close();
+$("moreData").onclick = () => { $("sourceDialog").close(); openImport("append"); };
+
+let importMode, uploads = [];
+const sheets = () => uploads.flatMap(upload => upload.rows);
+const selectedSheets = () => sheets().filter(row => row.checkbox.checked);
+const missingUnits = () => selectedSheets().filter(row => !row.section.hidden && !row.unit.value);
+const automatic = () => !$("analysisMode").hidden && $("autoAnalyze").checked;
+
+function filterSheets() {
+  const filter = $("sheetFilter");
+  filter.hidden = $("previews").querySelectorAll(".sheetRow").length < 7;
+  if (filter.hidden) filter.value = "";
+  const needle = filter.value.trim().toLowerCase();
+  for (const upload of uploads) {
+    const matchFile = upload.file.name.toLowerCase().includes(needle);
+    const sections = [...upload.node.querySelectorAll(".sheetRow")];
+    for (const section of sections) {
+      section.hidden = !matchFile && !section.querySelector(".sheetName").textContent.toLowerCase().includes(needle);
+    }
+    upload.node.hidden = sections.length > 0 && sections.every(s => s.hidden);
+  }
+  $("noSheets").hidden = !needle || uploads.some(u => !u.node.hidden);
+  $("selectAll").textContent = needle ? "全选当前" : "全选";
+  $("selectNone").textContent = needle ? "取消当前" : "取消全选";
+}
+$("sheetFilter").oninput = () => { filterSheets(); updateSelection(); };
+$("sheetFilter").onkeydown = event => { if (event.key === "Enter") event.preventDefault(); };
+
+function updateSelection() {
+  const material = importMode === "material";
+  const available = sheets();
+  const selected = selectedSheets();
+  const failures = uploads.filter(upload => !upload.id).length;
+  $("sheetTools").hidden = !available.length;
+  const missing = missingUnits().length;
+  $("batchUnits").hidden = !missing;
+  $("unitNotice").textContent = "";
+  $("unitScope").textContent = ($("sheetFilter").value.trim() ? "仅筛选结果中" : "") +
+    "已勾选的 " + missing + " 张表缺桩号单位，统一填为";
+  $("selection").textContent = material ? "" : [
+    selected.length + " / " + available.length + " 张表" + ($("sheetFilter").value ? "（全部）" : ""),
+    failures ? failures + " 个文件待处理" : ""
+  ].filter(Boolean).join(" · ");
+  $("confirm").textContent = material ? "加入资料" : importMode === "append" ? "确认追加" : "创建项目";
+  $("confirm").disabled = busy || (!material && (!selected.length || Boolean(failures)));
+  $("checkImport").hidden = material || !importCheck || !available.length;
+  $("checkImport").disabled = $("confirm").disabled;
+  if (automatic() && $("checkReport").hidden) $("confirm").disabled = true;
+}
+
+for (const [id, value] of [["fillMetres","m"], ["fillKm","km"]]) $(id).onclick = () => {
+  const rows = missingUnits();
+  for (const row of rows) {
+    row.unit.value = value;
+    row.explicitUnit = true;
+  }
+  invalidateCheck();
+  updateSelection();
+  $("unitNotice").textContent = "已为 " + rows.length + " 张表补入" + (value === "m" ? "米" : "公里") + "，已有单位保持不变。";
+};
+
+function progress(text) {
+  $("progress").hidden = false;
+  $("progress").querySelector("span").textContent = text;
+}
+
+function openImport(mode) {
+  const material = mode === "material", append = mode === "append";
   const limit = material ? uploadLimits?.material : uploadLimits?.project;
+  if (!material && !multiSource) {
+    drawer(false);
+    notice("当前服务尚不支持多表导入，请启动新版 V5.5 工作台后刷新页面。", true);
+    return;
+  }
   if (!Number.isSafeInteger(limit) || limit <= 0) {
+    drawer(false);
     notice("未读取到上传限制，请重启工作台并刷新页面。", true);
     return;
   }
   drawer(false);
+  importMode = mode;
+  uploads = [];
+  invalidateCheck();
+  $("previews").replaceChildren();
   $("importForm").reset();
-  $("fields").disabled = $("fields").hidden = material;
-  $("dialogTitle").textContent = material ? "补充资料 · " + project.display_name : "导入检测表并新建项目";
+  $("analysisMode").hidden = material || !autoAvailable;
+  $("analysisStatus").hidden = true;
+  $("analysisStatus").textContent = "";
+  filterSheets();
+  dialog.classList.toggle("batchImport", !material);
+  $("nameField").hidden = $("displayName").disabled = material || append;
+  $("displayName").required = !material && !append;
+  $("appendHint").hidden = !append;
+  $("appendHint").textContent = append ? "追加到「" + project.display_name + "」。保留原有检测表和历史对话，追加后用新对话核算。" : "";
+  $("dialogTitle").textContent = material ? "补充资料 · " + project.display_name : append ? "追加检测表" : "导入检测表并新建项目";
   $("file").accept = material ? ".md,.txt,.pdf,.docx" : ".csv,.xlsx";
-  $("format").textContent = (material ? "MD、TXT、PDF 或 DOCX" : "CSV 或 XLSX") + `，最多 ${limit} MiB`;
+  $("file").required = material;
+  $("file").multiple = !material;
+  $("format").textContent = material ? "MD、TXT、PDF 或 DOCX，最多 " + limit + " MiB" :
+    "可多选 CSV、XLSX，每个文件最多 " + limit + " MiB。选择后自动识别，可继续添加。";
+  $("batch").hidden = material;
   $("error").textContent = "";
+  updateSelection();
   dialog.showModal();
+  $("importBody").scrollTop = 0;
 }
-$("import").onclick = () => openImport(false);
-$("attach").onclick = () => openImport(true);
-$("upload").onclick = () => openImport(project.project_id !== "empty");
-$("cancel").onclick = () => dialog.close();
-dialog.onclose = () => { if ($("error").textContent) notice(""); };
-dialog.oncancel = e => { if (busy) e.preventDefault(); };
+$("import").onclick = () => openImport("create");
+$("append").onclick = () => openImport("append");
+$("attach").onclick = () => openImport("material");
+$("upload").onclick = () => openImport(project.project_id === "empty" ? "create" : "material");
+
+async function discard(ids) {
+  if (ids.length) await api("/imports/discard", {upload_ids:ids});
+}
+
+function cancelImport() {
+  if (busy) return;
+  const ids = uploads.map(u => u.id).filter(Boolean);
+  dialog.close();
+  uploads = [];
+  invalidateCheck();
+  $("previews").replaceChildren();
+  $("file").value = "";
+  notice("");
+  discard(ids).catch(() => notice("已取消导入，部分临时文件未能清理。", true));
+}
+$("cancel").onclick = cancelImport;
+dialog.oncancel = e => { e.preventDefault(); cancelImport(); };
+
+function action(label, handler) {
+  const button = element("button", label, "link");
+  button.type = "button";
+  button.onclick = handler;
+  return button;
+}
+
+function syncYear(row) {
+  const {sheet, year, changes} = row;
+  const fromData = sheet.year_from_data || Object.values(changes).includes("as_of_year");
+  year.hidden = Boolean(fromData);
+  row.yearNote.hidden = !fromData;
+  if (!row.explicitUnit) {
+    const unknownScale = Object.entries(changes).some(([column,field]) =>
+      ["start_m","end_m","segment_length_m"].includes(field) && sheet.candidates?.[column]!=="桩号");
+    row.unit.value = unknownScale ? "" : (sheet.stake_unit || "");
+    row.unit.options[0].disabled = Boolean(row.unit.value);
+  }
+}
+
+// The browser chooses headings only. The server reopens the ticket to derive types and allowed fields.
+function buildAdvice(row, target) {
+  const panel = element("div",null,"adviceBox");
+  const list = element("div",null,"adviceChoices"), output = element("div",null,"adviceResult");
+  const choices = new Map();
+  const selected = () => [...choices].filter(([,box])=>box.checked && !box.disabled).map(([name])=>name);
+  const ask = action("让 Qwen 建议映射", () => run("正在核对列名…",async () => {
+    const columns = selected();
+    if (!columns.length || columns.length > adviceLimit) throw new Error("请核对勾选的列名。");
+    output.replaceChildren();
+    progress("内网 Qwen 正在核对 " + columns.length + " 个列名…");
+    let data;
+    try {
+      data = await api("/imports/advice",{upload_id:row.upload.id,sheet_name:row.sheet.sheet_name,columns});
+    } finally {
+      await health().catch(()=>{});
+    }
+    const usage = data.reasoning_tokens == null ? "未返回推理用量" : "推理用量 " + data.reasoning_tokens + " tokens";
+    output.append(element("div","已调用 Qwen " + data.model_calls + " 次 · " + usage,"muted"));
+    showSuggestions(row,output,data,columns);
+    output.scrollIntoView({block:"nearest"});
+    return "映射建议已返回，等待确认。";
+  }));
+  for (const [name,kind] of Object.entries(row.sheet.candidates)) {
+    const label = element("label",name + " · " + kind), box = element("input");
+    box.type = "checkbox";
+    box.setAttribute("aria-label","分析列名 " + name);
+    box.onchange = () => row.refreshAdvice();
+    choices.set(name,box);
+    label.prepend(box);
+    list.append(label);
+  }
+  row.refreshAdvice = () => {
+    for (const [name,box] of choices) {
+      box.disabled = Object.hasOwn(row.changes,name);
+      if (box.disabled) box.checked = false;
+    }
+    const n = selected().length;
+    ask.disabled = n===0 || n>adviceLimit;
+    count.textContent = "已选 " + n + " / " + adviceLimit + " 列";
+  };
+  const count = element("span",null,"muted"), buttons = element("div",null,"row");
+  buttons.append(count,ask);
+  output.setAttribute("aria-live","polite");
+  panel.append(element("strong","导入助手"),element("p","仅将勾选的列名和抽样类型发给内网 Qwen，每次占 1 次额度。请勿勾选敏感列名。单元格值、文件名和表名留在本机。"),
+    list,buttons,output);
+  row.refreshAdvice();
+  target.append(panel);
+}
+
+function showSuggestions(row,output,data,columns) {
+  const labels = new Map(row.fields.map(f=>[f.value,f.label]));
+  for (const name of columns) {
+    const key = data.suggestions[name];
+    const line = element("div",null,"row suggestion");
+    if (!Object.hasOwn(data.suggestions,name) || !labels.has(key)) {
+      line.append(element("span",name + "　含义待确认，请手动匹配。","pending"));
+    } else {
+      const copy = element("span",name + " → " + labels.get(key));
+      const use = action("采用",()=>{});
+      line.append(copy,use);
+      const same = sheets().filter(other => other!==row && sameLayout(row,other) && canMap(other,name,key));
+      let also;
+      if (same.length) {
+        also = element("input");
+        also.type = "checkbox";
+        const label = element("label","同时用于另 " + same.length + " 张同格式表");
+        label.prepend(also);
+        line.insertBefore(label,use);
+      }
+      let applied = [];
+      use.onclick = () => {
+        if (applied.length) {
+          for (const other of applied) {
+            if (other.changes[name]===key) setProposal(other,name,null);
+          }
+          applied = [];
+          use.textContent = "采用";
+          if (also) also.disabled = false;
+          copy.textContent = name + " → " + labels.get(key);
+        } else {
+          if (!canMap(row,name,key)) {
+            copy.textContent = name + " 已手动调整或目标已使用，请核对当前映射。";
+            return;
+          }
+          applied = [row,...(also?.checked ? same.filter(other=>other.section.isConnected &&
+            canMap(other,name,key)) : [])];
+          for (const other of applied) setProposal(other,name,key);
+          if (also) also.disabled = true;
+          copy.textContent = name + " → " + labels.get(key) + " · 已采用 " + applied.length + " 张";
+          use.textContent = "撤销";
+        }
+        invalidateCheck();
+        updateSelection();
+      };
+    }
+    output.append(line);
+  }
+  output.append(element("div","采用后请核对工作表勾选、桩号单位和检测年份，再做清洗预检。","muted"));
+}
+
+function summarizeAnalysis() {
+  const rows = sheets().filter(r=>r.analysisResult);
+  const status = $("analysisStatus");
+  status.hidden = !rows.length;
+  if (!rows.length) return;
+  const local = rows.filter(r=>r.analysisResult.error).length;
+  const formats = new Set(rows.filter(r=>!r.analysisResult.error).map(r=>r.layoutKey)).size;
+  status.textContent = "已分析 " + rows.length + " 张表 · Qwen 核对 " + formats + " 种格式" +
+    (local ? " · " + local + " 张仅完成本机识别" : "") + "。请核对勾选和映射，清洗预检通过后确认导入。";
+}
+
+function displayAnalysis(row, result, reused) {
+  row.analysisResult = result;
+  const output = row.analysis;
+  output.replaceChildren();
+  if (result.error) {
+    output.append(element("div","本机识别 · " + result.error,"pending"));
+    return;
+  }
+  const usage = result.reasoning_tokens==null ? "" : " · 推理用量 " + result.reasoning_tokens + " tokens";
+  output.append(element("strong",result.role),element("span",reused ? "复用同格式分析" : "Qwen 分析 1 次" + usage,"muted"),
+    element("div",result.review));
+  const names = [...Object.keys(result.suggestions), ...result.unresolved];
+  if (names.length) showSuggestions(row,output,result,names);
+}
+
+async function analyzeBatch() {
+  if (!automatic()) return;
+  const byFormat = new Map(), pending = [];
+  for (const row of sheets()) {
+    if (row.analysisResult) byFormat.set(row.layoutKey,row.analysisResult);
+    else pending.push(row);
+  }
+  const count = new Set(pending.filter(r=>!byFormat.has(r.layoutKey)).map(r=>r.layoutKey)).size;
+  let index = 0, unavailable = false;
+  for (const row of pending) {
+    const reused = byFormat.has(row.layoutKey);
+    if (!reused) {
+      progress("导入助手正在分析第 " + (++index) + " / " + count + " 种表格格式…");
+      let result;
+      if (unavailable) result = {error:"本批内网分析未完成，仍可核对字段并手动导入。"};
+      else {
+        try {
+          result = await api("/imports/analyze",{upload_id:row.upload.id,sheet_name:row.sheet.sheet_name});
+        } catch (error) {
+          result = {error:error.message};
+          // An invalid suggestion concerns one layout only. A disconnected or
+          // exhausted model must not burn another attempt on every remaining format.
+          unavailable = !error.status || [409,429,503].includes(error.status);
+        }
+      }
+      byFormat.set(row.layoutKey,result);
+    }
+    displayAnalysis(row,byFormat.get(row.layoutKey),reused);
+  }
+  if (count) await health().catch(()=>{});
+  summarizeAnalysis();
+  const selected = selectedSheets();
+  if (selected.length && uploads.every(u=>u.id) &&
+      selected.every(r=>r.unit.value && (r.year.hidden || /^(19|20)\d{2}$/.test(r.year.value.trim())))) {
+    await checkImport();
+  }
+}
+
+$("autoAnalyze").onchange = () => {
+  updateSelection();
+  if (automatic() && sheets().length) run("正在分析表格…",analyzeBatch);
+};
+
+function sameLayout(a,b) {
+  return a.layoutKey===b.layoutKey;
+}
+
+function canMap(row,name,key) {
+  return !Object.hasOwn(row.changes,name) && !Object.values(row.sheet.mapping).includes(key) &&
+    !Object.values(row.changes).includes(key) && !(key==="as_of_year" && row.sheet.year_from_data);
+}
+
+function setProposal(row,name,key) {
+  if (key) row.changes[name] = key;
+  else delete row.changes[name];
+  const select = row.selects.get(name);
+  if (select) select.value = key || "__raw";
+  syncYear(row);
+  row.refreshAdvice?.();
+}
+
+function invalidateCheck() {
+  $("checkReport").hidden = true;
+  $("checkReport").replaceChildren();
+  if (dialog.open && automatic()) $("confirm").disabled = true;
+}
+$("previews").addEventListener("input",event=>{
+  if (!event.target.closest(".adviceBox, .autoAdvice")) invalidateCheck();
+});
+
+function importBatch() {
+  const target = importMode==="append" ? {project_id:project.project_id,expected_version:project.data_version} : {};
+  return {...target,sources:selectedSheets().map(sourceSpec)};
+}
+
+$("checkImport").onclick = () => run("正在本机预检…",checkImport);
+
+async function checkImport() {
+  invalidateCheck();
+  const request = importBatch();
+  progress("正在本机核对所选表和已有记录，原件与项目保持不变…");
+  const data = await api("/imports/check",request);
+  const panel = $("checkReport"), q = data.quality;
+  panel.append(element("strong","本机清洗预检 · 尚未导入"));
+  panel.append(element("div",data.source_count + " 张表 · " + q.input_rows + " 条输入 → " + q.output_rows +
+    " 条归并结果，含 " + data.matched + " 条检测记录。"));
+  panel.append(element("div","合并减少 " + q.merged_rows + " 条，其中完全重复 " + q.duplicates +
+    " 条。冲突 " + q.conflicts + " 项，待核 " + q.pending + " 条。"));
+  const years = data.years.join("、") || "未确定";
+  panel.append(element("div","检测年份 " + years + " · 同址相邻年 PCI 可比 " + data.comparisons + " 对"));
+  if (data.unlocated) panel.append(element("div",data.unlocated + " 条定位或年份不足，无法用于同址比较。","pending"));
+  if (data.formula_missing) panel.append(element("div",data.formula_missing + " 条记录含不可用的公式结果，请核对原件。","pending"));
+  for (const warning of data.warnings) panel.append(element("div",warning,"pending"));
+  if (data.conflict_examples?.length) {
+    const conflicts = element("details");
+    conflicts.append(element("summary","查看冲突位置示例（每项最多 5 个来源）"));
+    const names = importMode==="append" ? (project.sources || []).map(s=>[s.filename,s.sheet_name]) : [];
+    names.push(...selectedSheets().map(r=>[r.upload.file.name,r.sheet.sheet_name]));
+    for (const conflict of data.conflict_examples) {
+      const positions = conflict.locations.map(([id,n])=>{
+        const location = names[Number(id.slice(1))-1];
+        return (location ? location.filter(Boolean).join(" / ") : id) + " 第 " + n + " 行";
+      });
+      conflicts.append(element("div",conflict.field + "　" + positions.join("、")));
+    }
+    panel.append(conflicts);
+  }
+  const details = element("details");
+  details.append(element("summary","核对指标的有效值、零值和缺测"));
+  for (const [name,field] of Object.entries(data.fields)) {
+    if ((!field["记录数"] && !field["冲突数"]) || field["缺列数"]===field["记录数"]) continue;
+    details.append(element("div",name + "　有效 " + field["有效数"] + "（含零值 " + field["零值数"] +
+      "），空白 " + field["空白数"] + "，缺列 " + field["缺列数"] + "，缺测标记 " + field["缺测标记数"] +
+      "，不可用 " + field["不可用数"] + "，冲突 " + field["冲突数"]));
+  }
+  if (details.children.length>1) panel.append(details);
+  else panel.append(element("div","未见已匹配的原始检测指标，请核对所选表和字段。","pending"));
+  panel.hidden = false;
+  $("importBody").scrollTop = 0;
+  return "预检完成。确认后才会写入项目。";
+}
+
+// Expand only on demand. A workbook may have hundreds of columns in each sheet.
+function buildMapping(row, fields, target) {
+  const {sheet, changes} = row;
+  const rank = key => ["route_id","as_of_year","start_m","end_m","direction_code","lane_code","pci_standard_t","pqi_t"].includes(key?.split("@")[0]) ? 0 : 1;
+  const mapping = new Map(Object.entries(sheet.mapping));
+  const columns = [...sheet.columns].sort((a,b) => rank(mapping.get(a)) - rank(mapping.get(b)));
+  target.append(element("p", "左侧为原列名。未匹配的列保留在原件中，分析只读取支持的字段。选择“忽略此列”可排除该列。", "muted"));
+  if (adviceLimit && Object.keys(sheet.candidates || {}).length) buildAdvice(row, target);
+  for (const column of columns) {
+    const original = mapping.get(column);
+    const suffix = original?.match(/@\d{4}$/)?.[0];
+    const label = element("label", column);
+    const select = element("select");
+    select.setAttribute("aria-label", "映射 " + column);
+    if (!original) select.add(new Option("保留原列", "__raw"));
+    if (original !== "as_of_year" && !suffix) select.add(new Option("忽略此列", ""));
+    for (const field of fields) {
+      if (original === "as_of_year" && field.value !== original) continue;
+      if ((field.value.match(/@\d{4}$/)?.[0]) !== suffix) continue;
+      select.add(new Option(field.label, field.value));
+    }
+    if (original && !Array.from(select.options).some(o => o.value === original)) select.add(new Option(original, original));
+    row.selects.set(column,select);
+    select.value = changes[column] ?? (original || "__raw");
+    select.disabled = original === "as_of_year";
+    select.onchange = () => {
+      if (select.value === (original || "__raw")) delete changes[column];
+      else changes[column] = select.value;
+      syncYear(row);
+      row.refreshAdvice?.();
+      updateSelection();
+    };
+    label.append(select);
+    target.append(label);
+  }
+}
+
+function renderSheet(upload, sheet, fields) {
+  const section = element("section", null, "sheetRow");
+  const name = sheet.sheet_name ?? "CSV 数据表";
+  const label = element("label", name, "sheetName");
+  const checkbox = element("input");
+  checkbox.type = "checkbox";
+  checkbox.disabled = !sheet.selectable;
+  checkbox.checked = Boolean(sheet.selectable && (sheet.recommended ?? !sheet.issues.length));
+  checkbox.onchange = updateSelection;
+  label.prepend(checkbox);
+  section.append(label);
+  upload.node.append(section);
+  if (sheet.selectable) {
+    const unit = element("select"), year = element("input"), yearNote = element("span","取自表内","muted");
+    unit.add(new Option("请选择", ""));
+    unit.add(new Option("米（m）", "m"));
+    unit.add(new Option("千米（km）", "km"));
+    unit.value = sheet.stake_unit || "";
+    unit.options[0].disabled = Boolean(sheet.stake_unit);
+    unit.setAttribute("aria-label", name + " 桩号单位");
+    unit.title = "仅用于未标注单位的列，优先使用原表明确标注的单位。";
+    year.type = "text";
+    year.inputMode = "numeric";
+    year.placeholder = "四位年份";
+    year.value = sheet.year ?? "";
+    year.setAttribute("aria-label", name + " 检测年份");
+    const layoutKey = JSON.stringify([sheet.columns,sheet.mapping,sheet.candidates,sheet.header_rows,sheet.stake_unit]);
+    const row = {upload, sheet, section, checkbox, unit, year, yearNote, fields, layoutKey,
+      changes:Object.create(null), selects:new Map(), analysis:element("div",null,"autoAdvice")};
+    unit.onchange = () => { row.explicitUnit = true; updateSelection(); };
+    upload.rows.push(row);
+    syncYear(row);
+    const unitLabel = element("label","桩号单位"), yearLabel = element("label","检测年份");
+    unitLabel.append(unit);
+    yearLabel.append(year, yearNote);
+    const details = element("details", null, "mapping");
+    const eligible = Object.keys(sheet.candidates || {}).length;
+    const summary = element("summary", "字段映射（" + sheet.columns.length + " 列）" +
+      (adviceLimit && eligible ? " · 可请 Qwen 核对 " + eligible + " 列" : ""));
+    details.append(summary);
+    details.ontoggle = () => {
+      if (!details.open || details.childElementCount > 1) return;
+      buildMapping(row, fields, details);
+    };
+    section.append(unitLabel, yearLabel, row.analysis, details);
+  } else section.append(element("span", "无法选择", "pending"));
+  if (sheet.issues.length) section.append(element("div", "识别提示　" + sheet.issues.join(" "), "pending"));
+}
+
+function removeUpload(upload) {
+  run("正在移除文件…", async () => {
+    if (upload.id) await discard([upload.id]);
+    uploads = uploads.filter(u => u !== upload);
+    invalidateCheck();
+    upload.node.remove();
+    filterSheets();
+    summarizeAnalysis();
+  });
+}
+
+async function preview(upload) {
+  invalidateCheck();
+  const {file, node} = upload;
+  const head = element("div", null, "fileHeader row");
+  head.append(element("strong", file.name), action("移除", () => removeUpload(upload)));
+  node.replaceChildren(head);
+  try {
+    if (file.size > uploadLimits.project * 1024 ** 2) throw new Error("文件超过 " + uploadLimits.project + " MiB，请拆分后导入。");
+    const body = new FormData();
+    body.append("file", file);
+    const data = await api("/imports", body);
+    upload.id = data.upload_id;
+    for (const sheet of data.sheets) renderSheet(upload, sheet, data.fields);
+    if (!data.sheets.length) node.append(element("p", "没有可导入的工作表。", "pending"));
+  } catch (error) {
+    const line = element("div", null, "row pending");
+    line.append(element("span", error.message), action("重试", () => run("正在重试…", async () => {
+      progress("正在重新识别 " + file.name);
+      await preview(upload);
+      filterSheets();
+      await analyzeBatch();
+    })));
+    node.append(line);
+  }
+}
+
+$("file").onchange = () => {
+  if (importMode === "material" || busy) return;
+  const files = [...$("file").files];
+  $("file").value = "";
+  if (!files.length) return;
+  run("正在识别检测表…", async () => {
+    $("sheetFilter").value = "";
+    for (const [index, file] of files.entries()) {
+      progress("正在识别 " + (index + 1) + " / " + files.length + "　" + file.name);
+      const upload = {file, rows:[], node:element("div",null,"fileGroup")};
+      uploads.push(upload);
+      $("previews").append(upload.node);
+      await preview(upload);
+    }
+    filterSheets();
+    if (uploads.some(u => !u.id)) $("error").textContent = "部分文件识别失败，请重试或移除后再提交。";
+    await analyzeBatch();
+  });
+};
+
+for (const id of ["selectAll", "selectNone"]) $(id).onclick = () => {
+  for (const row of sheets()) if (!row.section.hidden) row.checkbox.checked = id === "selectAll";
+  invalidateCheck();
+  updateSelection();
+};
+
+function sourceSpec(row) {
+  const {sheet, upload, unit, year, changes} = row;
+  const prefix = [upload.file.name, sheet.sheet_name].filter(Boolean).join(" / ");
+  if (!unit.value || (!year.hidden && !/^(19|20)\d{2}$/.test(year.value.trim()))) {
+    $("sheetFilter").value = "";
+    filterSheets();
+    row.section.scrollIntoView({block:"center"});
+    throw new Error(prefix + (unit.value ? "　请填写 1900 至 2099 年，或映射表内年份列。" : "　请选择桩号单位。"));
+  }
+  return {upload_id:upload.id, sheet_name:sheet.sheet_name, stake_unit:unit.value,
+    year:year.hidden ? null : Number(year.value), mapping:changes};
+}
+
+$("importForm").addEventListener("keydown",event=>{
+  if (event.key==="Enter" && event.target.matches("input:not([type=file])")) event.preventDefault();
+});
 $("importForm").onsubmit = event => {
   event.preventDefault();
-  const material = $("fields").disabled;
-  const body = new FormData(event.currentTarget);
+  if (busy || $("confirm").disabled) return;
+  const material = importMode === "material", append = importMode === "append";
   run("正在导入…", async () => {
-    const file = body.get("file");
-    const limit = material ? uploadLimits.material : uploadLimits.project;
-    if (file.size > limit * 1024 ** 2) throw new Error(`文件超过 ${limit} MiB，请拆分后导入。`);
-    if (!material) {
-      if (!body.get("display_name").trim()) throw new Error("请填写项目名称。");
-      if (!body.get("sheet_name").trim()) body.delete("sheet_name");
+    let updated;
+    if (material) {
+      const file = $("file").files[0];
+      if (file.size > uploadLimits.material * 1024 ** 2) throw new Error("文件超过 " + uploadLimits.material + " MiB，请拆分后导入。");
+      progress("正在加入资料…");
+      updated = await api("/projects/" + encodeURIComponent(project.project_id) + "/materials", new FormData($("importForm")));
+    } else {
+      const name = $("displayName").value.trim();
+      if (!append && !name) throw new Error("请填写项目名称。");
+      const batch = importBatch();
+      if (!append) batch.display_name = name;
+      progress("正在核对并合并 " + batch.sources.length + " 张表，大表可能需要几分钟…");
+      updated = await api("/imports/commit", batch);
     }
-    const path = material ? "/projects/" + encodeURIComponent(project.project_id) + "/materials" : "/projects";
-    const updated = await api(path, body);
-    if (!updated.project_id || (material && updated.project_id !== project.project_id)) throw new Error("返回项目不一致，请刷新。");
+    if (!updated.project_id || ((append || material) && updated.project_id !== project.project_id)) throw new Error("返回项目不一致，请刷新。");
+    const unused = uploads.filter(u => u.id && !u.rows.some(row => row.checkbox.checked)).map(u => u.id);
+    uploads = [];
+    invalidateCheck();
+    $("previews").replaceChildren();
+    $("file").value = "";
     projects = [updated, ...projects.filter(p => p.project_id !== updated.project_id)];
     dialog.close();
     renderProject(updated);
-    if (!material) {
-      sessions = [];
-      showSession(null);
-    }
     $("files").open = material;
-    return material ? "资料已加入当前项目，可继续提问。" : "检测表已导入，可开始核算。";
+    if (material) return "资料已加入当前项目，可继续提问。";
+    if (!append) sessions = [];
+    showSession(null);
+    discard(unused).catch(() => notice("导入成功，未选文件的临时副本清理失败。", true));
+    return append ? "检测表已追加，已开启新对话，可联合核算。" : "检测表已导入，可开始核算。";
   });
 };
 

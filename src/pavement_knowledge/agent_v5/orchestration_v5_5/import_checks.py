@@ -51,7 +51,9 @@ def csv_lines(path):
                 if width is None:
                     _check_header(row)
                     width = len(row)
+                    check_table_size(0, width)
                 else:
+                    check_table_size(len(lines) + 1, width)
                     if len(row)>width:
                         raise ValueError(f"CSV 第{line}行字段多于表头，无法核对列位置。")
                     lines.append(line)
@@ -60,21 +62,34 @@ def csv_lines(path):
         return lines
 
 
-def excel_cells(path, sheet, *, header_only=False):
+def excel_cells(path, sheet, *, header_only=False, layout=None):
     with closing(load_workbook(path, read_only=True, data_only=False, keep_links=False)) as book:
         if not sheet and len(book.sheetnames) != 1:
             raise ValueError("多工作表文件请明确选择一张工作表。")
         if sheet and sheet not in book.sheetnames:
             raise ValueError("请核对工作表名称。")
         page = book[sheet or book.sheetnames[0]]
-        check_table_size(max(0, (page.max_row or 0) - 1), page.max_column or 0)
+        # Some exporters hard-code A1 as the dimension of a populated worksheet.
+        # Inspect real rows, including cells beyond an understated dimension.
+        page.reset_dimensions()
         rows = page.iter_rows()
         header = [cell.value for cell in next(rows, ())]
+        if layout:
+            for _ in range(layout["rows"]-1):
+                next(rows)
+            header = layout["columns"]
+        width = len(header)
+        check_table_size(0, width)
         _check_header(header)
         if header_only:
             return set()
-        return {(n, str(header[i])) for n, row in enumerate(rows, 2)
-                for i, cell in enumerate(row) if cell.data_type == "f" and i < len(header)}
+        formulas = set()
+        for n, row in enumerate(rows, 2):
+            width = max(width, len(row))
+            check_table_size(n - 1, width)
+            formulas.update((n, str(header[i])) for i, cell in enumerate(row)
+                            if cell.data_type == "f" and i < len(header))
+        return formulas
 
 
 def _unit(value):
@@ -85,6 +100,12 @@ def _unit(value):
 def unit_hints(raw, mapping, fallback):
     hints, undecided = onboarding._distance_hints(raw, mapping)
     for col in hints:
+        if hints[col] == "K+m" and pd.to_numeric(raw[col], errors="coerce").notna().any():
+            # _stake parses K+metres per cell. Numeric neighbours still need a
+            # scale. Reuse the header-only inference before applying declarations.
+            header, unknown = onboarding._distance_hints(raw.iloc[:0], {col: mapping[col]})
+            hints[col] = header[col]
+            undecided.extend(unknown)
         sibling = "长度单位" if mapping[col] == "segment_length_m" else "桩号单位"
         declared = set()
         if sibling in raw:
@@ -141,6 +162,7 @@ def check_project_identity(raw, formulas):
                 raise ProjectIdentityError("项目标识不一致，请核对标识列并按项目拆表导入。")
     if missing and identity is not None:
         raise ProjectIdentityError("项目标识部分缺失，请补齐各行及同义列后再导入。")
+    return identity
 
 
 def metric_aliases(raw, mapping, indicator_names, formulas, lines=None):

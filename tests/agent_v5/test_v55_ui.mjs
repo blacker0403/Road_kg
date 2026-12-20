@@ -11,6 +11,10 @@ const assets = new Map(["index.html", "ui.js", "ui.css"].map(name =>
   [name === "index.html" ? "/" : "/v55-static/" + name,
     fileURLToPath(new URL("../../app/agent_v5_5/" + name, import.meta.url))]));
 const hostile = '<img src=x onerror="window.injected=1">';
+const fields = [{value:"route_id",label:"路线"},{value:"as_of_year",label:"检测年份"},
+  {value:"pci_standard_t",label:"PCI"},{value:"pci_standard_t@2024",label:"PCI（2024）"}];
+const csvSheet = {sheet_name:null, columns:["年份","PCI"], mapping:{年份:"as_of_year",PCI:"pci_standard_t"},
+  year:null,year_from_data:true,stake_unit:"m",issues:[],selectable:true,recommended:true};
 const route = "/api/v5_5/artifacts/item1?sid=s1&format=";
 const result = {
   delivery_status:"partial", answer:hostile, warnings:["缺少方向"], model_used:false,
@@ -40,11 +44,15 @@ for (const width of [1366, 825, 360]) test("V5.5 offline workflow " + width, asy
     const key = req.method()+" "+url.pathname.replace("/api/v5_5", "");
     const send = json => request.fulfill({json});
     switch (key) {
-      case "GET /health": return send({mode:"offline", version:"5.5", upload_limits_mib:{project:100, material:10}});
+      case "GET /health": return send({mode:"offline", version:"5.5", multi_source:true, upload_limits_mib:{project:100, material:10}});
       case "GET /projects": return send({projects});
-      case "POST /projects":
+      case "POST /imports":
         uploads.push(req.postData());
         if (uploads.length === 1) return request.fulfill({status:422, json:{detail:"检测表字段有误"}});
+        return send({upload_id:"a",filename:"sample.csv",fields,sheets:[csvSheet]});
+      case "POST /imports/commit":
+        assert.deepEqual(req.postDataJSON(), {display_name:project.display_name,
+          sources:[{upload_id:"a",sheet_name:null,stake_unit:"m",year:null,mapping:{}}]});
         projects.push(project);
         return send(project);
       case "POST /projects/p1/materials":
@@ -86,16 +94,17 @@ for (const width of [1366, 825, 360]) test("V5.5 offline workflow " + width, asy
       const chunk = new Blob([new Uint8Array(1024 ** 2)]);
       files.items.add(new File([...Array(100).fill(chunk), "x"], "over.csv"));
       input.files = files.files;
+      input.dispatchEvent(new Event("change"));
     });
-    await ui("confirm").click();
-    await ui("error").getByText(/超过 100 MiB/).waitFor();
+    await ui("previews").getByText(/超过 100 MiB/).waitFor();
+    await ui("previews").getByText("移除").click();
     assert.equal(uploads.length, 0);
   }
   const file = name => ui("file").setInputFiles({name, mimeType:"text/plain", buffer:Buffer.from("PCI\n0")});
   await file("broken.csv");
-  await ui("confirm").click();
-  await ui("error").getByText("检测表字段有误").waitFor();
-  assert.equal(await page.evaluate(() => document.activeElement.id), "file");
+  await ui("previews").getByText("检测表字段有误").waitFor();
+  assert.equal(await ui("confirm").isDisabled(), true);
+  await ui("previews").getByText("移除").click();
   await file("sample.csv");
   await ui("confirm").click();
   await page.getByText("检测表已导入", {exact:false}).waitFor();
@@ -112,7 +121,8 @@ for (const width of [1366, 825, 360]) test("V5.5 offline workflow " + width, asy
   await file("note.txt");
   await ui("confirm").click();
   await page.getByText("资料已加入", {exact:false}).waitFor();
-  assert.match(uploads[1], /name="stake_unit"/);
+  assert.match(uploads[1], /name="file"/);
+  assert.doesNotMatch(uploads[1], /name="(display_name|stake_unit|sheet_name)"/);
   assert.doesNotMatch(uploads[2], /name="display_name"/);
   assert.equal(await ui("message").inputValue(), original);
   await ui("examples").click();
@@ -418,4 +428,339 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
   }
   assert.deepEqual((await page.locator(".scroll").nth(22).locator("th").allTextContents()).slice(0,3),["组合","核验","目标位次"]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+});
+
+for (const width of [1280, 360]) test("Multiple sheets, append, trace and versioned history " + width, async t => {
+  const browser = await chromium.launch({channel:process.env.CHROME_CHANNEL || "chrome", headless:true});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width,height:790},serviceWorkers:"block"});
+  page.setDefaultTimeout(4500);
+  const errors = [], commits = [], discarded = [], requests = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const source = {source_id:"source1",filename:"基础表.csv",sheet_name:null,years:[2023],stake_unit:"m",row_count:1,sha256:"d".repeat(64)};
+  const project = {project_id:"p1",display_name:"广云段年度检测",materials:[],years:[2023],unit_count:1,
+    data_version:1,sources:[source],quality:{input_rows:1,duplicates:0,conflicts:0}};
+  const session = {project_id:"p1",session_id:"old",title:"往年核对",data_version:1};
+  const normal = {sheet_name:"上行",columns:["年份参考","自定列","备注",hostile,"方向","车道","路况"],
+    mapping:{"方向":"direction_code","车道":"lane_code","路况":"pqi_t"},stake_unit:null,
+    year:2024,year_from_data:false,selectable:true,recommended:true,issues:["请确认桩号单位。"]};
+  const wide = {...csvSheet,sheet_name:"跨年",columns:["PCI2024"],mapping:{PCI2024:"pci_standard_t@2024"}};
+  const skipped = {...normal,sheet_name:"目录",recommended:false};
+  const unavailable = {...normal,sheet_name:"封面",selectable:false,recommended:false,issues:["无数据"]};
+  const bookName = "合成养护年度路段检测清单".repeat(6)+".xlsx";
+  const book = {name:bookName,mimeType:"application/octet-stream",buffer:Buffer.from("workbook")};
+  const csv = {name:"append.csv",mimeType:"text/csv",buffer:Buffer.from("PCI\n1")};
+  const versioned = {...result,model_used:true,model_calls:2,thinking_requested:true,reasoning_tokens:null,
+    actions:[{title:"读取检测表",tool:"load",origin:"model",status:"ok",summary:hostile},
+      {title:"核算里程",tool:"sum",origin:"local",status:"fallback",summary:"已按方向复算。"}]};
+  let multi = false;
+  await page.route("**/*", async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== base) { errors.push(req.url()); return route.abort(); }
+    if (assets.has(url.pathname)) return route.fulfill({path:assets.get(url.pathname)});
+    const key = req.method()+" "+url.pathname.replace("/api/v5_5","");
+    const send = json => route.fulfill({json});
+    switch (key) {
+      case "GET /health": return send({mode:"offline",multi_source:multi,upload_limits_mib:{project:100,material:10}});
+      case "GET /projects": return send({projects:[project]});
+      case "GET /sessions": return send({sessions:[session]});
+      case "GET /sessions/old": return send({...session,turns:[{message:"旧问题",result:versioned},
+        {message:"旧问题二",result:{...versioned,reasoning_tokens:0,actions:[]}}]});
+      case "POST /imports": {
+        const excel = req.postData().includes(".xlsx");
+        requests.push(excel ? "excel" : "csv");
+        if (requests.length === 2) return route.fulfill({status:422,json:{detail:"文件预览失败"}});
+        const extra = requests.length > 3 ? Array.from({length:35}, (_,i) => ({...skipped,sheet_name:"备查-"+i})) : [];
+        return send({upload_id:"u"+requests.length,filename:excel ? bookName : csv.name,fields,
+          sheets:excel ? [normal,wide,skipped,unavailable,...extra] : [csvSheet]});
+      }
+      case "POST /imports/discard": discarded.push(req.postDataJSON().upload_ids); return send({ok:true});
+      case "POST /imports/commit":
+        commits.push(req.postDataJSON());
+        if (commits.length === 1) return route.fulfill({status:422,json:{detail:"年份冲突，请核对"}});
+        Object.assign(project,{data_version:2,years:[2023,2024,2025],unit_count:4,quality:{input_rows:6,duplicates:1,conflicts:1},
+          sources:[source,{...source,source_id:"source2",filename:bookName,sheet_name:"上行",years:[2025]},
+            {...source,source_id:"source3",filename:hostile,years:[2024]}]});
+        return send(project);
+      default: errors.push(key); return route.abort();
+    }
+  });
+  const ui = id => page.locator("#"+id);
+  const sidebar = async () => { if (width < 800) await ui("menu").click(); };
+  const snap = async name => {
+    if (process.env.UI_PREVIEW) await page.screenshot({path:process.env.UI_PREVIEW+"/"+name+"-"+width+".png"});
+  };
+  await page.goto(base);
+  await sidebar();
+  await ui("import").click();
+  await ui("status").getByText(/尚不支持多表导入/).waitFor();
+  multi = true;
+  await page.reload();
+  await sidebar();
+  await ui("append").click();
+  assert.ok(await ui("displayName").isHidden());
+  await ui("file").setInputFiles([book,csv]);
+  await ui("previews").getByText("文件预览失败").waitFor();
+  assert.deepEqual(requests,["excel","csv"]);
+  const rows = page.locator(".sheetRow"), row = rows.first();
+  await row.locator("summary").click();
+  await row.getByLabel("映射 自定列").selectOption("route_id");
+  assert.deepEqual((await row.locator(".mapping select").evaluateAll(nodes => nodes.map(n => n.getAttribute("aria-label")))).slice(0,3),
+    ["映射 方向","映射 车道","映射 路况"]);
+  assert.match(await row.locator(".mapping p").innerText(), /分析只读取支持的字段/);
+  await row.getByLabel("映射 备注").selectOption("");
+  await row.getByLabel("映射 年份参考").selectOption("as_of_year");
+  assert.ok(await row.getByLabel("上行 检测年份").isHidden());
+  await row.getByLabel("映射 年份参考").selectOption("__raw");
+  await row.getByLabel("上行 桩号单位").selectOption("km");
+  await ui("previews").getByText("重试").click();
+  await ui("selection").getByText("3 / 4 张表").waitFor();
+  await ui("selectNone").click();
+  assert.ok(await ui("confirm").isDisabled());
+  await ui("selectAll").click();
+  assert.ok(await rows.nth(3).getByRole("checkbox").isDisabled());
+  await ui("fillMetres").click();
+  assert.equal(await row.getByLabel("上行 桩号单位").inputValue(),"km");
+  assert.equal(await rows.nth(2).getByLabel("目录 桩号单位").inputValue(),"m");
+  await rows.nth(2).getByRole("checkbox").uncheck();
+  await rows.nth(1).locator("summary").click();
+  await rows.nth(1).locator(".mapping select").waitFor();
+  assert.deepEqual(await rows.nth(1).locator(".mapping option").allTextContents(),["PCI（2024）"]);
+  await ui("importBody").evaluate(el => {el.scrollTop = 0;});
+  await snap("import");
+  assert.ok(await ui("dialogTitle").evaluate(el => el.clientHeight >= el.scrollHeight));
+  for (const id of ["importDialog","importBody"]) assert.ok(await ui(id).evaluate(el => el.scrollWidth <= el.clientWidth));
+  await ui("confirm").click();
+  await ui("error").getByText("年份冲突，请核对").waitFor();
+  assert.equal(await row.getByLabel("映射 自定列").inputValue(),"route_id");
+  await row.getByLabel("上行 检测年份").fill("2025");
+  await ui("confirm").click();
+  await ui("status").getByText(/已追加/).waitFor();
+  assert.deepEqual(commits[1],{project_id:"p1",expected_version:1,sources:[
+    {upload_id:"u1",sheet_name:"上行",year:2025,stake_unit:"km",mapping:{自定列:"route_id",备注:""}},
+    {upload_id:"u1",sheet_name:"跨年",year:null,stake_unit:"m",mapping:{}},
+    {upload_id:"u3",sheet_name:null,year:null,stake_unit:"m",mapping:{}}
+  ]});
+  await sidebar();
+  assert.match(await ui("stats").innerText(),/重复 1.*冲突 1/);
+  await ui("sources").click();
+  await ui("sourceFilter").fill("source2");
+  await ui("sourceList").locator("summary").click();
+  assert.match(await ui("sourceList").innerText(),/d{64}/);
+  assert.ok(await ui("sourceDialog").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await snap("sources");
+  await ui("moreData").click();
+  await ui("file").setInputFiles([csv,book]);
+  await ui("selection").getByText("3 / 39 张表").waitFor();
+  await ui("sheetFilter").fill("备查-");
+  await ui("selectAll").click();
+  await ui("selection").getByText("38 / 39 张表").waitFor();
+  await page.getByLabel("备查-0 桩号单位").selectOption("m");
+  assert.match(await ui("unitScope").innerText(),/仅筛选结果中已勾选的 34 张表/);
+  await snap("fill-units");
+  assert.ok(await ui("importBody").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await ui("fillKm").click();
+  assert.match(await ui("unitNotice").innerText(),/34 张表补入公里/);
+  assert.equal(await page.getByLabel("备查-0 桩号单位").inputValue(),"m");
+  assert.equal(await page.getByLabel("备查-34 桩号单位").inputValue(),"km");
+  await ui("selectNone").click();
+  await ui("sheetFilter").fill("");
+  await ui("selection").getByText("3 / 39 张表").waitFor();
+  assert.equal(await page.getByLabel("上行 桩号单位").inputValue(),"");
+  await ui("fillKm").click();
+  assert.equal(await page.getByLabel("上行 桩号单位").inputValue(),"km");
+  assert.equal(await page.getByLabel("跨年 桩号单位").inputValue(),"m");
+  assert.equal(await page.getByLabel("目录 桩号单位").inputValue(),"");
+  await ui("previews").getByText("移除").first().click();
+  await ui("selection").getByText("2 / 38 张表").waitFor();
+  await page.keyboard.press("Escape");
+  await ui("importDialog").waitFor({state:"hidden"});
+  await sidebar();
+  await ui("history").locator("button").first().click();
+  await ui("archived").waitFor();
+  assert.deepEqual(discarded,[["u4"],["u5"]]);
+  assert.ok(await ui("composer").isHidden());
+  assert.match(await page.locator(".meta").first().innerText(),/模型调用 2 次.*已请求思考.*推理用量未返回/);
+  assert.match(await page.locator(".meta").last().innerText(),/推理用量 0 tokens/);
+  assert.match(await page.locator(".actionLog").innerText(),/模型选用[\s\S]*本地兜底/);
+  assert.equal(await page.locator("img").count(),0);
+  await page.locator("article").first().evaluate(el => el.scrollIntoView());
+  await snap("actions");
+  await page.reload();
+  await ui("archived").waitFor();
+  await ui("restart").click();
+  assert.ok(await ui("composer").isVisible());
+  assert.deepEqual(errors,[]);
+});
+
+for (const width of [1366,360]) test("Opt-in import advice, local precheck and approval " + width, async t => {
+  const browser = await chromium.launch({channel:process.env.CHROME_CHANNEL || "chrome",headless:true});
+  t.after(() => browser.close());
+  const page=await browser.newPage({viewport:{width,height:800},serviceWorkers:"block"});
+  page.setDefaultTimeout(4500);
+  const ui = id => page.locator("#"+id), calls=[], checks=[], commits=[], errors=[];
+  const project={project_id:"new",display_name:"测试导入",materials:[],years:[2025],unit_count:1};
+  const sheet={...csvSheet,columns:["线路代号","年份","PCI","备注原文"],candidates:{"线路代号":"文本","备注原文":"文本"}};
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",async route=>{
+    const req=route.request(), url=new URL(req.url());
+    if (url.origin!==base) {errors.push("unexpected origin"); return route.abort();}
+    if (assets.has(url.pathname)) return route.fulfill({path:assets.get(url.pathname)});
+    const send=json=>route.fulfill({json});
+    switch(req.method()+" "+url.pathname.replace("/api/v5_5","")) {
+      case "GET /health": return send({mode:"qwen",model:"Qwen",multi_source:true,import_check:true,import_agent:true,
+        advice_columns:12,remaining_calls:3-calls.length,upload_limits_mib:{project:100,material:10}});
+      case "GET /projects": return send({projects:[{project_id:"empty",display_name:"咨询",materials:[]}]});
+      case "GET /sessions": return send({sessions:[]});
+      case "POST /imports": return send({upload_id:"u",sheets:[{...sheet,sheet_name:"甲"},{...sheet,sheet_name:"乙"},
+        {...sheet,sheet_name:"丙",candidates:{"线路代号":"数值"}}],fields});
+      case "POST /imports/advice":
+        calls.push(req.postDataJSON());
+        if (calls.length===1) return route.fulfill({status:502,json:{detail:"未取得建议，请手动匹配。"}});
+        return send({suggestions:{"线路代号":"route_id"},unresolved:[],model_calls:1,reasoning_tokens:20});
+      case "POST /imports/check":
+        checks.push(req.postDataJSON());
+        return send({quality:{input_rows:3,output_rows:1,merged_rows:2,conflicts:1,duplicates:1,pending:0},
+          source_count:3,matched:1,years:[2025],comparisons:0,unlocated:0,excluded:0,formula_missing:0,
+          fields:{PCI:{有效数:0,零值数:0,空白数:0,缺测标记数:0,不可用数:0,冲突数:1,缺列数:0}},
+          warnings:["核对冲突值",hostile]});
+      case "POST /imports/commit": commits.push(req.postDataJSON());return send(project);
+      default: errors.push(req.url());return route.abort();
+    }
+  });
+  await page.goto(base);
+  await ui("upload").click();
+  await ui("file").setInputFiles({name:"表.xlsx",mimeType:"application/octet-stream",buffer:Buffer.from("synthetic")});
+  const rows=page.locator(".sheetRow"), first=rows.first();
+  await first.locator("summary").click();
+  const ask=first.getByRole("button",{name:"让 Qwen 建议映射"});
+  assert.ok(await ask.isDisabled());
+  const option=first.getByLabel("分析列名 线路代号");
+  await option.check();
+  assert.equal(calls.length,0);
+  await ask.click();
+  await ui("error").getByText(/请手动匹配/).waitFor();
+  assert.equal(calls.length,1);
+  await ask.click();
+  const apply=first.getByRole("button",{name:"采用",exact:true});
+  await apply.waitFor();
+  assert.deepEqual(calls[1],{upload_id:"u",sheet_name:"甲",columns:["线路代号"]});
+  assert.equal(await first.getByLabel("映射 线路代号").inputValue(),"__raw");
+  assert.equal(checks.length+commits.length,0);
+  await first.getByLabel(/同时用于另 1 张/).check();
+  await apply.click();
+  await rows.nth(1).locator("summary").click();
+  await rows.nth(2).locator("summary").click();
+  assert.equal(await rows.nth(1).getByLabel("映射 线路代号").inputValue(),"route_id");
+  assert.equal(await rows.nth(2).getByLabel("映射 线路代号").inputValue(),"__raw");
+  await rows.nth(1).getByLabel("映射 线路代号").selectOption("");
+  await first.getByRole("button",{name:"撤销",exact:true}).click();
+  assert.equal(await rows.nth(1).getByLabel("映射 线路代号").inputValue(),"");
+  assert.equal(await first.getByLabel("映射 线路代号").inputValue(),"__raw");
+  await apply.click();
+  for (const i of [1,2]) await rows.nth(i).getByLabel("映射 线路代号").selectOption("route_id");
+  await ui("checkImport").click();
+  await ui("checkReport").getByText(/核对冲突值/).waitFor();
+  assert.equal(commits.length,0);
+  assert.match(await ui("checkReport").innerText(),/3.*1 条/);
+  assert.equal(await ui("checkReport").locator("img").count(),0);
+  assert.ok(await ui("importBody").evaluate(el=>el.scrollWidth <= el.clientWidth));
+  assert.ok(await ui("importActions").evaluate(el=>el.scrollWidth <= el.clientWidth));
+  await first.getByLabel("甲 桩号单位").selectOption("km");
+  assert.ok(await ui("checkReport").isHidden());
+  await ui("displayName").fill(project.display_name);
+  await ui("checkImport").click();
+  await ui("checkReport").waitFor();
+  await ui("confirm").click();
+  await ui("importDialog").waitFor({state:"hidden"});
+  assert.equal(commits.length,1);
+  assert.deepEqual(checks[1].sources,commits[0].sources);
+  assert.equal(commits[0].sources[0].mapping["线路代号"],"route_id");
+  assert.equal(calls.length,2);
+  assert.deepEqual(errors,[]);
+});
+
+for (const width of [1366,360]) test("Default Agent analyzes each format once before confirmation " + width,async t=>{
+  const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL || "chrome",headless:true});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width,height:820},serviceWorkers:"block"});
+  page.setDefaultTimeout(4200);
+  const ui=id=>page.locator("#"+id), calls=[], checks=[], commits=[], errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  const target={project_id:"p3",display_name:"新项目",materials:[],unit_count:2,years:[2024,2025]};
+  let uploads=0;
+  await page.route("**/*",async route=>{
+    const req=route.request(), url=new URL(req.url());
+    if (url.origin!==base) {errors.push(req.url());return route.abort();}
+    if (assets.has(url.pathname)) return route.fulfill({path:assets.get(url.pathname)});
+    const send=json=>route.fulfill({json});
+    switch (req.method()+" "+url.pathname.replace("/api/v5_5","")) {
+      case "GET /health": return send({mode:"qwen",model:"Qwen",multi_source:true,auto_analysis:true,
+        import_check:true,import_agent:true,advice_columns:12,remaining_calls:10-calls.length,upload_limits_mib:{project:100,material:10}});
+      case "GET /projects": return send({projects:[{project_id:"empty",display_name:"咨询",materials:[]}]});
+      case "GET /sessions": return send({sessions:[]});
+      case "POST /imports": {
+        const id=++uploads;
+        const sheet=id===3 ? {...csvSheet,columns:["年份","交通量"],recommended:false,issues:["基础资料"]} :
+          id===4 ? {...csvSheet,columns:["年份","起点位置"],candidates:{"起点位置":"数值"},recommended:false} :
+          {...csvSheet,columns:["年份","PCI","线路代号"],candidates:{"线路代号":"文本"}};
+        return send({upload_id:"u"+id,sheets:[sheet],fields:[...fields,{value:"start_m",label:"起点桩号"}]});
+      }
+      case "POST /imports/analyze": {
+        const incoming=req.postDataJSON();calls.push(incoming);
+        if (incoming.upload_id==="u4") return send({role:"年度检测表",review:"核对桩号单位。",suggestions:{"起点位置":"start_m"},
+          unresolved:[],model_calls:1,reasoning_tokens:7});
+        if (incoming.upload_id==="u3") return route.fulfill({status:502,json:{detail:"服务未返回建议。"}});
+        return send({role:"年度检测表",review:"核对指标口径。",suggestions:{"线路代号":"route_id"},
+          unresolved:[],model_calls:1,reasoning_tokens:18});
+      }
+      case "POST /imports/check":
+        checks.push(req.postDataJSON());
+        return send({quality:{input_rows:2,output_rows:2,merged_rows:0,conflicts:0,duplicates:0,pending:0},
+          source_count:2,matched:2,years:[2024,2025],comparisons:1,unlocated:0,excluded:0,formula_missing:0,
+          fields:{PCI:{记录数:2,有效数:2,零值数:0,空白数:0,缺测标记数:0,不可用数:0,冲突数:0,缺列数:0}},warnings:[]});
+      case "POST /imports/commit": commits.push(req.postDataJSON());return send(target);
+      case "POST /imports/discard": return send({ok:true});
+      default: errors.push(url.pathname);return route.abort();
+    }
+  });
+  const file=name=>({name,mimeType:"text/csv",buffer:Buffer.from("合成表")});
+  await page.goto(base);await ui("upload").click();
+  assert.ok(await ui("autoAnalyze").isChecked());
+  await ui("file").setInputFiles([file("A.csv"),file("B.csv"),file("C.csv"),file("D.csv")]);
+  await ui("checkReport").waitFor();
+  assert.equal(commits.length,0);
+  assert.deepEqual(calls,[{upload_id:"u1",sheet_name:null},{upload_id:"u3",sheet_name:null},{upload_id:"u4",sheet_name:null}]);
+  assert.equal(checks.length,1);
+  assert.equal(checks[0].sources.length,2);
+  const rows=page.locator(".sheetRow");
+  assert.match(await rows.first().innerText(),/年度检测表/);
+  assert.match(await rows.nth(1).innerText(),/复用/);
+  assert.match(await rows.nth(2).innerText(),/本机/);
+  assert.equal(await rows.nth(2).locator(".sheetName input").isChecked(),false);
+  assert.deepEqual(checks[0].sources[0].mapping,{});
+  await rows.nth(3).getByRole("button",{name:"采用",exact:true}).click();
+  assert.equal(await rows.nth(3).getByLabel("CSV 数据表 桩号单位").inputValue(),"");
+  await rows.first().getByLabel(/同时用于另 1 张/).check();
+  await rows.first().getByRole("button",{name:"采用",exact:true}).click();
+  assert.ok(await ui("checkReport").isHidden());
+  assert.ok(await ui("confirm").isDisabled());
+  await ui("checkImport").click();
+  await ui("checkReport").waitFor();
+  assert.equal(checks.length,2);
+  assert.ok(checks[1].sources.every(s=>s.mapping["线路代号"]==="route_id"));
+  await ui("displayName").fill("新项目");
+  assert.equal(commits.length,0);
+  assert.ok(await ui("importBody").evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await ui("confirm").click();await ui("importDialog").waitFor({state:"hidden"});
+  assert.deepEqual(commits,[{...checks[1],display_name:"新项目"}]);
+  if (width<800)await ui("menu").click();
+  await ui("import").click();await ui("autoAnalyze").uncheck();
+  await ui("file").setInputFiles(file("E.csv"));
+  await ui("selection").getByText("1 / 1 张表").waitFor();
+  await ui("checkImport").click();
+  await ui("checkReport").waitFor();
+  assert.equal(calls.length,3);
+  assert.equal(commits.length,1);
+  await ui("cancel").click();assert.deepEqual(errors,[]);
 });

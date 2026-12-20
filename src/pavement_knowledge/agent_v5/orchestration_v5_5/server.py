@@ -20,8 +20,12 @@ from .. import ROOT
 from ..orchestration_v5_4.preflight import isolated, preflight
 from . import VERSION
 from .import_checks import ProjectIdentityError, TableSizeError
-from .private_qwen import Endpoint, MODEL, PrivateQwen
+from .import_advice import MAX_COLUMNS
+from .private_qwen import Endpoint, InferenceError, MODEL
+from .workbench_tools import WorkbenchQwen
 from .runtime import Assistant
+from .multi_source import StaleVersion
+from .sheet_import import SheetImportError
 from .sources import MATERIAL_MIB, MIB, PROJECT_MIB
 
 API = "/api/v5_5"
@@ -46,7 +50,7 @@ def build_agent(state_dir, mode="offline"):
     preflight()
     client = None
     if mode == "qwen":
-        client = PrivateQwen(root/"v55-workbench-qwen.sqlite3", Endpoint.load(surge=True),
+        client = WorkbenchQwen(root/"v55-workbench-qwen.sqlite3", Endpoint.load(surge=True),
                              max_calls=500, scope="v55-local-workbench")
     return Assistant(root, client=client)
 
@@ -90,7 +94,7 @@ class LocalBoundary:
             return await reject(400, "请求长度无效。")
         if scope["method"] == "POST":
             path = scope["path"]
-            project = path == API + "/projects"
+            project = path in {API + "/projects", API + "/imports"}
             material = path.startswith(API + "/projects/") and path.endswith("/materials")
             content = headers.get("content-type", "").split(";")[0].strip().lower()
             required = "multipart/form-data" if project or material else "application/json"
@@ -98,6 +102,8 @@ class LocalBoundary:
                 return await reject(415, "请使用正确的文件上传或 JSON 请求格式。")
             file_mib = PROJECT_MIB if project else MATERIAL_MIB if material else 0
             limit = 65536 + file_mib * MIB  # Form fields and multipart framing are separate.
+            if path in {API + "/imports/commit", API + "/imports/check", API + "/imports/discard"}:
+                limit = 4 * MIB
             too_large = f"文件上限为 {file_mib} MiB，请拆分后重试。" if file_mib else "请求过大，请缩短后重试。"
             if int(headers.get("content-length", "0")) > limit:
                 return await reject(413, too_large)
@@ -144,7 +150,7 @@ class LocalBoundary:
             await reject(500, "本地处理失败，请核对资料或刷新当前会话。")
 
 
-def multipart(content_type, body, material):
+def multipart(content_type, body, material, *, staging=False):
     """One bounded binary file and a small set of UTF-8 metadata fields."""
     if len(content_type) > 512 or "\n" in content_type or "\r" in content_type:
         raise ValueError
@@ -156,7 +162,7 @@ def multipart(content_type, body, material):
     message = parser.parsebytes(header + body)
     if message.defects or not message.is_multipart():
         raise ValueError
-    allowed = {"file"} if material else {"file", "display_name", "stake_unit", "sheet_name"}
+    allowed = {"file"} if material or staging else {"file", "display_name", "stake_unit", "sheet_name"}
     values = {}
     for part in message.iter_parts():
         key = part.get_param("name", header="content-disposition")
@@ -178,7 +184,7 @@ def multipart(content_type, body, material):
             if len(text) > 192 or any(ord(c)<32 for c in text):
                 raise ValueError
             values[key] = text
-    if "file" not in values or not material and not {"display_name", "stake_unit"}.issubset(values):
+    if "file" not in values or not (material or staging) and not {"display_name", "stake_unit"}.issubset(values):
         raise ValueError
     return values
 
@@ -189,6 +195,11 @@ def import_upload(agent, content_type, body, pid=None):
     if pid is not None:
         return agent.add_material(pid, filename, content)
     return agent.import_project(filename, content, **data)
+
+
+def stage_upload(agent, content_type, body):
+    values = multipart(content_type, body, False, staging=True)
+    return agent.imports.stage(*values["file"])
 
 
 def csv_cell(value):
@@ -234,6 +245,38 @@ def html_preview(rows, fields, sid, page):
 </section></body></html>""")
 
 
+class Selection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    upload_id: str = Field(pattern="^[0-9a-f]{32}$")
+    sheet_name: str | None = Field(None, max_length=192)
+    stake_unit: Literal["m", "km"]
+    year: int | None = Field(None, ge=1900, le=2099)
+    mapping: dict[str,str] = Field(default_factory=dict, max_length=512)
+
+
+class ImportBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    display_name: str | None = Field(None, min_length=1, max_length=96)
+    project_id: str | None = Field(None, min_length=1, max_length=96)
+    expected_version: str | None = Field(None, min_length=1, max_length=96)
+    sources: list[Selection] = Field(min_length=1)
+
+
+class SheetReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    upload_id: str = Field(pattern="^[0-9a-f]{32}$")
+    sheet_name: str | None = Field(None, max_length=192)
+
+
+class Advice(SheetReference):
+    columns: list[str] = Field(min_length=1, max_length=MAX_COLUMNS)
+
+
+class Discard(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    upload_ids: list[str] = Field(min_length=1)
+
+
 class Project(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     project_id: str = Field(min_length=1, max_length=96)
@@ -256,6 +299,11 @@ def create_app(agent):
     async def mixed_projects(request, exc):
         return problem(422, "请核对项目标识。各行及同义列须一致且不含公式，涉及多个项目时请拆表导入。")
 
+    @app.exception_handler(StaleVersion)
+    async def stale(request, exc):
+        return problem(409, str(exc))
+
+    @app.exception_handler(SheetImportError)
     @app.exception_handler(TableSizeError)
     async def table_size(request, exc):
         return problem(422, str(exc))
@@ -264,7 +312,7 @@ def create_app(agent):
     async def invalid(request, exc):
         if request.url.path.endswith("/chat"):
             return problem(409, "会话或资料可能已更新，请刷新后继续。问题需为 1 至 12000 字。")
-        if request.url.path.startswith(API+"/projects"):
+        if request.url.path.startswith((API+"/projects", API+"/imports")):
             return problem(422, "请检查文件格式、大小、工作表、桩号单位和必填列。")
         return problem(422, "请检查项目、会话或结果版本。")
 
@@ -286,13 +334,54 @@ def create_app(agent):
     @app.get(API+"/health")
     def health():
         client = agent.client
-        return {"version":VERSION, "mode":"qwen" if client else "offline", "model":MODEL if client else None,
+        return {"version":VERSION, "multi_source":True, "mode":"qwen" if client else "offline", "model":MODEL if client else None,
+                "import_check":True, "import_agent":isinstance(client, WorkbenchQwen),
+                "auto_analysis":isinstance(client, WorkbenchQwen), "advice_columns":MAX_COLUMNS,
                 "upload_limits_mib":{"project":PROJECT_MIB, "material":MATERIAL_MIB},
                 "remaining_calls":max(0,client.limit-client.calls) if client else None}
 
     @app.get(API+"/projects")
     def projects():
         return {"projects":agent.projects()}
+
+    @app.post(API+"/imports")
+    async def stage(request: Request):
+        return await run_in_threadpool(stage_upload, agent, request.headers["content-type"], await request.body())
+
+    @app.post(API+"/imports/check")
+    def check(batch: ImportBatch):
+        return agent.imports.commit(**batch.model_dump(),preview=True)
+
+    def advice_for(data):
+        if not isinstance(agent.client, WorkbenchQwen):
+            raise HTTPException(409, "离线模式可手动匹配字段并在本机预检。")
+        try:
+            return agent.imports.advise(**data.model_dump())
+        except InferenceError as exc:
+            if str(exc) == "quota":
+                raise HTTPException(429, "模型调用次数已用完，可继续手动匹配和本机预检。") from None
+            if str(exc) == "transport" or str(exc).startswith("http_"):
+                raise HTTPException(503, "内网模型当前不可用，请使用本机预检或手动匹配。") from None
+            raise HTTPException(502, "未取得可核验的映射建议。未更改字段，请手动匹配或继续本机预检。") from None
+
+    @app.post(API+"/imports/analyze")
+    def analyze_sheet(data: SheetReference):
+        return advice_for(data)
+
+    @app.post(API+"/imports/advice")
+    def advise(data: Advice):
+        return advice_for(data)
+
+    @app.post(API+"/imports/commit")
+    def commit(batch: ImportBatch):
+        return agent.imports.commit(**batch.model_dump())
+
+    @app.post(API+"/imports/discard")
+    def discard(data: Discard):
+        if not all(IDENTIFIER.fullmatch(key) for key in data.upload_ids):
+            raise HTTPException(422, "无效的临时凭据。")
+        agent.imports.discard(data.upload_ids)
+        return {"ok":True}
 
     @app.post(API+"/projects")
     async def new_project(request: Request):

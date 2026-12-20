@@ -309,6 +309,8 @@ def select(requests, rows):
     # Event coordinates are an overlay, never a replacement for the survey boundary.
     survey = [observation_text(t, review=True) for t in active] if baseline_requested("\n".join(active)) else active
     for i, text in enumerate(survey):
+        # A generated source label is not a highway number or a survey-year filter.
+        text = record_scope.SOURCE_LABEL.sub("该记录", text)
         current,extra,conflicts,alt = _filter(text, bool(i),requested_years)
         if "interval" in current:
             alternative = alt

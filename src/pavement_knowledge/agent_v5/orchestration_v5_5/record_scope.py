@@ -4,13 +4,14 @@ from __future__ import annotations
 from collections import Counter
 import re
 
-_ID = r"摘[0-9]+"
-_SET = re.compile(rf"{_ID}(?:(?:以及|和|、|与|及|至|到|[-—~]){_ID})*")
+SOURCE_LABEL = re.compile(r"S[0-9]{3,}-R[0-9]+-Y(?:[0-9]{4}|NA)(?:-[0-9]+)?", re.I)
+_ID = rf"(?:摘[0-9]+|{SOURCE_LABEL.pattern})"
+_SET = re.compile(rf"{_ID}(?:(?:以及|和|、|与|及|至|到|[-—~]){_ID})*", re.I)
 _COMMAND = re.compile(
     r"(?:^|(?<=[，,。；;：:\n]))(?:本次|本轮)?(?:请)?"
     r"(?:(?P<clear>取消行号限制|行号不限)|"
     r"(?:(?P<add>再加入|追加|补查|再补查)|(?P<set>(?:只|仅)(?:看|取|查|列出|统计|核对|核查|保留)|"
-    r"(?:行号|范围)(?:限定为|改为|限于)|改查))(?=摘))")
+    r"(?:行号|范围)(?:限定为|改为|限于)|改查))(?=摘|S[0-9]{3,}-R))", re.I)
 _TARGET = re.compile(r"(?:逐段|逐条|逐行)?(?:核对|核查|检查|统计|复核|列出)(?:这|上述|以上)"
                      r"([一二两三四五六七八九十]|\d{1,3})(?:个)?(?:段|条|行|单元)(?:记录|数据)?"
                      r"(?=$|的|是否|有无|所|[，,。；;])")
@@ -21,6 +22,9 @@ def _expand(expr):
     items = re.split(r"以及|和|、|与|及", expr)
     result = []
     for item in items:
+        if SOURCE_LABEL.fullmatch(item):
+            result.append(item.upper())
+            continue
         bounds = item.split("摘")[1:]
         if any(len(n)>9 for n in bounds):
             return ()

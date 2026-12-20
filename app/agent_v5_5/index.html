@@ -26,6 +26,10 @@
     </div>
     <select id="project" disabled></select>
     <div id="stats" class="muted"></div>
+    <div id="dataActions" class="row" hidden>
+      <button id="sources" class="link" aria-haspopup="dialog">查看原表</button>
+      <button id="append" class="link" aria-haspopup="dialog">＋ 追加检测表</button>
+    </div>
     <details id="files">
       <summary>项目资料 <span id="count"></span></summary>
       <div id="materials"></div>
@@ -62,6 +66,10 @@
     </section>
     <footer class="wrap">
       <div role="status" id="status"></div>
+      <div id="archived" class="row" hidden>
+        <span>项目数据已更新，这段对话仅供回看。</span>
+        <button id="restart" class="solid">用最新数据新建对话</button>
+      </div>
       <form id="composer">
         <textarea rows="2" id="message" aria-label="输入问题" placeholder="输入问题，或补充路线、年份与桩号…" required></textarea>
         <div class="row">
@@ -73,18 +81,55 @@
       </form>
     </footer>
   </main>
+  <dialog id="sourceDialog" aria-labelledby="sourceTitle">
+    <div class="row">
+      <h2 id="sourceTitle">检测表原件</h2>
+      <button id="closeSources" aria-label="关闭原件清单" autofocus>×</button>
+    </div>
+    <p id="coverage"></p>
+    <input id="sourceFilter" type="search" aria-label="筛选原表" placeholder="查找文件名、工作表、年份或来源编号">
+    <div id="sourceList" tabindex="0" aria-label="原件清单"></div>
+    <div class="row"><span id="sourceCount" class="muted"></span><button id="moreData" class="solid">追加检测表</button></div>
+  </dialog>
   <dialog id="importDialog" aria-labelledby="dialogTitle">
     <form id="importForm">
       <h2 id="dialogTitle"></h2>
-      <fieldset id="fields">
-        <label>项目名称<input name="display_name" required></label>
-        <label>桩号单位<select name="stake_unit"><option value="m">米（m）</option><option value="km">千米（km）</option></select></label>
-        <label>工作表名称（多表时必填）<input name="sheet_name"></label>
-      </fieldset>
-      <label id="format" for="file"></label>
-      <input id="file" name="file" type="file" required>
-      <p id="error" role="alert"></p>
-      <div class="row"><button id="cancel" type="button">取消</button><button class="solid" id="confirm">导入</button></div>
+      <div id="importBody">
+        <label id="nameField">项目名称<input id="displayName" name="display_name" placeholder="例如 G80 广云段年度检测"></label>
+        <p id="appendHint" hidden></p>
+        <div id="analysisMode" hidden>
+          <label><input id="autoAnalyze" type="checkbox" checked>由导入助手自动分析</label>
+          <span class="muted">内网 Qwen 只接收标准字段、通用词和数据类型。同批同格式共用一次分析，确认后才会写入项目。</span>
+        </div>
+        <label id="format" for="file"></label>
+        <input id="file" name="file" type="file">
+        <div id="batch" hidden>
+          <div id="analysisStatus" role="status" hidden></div>
+          <section id="checkReport" aria-live="polite" aria-label="本机清洗预检" hidden></section>
+          <div id="sheetTools" class="row" hidden>
+            <strong>选择工作表</strong>
+            <button type="button" class="link" id="selectAll">全选</button>
+            <button type="button" class="link" id="selectNone">取消全选</button>
+            <input type="search" id="sheetFilter" aria-label="筛选待导入工作表" placeholder="筛选文件名或工作表名" hidden>
+            <div id="batchUnits" class="row" hidden>
+              <span id="unitScope"></span>
+              <button type="button" class="link" id="fillMetres">米（m）</button>
+              <button type="button" class="link" id="fillKm">公里（km）</button>
+            </div>
+            <span id="unitNotice" class="muted" role="status"></span>
+          </div>
+          <p id="noSheets" class="muted" hidden>没有匹配的工作表，请修改筛选条件。</p>
+          <div id="previews"></div>
+        </div>
+      </div>
+      <div id="progress" role="status" hidden><progress></progress><span></span></div>
+      <p id="error" role="alert" tabindex="-1"></p>
+      <div class="row" id="importActions">
+        <span id="selection" class="muted" aria-live="polite"></span>
+        <button id="cancel" type="button">取消</button>
+        <button id="checkImport" type="button" class="link" hidden>清洗预检</button>
+        <button class="solid" id="confirm">导入</button>
+      </div>
     </form>
   </dialog>
   <dialog id="guide" aria-labelledby="guideTitle">

@@ -1,4 +1,4 @@
-"""One bounded structured decision per turn. The ledger never stores prompt or completion text."""
+"""Pinned, budgeted Qwen transport. No prompt, answer or reasoning text in the ledger."""
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
@@ -121,7 +121,7 @@ def _unique(pairs):
     return out
 
 
-def _request(context):
+def _request(context, *, interactive=False):
     if private_payload(context):
         raise InferenceError("privacy")
     text = json.dumps(context, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -177,8 +177,11 @@ def _request(context):
                  "新旧结构布点用于加宽或接缝结构对照。原分级和调级核查在缺原等级或弯沉时也能逐行交付缺项。仅与任务背景相关的工具不要选。"
                  "工作单比选、条件试算、摘录、汇总及没有合适工具时选沿用本轮已有成果。"
                  "后续工具在本机执行，不预判它们的数值和核验状态。")
-    return json.dumps(dict(model=MODEL, stream=False, max_tokens=1500, temperature=0, reasoning_effort="none",
-                           thinking={"type": "disabled"},
+    # Retain the historical one-call evaluation contract. Interactive turns
+    # explicitly opt into reasoning in both function selection and delivery.
+    return json.dumps(dict(model=MODEL, stream=False, max_tokens=3072 if interactive else 1500, temperature=0,
+                           reasoning_effort="medium" if interactive else "none",
+                           thinking={"type": "enabled" if interactive else "disabled"},
                            messages=[dict(role="system", content=system), dict(role="user", content=text)],
                            response_format=dict(type="json_schema",
                                                 json_schema=dict(name="Delivery", strict=True, schema=schema))),
@@ -232,9 +235,47 @@ class PrivateQwen:
                                sha256(body).hexdigest())).lastrowid
 
     def decide(self, context, sid, turn):
-        body = _request(context)
+        return self._send(_request(context), sid, turn, "stop", lambda msg:self._delivery(context, msg))
+
+    def _delivery(self, context, msg):
+        if msg.get("tool_calls") or self.endpoint.secret in msg["content"]:
+            raise InferenceError("invalid")
+        reply = json.loads(msg["content"], object_pairs_hook=_unique)
+        # Incomplete work may also need a specific follow-up. It is the presence of that
+        # question, never the model's delivery claim, that sets the interactive state.
+        if isinstance(reply, dict) and reply.get("outcome") in ("answer", "partial") and reply.get("question"):
+            reply["outcome"] = "clarify"
+        choices = context.get("可选意见")
+        if choices:
+            reply["explanation"] = choices[reply["explanation"]]
+            if context.get("备选问题") and reply.get("question") and reply["question"] not in context["备选问题"]:
+                raise InferenceError("invalid")
+        if context.get("仍可询问") is False and reply.get("question"):
+            raise InferenceError("invalid")
+        if "primary" in reply and reply["primary"] not in context.get("可作主项的成果",[]):
+            raise InferenceError("invalid")
+        if ("axis" in reply or context.get("比较维度")) and reply.get("axis") not in context.get("比较维度",[]):
+            raise InferenceError("invalid")
+        if "assignment" in reply and reply["assignment"] not in context.get("主项工具",[]):
+            raise InferenceError("invalid")
+        if "checks" in reply:
+            plan=context.get("判读任务",{})
+            if not (plan and choices):
+                raise InferenceError("invalid")
+            reply["checks"]=verified_checks(reply["checks"],plan)
+        if "work" in reply:
+            if not context.get("本地核查工具"):
+                raise InferenceError("invalid")
+            reply["work"] = work_list(reply["work"],context["本地核查工具"])
+        return Decision.model_validate(reply)
+
+    def _send(self, body, sid, turn, expected, parse, trace=None):
+        """Count every physical attempt, including invalid tool messages and timeouts."""
         with _SERIAL:
             seq = self._reserve(sid, turn, body)
+            if trace is not None:
+                trace["model_calls"] += 1
+                trace["thinking_requested"] = True
             start = time.monotonic()
             outcome, usage, code, model, finish, digest = "interrupted", {}, None, None, None, None
             try:
@@ -250,40 +291,10 @@ class PrivateQwen:
                 model = MODEL
                 usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else {}
                 choice, = obj["choices"]
-                if choice["finish_reason"] != "stop":
+                if choice["finish_reason"] != expected:
                     raise InferenceError("incomplete")
-                finish = "stop"
-                msg = choice["message"]
-                if msg.get("tool_calls") or self.endpoint.secret in msg["content"]:
-                    raise InferenceError("invalid")
-                reply = json.loads(msg["content"], object_pairs_hook=_unique)
-                # Incomplete work may also need a specific follow-up. It is the presence of that
-                # question, never the model's delivery claim, that sets the interactive state.
-                if isinstance(reply, dict) and reply.get("outcome") in ("answer", "partial") and reply.get("question"):
-                    reply["outcome"] = "clarify"
-                choices = context.get("可选意见")
-                if choices:
-                    reply["explanation"] = choices[reply["explanation"]]
-                    if context.get("备选问题") and reply.get("question") and reply["question"] not in context["备选问题"]:
-                        raise InferenceError("invalid")
-                if context.get("仍可询问") is False and reply.get("question"):
-                    raise InferenceError("invalid")
-                if "primary" in reply and reply["primary"] not in context.get("可作主项的成果",[]):
-                    raise InferenceError("invalid")
-                if ("axis" in reply or context.get("比较维度")) and reply.get("axis") not in context.get("比较维度",[]):
-                    raise InferenceError("invalid")
-                if "assignment" in reply and reply["assignment"] not in context.get("主项工具",[]):
-                    raise InferenceError("invalid")
-                if "checks" in reply:
-                    plan=context.get("判读任务",{})
-                    if not (plan and choices):
-                        raise InferenceError("invalid")
-                    reply["checks"]=verified_checks(reply["checks"],plan)
-                if "work" in reply:
-                    if not context.get("本地核查工具"):
-                        raise InferenceError("invalid")
-                    reply["work"] = work_list(reply["work"],context["本地核查工具"])
-                result = Decision.model_validate(reply)
+                finish = expected
+                result = parse(choice["message"])
                 outcome = "ok"
                 return result
             except InferenceError as exc:
@@ -293,6 +304,14 @@ class PrivateQwen:
                 outcome = "transport" if isinstance(exc, (OSError, HTTPException)) else "invalid"
                 raise InferenceError(outcome) from None
             finally:
+                if trace is not None:
+                    details = usage.get("completion_tokens_details")
+                    reasoning = details.get("reasoning_tokens") if isinstance(details,dict) else None
+                    if (type(reasoning) is int and 0 <= reasoning <= 10_000_000
+                            and (trace["model_calls"] == 1 or trace["reasoning_tokens"] is not None)):
+                        trace["reasoning_tokens"] = (trace["reasoning_tokens"] or 0) + reasoning
+                    else:
+                        trace["reasoning_tokens"] = None
                 tokens = [v if type(v := usage.get(k)) is int and 0 <= v <= 10_000_000 else None
                           for k in ("prompt_tokens", "completion_tokens", "total_tokens")]
                 with database(self.path) as db:

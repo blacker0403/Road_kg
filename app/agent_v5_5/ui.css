@@ -146,3 +146,125 @@ td { white-space:pre-wrap; overflow-wrap:anywhere }
   .comparisonRows > div { font-size:13px }
   .trajectory > svg { font-size:16px }
 }
+
+/* Inspection sheets and supporting documents have separate import paths. */
+#stats { overflow-wrap:anywhere }
+#dataActions { margin:-7px -2px 7px }
+#archived { font-size:14px; padding:12px; background:var(--paper); border-radius:12px }
+#archived button, #importActions button, .fileGroup button { flex:none }
+#sourceDialog { width:min(660px,94vw); font-size:14px }
+#sourceDialog h2, #importDialog h2 { margin:0 }
+#closeSources { font-size:22px; line-height:1 }
+#coverage, #appendHint { margin:8px 0; font-size:14px }
+#sourceList { max-height:48dvh; margin-block:12px; overflow:auto; border-block:1px solid var(--line) }
+#sourceList details + details { border-top:1px solid var(--line) }
+#sourceList summary { padding:10px 3px; font-weight:550 }
+#sourceList summary span { display:block; padding-left:1.3em }
+#sourceList details div { font-size:13px; margin:0 0 8px 1.5em; user-select:all }
+#sourceList summary:focus-visible { outline-offset:-2px }
+#importDialog { --pad:clamp(14px,3vw,24px); padding:0; max-width:96vw; max-height:96dvh }
+#importDialog.batchImport { width:min(780px,96vw) }
+#importForm { display:flex; flex-direction:column; max-height:94dvh; font-size:14px }
+#dialogTitle { flex:none; padding:var(--pad) var(--pad) 4px; max-height:17dvh; overflow:auto }
+#importBody { min-height:0; padding:0 var(--pad) 10px; overflow:auto; overscroll-behavior:contain }
+#file { color:var(--muted); font-size:13px }
+#file::file-selector-button { color:var(--green); background:var(--paper); font:inherit; font-weight:550; border:0; border-radius:6px; padding:6px 10px; cursor:pointer; margin-right:10px }
+.batchImport #file { color:transparent; font-size:0; border-style:dashed; padding:6px }
+.batchImport #file::file-selector-button { width:100%; font-size:14px; margin:0; padding:10px 0 }
+.batchImport #file:hover::file-selector-button { background:#dfebe4 }
+#sheetTools { position:sticky; top:0; z-index:1; padding-block:6px; background:white; flex-wrap:wrap; row-gap:0 }
+#sheetFilter { flex-basis:100%; margin:0 0 4px; padding:6px 9px; font-size:14px }
+#batchUnits { flex-basis:100%; padding:2px 6px 2px 10px; background:var(--paper); border-radius:8px; gap:3px; font-size:13px }
+#batchUnits button { flex:none; background:white; padding-inline:7px; border:1px solid var(--line) }
+#unitScope { margin-right:auto }
+#unitNotice { flex-basis:100%; padding:2px 0 5px }
+#unitNotice:empty { display:none }
+.sheetRow :is(input, select), .fileGroup button { scroll-margin-top:175px }
+#sheetTools strong, #selection { margin-right:auto }
+#selection { min-width:0 }
+#selection:empty { display:none }
+#importActions { flex:none; justify-content:flex-end; padding:12px var(--pad) var(--pad); border-top:1px solid var(--line) }
+#error, #progress { padding:8px var(--pad); margin:0; font-size:13px; max-height:14dvh; overflow:auto; flex:none }
+#error { background:#fff8ee }
+#error:empty { display:none }
+#progress { color:var(--green) }
+#progress progress { display:block; width:100%; height:5px; accent-color:var(--green); margin-bottom:4px }
+.fileGroup { border:1px solid var(--line); border-radius:10px; overflow:clip }
+.fileGroup + .fileGroup { margin-top:12px }
+.fileGroup > .row, .fileGroup > p { margin:0; padding:6px 13px }
+.fileHeader { background:var(--paper) }
+.sheetRow { display:grid; grid-template-columns:minmax(0,1fr) 132px 112px; align-items:center; gap:4px 14px; padding:10px 14px; border-top:1px solid var(--line) }
+.sheetRow > label { font-size:12px; color:var(--muted); margin:0 }
+.sheetRow :is(select,input:not([type=checkbox])), .sheetRow label > span { display:block; margin:2px 0; padding:6px 8px; height:36px; font-size:14px }
+.sheetRow label > span { padding-inline:0 }
+.sheetRow > .sheetName { display:flex; align-items:center; gap:9px; color:var(--ink); font-size:15px; font-weight:550; cursor:pointer }
+.sheetName input { flex:none; accent-color:var(--green); margin:0; width:17px; height:17px; cursor:pointer }
+.sheetRow:not(:has(:checked)) > .sheetName { color:var(--muted); font-weight:400 }
+.sheetRow > .pending, .mapping { grid-column:1 / -1; font-size:13px }
+.mapping summary { color:var(--green); width:fit-content; padding-block:4px }
+.mapping p { margin:3px 0 8px }
+.mapping label { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; gap:12px; padding-block:3px; margin:0; border-top:1px solid var(--line) }
+@media (max-width:570px) {
+  #sourceDialog { padding:14px }
+  #closeSources { min-width:44px }
+  #dialogTitle { font-size:18px }
+  .sheetRow { grid-template-columns:minmax(0,1fr) minmax(0,1fr); padding:7px 12px; gap:0 9px }
+  .sheetRow > .sheetName { grid-column:1 / -1; min-height:42px }
+  .sheetRow :is(select,input:not([type=checkbox])), .sheetRow label > span { height:42px; font-size:16px }
+  .mapping summary { min-height:42px; padding-block:11px }
+  .mapping label { grid-template-columns:minmax(0,2fr) minmax(0,3fr) }
+  .fileGroup > .row { padding:3px 10px }
+  #importActions { gap:3px }
+  #confirm { padding-inline:13px }
+  #archived { flex-wrap:wrap }
+  #displayName, #sourceFilter { font-size:16px }
+}
+
+.actionLog { padding:0 13px 0 34px; margin:9px 0 15px; background:var(--paper); border-radius:9px; font-size:13px; color:var(--green) }
+.actionLog li { padding:7px 0 }
+.actionLog li + li { border-top:1px solid var(--line) }
+.actionLog li::marker { font-variant-numeric:tabular-nums }
+.actionHeading { display:flex; flex-wrap:wrap; gap:0 10px; align-items:baseline }
+.actionHeading strong { color:var(--ink); font-size:14px }
+.actionHeading span:last-child { margin-left:auto }
+
+#checkReport, .adviceBox { padding:12px 14px; border-radius:9px; margin:10px 0; background:var(--paper); line-height:1.7; font-size:13px; font-variant-numeric:tabular-nums }
+#checkReport strong, .adviceBox strong { color:var(--green); font-size:14px }
+#checkReport summary { padding:6px 0 0; color:var(--green); font-weight:550 }
+#checkReport details div, .adviceResult .row { border-top:1px solid #d4e1db; padding:5px 0 }
+.adviceBox .row, .adviceChoices { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center }
+.adviceBox .link { background:white; border:1px solid var(--line); padding:5px 10px }
+.adviceBox label { display:flex; gap:7px; border:0; font-size:13px; min-width:0; cursor:pointer }
+.adviceBox input[type=checkbox] { flex:none; margin:0; width:16px; height:16px; accent-color:var(--green) }
+.adviceChoices { margin-block:6px; max-height:175px; overflow:auto; padding:2px }
+.adviceChoices label { background:white; border-radius:6px; padding:4px 8px }
+.adviceChoices label:has(:disabled) { color:var(--muted); background:none }
+.adviceResult:not(:empty) { margin-top:9px }
+.adviceResult .row > span { margin-right:auto }
+.sheetRow:has(.sheetName input:not(:checked)) > .sheetName { color:var(--muted); font-weight:400 }
+@media(max-width:570px) {
+  #importActions { flex-wrap:wrap; padding-block:7px 10px }
+  #importActions #selection { font-size:12px }
+  .adviceBox, #checkReport { padding:9px 10px }
+  .adviceBox label { display:flex; min-height:38px }
+  .adviceResult .row > span { flex-basis:100% }
+}
+
+#analysisMode { margin-block:10px 6px; padding:9px 12px; border-radius:8px; background:var(--paper) }
+#analysisMode label, .autoAdvice label { display:flex; align-items:center; gap:7px; margin:0; cursor:pointer; min-width:0 }
+#analysisMode input, .autoAdvice input { margin:0; flex:none; width:16px; height:16px; accent-color:var(--green) }
+#analysisMode label { font-size:14px; color:var(--green); font-weight:550 }
+#analysisMode span { display:block; margin-top:3px }
+#analysisStatus { margin:9px 0 5px; font-size:13px; color:var(--green) }
+.autoAdvice { grid-column:1 / -1; padding:7px 10px; background:var(--paper); border-radius:8px; font-size:13px }
+.autoAdvice:empty { display:none }
+.autoAdvice strong { color:var(--green); margin-right:10px }
+.autoAdvice .row { gap:4px 10px; flex-wrap:wrap; padding:4px 0; border-top:1px solid var(--line) }
+.autoAdvice label { font-size:13px }
+.autoAdvice .row > span { margin-right:auto }
+.autoAdvice .link { background:white; border:1px solid var(--line); padding-inline:10px }
+@media(max-width:570px) {
+  .autoAdvice .row > span { flex-basis:100% }
+  .autoAdvice label { min-height:38px }
+  #analysisMode label { min-height:32px }
+}

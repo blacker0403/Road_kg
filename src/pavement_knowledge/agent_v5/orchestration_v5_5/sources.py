@@ -14,11 +14,12 @@ from pavement_knowledge.core.hashing import sha256 as file_hash
 from .. import EMPTY, ROAD
 from .. import data_onboarding as onboarding
 from ..orchestration_v5_4.preflight import isolated
-from ..orchestration_v5_4.sql_artifact import ArtifactStore, _original, ingest_attached
+from ..orchestration_v5_4.sql_artifact import ArtifactStore, ingest_attached
 from ..regional_materials import MaterialScope, add_material, material_file, materials
 from ..workspace_manager import WorkspaceManager, records
 from .tabular import NAMES, SCORES, _key
 from .private_qwen import database
+from .survey_headers import LAYOUT, apply_layout, damage_details, normalize_survey
 from .review import BUSINESS_FIELDS
 from .dossiers import DOSSIER_FIELDS
 from .anchors import EXCERPT_FIELDS
@@ -52,6 +53,9 @@ _COMPARISON = {"评分版本","检测机构","检测单位","检测方法","弯�
                "knowledge_kind","病害编号","事件ID","事件编号","病害类型","损坏类型","部位","病害位置m","发生单元数",
                "调查单元数","发生率阈值%","处治完成日期","检测日期","年度计划纳入状态",
                *(f+"状态" for f in SCORES), *("设计"+f for f in SCORES), *("设计"+f+"单位" for f in SCORES)}
+_PLANNING = {"预算", "年度预算", "年度预算元", "年度预算万元", "五年总预算", "五年总预算万元", "预算元",
+             "预算万元", "单价", "单价元", "参考单价", "工法单价", "单价元/㎡", "单价（元/㎡）", "养护单价",
+             "养护措施", "工法", "养护年份", "二级单位", "结构层类型", "PCI（修补）", "评定等级"}
 _PHYSICAL = {"start_m", "end_m", "segment_length_m", "as_of_year"}
 
 
@@ -75,40 +79,58 @@ def _file(name, data, extensions, mb):
             raise ValueError("请上传完整、未加密的 Office 文件。") from None
 
 
-def _read_table(store, meta):
+def _read_table(store, meta, *, path=None, checked=None):
     if meta.project_id == EMPTY:
         return []
-    path = store.source_path(meta)
-    view = records(_original(path, meta))
-    frame = onboarding._read(path, meta.overrides.get("sheet_name"))[0]
+    path = path or store.source_path(meta)
+    if meta.sheets or file_hash(path) != meta.source_sha256:
+        raise ValueError("请核对原件摘要和工作表绑定。")
+    sheet = meta.overrides.get("sheet_name")
+    layout = meta.overrides.get(LAYOUT)
+    if checked is None:
+        lines = csv_lines(path) if path.suffix.lower() == ".csv" else None
+        formulas = excel_cells(path, sheet, layout=layout) if path.suffix.lower() == ".xlsx" else set()
+        frame = apply_layout(onboarding._read(path,sheet)[0],layout)
+    else:
+        frame, formulas, lines = checked.frame, checked.formulas, checked.lines
+    if lines is not None and len(frame) != len(lines):
+        raise ValueError("无法核对 CSV 记录与原文件行号。")
+    # Normalize the exact frame whose headers, formulas and project ID were checked.
+    # Only numeric bindings and physical coordinates are taken from this view.
+    normalized, repeated = normalize_survey(frame, meta.mapping, meta.overrides, sheet, path, formulas)
+    wanted = {"source_row", *_PHYSICAL, *onboarding.INDICATORS}
+    view = records(normalized[[k for k in normalized if k in wanted]])
+    del normalized
     raw = records(frame)
     if file_hash(path) != meta.source_sha256:
         raise ValueError("读取时原表已变化。")
-    if meta.sheets:
-        raise ValueError("请将各工作表分别导入独立项目。")
-    lines = csv_lines(path) if path.suffix.lower() == ".csv" else None
-    if lines is not None and len(raw) != len(lines):
-        raise ValueError("无法核对 CSV 记录与原文件行号。")
-    formulas = excel_cells(path, meta.overrides.get("sheet_name")) if path.suffix.lower() == ".xlsx" else set()
     check_project_identity(frame, formulas)
     cols = dict(meta.mapping)
-    groups=metric_aliases(frame,onboarding._proposal(frame)[0],_INDICATOR_NAMES,formulas,lines)
+    from .sheet_import import READ_NAMES, finalize_record, read_bindings
+    groups, excluded = read_bindings(frame, meta.mapping, meta.overrides, formulas, lines)
+    # Legacy projects retain their original mapping. Expose the declared engineering
+    # columns for assessment without re-proposing any indicator or changing its basis.
+    read_names = READ_NAMES if "sheet_mapping_v1" in meta.overrides else {
+        **_NAMES, **{k:READ_NAMES[k] for k in ("natural_traffic_veh_per_day", "heavy_vehicle_veh_per_day",
+            "traffic_year", "maintenance_records", "distress_items", "width_m", "area_m2", "segment_id")}}
+    if "sheet_mapping_v1" not in meta.overrides and "路段名称" in frame and "raw_section" not in cols.values():
+        cols["路段名称"] = "raw_section"
     aliases={col for names in groups.values() for col in names}
     latest=max((year for _,year in groups if year),default=None)
     result = []
     for normalized in view:
         index = normalized["source_row"]
         original = raw[index - (1 if path.suffix.lower() == ".parquet" else 2)]
-        record = {k: v for k, v in original.items() if k not in aliases and (
+        record = {k: v for k, v in original.items() if k not in excluded and k not in aliases and (
             k in BUSINESS_FIELDS or k in CONSTRAINT_FIELDS or k in CRITERIA_FIELDS or k in REVIEW_FIELDS or k in DOSSIER_FIELDS or k in EXCERPT_FIELDS
-            or k in EXTERNAL_FIELDS or k in DEFECT_QUANTITIES or k in CONDITION_FIELDS or k in _COMPARISON or (k not in cols and _key(k) in NAMES))}
+            or k in EXTERNAL_FIELDS or k in DEFECT_QUANTITIES or k in CONDITION_FIELDS or k in _PLANNING or k in _COMPARISON or (k not in cols and _key(k) in NAMES))}
         for col, dest in cols.items():
             field, _, year = dest.partition("@")
             if year and str(normalized["as_of_year"]) != year:
                 continue
             if not year and field in _INDICATOR_NAMES and latest and str(normalized["as_of_year"])!=latest:
                 continue
-            key = _NAMES.get(field)
+            key = read_names.get(field)
             if not key:
                 if _key(col) in NAMES:
                     record[col] = original[col]
@@ -116,9 +138,11 @@ def _read_table(store, meta):
             val = original[col]
             if field in _PHYSICAL or field in onboarding.INDICATORS:
                 number = normalized.get(field)
-                if number is not None or (field in _PHYSICAL or str(val).strip() not in
-                        ("未检测", "未提供", "缺测", "未知", "-", "--", "—", "–", "－", "短横线", "空白", "")):
+                if number is not None or field in _PHYSICAL or val is None:
                     val = number
+                elif str(val).strip() not in ("未检测", "未提供", "缺测", "未测", "未知", "无数据",
+                        "缺失", "-", "--", "—", "–", "－", "短横线", "空白", ""):
+                    val = "原值不可用"
             if (index, col) in formulas and val is None:
                 val = "公式结果不可用"
                 record["_formula_missing"] = True
@@ -148,10 +172,16 @@ def _read_table(store, meta):
                     value=number
             record[name]=value
         record.setdefault("年份", normalized["as_of_year"])
-        file_line = lines[index - 2] if lines is not None else index
+        file_line = lines[index - 2] if lines is not None else index + (layout["rows"]-1 if layout else 0)
         record["文件物理行号"]=file_line
         record.setdefault("原表行号", file_line)
         record["行号"] = record.get("行号") or str(file_line)
+        finalize_record(record, original, meta.overrides, latest, normalized["as_of_year"])
+        record.pop("_repeat_verified",None)
+        if index in repeated:
+            record["_repeat_verified"] = True
+        if layout:
+            damage_details(record, original, meta.overrides)
         result.append(record)
     return result
 
@@ -201,6 +231,8 @@ class Sources:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.manager = WorkspaceManager(isolated(projects_root or self.root/"projects"))
         self.store = ArtifactStore(self.root/"attachments")
+        from .multi_source import ImportStore
+        self.imports = ImportStore(self)
         self.index = isolated(self.root/"materials.sqlite3")
         with database(self.index) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS material_seals(pid TEXT, id TEXT, source_sha TEXT,
@@ -209,11 +241,22 @@ class Sources:
     def metadata(self, pid):
         if pid == ROAD:
             raise ValueError("此入口只读取本工作区已导入的项目。")
-        return self.manager.get_project(pid)
+        if pid == EMPTY:
+            return self.manager.get_project(pid)
+        base = self.manager.imported_metadata(pid)
+        if base.deleted_at:
+            raise KeyError("项目已移至回收站。")
+        return self.imports.active(base)
 
     def describe(self, meta):
+        from .multi_source import manifest, public_sources
         extra = meta.history_coverage.get("raw_attached", {})
+        data = manifest(meta)
+        sources = public_sources(meta)
+        quality = data["quality"] if data else dict(input_rows=sum(s["row_count"] for s in sources),
+                                                    duplicates=0,conflicts=0,merged_rows=0,pending=0)
         return dict(project_id=meta.project_id, display_name=meta.display_name or "无项目咨询",
+                    data_version=meta.data_version, sources=sources, quality=quality,
                     years=extra.get("years", meta.years), sheet_name=meta.overrides.get("sheet_name"),
                     unit_count=meta.history_coverage.get("observations", meta.unit_count)
                                + meta.import_issues.get("excluded_observations", 0),
@@ -226,7 +269,7 @@ class Sources:
                 continue
             meta = self.manager.imported_metadata(path.parent.name)
             if not meta.deleted_at:
-                items.append(self.describe(meta))
+                items.append(self.describe(self.imports.active(meta)))
         return items
 
     def import_project(self, filename, content, display_name, stake_unit, sheet_name=None):
@@ -291,4 +334,7 @@ class Sources:
         return meta, revision, document, sources
 
     def read_rows(self, meta):
+        if meta.overrides.get("union_v1"):
+            self.imports.verify(meta)
+            return self.imports.cached(meta, "rows")
         return _read_table(self.store, meta)

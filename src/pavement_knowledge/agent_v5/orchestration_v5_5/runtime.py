@@ -26,7 +26,11 @@ from .scope import select
 from . import commission_actions, incident_scope, tradeoffs
 from .routing import label_references, route, scope_issue, selected_documents, topic
 from .private_qwen import InferenceError
-from .sources import Sources, file_hash
+from .sources import Sources
+from .multi_source import add_trace, public_sources
+from .project_assessment import assess, followup_summary, is_observation
+from .workbench_tools import (ANALYSIS, INVENTORY, PLANNING, TITLES, Call, WorkbenchQwen,
+                              assessment_advice, local_focus, local_task, record_action, selection_context)
 from .tabular import analyze_table, observation_rows
 from .worksheet import analyze_worksheet
 from .scenario_checks import analyze_scenarios
@@ -198,7 +202,8 @@ class Assistant(Sources):
         if meta.data_version != session["data_version"]:
             raise ValueError("项目版本已变化，请开启新对话。")
         result = dict(session_id=sid, project_id=pid, source_revision=rev, answer="", delivery_status="partial",
-                      evidence=[], artifacts=[], warnings=[], steps=[], model_used=False, local_only=False)
+                      evidence=[], artifacts=[], warnings=[], steps=[], model_used=False, local_only=False,
+                      actions=[], model_calls=0, thinking_requested=False, reasoning_tokens=None)
         warnings, steps, evidence = result["warnings"], result["steps"], result["evidence"]
         screened = screen(message)
         if not screened.allowed:
@@ -214,15 +219,48 @@ class Assistant(Sources):
         all_rows = rows
         # Partition before resolving project scope and before any observation tool.
         # Preserve all labels for redaction even when a row is not a measurement.
-        rows = [r for r in all_rows if str(r.get("knowledge_kind","")).strip().lower()!="model_prediction"]
+        rows = [r for r in all_rows if is_observation(r)]
         if len(rows)<len(all_rows):
-            warnings.append(f"原件中另有{len(all_rows)-len(rows)}条模型预测，未计入原表实测，也未作为计价或推演基期。")
+            warnings.append(f"原件中另有{len(all_rows)-len(rows)}条模型预测或补值，未计入原表实测，也未作为计价或推演基期。")
         offset, requests = topic(label_references(requests,attachments))
         thread = session["turns"][offset:]
         if offset and not thread:
             steps.append("已切换问题，保留原对话，本轮重新确定范围和条件。")
+        # Scoping remains local. Changing the deliverable must not silently widen a
+        # previously requested route, year or lane. Explicit new topics reset both.
         selection = select(requests, rows)
         requests = selection.active
+        previous = thread[-1]["result"] if thread else {}
+        previous_task = previous.get("task")
+        aliases = aliases_for(meta, all_rows, attachments, requests)
+        fault = None
+        native = isinstance(self.client, WorkbenchQwen)
+        task = local_task(requests[-1], previous_task)
+        call = Call(task, "followup" if thread else "new", focus=local_focus(requests[-1]))
+        if native and (not rows or selection.rows):
+            prompt = [project_text(text, aliases) for text in requests]
+            try:
+                call = self.client.choose(selection_context(prompt, previous_task, len(rows), len(attachments)),
+                                          sid, session["revision"]+1, result)
+                result["model_used"] = True
+                steps.append("Qwen 通过原生函数调用选择了"+TITLES[call.tool]+"。")
+            except InferenceError as exc:
+                fault = str(exc)
+                result["local_only"] = True
+                warnings.append(_explain_error(fault))
+                steps.append("未取得有效的模型工具调用，改用本地任务判断。")
+        is_report = call.tool in (INVENTORY, PLANNING)
+        task_start = max(offset, previous.get("task_start", offset))
+        changed = (previous_task != call.tool and (is_report or previous_task in (INVENTORY,PLANNING)))
+        if thread and (changed or (call.key and call.relation == "new")):
+            task_start = session["revision"]
+            steps.append("按最新问题切换核算任务，保留已指定的检测范围。")
+        result.update(task=call.tool, task_start=task_start)
+        if is_report or task_start == session["revision"]:
+            requests = [requests[-1]]
+        elif task_start > offset:
+            requests = select(requests[task_start-offset:] or requests[-1:], rows).active
+        thread = session["turns"][task_start:]
         event = incident_scope.intersect(requests,selection.rows)
         interval = selection.constraints.get("interval")
         independent = None
@@ -245,7 +283,10 @@ class Assistant(Sources):
                     independent = declared_comparison(requests[0], interval)
                 if not independent:
                     result.update(delivery_status="blocked_missing_data", local_only=True, answer="".join(warnings)+note)
-                    self.history.publish(session, message, result, [])
+                    with self.imports.locked():
+                        if self.snapshot(pid)[1] != rev:
+                            raise ValueError("作答期间资料发生变化。")
+                        self.history.publish(session, message, result, [])
                     return result
                 warnings.append(note)
                 steps.append("仅比较本轮明确陈述的情景，未借用项目实测值。")
@@ -267,7 +308,31 @@ class Assistant(Sources):
         if selection.scope_note:
             warnings.append(selection.scope_note)
         tools = [(incident_scope.TITLE,_validate(event_report))] if event is not None else []
-        if independent:
+        report, reused = None, False
+        if is_report:
+            # A scoped assessment is reusable only with a matching immutable receipt.
+            # Never infer the scope from counts (two directions may have equal lengths).
+            title = TITLES[call.tool]
+            same_task = previous_task == call.tool and previous.get("source_revision")==rev
+            scope = encode(selection.constraints)
+            if same_task and event is None and not selection.scope_note and not gaps:
+                old = next((a for a in previous.get("artifacts",[]) if a["title"]==title),None)
+                if old:
+                    payload = self.artifact(old["artifact_id"],sid)
+                    audit = payload.get("assessment",{})
+                    if audit.get("scope")==scope and audit.get("verified") and payload["source_revision"]==rev:
+                        report = dict(applicable=True,complete=True,rows=payload["rows"],
+                                      evidence=audit["evidence"],warnings=audit["warnings"])
+                        reused = True
+                        steps.append("已核验上轮结果摘要与范围，复用同一份核查表。")
+            if not reused:
+                report = assess(rows, planning=call.tool==PLANNING, material_count=len(attachments),
+                                sources_info=public_sources(meta))
+                steps.append("逐项核对有效分母、定位条件、同址相邻年记录和规划输入。")
+            if reused or call.focus != "overview":
+                report["summary"] = followup_summary(report,planning=call.tool==PLANNING,focus=call.focus)
+            tools.append((title, _validate(report)))
+        elif independent:
             tools.append(("工法与分期条件对照",_validate(independent)))
         elif rows or event is None:
             table_rows = rows
@@ -304,7 +369,8 @@ class Assistant(Sources):
             evidence_brief[title] = {"完成子任务": value["complete"], **value["evidence"]}
             if value["rows"] or (value["complete"] and value["evidence"]):
                 key = f"E{len(evidence)+1}"
-                steps.append(f"{title}，生成 {len(value['rows'])} 行。")
+                if not reused:
+                    steps.append(f"{title}，生成 {len(value['rows'])} 行。")
                 evidence.append(dict(id=key, title=title, summary=summary[:420], source_revision=rev,
                                      source_sha256=meta.source_sha256, material_hashes=[m["sha256"] for m in attachments]))
                 if value["rows"]:
@@ -313,7 +379,11 @@ class Assistant(Sources):
                          source_file=meta.source_file, sheet=meta.overrides.get("sheet_name"), evidence_id=key)))
         for title, value in tools:
             publish_item(title,value)
-        aliases = aliases_for(meta, all_rows, attachments, requests)
+        if report and not reused:
+            for title,payload in tables:
+                if title==TITLES[call.tool]:
+                    payload["assessment"] = dict(scope=scope, evidence=report["evidence"], warnings=report["warnings"],
+                            verified=report["complete"] and event is None and not selection.scope_note and not gaps)
         projected = [project_text(text, aliases) for text in requests]
         context = {"委托": projected[0], "已补充的用户条件（后者优先）": projected[1:],
                    "本地计算摘要（指标仅统计有效值）": project_evidence(evidence_brief),
@@ -344,24 +414,46 @@ class Assistant(Sources):
         context["前轮已问"] = [project_text(t["result"]["clarification"],aliases) for t in thread
                                if t["result"].get("clarification")][-4:]
         handoff = task_handoff.Handoff()
-        if (rows and not constraint_issue and len(rows)<=50000
+        if (not is_report and rows and not constraint_issue and len(rows)<=50000
                 and not route(requests,"").table_only):
             handoff=task_handoff.prepare(projected,rows, provisional=bool(selection.scope_note))
             handoff.describe(context)
         required_job=handoff.required
-        decision, fault = None, None
-        if self.client:
+        if is_report:
+            offered = assessment_advice(report, call.tool==PLANNING)
+            # Keep all coverage facts and warnings. Omit optional advice already
+            # delivered on this revision, even when inventory changes to planning.
+            given = {t["result"].get("advice_key") for t in session["turns"][offset:]
+                     if t["result"].get("source_revision")==rev}
+            context["可选意见"] = {k:v for k,v in offered.items() if k=="check" or k not in given}
+            context["仍可询问"] = may_ask = False
+            context.pop("备选问题", None)
+            context.pop("判读任务", None)
+        decision = None
+        if native and call.key and is_report and (call.focus != "overview" or len(context["可选意见"])==1):
+            steps.append("已按模型所选重点完成核查，直接交付核验结果，未重复调用模型整理。")
+        elif self.client and not fault and (not native or call.key):
             try:
-                decision = self.client.decide(context, sid, session["revision"]+1)
+                if native:
+                    decision = self.client.conclude(context, sid, session["revision"]+1, result, call)
+                else:
+                    result["model_calls"] += 1
+                    decision = self.client.decide(context, sid, session["revision"]+1)
                 result["model_used"] = True
                 steps.append("Qwen 根据核算摘要整理答复。")
             except InferenceError as exc:
                 fault = str(exc)
-                warnings.append(_explain_error(fault))
-                result["local_only"] = True
-        else:
+                if native and call.key:
+                    warnings.append("模型已选用工具，答复整理未完成。"+_explain_error(fault))
+                else:
+                    warnings.append(_explain_error(fault))
+                result["local_only"] = not result["model_used"]
+        elif not self.client:
             result["local_only"] = True
             steps.append("离线核算，未调用模型。")
+        elif not fault:
+            result["local_only"] = True
+            steps.append("未匹配项目原表，仅在本地核对本轮独立情景。")
         if decision and decision.primary and decision.primary in context.get("可作主项的成果",[]):
             # Order verified deliverables only. The model cannot change any cell or
             # promote a draft's status by choosing it as the main subject.
@@ -424,12 +516,19 @@ class Assistant(Sources):
             value=_validate(comparison.render(getattr(decision,"axis",""),sheet_receipt["evidence_id"]))
             publish_item(tradeoffs.TITLE,value)
             steps.append("先按整套约束筛选，再逐项计算各方案与可行最优值的差距。")
+        record_action(result, call, fault=fault, reused=reused, complete=bool(evidence) or not rows,
+                      summary="、".join(f"{title} {len(p['rows'])} 行" for title,p in tables)
+                              or "没有可发布的项目结果表。")
         prior=thread[-1]["result"] if thread else None
+        # Compare the same table schema in both turns, including provenance.
+        # The separate source index and review ledger are never business deltas.
+        if not reused:
+            add_trace(self.imports, meta, rows, tables, result)
         # Deltas are a separate local view. They never become an input to later computation.
         if prior and prior.get("source_revision")!=rev:
             summaries.insert(0,"资料版本已更新，按当前原件重算。前后结果来自不同资料，不作为同源变更比较。")
-        elif prior and prior.get("artifacts") and tables:
-            before=[z for z in prior["artifacts"] if z["title"]!="与上轮差异"]
+        elif not is_report and prior and prior.get("artifacts") and tables:
+            before=[z for z in prior["artifacts"] if z["title"] not in ("与上轮差异","检测范围来源索引","多表归并复核")]
             old={z["title"]:self.artifact(z["artifact_id"],sid)["rows"] for z in before}
             delta=compare_turns(old, {title:payload["rows"]for title,payload in tables})
             if delta["rows"]:
@@ -467,9 +566,11 @@ class Assistant(Sources):
         if not evidence_brief and not constraint_issue:
             # No model or fallback provider can turn missing observations into a site finding.
             parts.append(brief.choices["consult"])
-        elif (guide and guide.explanation and guide.explanation != brief.choices.get("check")
+        elif (guide and guide.explanation and guide.explanation != context.get("可选意见",{}).get("check")
               and not (review_actions.TITLE in by_title and guide.explanation==brief.choices.get("consult"))):
             parts.append(guide.explanation)
+            if is_report:
+                result["advice_key"] = next((k for k,v in offered.items() if v==guide.explanation), None)
         if guide and guide.withheld:
             steps.append("数值以本地复算表为准，未引用模型生成的定量描述。")
         if selection.scope_note:
@@ -478,7 +579,9 @@ class Assistant(Sources):
         if conditional:
             parts.append(conditional["summary"])
         parts = [*summaries, *parts]
-        if guide and guide.question:
+        if is_report and report["complete"] and not (fault or scope_warnings or selection.scope_note):
+            status = "delivered"
+        elif guide and guide.question:
             status = "needs_clarification"
         elif guide and (decision.outcome == "clarify" or not guide.explanation):
             status = "partial"
@@ -492,9 +595,21 @@ class Assistant(Sources):
             status = "blocked_missing_data"
         if not parts:
             parts.append("本次未取得可核查结果。请导入带路线、年份及桩号的检测表，或给出可计算的情景条件。")
-        if self.snapshot(pid)[1] != rev or (meta.source_sha256 and file_hash(self.store.source_path(meta)) != meta.source_sha256):
-            raise ValueError("作答期间资料发生变化，本轮未发布，请按最新资料重新核对。")
+        if reused:
+            # Keep old downloads and their digests. Verify every auxiliary table too.
+            for item in previous["artifacts"]:
+                if item["title"] != TITLES[call.tool]:
+                    prior_table = self.artifact(item["artifact_id"],sid)
+                    if prior_table["source_revision"]!=rev:
+                        raise ValueError("复用表与本轮资料版本不一致。")
+            result["artifacts"] = previous["artifacts"]
+            result["evidence"].extend(e for e in previous["evidence"] if e["title"]!=TITLES[call.tool])
+            tables = []
         result.update(answer="\n\n".join(parts), delivery_status=status,
                       warnings=list(dict.fromkeys(warnings)), model_error=fault)
-        self.history.publish(session, message, result, tables)
+        with self.imports.locked():
+            if self.snapshot(pid)[1] != rev:
+                raise ValueError("作答期间资料发生变化，本轮未发布，请按最新资料重新核对。")
+            self.imports.verify(meta)
+            self.history.publish(session, message, result, tables)
         return result

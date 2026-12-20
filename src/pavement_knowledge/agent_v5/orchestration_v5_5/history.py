@@ -70,7 +70,7 @@ class History:
 
     def list(self, pid):
         with database(self.path) as db:
-            return [dict(r) for r in db.execute("""SELECT session_id,project_id,title,updated_at FROM sessions
+            return [dict(r) for r in db.execute("""SELECT session_id,project_id,data_version,title,updated_at FROM sessions
                     WHERE project_id=? ORDER BY updated_at DESC,rowid DESC""", (pid,))]
 
     def read(self, sid):

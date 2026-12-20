@@ -16,8 +16,14 @@ _ROAD = re.compile(r"(?<![A-Za-z0-9])[GS]\d{1,6}(?!\d)",re.I)
 
 def aliases_for(meta, rows, attachments, requests):
     named = {v: "当前项目" for v in (meta.project_id, meta.display_name, meta.source_file) if v}
+    for item in meta.history_coverage.get("source_union",{}).get("sources",()):
+        for value in (item.get("filename"),item.get("sheet_name"),item.get("identity")):
+            if value:
+                named[value] = "检测来源"
+    if meta.overrides.get("sheet_name"):
+        named[meta.overrides["sheet_name"]] = "检测工作表"
     prompt = "\n".join(requests).casefold()
-    for attr, prefix in (("路线","线路"),("管理段","区段"),("地区","片区"),("行号","记录"),("资料号","资料")):
+    for attr, prefix in (("路线","线路"),("管理段","区段"),("地区","片区"),("行号","记录"),("原行号","原记录"),("路段名称","路段"),("二级单位","管养机构"),("资料号","资料")):
         values = {str(r[attr]).strip() for r in rows if r.get(attr)}
         selected = sorted(v for v in values if len(v)>=2 and not v.isdecimal() and v.casefold() in prompt)
         named.update({v:f"{prefix}{i}" for i,v in enumerate(selected,1)})
