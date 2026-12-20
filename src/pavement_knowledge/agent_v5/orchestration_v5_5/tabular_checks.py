@@ -3,6 +3,8 @@ from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 import re
 
+from .review_scope import completed_projects
+
 
 def precision_plan(question, fields):
     """Bind a precision to the named fields in its clause."""
@@ -66,7 +68,7 @@ def direction_checks(rows, fields, dimensions, units, warnings):
 
 def field_checks(question, data, details, fields, present, warnings):
     notes = []
-    if "已完工" in question:
+    if completed_projects(question):
         unknown = sum(not r.get("完工状态") for r in data)
         if unknown:
             notes.append(f"{unknown}条缺完工状态，检测年份不能证明已完工，待核项目台账或验收记录。")

@@ -20,6 +20,7 @@ from .tabular_comparisons import (
 )
 
 from .scope import declared_interval
+from .review_scope import completed_projects, observation_text
 from .row_selection import compile_selection
 from .station_anchors import FIELDS as STATION_FIELDS
 from .score_limits import named_limit
@@ -570,7 +571,7 @@ def observation_rows(question, rows):
     Keep source dictionaries intact. A condition named for one option cannot
     narrow the data for every other alternative.
     """
-    plan = compile_selection(question.upper(), _PREDICATE)
+    plan = compile_selection(observation_text(question).upper(), _PREDICATE)
     if plan.issue:
         return []
     if not plan.categories or plan.owner:
@@ -617,6 +618,7 @@ def _matches(row, predicates, warnings, use_any):
 
 
 def _detail(rows, text, fields, warnings, *, selected=None):
+    completion = completed_projects(text)
     plan = compile_plan(text, fields)
     presence = column_selection(text, FIELDS)
     if plan.all_valid and presence:
@@ -699,7 +701,7 @@ def _detail(rows, text, fields, warnings, *, selected=None):
             if not presence.matches(r):
                 continue
             r[presence.field+"填报"] = "已填" if presence.filled else "未填"
-        if "已完工" in text:
+        if completion:
             status = r.get("完工状态")
             if status and status not in ("已完工", "完工", "已竣工", "竣工"):
                 continue
@@ -822,7 +824,7 @@ def _detail(rows, text, fields, warnings, *, selected=None):
 def analyze_table(question: str, rows: list[dict], *, instructions: str = "", filters: dict | None = None, bound_scope: bool = False,
                   bound_interval: tuple[float, float] | None = None, provisional: bool = False) -> dict:
     """Tabulate already-authorized rows. Spatial filters select overlapping whole records."""
-    selection = compile_selection(question.upper(), _PREDICATE)
+    selection = compile_selection(observation_text(question).upper(), _PREDICATE)
     q = selection.text
     # Later corrections replace an earlier operation, while contextual follow-ups add constraints.
     lines = [line.strip() for line in q.splitlines() if line.strip()]

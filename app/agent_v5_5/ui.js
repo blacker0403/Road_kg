@@ -101,7 +101,11 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("入选组合")) {
+  if (columns.includes("基准判断") && columns.includes("证据性质")) {
+    first = ["类型","设施","行号","年份","基准判断","关联状态","关联记录数","前期行号","方向","起点m","终点m","关联设施","重叠m","证据性质"];
+  } else if (columns.includes("临界年均降幅")) {
+    first = ["来源","情景年份","界值指标","界值分","临界年均降幅","同组近界","边界状态","指标","下界","上界","推迟年数"];
+  } else if (columns.includes("入选组合")) {
     first = ["区间","方案","入选组合","试算费用万元","恢复后分","有效提升分","起点分","指标","长度公里","同段被支配"];
   } else if (columns.includes("触阈判定")) {
     first = ["情景","指标","情景年份","年末值","触阈规则","判据界值分","触阈判定","区间首次满足年","首次满足分","算式"];
@@ -165,7 +169,7 @@ function reviewJump(item, box) {
     ["预测指标覆盖与检测条件复核","覆盖与条件"],["空间覆盖与插补核查","缺段与插补"],["同址病害与指标跟踪","病害跟踪"],
     ["抗滑介入时点与折现对照","介入时点"],["逐项追档与补测队列","补测队列"],
     ["现场排查与处置约束","排查约束"],["逐段判据与分向需求","分向判据"],["养护等待期轨迹与累计损失","等待损失"],
-    ["主项逐段复核","主项复核"],["补充陈述与原表对照","口述对照"],["项目取舍与分期核查","项目取舍"]]).get(item.title);
+    ["跨期基准与外部条件复核","基准复核"],["主项逐段复核","主项复核"],["补充陈述与原表对照","口述对照"],["项目取舍与分期核查","项目取舍"]]).get(item.title);
   if (!target || !label) return null;
   const jump = element("button", "查看"+label+" ↓", "worksheetJump");
   jump.onclick = () => {

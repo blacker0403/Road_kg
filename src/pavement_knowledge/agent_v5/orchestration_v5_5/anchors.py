@@ -205,6 +205,23 @@ def _crosswalk(question, quote, rows, label, output, statements, warnings):
     """
     if not rows or not quote:
         return
+    inventory = any(k in question for k in ("指标类别","缺失类别","指标项","指标清单","应检项目"))
+    if inventory:
+        # A positive match for a method-only statement. Longer passages may
+        # carry additional obligations, even without Latin indicator codes.
+        methods = re.fullmatch(
+            r"(?:(?:路面|沿线设施|公路|桥涵|隧道|路基)(?:技术状况)?(?:调查|检测)?)?"
+            r"(?:可|宜|应)?采用(?:人工调查|自动化检测)(?:(?:或|和|、)(?:人工调查|自动化检测))?(?:方式|方法)?[。.]?",
+            quote.strip())
+        if methods:
+            statements.append("所给节选只说明调查方式，未列出可逐项核对的指标清单。"
+                              "原表缺值与规范要求缺项分开记录，不能据此认定类别缺失或全部覆盖。")
+            warnings.append("请补齐适用对象和规定应检项目的原文。")
+            for field in SCORES:
+                if any(field in row for row in rows):
+                    valid = sum(_score(row,field) is not None for row in rows)
+                    output.append({"类型":label,"核对事项":"指标类别与调查方式","指标":field,
+                                   "有效记录数":valid,"未取得有效值数":len(rows)-valid,"类别要求":"未能据此确定"})
     if "泛油" in quote and "面积" in quote and "泛油" in question:
         base = sum("沥青" in _text(r.get("路面")) for r in rows)
         areas = sum(any((v:=_number(r.get(k))) is not None and v>=0 for k in ("泛油面积㎡","泛油面积m2")) for r in rows)

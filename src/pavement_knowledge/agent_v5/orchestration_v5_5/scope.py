@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+from .review_scope import baseline_requested, observation_text
+
 
 _ROUTE = re.compile(r"(?<![A-Z0-9])([GS]\d{1,6})(?!\d)", re.I)
 _DIRECTION = re.compile(r"上行|下行|全幅")
@@ -300,7 +302,9 @@ def select(requests, rows):
     requested_years=set()
     original_years=None
     unresolved=set()
-    for i, text in enumerate(active):
+    # Event coordinates are an overlay, never a replacement for the survey boundary.
+    survey = [observation_text(t, review=True) for t in active] if baseline_requested("\n".join(active)) else active
+    for i, text in enumerate(survey):
         current,extra,conflicts,alt = _filter(text, bool(i),requested_years)
         if "interval" in current:
             alternative = alt

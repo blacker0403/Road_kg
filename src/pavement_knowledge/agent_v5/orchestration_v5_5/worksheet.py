@@ -1131,7 +1131,7 @@ def _statistics(kind, out, warnings):
         stats["comparisons"] = [{"id":i,**{k:r[k] for k in aggregate_fields[kind] if k in r}}
                                 for i,r in enumerate(out[:12],1)]
     if kind=="衰减区间":
-        stats["separate_count"] = sum(r.get("下界") is None for r in out)
+        stats["separate_count"] = sum("推迟年数" not in r for r in out)
     return stats
 
 

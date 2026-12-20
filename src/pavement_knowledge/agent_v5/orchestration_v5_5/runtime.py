@@ -10,6 +10,7 @@ from .. import EMPTY
 from ..orchestration_v5_4.preflight import isolated
 from ..orchestration_v5_4.privacy import screen
 from .anchors import analyze_anchors
+from .baseline_review import TITLE as BASELINE_TITLE, analyze_baseline
 from .alternatives_matrix import analyze_alternatives
 from .history import History, encode
 from .observation_coverage import TITLE as COVERAGE_TITLE, analyze_coverage
@@ -83,7 +84,7 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
     for title, tool in (("工作单与情景试算", analyze_worksheet), ("分段费用与方案对照", analyze_unit_scenarios),
                         ("年度资金约束与分配", funding_choices), (SERVICE_TITLE, analyze_service_horizon),
                         ("基准与假设对照", analyze_scenarios), ("委托假设核验", analyze_closed_scenarios),
-                        ("跨期变化与情景取舍", analyze_longitudinal), (DELAY_TITLE, analyze_delay), ("通行与施工安排对照", analyze_operations),
+                        (BASELINE_TITLE, analyze_baseline), ("跨期变化与情景取舍", analyze_longitudinal), (DELAY_TITLE, analyze_delay), ("通行与施工安排对照", analyze_operations),
                         ("工法与分期条件对照", analyze_alternatives), (PROGRAM_TITLE, analyze_program),
                         (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision), (CLAIM_TITLE, analyze_claims),
                         (CRITERIA_TITLE, analyze_criteria), (INVESTIGATION_TITLE, analyze_investigation),

@@ -107,3 +107,12 @@ def test_attribute_conflict_cannot_split_a_duplicate_into_two_comparable_samples
 def test_same_station_with_changed_surface_does_not_create_a_change_score():
     r=run("针对各段比较养护时机。",[sample(0,2028,路面="沥青"),sample(0,2029,路面="水泥")])
     assert r["rows"][-1]["PCI年变化分"] is None
+
+
+def test_grade_impact_distinguishes_missing_inspection_from_late_entry():
+    r=run("请核查缺测指标对当年等级判定的影响和补测需要。按PCI和RQI逐项列出。",[
+          sample(PCI=0,RQI="-"),sample(1,PCI="未检测"),sample(2)])
+    a,b,c = r["rows"]
+    assert "RQI" in a["当年评定影响"] and "PCI" not in a["当年评定影响"]
+    assert "PCI" in b["当年评定影响"] and "缺项" in b["当年评定影响"]
+    assert "无缺项" in c["当年评定影响"] and "未检" in r["summary"] and "追录" in r["summary"]

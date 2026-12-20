@@ -311,6 +311,9 @@ def review_decision(question, rows, *, followups=(), instructions=""):
         if intent.quality:
             missing = [k for k in assessed if item.get(k) is None]
             item["判读缺项"] = "、".join(missing) or "无"
+            if "等级" in text or "评定" in text:
+                item["当年评定影响"] = ("、".join(missing)+"缺项，如属必需项则对应结论待核，其他有效分项保留"
+                                        if missing else "所核分项无缺项，原等级仍核依据")
             item["需补测或查原件"] = "、".join(missing) or "所查分项有值，核评分和检测记录"
             if principal in _SCORES:
                 item["主判依据"] = principal + ("有值" if item.get(principal) is not None else "缺测")
@@ -342,6 +345,10 @@ def review_decision(question, rows, *, followups=(), instructions=""):
         _quality_findings(rows, data, assessed, notes)
         notes.append("缺测原因先对照调查计划、设备日志和原始记录。未实施要补测，已测未录入先追档。"
                      "相邻段只作排查线索，不代填本段。等级限值和评分依据未核清前不直接调级。")
+        if "等级" in text or "评定" in text:
+            notes.append("当年必需项未检时保留缺测标志，补测注明实际日期，不能倒填为当年实测。"
+                         "已测未录时先核同年同址底稿和批次，核准后追录并重算原年度等级，保留前后版本。"
+                         "缺项能否改变等级及影响幅度取决于适用公式、权重和分档边界。")
         if omitted:
             notes.append("按本轮委托口径，"+"、".join(omitted)+"不参与本次判级，缺测不阻断该项判断。专项评价仍需对应实测。")
         if "其他路段" in text:

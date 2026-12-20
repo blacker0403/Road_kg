@@ -25,6 +25,7 @@ from .anchors import EXCERPT_FIELDS
 from .review_actions import FIELDS as REVIEW_FIELDS
 from .investigation import CONSTRAINT_FIELDS
 from .observation_coverage import CONDITION_FIELDS
+from .baseline_review import EXTERNAL_FIELDS
 from .criteria import EXTRA_FIELDS as CRITERIA_FIELDS
 from .defect_costs import FIELDS as DEFECT_QUANTITIES
 from .import_checks import csv_lines, excel_cells, metric_aliases, unit_hints
@@ -88,7 +89,7 @@ def _read_table(store, meta):
         original = raw[index - (1 if path.suffix.lower() == ".parquet" else 2)]
         record = {k: v for k, v in original.items() if k not in aliases and (
             k in BUSINESS_FIELDS or k in CONSTRAINT_FIELDS or k in CRITERIA_FIELDS or k in REVIEW_FIELDS or k in DOSSIER_FIELDS or k in EXCERPT_FIELDS
-            or k in DEFECT_QUANTITIES or k in CONDITION_FIELDS or k in _COMPARISON or (k not in cols and _key(k) in NAMES))}
+            or k in EXTERNAL_FIELDS or k in DEFECT_QUANTITIES or k in CONDITION_FIELDS or k in _COMPARISON or (k not in cols and _key(k) in NAMES))}
         for col, dest in cols.items():
             field, _, year = dest.partition("@")
             if year and str(normalized["as_of_year"]) != year:

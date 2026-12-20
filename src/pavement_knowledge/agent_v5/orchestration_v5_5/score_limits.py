@@ -10,6 +10,7 @@ _VALUE = r"(\d{1,3}(?:\.\d{1,8})?)(?![\d.%％])"
 _OP = r"(不高于|低于或等于|小于等于|严格低于|低于|小于|<=|≤|<)"
 _EXPLICIT = re.compile(r"("+_FIELD+r")(?:值|得分)?"+_OP+_VALUE)
 _NAMED = re.compile(r"("+_FIELD+r")?(?:养护|决策|养护决策|触发)?阈值(?:统一为|采用|设为|调整为|改为|取|定为|为|是|[=:：])"+_VALUE)
+_REACH = re.compile(r"("+_FIELD+r")(?:降至|降到|达到)"+_VALUE+r"分?(?:设为|作为|为)(?:风险|断崖|预警|干预|养护)?阈值")
 _CLOSED = {"不高于","低于或等于","小于等于","<=","≤"}
 
 
@@ -43,6 +44,9 @@ def named_limit(text, metric, *, projection=False):
                 if last:
                     last = ScoreLimit(last.value,comparison)
         if projection:
+            for field, number in _REACH.findall(line):
+                if field == metric:
+                    values.add(ScoreLimit(Decimal(number), True))
             for field, op, number in _EXPLICIT.findall(line):
                 if field == metric:
                     values.add(ScoreLimit(Decimal(number), op in _CLOSED))

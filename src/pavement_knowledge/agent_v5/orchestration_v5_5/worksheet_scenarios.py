@@ -1,11 +1,14 @@
 """Explicit arithmetic scenarios in user-supplied prose. No tools or model calls."""
 from __future__ import annotations
 
+from collections import defaultdict
 import itertools
 import math
 import re
 from decimal import Decimal
 
+from .diagnosis import _basis, _score, _year
+from .score_limits import named_limit
 from .worksheet import _changed, _fmt, _lookup, _num
 
 N = r"(\d+(?:\.\d+)?)"
@@ -42,6 +45,46 @@ def _capacity(data, text, params, notes, out, warnings):
     return True
 
 
+def _inverse_boundary(series, text, metric, notes):
+    """Solve S0 - t*d = b. Crossing time remains unidentified without a rate."""
+    bound = named_limit(text,metric,projection=True)
+    if bound is None:
+        return
+    groups = defaultdict(list)
+    for row, annual in series:
+        current = _score(row,metric)
+        if current is None:
+            for item in annual:
+                item.update(界值指标=metric,界值分=bound.value,边界状态="同口径基期值待核")
+            continue
+        score = Decimal(str(current))
+        gap = max(Decimal(0),score-bound.value)
+        state = ("基期已低于界值" if score<bound.value else
+                 "严格低于需超过临界降幅" if bound.inclusive is False else
+                 "基期等于界值" if score==bound.value else "到达界值的临界降幅")
+        for item in annual:
+            item.update(界值指标=metric,界值分=bound.value,界值指标基期分=score,边界状态=state,
+                        临界年均降幅=gap/item["推迟年数"],同组近界="不排序")
+        group = tuple(row.get(k) for k in ("年份","路线","管理段","地区","方向","车道"))
+        groups[group,_basis(row,metric)].append((gap,annual))
+    nearest = []
+    for members in groups.values():
+        if len(members)<2:
+            continue
+        smallest = min(gap for gap,_ in members)
+        for gap,annual in members:
+            if gap==smallest:
+                nearest.append(str(annual[0]["来源"]))
+            for item in annual:
+                item["同组近界"] = "是" if gap==smallest else "否"
+    notes.append(f"{metric}按委托界值{_fmt(bound.value)}分逆算，临界年均降幅为基期分超出界值的正差除以延后年数，"
+                 "基期不高于界值按零列示，单位为分/年。严格低于时须区分等号。")
+    if nearest:
+        names = "、".join(nearest[:8]) + ("等" if len(nearest)>8 else "")
+        notes.append(f"同年同组有效记录中，{names}所需降幅最小，优先核验。")
+    notes.append("逆算只说明到界条件，不能确定实际触阈顺序。")
+
+
 def _bounds(data, params, text, notes, out, warnings):
     metric, low, high, start, end = params
     low, high = _num(low),_num(high)
@@ -50,24 +93,50 @@ def _bounds(data, params, text, notes, out, warnings):
     growth = re.search(r"交通量年均增长"+N+"%",text)
     notes.append(f"{metric}按基值减年数×{_fmt(low)}至{_fmt(high)}分作线性敏感性试算。")
     separate = set(re.findall(r"(摘\d+)[^摘，。；\n]{0,15}(?:单独|另设|不能共用|不适用)",text))
+    series = []
+    clipped = False
+    if len(data)*(int(end)-int(start)+1)>150000:
+        raise ValueError("推演结果超过十五万行，请分方向或缩短年限。")
     for row in data:
-        base = _num(row[metric])
-        if row["行号"] in separate:
-            out.append(dict(来源=row["行号"],基期年=row["年份"],指标=metric,基值=base,
-                            状态="单列，待独立基准及衰减率",下界=None,上界=None))
-            warnings.append(f"{row['行号']}按最新条件单列，保留原检测值，另核干预前后时点、独立起点与衰减率，不套用共同曲线。")
+        value, year = _score(row,metric), _year(row)
+        base = Decimal(str(value)) if value is not None else None
+        if row["行号"] in separate or year is None:
+            out.append(dict(来源=row["行号"],基期年=year,指标=metric,基值=base,
+                            状态="单列，待独立基准及衰减率" if year else "待核基期年",下界=None,上界=None))
+            warnings.append(f"{row['行号']}按最新条件单列，保留原检测值，另核干预前后时点、独立起点与衰减率，不套用共同曲线。"
+                            if year else f"{row['行号']}基期年份待核，未推演。")
             continue
+        annual = []
+        series.append((row,annual))
         for n in range(int(start),int(end)+1):
-            item = dict(来源=row["行号"],基期年=row["年份"],指标=metric,指标单位="分",情景年份=int(row["年份"])+n,推迟年数=n,基值=base,
-                        下界=base-high*n,上界=base-low*n)
+            item = dict(来源=row["行号"],基期年=year,指标=metric,指标单位="分",情景年份=year+n,推迟年数=n,基值=base,
+                        下界=base-high*n if base is not None else None,
+                        上界=base-low*n if base is not None else None)
+            if base is not None and item["下界"]<0:
+                item["下界"] = 0
+                item["上界"] = max(0,item["上界"])
+                item["量表边界"] = "原式越界，按零截断"
+                clipped = True
             if growth:
                 item["交通量相对倍数"] = (1+_num(growth[1])/100)**n
             out.append(item)
-        notes.append(f"{row['行号']}第{end}年{_fmt(item['下界'])}–{_fmt(item['上界'])}分。")
-    if "PCI" in text and metric!="PCI":
-        warnings.append("缺少PCI衰减模型，不能把其他指标降幅或交通增长直接折算成PCI触阈年份。")
+            annual.append(item)
+        if base is None:
+            warnings.append(f"{row['行号']}的{metric}基期分或单位待核，未推演该指标。")
+        elif len(series)<=8:
+            notes.append(f"{row['行号']}第{end}年{_fmt(item['下界'])}–{_fmt(item['上界'])}分。")
+    if len(series)>8:
+        notes.append("其余路段见逐年明细。")
+    if clipped:
+        warnings.append("线性试算有负值，按评分下限零截断，不据此外推实际触底时间。")
+    other = [k for k in ("PCI","RQI","PQI") if k!=metric and k in text]
+    if other:
+        targets = [k for k in other if named_limit(text,k,projection=True) is not None]
+        if len(targets)==1 and "阈值" in text:
+            _inverse_boundary(series,text,targets[0],notes)
+        warnings.append("未核准"+"、".join(other)+"衰减模型，不能把其他指标降幅或交通增长直接折算成触阈年份。")
         return False
-    return not separate
+    return not separate and not warnings
 
 
 def _sequence(data, text, params, costs, notes, out, warnings):
