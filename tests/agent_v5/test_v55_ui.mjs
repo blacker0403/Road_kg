@@ -319,7 +319,12 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
     {title:"项目取舍与分期核查",preview:[{费用依据:"另核",待核段数:0,"记录覆盖率%":50,方案:"乙",覆盖段数:2,核查项:"方案覆盖核算"}]},
     {title:"通行与施工安排对照",preview:[{未覆盖米:0,通行影响分级:"若采用甲为高",核查项:"逐段核验",行号:"段乙"}]},
     {title:"指标与原表核查",preview:[{方向核对:"已识别",起点m:0,行号:"段甲",方向:"上行"}]},
-    {title:"指标与原表核查",preview:[{年份:2021,行号:"段甲",类型:"分组统计",RQI复算减陈述分:0}]}
+    {title:"指标与原表核查",preview:[{年份:2021,行号:"段甲",类型:"分组统计",RQI复算减陈述分:0}]},
+    {title:"工作单与情景试算",preview:[{余额:0,年度:2035,整套核验:"逐年可行",用户点选:true,方案:"己"}]},
+    {title:"工作单与情景试算",preview:[{余量:0,资源:9,目标位次:2,核验:"资源可行",组合:"丙"}]},
+    {title:"工作单与情景试算",preview:[{指标:"PCI",年末值:82,情景年份:2027,本年等待分差:3,累计等待分年:6,情景:"每年折减"}]},
+    {title:"委托事项逐段核验",preview:[{路线:"甲",未核字段:"签收",核查事项:"计划变更与交接",审批登记状态:"未提供",在途变更状态:"待复核",引用对照:"引用前版",行号:"段甲"}]},
+    {title:"工法与分期条件对照",preview:[{陈述PCI:83,适用状态:"原始证据待核",证据性质:"委托陈述",候选:"加铺",陈述路面:"水泥"}]}
   ];
   const sessions=[{session_id:"s0",project_id:"empty",title:"主项复核"}];
   const turns=[{message:"对照复核",result:{delivery_status:"partial",answer:"核对原表。",artifacts:items}}];
@@ -350,5 +355,18 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
     assert.equal(keys.length,Object.keys(items[i].preview[0]).length);
     if (i!==1) assert.ok((await box.locator("td").allTextContents()).includes("0"));
   }
+  const tail = page.locator(".scroll").nth(21);
+  assert.deepEqual((await tail.locator("th").allTextContents()).slice(0,4),["方案","年度","整套核验","用户点选"]);
+  assert.match(await page.locator(".worksheetJump").filter({hasText:"点选 己"}).innerText(), /逐年可行/);
+  for (const [i,order] of [
+    [23,["情景","情景年份","累计等待分年","本年等待分差","年末值"]],
+    [24,["行号","引用对照","审批登记状态","在途变更状态"]],
+    [25,["候选","证据性质","适用状态","陈述路面"]]
+  ]) {
+    const box = page.locator(".scroll").nth(i);
+    assert.deepEqual((await box.locator("th").allTextContents()).slice(0,order.length),order);
+    assert.equal(await box.locator("td").count(),Object.keys(items[i].preview[0]).length);
+  }
+  assert.deepEqual((await page.locator(".scroll").nth(22).locator("th").allTextContents()).slice(0,3),["组合","核验","目标位次"]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
 });

@@ -204,3 +204,50 @@ def test_impact_classes_by_segment_preserve_resource_and_coverage_boundaries():
     assert x==analyze_operations(q,[dict(r,PCI=0) for r in data],worksheet=sheet)
     assert not x["complete"] and "实际延误" in x["summary"]
     assert not any("通行影响分级" in r for r in analyze_operations("按工序分批实施",data,worksheet=sheet)["rows"])
+
+
+def test_trade_windows_compare_each_package_and_pair_without_converting_man_hours():
+    q = "三项交叉作业，路面复测、交安设施调整、绿化修剪。比较并行和错开时的断道要求。"
+    x = analyze_operations(q, units(), worksheet={"rows":[{"组合":"丁","工作":"分段施工","核验":"资源可行",
+                                                          "资源":500,"资源单位":"工时"}]})
+    jobs = {r["专业作业"]:r for r in x["rows"] if r["核查项"]=="工序占道"}
+    pairs = [r for r in x["rows"] if r["核查项"]=="工序组合"]
+    assert set(jobs)=={"路面检测","交安设施","绿化"}
+    assert all(r["占道要求"] and r["移交核对"] and r["占道小时"] is None for r in jobs.values())
+    assert len(pairs)==3 and all("错开" in r["同作业面"] and r["分区并行条件"] for r in pairs)
+    assert all(r["串行净小时"] is None and r["分区并行净小时"] is None for r in pairs)
+    assert any(r.get("组合")=="丁" for r in x["rows"])
+    assert "工时" in x["summary"] and "工期" in x["summary"]
+    assert not x["complete"]
+
+
+def test_package_precedence_chain_cannot_be_parallelized_even_between_nonadjacent_jobs():
+    q = ("路面补测占道2小时，排水施工占道3.5小时，绿化修剪占道1小时。"
+         "路面补测先于排水，排水先于绿化。按工序比较并行和错开的占道时间。")
+    x = analyze_operations(q,[])
+    pairs = [r for r in x["rows"] if r["核查项"]=="工序组合"]
+    assert sorted(r["串行净小时"] for r in pairs)==[3,4.5,5.5]
+    assert all(r["分区并行净小时"] is None and "前置" in r["分区并行条件"] for r in pairs)
+    assert "6.5小时" in x["summary"] and "布撤" in x["summary"]
+    assert "绿化" in x["summary"]
+
+
+def test_package_time_edits_are_local_and_ambiguous_or_rate_values_remain_unknown():
+    q = "交安设施占道4小时，绿化占道5小时。比较两道工序错开或并行的窗口。"
+    def pair(*turns):
+        return next(r for r in analyze_operations(q,[],followups=turns)["rows"] if r["核查项"]=="工序组合")
+    row = pair("绿化占道改为2小时")
+    assert (row["串行净小时"],row["分区并行净小时"])==(6,4)
+    assert pair("绿化占道改为2小时","撤销上次修改")["串行净小时"]==9
+    assert pair("绿化占道2小时，绿化占道3小时")["串行净小时"] is None
+    assert pair("交安设施占道改为5小时/天")["串行净小时"] is None
+    assert pair("交安设施占道时间待核")["串行净小时"] is None
+
+
+def test_intersection_needs_explicit_user_jobs_and_no_cycle():
+    for q in ("分开统计路面和交安设施的原值", "比较断道窗口，路面检测有两支班组", "我是路面养护岗的，比较绿化修剪的断道窗口"):
+        x=analyze_operations(q,units(),instructions="绿化修剪占道2小时，排水占道4小时，路面补测占道2小时")
+        assert not any(r["核查项"]=="工序组合" for r in x["rows"])
+    x=analyze_operations("路面补测先于排水，排水先于绿化，绿化先于路面补测。比较并行方案。",[])
+    assert any(r["核查项"]=="依赖冲突" for r in x["rows"])
+    assert not any(r["核查项"]=="工序组合" for r in x["rows"])

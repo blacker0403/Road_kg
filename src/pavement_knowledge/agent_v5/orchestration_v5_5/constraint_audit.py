@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 import re
 
+from .comparison_scope import reserve_priority
+
 
 _SHEET = "工作单与情景试算"
 _SCENARIO = "基准与假设对照"
@@ -23,7 +25,7 @@ _ASSIGN = re.compile(
     rf"(?P<number>{_VALUE})(?P<unit>{_UNIT})?(?:以内|之内|以匹配.*)?"
 )
 _LABEL = re.compile(rf"(?:安排|方案|情景)?({_ID})(?:方案|安排|情景)?的?(.+)")
-_TARGETS = {"效果优先":("效果",max), "通行影响优先":("负担",min), "劳力占用优先":("负担",min),
+_TARGETS = {"经费余量":("余量",max), "效果优先":("效果",max), "通行影响优先":("负担",min), "劳力占用优先":("负担",min),
             "资源节约优先":("资源",min), "资金效率优先":("单位资源效果",max)}
 
 
@@ -114,7 +116,26 @@ def _candidate_checks(rows, evidence, clauses):
     frontier = set(evidence.get("frontier") or ())
     feasible = [r for r in candidates if r.get("核验")=="资源可行"]
     single_year = any(c.startswith(("单年资金不足以覆盖全长","但单年资金不足以覆盖全长")) for c in clauses)
-    target = next((c for c in reversed(clauses) if c in _TARGETS),None)
+    members = evidence.get("comparison_members")
+    if members is not None:
+        allowed = set(members)
+        for row in rows:
+            name = row.get("组合") or row.get("方案")
+            if name and not set(name.split("+")) <= allowed:
+                return "含本次比较范围以外的方案。"
+    target = next(("经费余量" if reserve_priority(c) else c for c in reversed(clauses)
+                   if c in _TARGETS or reserve_priority(c)), None)
+    if evidence.get("objective_status")=="quantified" and candidates:
+        current = candidates[0].get("比选目标")
+        if current=="经费余量":
+            for row in candidates:
+                pos = None
+                if row["核验"]=="资源可行":
+                    if not _number(row.get("余量")) or row.get("资源单位") not in ("元","万元","亿元"):
+                        return "缺经费余量或金额单位。"
+                    pos = 1 + sum(r["资源"] < row["资源"] for r in feasible)
+                if row.get("目标位次") != pos or row.get("目标优选") and pos!=1:
+                    return "按经费余量核算的位次不符。"
     for r in candidates:
         code = r["组合"]
         chosen = code in preferred or r.get("目标优选")
@@ -200,7 +221,18 @@ def audit(requests: list[str], title: str, value: dict) -> str:
     found = _amendments(clauses,rows)
     if found:
         return found
+    accumulated = {}
     for r in rows:
+        if "累计等待分年" in r:
+            group = (r.get("情景"),r.get("指标"),r.get("基期年份"))
+            last, total = accumulated.get(group, (r.get("基期年份"), 0))
+            if (not all(_number(r.get(k)) for k in ("年末值", "基期值", "情景年份"))
+                    or not _number(last) or r["情景年份"]!=last+1):
+                return "等待损失缺基期或年度不连续。"
+            loss = r["基期值"]-r["年末值"]
+            if not _same(loss,r.get("本年等待分差")) or not _same(total+loss,r["累计等待分年"]):
+                return "等待损失未按本情景相对基期的逐年分差累计。"
+            accumulated[group] = (r["情景年份"], total+loss)
         if issue:=_arithmetic(r):
             return issue
     if title==_SHEET:

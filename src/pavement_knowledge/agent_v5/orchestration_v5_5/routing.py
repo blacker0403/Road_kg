@@ -27,6 +27,11 @@ def label_references(requests, attachments):
     return [pattern.sub(lambda m: tags[m[0]], q) for q in requests]
 
 
+def original_only(turn):
+    """The same source restriction governs files and unmatched user statements."""
+    return bool(re.search(r"(?:只|仅)(?:看|查|核对?|用|采用|依照|依据|使用|按|以)(?:检测)?原表", turn))
+
+
 def selected_documents(requests, materials, attachments):
     """Bind the same active file selection before any tool can read a document.
 
@@ -36,7 +41,7 @@ def selected_documents(requests, materials, attachments):
     docs = materials.split("〔独立随件分隔〕")
     tags = label_references([a["filename"] for a in attachments], attachments)
     for turn in reversed(requests):
-        if re.search(r"(?:只|仅)(?:看|查|核对|用|采用|依据|使用)(?:检测)?原表", turn):
+        if original_only(turn):
             return ""
         if any(t in turn for t in ("全部随件","所有随件","所有附件","全部附件")):
             break

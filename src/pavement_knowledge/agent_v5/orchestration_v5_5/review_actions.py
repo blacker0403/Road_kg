@@ -7,7 +7,7 @@ from decimal import Decimal
 import re
 
 from .diagnosis import _score
-from .evidence_tasks import enrich
+from .evidence_tasks import enrich, registered_status
 from .tabular import _text
 
 TITLE = "委托事项逐段核验"
@@ -27,7 +27,7 @@ class Review:
 
 # Each requirement specifies evidence to inspect, not a predicate authorizing work.
 REVIEWS = {
-    "计划变更与交接": Review(("变更前版本","变更后版本","交付引用版本","交付对应行号","变更依据","交接签收依据"),"计划与交付复核岗",
+    "计划变更与交接": Review(("变更前版本","变更后版本","交付引用版本","交付对应行号","变更依据","交接签收依据","审批状态","在途变更"),"计划与交付复核岗",
         "仅按唯一行号与明确对应关系核引用。引用后版仍须核生效范围，不能据版本标签认定变更已批准或已签收。",
         "计划岗追溯前后版和变更依据，交付岗核清单引用及影响范围，接收岗核签收和未结事项。"),
     "引用时效": Review(("分析起年","分析止年","计划年度","编制截止日","资料可用日"),"计划资料岗",
@@ -281,3 +281,5 @@ def verify(receipt, tasks, rows):
                 or any(item.get(key)!=src.get(key) for key in _LOCATION)
                 or any(item.get(k)!=_score(src,k) for k in _SCORES if k in src)):
             raise ValueError("证据来源不匹配")
+        if name=="计划变更与交接" and any(item.get(k)!=v for k,v in registered_status(src).items()):
+            raise ValueError("审批或在途登记与来源不匹配")

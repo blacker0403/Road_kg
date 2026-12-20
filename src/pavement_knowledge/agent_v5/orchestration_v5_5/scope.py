@@ -35,7 +35,10 @@ def _interval(text):
             context = re.split(r"[。；;\n]",prefix[-75:])[-1]
             declared = re.search(r"(?:目标路段|检测区间|路段|核查对象)(?:为|是|位于|[:：])$",context)
             scoped = _ROUTE.search(context) and (_DIRECTION.search(context) or _LANE.search(context) or "桩号" in context)
-            if not (declared or scoped):
+            subject = (re.fullmatch(r"(?:附件是|原表为|请核对|请查)?(?:20\d{2}年)?", context.strip())
+                       and "+" in first and "+" in last
+                       and re.match(r"这(?:一)?段|该段", q[match.end():]))
+            if not (declared or scoped or subject):
                 continue
             # A measured fact locates an observation. In a comparison of the
             # supplied alternatives it does not bind the whole candidate set.

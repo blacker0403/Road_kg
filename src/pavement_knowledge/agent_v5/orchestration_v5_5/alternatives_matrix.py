@@ -8,6 +8,7 @@ import re
 from ..domain_search import _rows
 from .diagnosis import _score
 from .engineering_checks import recycling, reported_bases
+from .routing import original_only
 from .scenario_checks import _ID, _SPAN, _result
 from .screening import _ranks
 from .tabular import _text
@@ -26,6 +27,10 @@ _PROFILES = {
            "若结构稳定且病害浅，核对预防窗口与适用判据"),
     "修复": (("病害深度", "弯沉原列"),
            "先核主要病害层位，核对修复范围能否覆盖成因"),
+    "板块": (("断板范围","板底支承","接缝传荷"),
+           "按病害板编号定位断板和板底支承，核邻板及接缝传荷，分别统计需换板面积与基层修复量"),
+    "加铺": (("结构检测结论","病害深度","剩余净空"),
+           "核旧面层及接缝稳定性、病害预处理、层间黏结和加铺后标高与净空，排查反射裂缝风险"),
     "待核": (("适用判据", "病害深度"), "核工艺对象、适用判据及病害层位"),
 }
 _TERMS = {
@@ -34,6 +39,7 @@ _TERMS = {
     "预防": ("预防养护", "预防性养护", "预防处治"),
     "再生": ("热再生", "就地热再生", "就地再生", "冷再生", "就地冷再生"),
     "修复": ("中修", "大修", "表层修复", "薄层罩面"),
+    "板块": ("板块更换", "更换面板", "换板"), "加铺": ("加铺",),
 }
 _GROUP = re.compile(r"(PCI|PQI|RQI)\s*(不低于|低于|≥|<)\s*(\d+(?:\.\d+)?)")
 _TARGET = ("比较", "比选", "对比", "取舍", "排序", "选型", "矩阵", "选哪", "适用方案", "先后", "时序")
@@ -114,7 +120,7 @@ def _read(row, key):
 
 def _entry(row, name, kind, group, low):
     extra, check = _PROFILES[kind]
-    fields = ("路面", "结构检测结论", *extra)
+    fields = tuple(dict.fromkeys(("路面", "结构检测结论", *extra)))
     missing = [key for key in fields if not _read(row, key)]
     types = {_read(row, key) for key in ("现场核实病害", "现场病害类型", "病害类型", "损坏类型")} - {""}
     if not types:
@@ -126,7 +132,10 @@ def _entry(row, name, kind, group, low):
     stable = status in {"承载充足", "结构稳定", "承载力满足要求", "承载力充足"}
     if not (weak or stable) and status:
         missing.append("结构结论判读")
-    if kind == "再生" and ("水泥" in pavement or "沥青" not in pavement):
+    if kind == "板块" and "水泥" not in pavement:
+        choice = "先核实水泥混凝土板所在层位，未定位前暂缓"
+        missing.append("水泥板位置")
+    elif kind == "再生" and ("水泥" in pavement or "沥青" not in pavement):
         choice = "先定位可再生的旧沥青层，未定位前暂缓"
         missing.append("旧沥青层位置")
     elif kind == "面层" and "水泥" in pavement:
@@ -296,13 +305,67 @@ def _stages(worksheet, out, notes, warnings):
     warnings.append("逐期核净工程量、可用额度和工日。总量可行不能证明每年都可实施。")
 
 
+_STATED_SCORE = re.compile(
+    r"(?<![A-Za-z])(PCI|PQI|RQI)\s*(?:为|是|=|：|:)?\s*(\d{1,3}(?:\.\d{1,6})?)\s*分?(?=$|[，、,；;。)）\n])", re.I)
+
+
+_STATED_LENGTH = re.compile(
+    r"(?:全长|长度|长)\s*(?:为|是|=|：|:)?\s*(\d{1,9}(?:\.\d{1,6})?)\s*(公里|千米|km|米|m)(?![A-Za-z²\d])", re.I)
+
+
+def declared_comparison(message, interval):
+    """No survey fallback. Use only a self-contained, single-site user statement."""
+    if not interval or original_only(message):
+        return None
+    if not _has(message, (*_TARGET, "比对","适配性","适用条件")):
+        return None
+    surfaces = [s for s in ("水泥","沥青") if s in message]
+    if len(surfaces)!=1:
+        return None
+    pairs = _STATED_SCORE.findall(message.upper())
+    scores = {metric:float(value) for metric,value in pairs}
+    if (len(scores)<2 or len(scores)!=len(pairs) or max(scores.values())>100
+            or len(re.findall(r"(?<![A-Z])(?:PCI|PQI|RQI)(?![A-Z])", message.upper()))!=len(pairs)):
+        return None
+    methods = _methods(message)
+    if not methods or len(methods)<2:
+        return None
+    a,b = interval
+    base = {"核查项":"委托情景工法对照","证据性质":"委托陈述，原表未配对","陈述路面":surfaces[0],
+            "陈述起点m":a,"陈述终点m":b,"桩差米":b-a,"适用状态":"原始证据待核",
+            **{"陈述"+key:v for key,v in scores.items()}}
+    lengths = _STATED_LENGTH.findall(message)
+    length_note = ""
+    if len(lengths)==1:
+        value, unit = lengths[0]
+        length = round(float(value)*(1000 if unit.lower() in {"公里","千米","km"} else 1), 6)
+        base["陈述长度m"] = length
+        if length!=round(b-a,6):
+            length_note = f"长度冲突，陈述为{length:g}米，桩差为{b-a:g}米。先核断链及计量范围。"
+    elif lengths:
+        length_note = "出现多处长度陈述，暂不绑定工程量。"
+    out = []
+    for name, kind in methods.items():
+        entry = _entry({"路面":surfaces[0]}, name, kind, "", ())
+        out.append(dict(base, **{k:entry[k] for k in ("候选","条件判断","核验路径","待补或复核")}))
+    score_text = "、".join(f"{k} {v:g}" for k,v in scores.items())
+    notes = [f"仅按本条委托陈述另列{surfaces[0]}路面情景，桩差{b-a:g}米，{score_text}。",
+             "各方案的适用条件分列，不能由评分直接确认病害层位或申报类型。"]
+    if length_note:
+        notes.append(length_note)
+    if {"板块","加铺"}.issubset(methods.values()):
+        notes.append("若损伤集中于个别板，先核换板及板底处治范围。若旧板和支承稳定且需连续改善行驶质量，再比加铺。"
+                     "若支承普遍不足，两案均须先核结构处治。")
+    return _result(out, notes, ["陈述值未计入检测统计，不据此认定工程量或批准入库。"])
+
+
 def analyze_alternatives(question, rows, *, followups=(), instructions="", worksheet=None):
     """Use the active request and verified local receipt only. Never execute attachment prose."""
     text = _replay(question, followups)
     out, notes, warnings = [], [], []
     joint = "合并" in text and _has(text, ("分立", "分开立项", "分别立项", "分别列入")) and _has(text, ("结构", "承载"))
     staged = _has(text, ("分期", "跨年", "分年度", "分年实施")) and _has(text, ("补强", "结构处治", "预防养护", "预防性养护")) and _has(text, ("衔接", "拆分", "等待", "工序"))
-    selection = _has(text, _TARGET) and _has(text, ("工法", "工艺", "补强", "养护", "修复", "再生", "铣刨", "处治"))
+    selection = _has(text, (*_TARGET, "比对", "适配性")) and _has(text, ("工法", "工艺", "补强", "养护", "修复", "再生", "铣刨", "处治", "换板", "板块更换", "加铺"))
     targeted = "再生" in text and _has(text, ("筛选","重新筛","适合","适用","可选","可行"))
     methods = _methods(text) if selection or targeted else {}
     illustrate = False

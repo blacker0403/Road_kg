@@ -101,7 +101,15 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("记录覆盖率%") && columns.includes("费用依据")) {
+  if (columns.includes("整套核验") && columns.includes("年度")) {
+    first = ["方案","年度","整套核验","用户点选","当年核验","余额","金额单位","可用","支出","转入","新增","余额算式","覆盖行数","占用天数"];
+  } else if (columns.includes("累计等待分年")) {
+    first = ["情景","情景年份","累计等待分年","本年等待分差","年末值","指标","基期值","触阈判定","等待口径"];
+  } else if (columns.includes("审批登记状态")) {
+    first = ["行号","引用对照","审批登记状态","在途变更状态","交接待办","核查事项","未核字段","建议复核岗位"];
+  } else if (columns.includes("陈述路面") && columns.includes("候选")) {
+    first = ["候选","证据性质","适用状态","陈述路面","核验路径","桩差米","陈述长度m","陈述PCI","陈述PQI","陈述RQI"];
+  } else if (columns.includes("记录覆盖率%") && columns.includes("费用依据")) {
     first = ["方案","核查项","行号","本轮拟补入","覆盖段数","待核段数","记录覆盖率%","覆盖长度m","工时人日","费用万元","工时减全量人日","费用减全量万元","工时依据","费用依据","纳入状态","核对建议"];
   } else if (columns.includes("通行影响分级")) {
     first = ["核查项","行号","组合","通行影响分级","现场核对","条件判断","覆盖依据","未覆盖米","核验","工作"];
@@ -164,7 +172,7 @@ function previewColumns(columns) {
   } else if (columns.includes("方案") && columns.includes("费用元")) {
     first = ["方案", "核查项", "年份", "来源", "覆盖米", "费用元", "追加费用元", "年度预算元", "余额元", "较首项差额元"];
   } else if (columns.includes("组合") && columns.includes("核验")) {
-    first = ["组合", "核验", "假设目标位次", "引用行号核对", "用户点选", "目标优选", "余量", "资源", "资源单位", "效果", "效果单位", "负担", "负担单位"];
+    first = ["组合", "核验", "目标位次", "假设目标位次", "引用行号核对", "用户点选", "目标优选", "余量", "资源", "资源单位", "效果", "效果单位", "负担", "负担单位"];
   } else return columns;
   return [...first.filter(key => columns.includes(key)), ...columns.filter(key => !first.includes(key))];
 }
@@ -190,11 +198,14 @@ function reviewJump(item, box) {
 function worksheetJump(item, box) {
   const rows = item.preview || [];
   const scroll = box.querySelector(".scroll");
-  if (!scroll || !rows.some(row => Object.hasOwn(row, "组合") && Object.hasOwn(row, "核验"))) return null;
+  const annual = rows.some(row => Object.hasOwn(row, "整套核验") && Object.hasOwn(row, "年度"));
+  const [name, status] = annual ? ["方案","整套核验"] : ["组合","核验"];
+  if (!scroll || !rows.some(row => Object.hasOwn(row, name) && Object.hasOwn(row, status))) return null;
   const facts = [];
   for (const [field, label] of [["用户点选", "点选"], ["目标优选", "目标优选"]]) {
-    const selected = rows.filter(row => row[field] === true && row.组合 != null);
-    if (selected.length) facts.push(label + " " + selected.map(row => [row.组合, row.核验].filter(v => v != null).join(" · ")).join("、"));
+    const selected = new Set(rows.filter(row => row[field] === true && row[name] != null)
+      .map(row => [row[name], row[status]].filter(v => v != null).join(" · ")));
+    if (selected.size) facts.push(label + " " + [...selected].join("、"));
   }
   const jump = element("button", null, "worksheetJump");
   jump.append(element("span", "方案预览 ↓"));

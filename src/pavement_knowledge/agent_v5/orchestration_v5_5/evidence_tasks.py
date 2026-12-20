@@ -139,6 +139,21 @@ def _reviewers(turns,cards):
     return "".join(notes)
 
 
+def _registered(row, field, values):
+    """No free text, staff names or document identifiers in the returned status."""
+    value = _text(row.get(field))
+    if not value or value in {"-","—","未知","空白"}:
+        return "未提供"
+    return value if value in values and not row.get("_conflict") else "原件待核"
+
+
+def registered_status(row):
+    return {
+        "审批登记状态": _registered(row,"审批状态",{"待审批","审批中","退回","已批准","待补正","未提交","未通过","已撤回"}),
+        "在途变更状态": _registered(row,"在途变更",{"无","有","待复核","待提交","已提交","审批中","已撤回","已生效","已办结"}),
+    }
+
+
 def _handover(rows,cards,present):
     refs = Counter(_text(r.get("行号")) for r in rows)
     for r,card in zip(rows,cards):
@@ -162,7 +177,11 @@ def _handover(rows,cards,present):
                 result, action = "引用后版","计划岗核变更生效日期及适用范围"
             else:
                 result, action = "均不匹配","档案岗追溯中间版本和引用来源"
-        todo = [action]
+        card.update(registered_status(r))
+        approval, progress = card["审批登记状态"], card["在途变更状态"]
+        todo = [action, "审批经办岗核批件与适用范围" if approval=="已批准" else "审批经办岗核流程节点及待补事项"]
+        if progress!="无":
+            todo.append("计划岗核在途变更单及影响范围")
         if not present(r,"变更依据"):
             todo.append("计划岗补变更依据")
         if not present(r,"交接签收依据"):

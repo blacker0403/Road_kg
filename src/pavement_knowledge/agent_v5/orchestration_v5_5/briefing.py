@@ -29,6 +29,9 @@ def _decisions(data,choices):
         "分期投资":("整套核验","逐年可行",[("覆盖行数",max),("累计支出",min),("占用天数",min)]),
         "年内交接":("核验","窗口内可行",[("余裕天数",max),("班组日",min),("覆盖行数",max)]),
     }
+    if data.get("selection_conflict") or data.get("incomplete_comparison"):
+        choices["scope"]="本轮指定的方案未完全配对。先核代号和范围，保留已核数据，不扩大选择范围。"
+        return
     if data.get("provisional"):
         choices["check"]="引用行号与里程范围分开核对。确认桩号单位后再核实际覆盖与组合条件。"
         return

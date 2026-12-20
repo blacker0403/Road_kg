@@ -11,7 +11,7 @@ from ..orchestration_v5_4.preflight import isolated
 from ..orchestration_v5_4.privacy import screen
 from .anchors import analyze_anchors
 from .baseline_review import TITLE as BASELINE_TITLE, analyze_baseline
-from .alternatives_matrix import analyze_alternatives
+from .alternatives_matrix import analyze_alternatives, declared_comparison
 from .history import History, encode
 from .observation_coverage import TITLE as COVERAGE_TITLE, analyze_coverage
 from .spatial_gaps import TITLE as SPATIAL_TITLE, analyze_spatial_gaps
@@ -225,6 +225,7 @@ class Assistant(Sources):
         requests = selection.active
         event = incident_scope.intersect(requests,selection.rows)
         interval = selection.constraints.get("interval")
+        independent = None
         if event is not None:
             selection.rows,interval,event_report = event
         if rows:
@@ -238,9 +239,16 @@ class Assistant(Sources):
                         note += "逐段更正还需同方向、同车道的病害位置及现场核实类型。"
                     if thread and thread[-1]["result"].get("artifacts"):
                         note += "上轮已交付内容仍可回看，未转记为本次数据。"
-                result.update(delivery_status="blocked_missing_data", local_only=True, answer="".join(warnings)+note)
-                self.history.publish(session, message, result, [])
-                return result
+                # Only a complete new statement may support an independent comparison.
+                # Do not carry old values, user examples or attachment text into a new scope.
+                if len(requests)==1 and "待核" not in selection.description and not route(requests,"").table_only:
+                    independent = declared_comparison(requests[0], interval)
+                if not independent:
+                    result.update(delivery_status="blocked_missing_data", local_only=True, answer="".join(warnings)+note)
+                    self.history.publish(session, message, result, [])
+                    return result
+                warnings.append(note)
+                steps.append("仅比较本轮明确陈述的情景，未借用项目实测值。")
             if selection.description:
                 steps.append(f"本轮范围为{selection.description}，匹配 {len(rows)} 条。")
         gaps=list(selection.missing_years) if rows else []
@@ -259,7 +267,9 @@ class Assistant(Sources):
         if selection.scope_note:
             warnings.append(selection.scope_note)
         tools = [(incident_scope.TITLE,_validate(event_report))] if event is not None else []
-        if rows or event is None:
+        if independent:
+            tools.append(("工法与分期条件对照",_validate(independent)))
+        elif rows or event is None:
             table_rows = rows
             rows = observation_rows("\n".join(requests), table_rows)
             if len(rows) != len(table_rows):

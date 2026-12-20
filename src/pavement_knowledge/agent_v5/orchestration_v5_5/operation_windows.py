@@ -5,6 +5,7 @@ import re
 from graphlib import CycleError, TopologicalSorter
 
 from .scenario_checks import _result
+from . import work_packages
 from .worksite_limits import contraflow, cumulative_impact, lane_limits
 from .worksheet import _fmt, _num, _replay
 
@@ -179,7 +180,8 @@ def _batch(text,out,notes):
 def _interfaces(text, out, notes):
     """Conditional work packages, with no assumed duration or permission to occupy a lane."""
     bridge = re.search("伸缩缝|桥梁(?:维修|施工|加固|养护|作业)|先桥后路|先路后桥", text) and re.search("路面|加铺|铺筑|先路|后路", text)
-    trades = r"护栏|交安设施|安全设施|交安|排水|标线|照明|加铺|铺筑|路面"
+    jobs = work_packages.packages(text)
+    trades = r"护栏|交安设施|安全设施|交安|排水|标线|照明|加铺|铺筑|绿化|路面(?:补测|复测|检测|调查)?"
     action = r"(?:更换|维修|安装|施工|修复|养护|工程|作业)?"
     edge = re.compile(rf"({trades}){action}(先于|早于|晚于|后于|→)(?:路面)?({trades})")
     ordered = re.compile(rf"先(?:做|施工|更换|安装)?({trades}){action}[，,]?(?:再|后)(?:做|施工|更换|安装)?(?:路面)?({trades})")
@@ -208,7 +210,7 @@ def _interfaces(text, out, notes):
             notes.append("同轮出现相互前置的工序，先确认有效顺序，暂不排期。")
             return True
     edges = [next(iter(links)) for links in dependencies.values()]
-    joint = bool(edges or (re.search("交安|安全设施|护栏|排水|标线|照明",text)
+    joint = bool(jobs or edges or (re.search("交安|安全设施|护栏|排水|标线|照明",text)
                   and re.search("路面|加铺|铺筑",text) and re.search("合并|共用|分开|协同|同步|工序|时序",text)))
     if joint:
         relation = "、".join("→".join(edge) for edge in edges) or "未指定"
@@ -217,6 +219,8 @@ def _interfaces(text, out, notes):
             graph.add(after,before)
         try:
             graph.prepare()
+            if jobs:
+                work_packages.compare(jobs,edges,out,notes)
         except CycleError:
             out.append(dict(核查项="依赖冲突",前置关系=relation,核验="循环待解"))
             notes.append("前置关系存在循环，先更正依赖，再比较工序排期。")

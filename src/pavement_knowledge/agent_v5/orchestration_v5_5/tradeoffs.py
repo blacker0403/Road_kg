@@ -67,7 +67,7 @@ def prepare(requests,rows,info):
     if kind not in _SPECS or not rows or len(rows)>4096 or any(info.get(k) for k in (
             "source_conflict","scope_conflict","mixed_effect_units","unmatched_count","available_unconfirmed")):
         return None
-    if not any(k in "\n".join(requests) for k in ("比","取舍","优先","选择","建议","调整","重排","推荐")):
+    if not info.get("comparison_members") and not any(k in "\n".join(requests) for k in ("比","取舍","优先","选择","建议","调整","重排","推荐")):
         return None
     if kind=="分期投资":
         rows=_annual(rows)
