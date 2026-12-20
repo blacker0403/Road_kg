@@ -10,6 +10,7 @@ from .. import EMPTY
 from ..orchestration_v5_4.preflight import isolated
 from ..orchestration_v5_4.privacy import screen
 from .anchors import analyze_anchors
+from .alternatives_matrix import analyze_alternatives
 from .history import History, encode
 from .changes import compare_turns
 from .delivery import compose
@@ -61,11 +62,13 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
     plan = route([original, *followups], instructions, attachments)
     tasks = []
     if rows:
-        tasks.append(("指标与原表核查", analyze_table, (active, rows), {"bound_scope": True, "bound_interval": interval}))
+        tasks.append(("指标与原表核查", analyze_table, (active, rows),
+                      {"bound_scope": True, "bound_interval": interval, "provisional": provisional}))
     for title, tool in (("工作单与情景试算", analyze_worksheet), ("分段费用与方案对照", analyze_unit_scenarios),
                         ("年度资金约束与分配", funding_choices),
                         ("基准与假设对照", analyze_scenarios), ("委托假设核验", analyze_closed_scenarios),
                         ("跨期变化与情景取舍", analyze_longitudinal), ("通行与施工安排对照", analyze_operations),
+                        ("工法与分期条件对照", analyze_alternatives),
                         (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision),
                         ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
                         ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs),
@@ -79,6 +82,7 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
     # back to multiplying the same quote by the full project length.
     owns_costs = False
     worksheet = None
+    growth_handled = False
     for title, tool, args, extra in tasks:
         if provisional and tool is not analyze_table:
             # Measurements may be described provisionally. Only a standalone annual
@@ -90,7 +94,7 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
             continue
         if tool is analyze_unit_scenarios and owns_costs:
             continue
-        if tool in (analyze_longitudinal, analyze_operations):
+        if tool in (analyze_longitudinal, analyze_operations, analyze_alternatives):
             extra["worksheet"] = worksheet
         if tool is analyze_worksheet and (plan.ambiguous or (issue := scope_issue(plan.worksheet,rows))):
             owns_costs = True
@@ -99,6 +103,8 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
             yield title,dict(applicable=True,complete=False,summary=issue,rows=[],
                              evidence={"source_conflict":plan.ambiguous,"scope_conflict":not plan.ambiguous},warnings=[issue])
             continue
+        if tool is analyze_longitudinal and growth_handled:
+            extra["growth_handled"] = True
         if tool is analyze_scenarios:
             extra["unit_prices_handled"] = owns_costs
         try:
@@ -107,6 +113,8 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
             value = dict(applicable=True, complete=False, rows=[], evidence={}, summary="",
                          warnings=[f"{title}未能核准输入，请检查字段、单位或范围。"])
         if value["applicable"]:
+            if tool is analyze_scenarios:
+                growth_handled = "假设交通情景" in value["evidence"].get("checks", ())
             if tool is analyze_worksheet:
                 owns_costs = value["evidence"].get("type") == "单项估价"
                 if value["rows"] and not audit_constraints([original, *followups], title, value):
@@ -281,7 +289,7 @@ class Assistant(Sources):
         warnings.extend(conflicts)
         constraint_issue = " ".join(conflicts)
         brief = briefing(requests, evidence_brief, warnings)
-        interpretation_plan = {} if constraint_issue else plan_for(requests, evidence_brief, rows)
+        interpretation_plan = {} if constraint_issue or selection.scope_note else plan_for(requests, evidence_brief, rows)
         if interpretation_plan:
             context["判读任务"] = interpretation_plan
         may_ask = brief.ask

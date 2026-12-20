@@ -17,6 +17,37 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
+def _trajectories(rows):
+    """Read the full verified horizon, independent of the eight-row table preview."""
+    window = [r for r in rows if r.get("核查项") == "假设交通情景" and "小数代入分" in r]
+    if window:
+        origin = window[0]
+        start, metric = origin["基期年"], origin["指标"]
+        if len(window) > 50 or any(r["推演年"] != start+i or r["指标"] != metric or
+                r["基期年"] != start or r["来源"] != origin["来源"] for i,r in enumerate(window,1)):
+            return []
+        return [dict(kind="sensitivity", label=label, first=start, metric=metric,
+                     scores=[origin["基期分"], *(r[key] for r in window)])
+                for key, label in (("未修正线性外推分", "历史斜率"), ("小数代入分", "按小数代入"),
+                                   ("百分点代入分", "按百分点代入"))]
+    series = {}
+    starts = set()
+    for r in rows:
+        if r.get("核查项") != "假设年度递推":
+            continue
+        name = r["方案"]
+        line = series.setdefault(name, dict(label=name, first=r["实施年"], metric=r["指标"],
+                                            cost=r["初始费用万元"], balance=r["首年余额万元"], scores=[]))
+        if len(series) > 6 or r["推演年"] != line["first"] + len(line["scores"]):
+            return []
+        starts.add((r["实施年"], r["指标"]))
+        line["scores"].append(r["推演分"])
+    counts = {len(line["scores"]) for line in series.values()}
+    if len(starts) != 1 or len(counts) != 1 or not 2 <= min(counts) <= 51:
+        return []
+    return list(series.values())
+
+
 class History:
     def __init__(self, root):
         self.path = isolated(root/"history.sqlite3")
@@ -70,6 +101,8 @@ class History:
                 columns = list(dict.fromkeys(k for r in rows for k in r))
                 result["artifacts"].append(dict(artifact_id=key, title=title, sha256=digest, columns=columns,
                     row_count=len(rows), preview=rows[:8], download_url=url+"csv", preview_url=url+"html"))
+                if title == "基准与假设对照" and (series := _trajectories(rows)):
+                    result["artifacts"][-1]["trajectory"] = series
             db.execute("INSERT INTO turns VALUES(?,?,?,?)", (sid, revision+1, message, encode(result)))
 
     def artifact(self, key, sid):

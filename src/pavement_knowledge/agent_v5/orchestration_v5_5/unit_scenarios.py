@@ -10,8 +10,8 @@ from .itemized_costs import compare_itemized
 from .defect_costs import price_defects
 from .balance_options import balance_options
 from .scenario_checks import _count, _groups, _result
-from .scenario_quantities import _disjoint, _area, _SYMMETRY, _DIRECTION_RATE
-from .cost_scopes import intervals, restrict, ratio_of, dated_costs, changes
+from .scenario_quantities import _disjoint, _area, _lengths, _SYMMETRY, _DIRECTION_RATE
+from .cost_scopes import intervals, restrict, ratio_of, dated_costs, changes, structure_rates
 from .worksheet import _fmt, _num, _replay
 
 _N = r"\d+(?:\.\d+)?"
@@ -334,7 +334,8 @@ def _owned(out, notes, warnings):
 
 def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
     """Isolate user assumptions from attachment text and from structured worksheet tools."""
-    text = _normalise(_replay(question, followups))
+    active = _replay(question, followups)
+    text = _normalise(active)
     out, notes, warnings = [], [], []
     if not re.search(r"元/|每处|每延米|每米|每百米|每公里|每平方米|年均(?:养护)?成本|费用效益|(?:造价|投入)约?\d|互斥", text):
         return _result([], [], [])
@@ -354,6 +355,21 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
             return _owned(*comparison, [])
         spans = intervals(text)
         ratio = ratio_of(text)
+        if structured := structure_rates(text):
+            # Simple, whole-extract quotes already belong to quantify(). A
+            # clipped scope or a converted unit must use this tool's quantities.
+            if (not spans and ratio == 1 and "元/" not in text and "每平方米" not in text
+                    and re.search(r"每(?:米|百米|公里)\d", text) and text == re.sub(r"[ \t　]", "", active)):
+                return _result([], [], [])
+            rows, _ = restrict(text, rows, spans)
+            groups = _groups(rows)
+            if not groups:
+                return _owned([], [], ["缺少可按构造物绑定的计价行。"])
+            if ratio != 1 and any(rate and not rate.per_area for rate in structured.values()):
+                return _owned([], [], ["需明确计量比例如何分配到各构造物的长度。"])
+            if _disjoint(groups, warnings):
+                _lengths(text, groups, out, notes, warnings, structured=structured, ratio=ratio)
+            return _owned(out, notes, warnings)
         if "第" in text and ("变更为" in text or "申请增加" in text):
             groups = _groups(rows)
             if groups and not _disjoint(groups, warnings):

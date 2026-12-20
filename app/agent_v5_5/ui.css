@@ -130,3 +130,19 @@ td { white-space:pre-wrap; overflow-wrap:anywhere }
 }
 
 .auditText { white-space:pre-wrap; width:clamp(180px,34vw,310px); overflow-wrap:anywhere }
+
+.trajectory { margin:16px 0; max-width:660px; font-variant-numeric:tabular-nums; line-height:1.5 }
+.trajectory output { font-weight:650; color:var(--green) }
+.trajectory > svg { display:block; width:100%; margin:.6rem 0 0; max-height:205px; fill:var(--muted); font-size:13px }
+.trajectory input { accent-color:var(--green); padding:0; margin:0 0 6px; min-height:34px; cursor:ew-resize }
+.comparisonRows > div { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr); gap:6px; align-items:baseline; text-align:right; border-bottom:1px solid var(--line); padding:8px 0; overflow-wrap:anywhere; font-size:14px }
+.comparisonRows.sensitivity > div { grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+.comparisonRows > div:first-child { font-size:13px; color:var(--muted) }
+.comparisonRows > div > :first-child { text-align:left }
+.comparisonRows svg { width:16px; height:10px; margin-right:5px }
+.overBudget { color:#913c19; font-weight:600 }
+@media (max-width:480px) {
+  .trajectory input { min-height:44px }
+  .comparisonRows > div { font-size:13px }
+  .trajectory > svg { font-size:16px }
+}

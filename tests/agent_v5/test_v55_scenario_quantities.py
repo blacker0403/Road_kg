@@ -239,3 +239,44 @@ def test_pricing_cannot_override_unbound_scope_claim():
     q="假设单价每米70元，预算4万元。K8+000至K8+200共200米。"
     r=analyze_scenarios(q,[segment(0,2030)])
     assert not any("合计万元" in x for x in r["rows"]) and "偏移" in r["summary"]
+
+
+def test_traffic_sensitivity_keeps_prior_growth_and_ignores_future_observations():
+    from pavement_knowledge.agent_v5.orchestration_v5_5.history import _trajectories
+    from pavement_knowledge.agent_v5.orchestration_v5_5.runtime import _calculate
+    q = ("比较PQI、PCI、RQI。假设2031至2033年交通量年均增长率为3%，"
+         "PCI年均衰减叠加交通增长修正系数0.4，预测轨迹。")
+    rows = [segment(1,2028,PCI=92),segment(1,2030,PCI=88),segment(1,2033,PCI=40)]
+    args = ["年均3%改为年均5%"]
+    result = analyze_scenarios(q, rows, followups=args)
+    end = result["rows"][-1]
+    assert (end["未修正线性外推分"],end["小数代入分"],end["百分点代入分"]) == (82,81.94,76)
+    assert (end["原增长率小数代入分"],end["原增长率百分点代入分"]) == (81.964,78.4)
+    assert end["原交通倍数"] == 1.092727 and "样1-2033" not in end["来源"]
+    assert not result["complete"] and "敏感性" in result["summary"]
+    series = _trajectories(result["rows"])
+    assert len(series) == 3 and series[1]["scores"] == [88,85.98,83.96,81.94]
+    assert not _trajectories(result["rows"][1:])
+    tables = dict(_calculate(q,args,rows,""))
+    assert "基准与假设对照" in tables
+    assert all("交通试算待核唯一指标" not in item["summary"] for item in tables.values())
+
+
+def test_traffic_growth_does_not_borrow_score_units_or_select_an_unsupported_formula():
+    q = "假设2031至2033年交通量年均增长率为3%，PCI衰减采用交通增长修正系数0.4。"
+    rows = [segment(1,2029,PCI=97),segment(1,2030,PCI=99)]
+    baseline = analyze_scenarios(q,rows)
+    assert "小数代入分" not in baseline["rows"][-1] and baseline["rows"][-1]["未修正线性外推分"] is None
+    for group in ([dict(rows[0],PCI单位="%"),rows[1]],rows+[rows[1]],rows[:1],[dict(rows[0],评分版本="A"), rows[1]]):
+        assert not analyze_scenarios(q,group)["rows"]
+    for update in ("年均增长率改为4", "年均增长率改为-2%", "交通增长修正系数改为2%"):
+        assert not analyze_scenarios(q,rows,followups=[update])["rows"]
+
+
+def test_comparison_of_deferral_keeps_funding_and_effects_separate():
+    q = "假设预算批复为25万元，原编计划为20万元，比较压缩与整体延期。"
+    result = analyze_scenarios(q,[])
+    a,b = [r for r in result["rows"] if r["核查项"] == "资金调整"]
+    assert a["本年保留万元"] == 20 and a["可释放上限万元"] == 5
+    assert b["计划未覆盖万元"] == 20 and b["实际可调剂万元"] is None
+    assert a["工期条件"] != b["工期条件"] and "本期无新增" in b["养护效果"]

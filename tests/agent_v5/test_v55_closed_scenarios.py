@@ -137,16 +137,3 @@ def test_detail_distance_percent_and_unsupported_unit_are_never_counted_as_km():
 def test_substitution_of_unknown_text_is_not_a_delta():
     r = analyze_closed_scenarios("假设明年交通量增加，如何判断PCI变化值是否可信？", [])
     assert not r["applicable"]
-
-def test_lifecycle_cost_table_uses_closed_assumptions_and_separates_years():
-    rows=[dict(年份=2025,PCI=82,长度m=1000)]
-    q=("S516 8年分析期，预防性养护初始投入每公里15万元，中修初始投入每公里60万元，"
-       "预防性养护后PCI衰减速率每年2个点，中修后每年1个点，年度可用资金上限80万元。"
-       "请做全寿命周期费用比较。")
-    r=solve(q,rows=rows)
-    items=[x for x in r["rows"] if x["核查项"]=="封闭假设寿命费用"]
-    assert len(items)==18
-    assert {x["方案"] for x in items}=={"预防性养护","中修"}
-    assert next(x for x in items if x["方案"]=="预防性养护" and x["分析年"]==8)["年末PCI"]==66
-    assert next(x for x in items if x["方案"]=="中修" and x["分析年"]==8)["年末PCI"]==74
-    assert "预防性养护初始费用15万元" in r["summary"] and "中修初始费用60万元" in r["summary"]

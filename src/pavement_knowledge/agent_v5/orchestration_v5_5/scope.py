@@ -10,6 +10,8 @@ _DIRECTION = re.compile(r"上行|下行|全幅")
 _LANE = re.compile(r"([A-Z]|第?[一二三四五六七八九1-9])车道", re.I)
 _MARK = re.compile(r"(?:实际(?:为|是|需要更正的区段是)|改为|改成|更正为|换成|改查|请按|应为|而是)")
 _EXPLICIT = re.compile(r"(?:仅查|只看|只查|区间限定为|范围改为|按桩号筛选|改为|改查|更正为)\s*$")
+_STATION_UNIT = re.compile(r"(?:^|[，,。；;\n])(?:委托|查询|上述)?桩号(?:单位)?(?:是|为|按|用|以|改为|[:：])"
+                           r"(公里|千米|KM|米|M)(?:计|为单位)?(?=$|[，,。；;\n])", re.I)
 _POINT = r"K?\d{1,9}(?:\+\d{1,4}(?:\.\d+)?|\.\d+)?"
 _INTERVAL = re.compile(rf"(?<![\dA-Z+.])({_POINT})\s*(公里|千米|KM|米|M)?\s*(?:至|到|[-—~～])\s*"
                        rf"({_POINT})\s*(公里|千米|KM|米|M)?(?![\d+.])", re.I)
@@ -302,6 +304,10 @@ def select(requests, rows):
         current,extra,conflicts,alt = _filter(text, bool(i),requested_years)
         if "interval" in current:
             alternative = alt
+        if alternative and (unit := _STATION_UNIT.search(re.sub(r"\s+", "", text))):
+            if unit[1].lower() in ("米", "m"):
+                current["interval"] = alternative
+            alternative = None
         if bound_pairs := year_direction_pairs(text):
             pairs = bound_pairs
             years = {y for y,d in pairs}
@@ -368,7 +374,8 @@ def select(requests, rows):
                 note=(f"简写桩号按公里无匹配，单位及范围待核。仅按原表列出与米制写法相交的完整记录，"
                       f"外界为{_metres(left)}至{_metres(right)}米。两种桩号尚未确认对应，不据此划定处治范围。")
         selected=subset
-        labels.append(f"与 [{_metres(interval[0])}, {_metres(interval[1])}) 米重叠的完整记录")
+        labels.append("候选原表记录（桩号单位待核）" if note else
+                      f"与 [{_metres(interval[0])}, {_metres(interval[1])}) 米重叠的完整记录")
     # Apply scope exactly once. Retain the operation and the user's latest constraints.
     seen={str(r.get("年份")) for r in selected}
     missing=sorted(y for y in requested_years if str(y) not in seen)

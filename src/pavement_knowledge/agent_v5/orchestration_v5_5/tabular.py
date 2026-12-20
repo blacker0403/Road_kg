@@ -738,7 +738,7 @@ def _detail(rows, text, fields, warnings, *, selected=None):
 
 
 def analyze_table(question: str, rows: list[dict], *, instructions: str = "", filters: dict | None = None, bound_scope: bool = False,
-                  bound_interval: tuple[float, float] | None = None) -> dict:
+                  bound_interval: tuple[float, float] | None = None, provisional: bool = False) -> dict:
     """Tabulate already-authorized rows. Spatial filters select overlapping whole records."""
     q = question.upper()
     # Later corrections replace an earlier operation, while contextual follow-ups add constraints.
@@ -751,7 +751,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     operations = operation_text(re.sub(r"不(?:做|计算|要简单取)(?:均值|平均值)(?:或加权)?", "", q))
     stats = bool(supplement or _LENGTH_MEAN.search(operations) or re.search("统计(?!口径)|加权|等权|均值|平均值|中位数|占比|百分比|长度汇总|汇总.{0,15}长度|有效记录数|长度.*合计|长度.*汇总|长度.*加总|分组汇总|最小值|最大值|(?:有值|缺测|缺失)(?:记录)?条数", operations))
     window = local_window(q)
-    partial_bridge = partially_weighted(q)
+    # A share of the inventory does not assign part of a row's length.
+    partial_bridge = partially_weighted(q) and bool(re.search(r"加权|半段|[%％]\s*(?:的)?长度|长度(?:的)?\s*\d", q))
     ramp = "匝道" in q and "主线" in q and "相邻" in q
     if partial_bridge or ramp or (window is not None and not supplement):
         stats = False
@@ -827,6 +828,15 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         warnings.add("仅能核对检测序列，缺少独立养护记录，不能推定未养护。")
     if "按路面" in q and "路面" not in present:
         warnings.add("缺少路面类型，无法完成分类。")
+    if provisional:
+        # The candidate interval is a lookup aid only. Do not promote it to a
+        # population, including in the numeric evidence passed on to the model.
+        preview = _detail(data, "", fields, warnings)
+        for row in preview:
+            row["范围状态"] = "桩号单位待核"
+        return {**result, "rows": preview, "evidence": {"provisional": True},
+                "summary": "仅列候选原表明细。委托区间待确认，统计分母未定，暂不汇总。",
+                "warnings": sorted(warnings)}
     # Project a long-form extract before detail enrichment, in source and
     # requested metric order. A missing label is data on this sheet.
     if (fields and not stats and not supplement and not grade_request

@@ -5,7 +5,8 @@ import re
 from decimal import Decimal
 
 from .tabular import _text
-from .diagnosis import _score
+from .diagnosis import _basis, _score
+from .lifecycle import compare_lifecycle
 from .worksheet import _fmt, _num
 
 N = r"\d+(?:\.\d+)?"
@@ -70,10 +71,15 @@ def _costs(text, out, notes, warnings):
                         计划减批复万元=planned-approved))
         notes.append(f"计划减批复为{_fmt(planned-approved)}万元。按批复控制，优先保留必要作业，延期会延后效果。")
         if "压缩" in text and ("延期" in text or "延至" in text):
-            for option,retained in (("压缩至批复",approved),("整体延期",Decimal(0))):
+            for option,retained in (("压缩至批复",min(approved,planned)),("整体延期",Decimal(0))):
+                now = option == "压缩至批复"
                 out.append(dict(核查项="资金调整",来源="委托假设",安排=option,本年保留万元=retained,
-                                可释放上限万元=approved-retained,实际可调剂万元=None))
-            notes.append(f"压缩至批复后未释放已批额度。整体延期最多释放{_fmt(approved)}万元，次年须另核资金、工期与延误风险。")
+                                计划未覆盖万元=planned-retained,可释放上限万元=approved-retained,实际可调剂万元=None,
+                                养护效果="优先保留关键功能，减项范围的风险仍在" if now else "本期无新增处治效果，复测等待期风险",
+                                工期条件="须能独立完工并验收，核对缩量后的连续作业窗口" if now else "复核次年额度、季节窗口和重新进场时间",
+                                取舍条件="风险紧迫且能拆分时优先" if now else "仅在允许等待且本期难以形成完整功能时考虑"))
+            notes.append(f"压缩后额度余{_fmt(max(Decimal(0), approved-planned))}万元。整体延期最多释放{_fmt(approved)}万元，"
+                         "次年须另核资金、工期与延误风险。风险紧迫且可独立完工时优先压缩，不能拆分时先核过渡防护和等待风险。")
         warnings.append(f"差额不代表可调剂资金。即使整体延期，也只能核实批复{_fmt(approved)}万元中的未占用部分。")
     labour = re.findall(rf"([\u4e00-\u9fa5]{{1,15}})需({N})个?工日[、，,]每工日({N})元",text)
     for raw,days,price in labour:
@@ -178,40 +184,62 @@ def _area(text, units, out, notes, warnings, *, ratio=Decimal(1)):
         notes.append("建议按方向拆分便于追溯。合并时保留方向单价及面积，各计一次则与拆分差额为0元。")
 
 
-def _lengths(text, units, out, notes, warnings):
-    rates = [m.groups("") for m in re.finditer(rf"(桥梁|路基|隧道)?段?每(百米|公里|米)({N})(万元|元)",text)
-             if not re.search(r"(?:预算|额度|经费上限|资金上限)(?:上限)?(?:约|为|按|只有|大约|限制在|控制在)*$",text[:m.start()])]
-    if not rates or not units or not re.search("单价|经费|预算|费用比较|初始投入",text):
+def _lengths(text, units, out, notes, warnings, *, structured=None, ratio=Decimal(1)):
+    from .cost_scopes import structure_rates, structure_widths
+    if not units:
         return
-    scales={"百米":100,"公里":1000,"米":1}
-    if re.search(rf"每(?:百米|公里|米){N}(?:万元|元)/",text):
-        warnings.append("单价同时出现长度和其他分母，单位冲突，未计总额。")
-        return
-    if any(len({_money(value,currency)/scales[scale] for kind,scale,value,currency in rates if kind==label})>1
-           for label in {r[0] for r in rates if r[0]}):
-        warnings.append("同一构造物存在冲突单价，须明确生效版本。")
-        return
-    by_type = {label:_num(price)/scales[scale]/(10000 if currency=="元" else 1)
-               for label,scale,price,currency in rates}
-    if not any(by_type) and len(rates)>1 and len(set(rates))>1 and not re.search("单价(?:改为|调整为)每",text):
-        return
-    caps=re.findall(rf"(?:经费|预算|资金上限)(?:为|改为|调整为|提高到)?(?:假设)?({N})(万元|元)",text)
+    if structured is None:
+        structured = structure_rates(text)
+    if structured:
+        widths = structure_widths(text)
+        notes.append("按原表构造物逐段匹配分项报价，不套用统一单价。")
+        for label, rate in structured.items():
+            if rate is None:
+                warnings.append(f"{label}单价冲突或单位无效，生效报价待核。")
+    else:
+        rates = [m.groups() for m in re.finditer(rf"每(百米|公里|米)({N})(万元|元)",text)
+                 if not re.search(r"(?:预算|额度|经费上限|资金上限)(?:上限)?(?:约|为|按|只有|大约|限制在|控制在)*$",text[:m.start()])]
+        if not rates or not re.search("单价|经费|预算|费用比较|初始投入",text):
+            return
+        if re.search(rf"每(?:百米|公里|米){N}(?:万元|元)/",text):
+            warnings.append("单价同时出现长度和其他分母，单位冲突，未计总额。")
+            return
+        if len(set(rates))>1 and not re.search("单价(?:改为|调整为)每",text):
+            return
+        scale, price, currency = rates[-1]
+        uniform = _money(price,currency)/{"百米":100,"公里":1000,"米":1}[scale]
+    caps=re.findall(rf"(?:(?:经费|预算)(?:上限)?|资金上限)(?:为|改为|调整为|提高到)?(?:假设)?({N})(万元|元)(?!/)",text)
     budget=_money(*caps[-1]) if caps else None
     subtotal=Decimal(0)
     details=[]
     for group in units:
         r=group[-1]
-        kind=r.get("构造物","")
-        rate=by_type.get(kind) if any(by_type) else by_type[""]
-        if rate is None or len({_num(x["长度m"]) for x in group})!=1:
-            warnings.append("存在构造物未配价或跨年长度不一致的单元，暂不汇总。")
-            return
+        kind=_text(r.get("构造物")).removesuffix("段")
+        quote=structured.get(kind)
+        if (structured and quote is None) or len({_num(x["长度m"]) for x in group})!=1:
+            warnings.append(f"{kind or '构造物未知'}的单价或长度待核，未计入费用。")
+            continue
         length=_num(r["长度m"])
+        detail=dict(核查项="假设分段费用",来源=str(r.get("行号","待核")),构造物=kind,长度米=length)
+        rate=quote.wan if structured else uniform
+        if quote and quote.per_area:
+            width = widths.get(kind, widths.get(""))
+            detail.update(计量比例=ratio,单价元每平方米=rate*10000,每米宽费用元=length*ratio*rate*10000)
+            if not width:
+                warnings.append(f"{kind}缺有效计价宽度，暂列每米宽费用。")
+                out.append({**detail, "费用万元": None})
+                continue
+            detail.update(宽度米=width,面积平方米=length*width*ratio)
+            rate *= width*ratio
         amount=rate*length
-        details.append(dict(核查项="假设分段费用",来源=str(r.get("行号","待核")),构造物=kind,长度米=length,
-                            每米单价万元=rate,费用万元=amount))
+        details.append({**detail,"每米单价万元":rate,"费用万元":amount})
         subtotal+=amount
     out.extend(details)
+    if len(details) != len(units):
+        if details:
+            notes.append(f"已配价{len(details)}段小计{_fmt(subtotal)}万元。")
+        warnings.append("尚有单元的工程量或单价待核，暂不计算全范围合计和预算余额。")
+        return
     balance=budget-subtotal if budget is not None else None
     out.append(dict(核查项="假设范围合计",来源="摘录去重单元",合计万元=subtotal,预算万元=budget,余额万元=balance))
     notes.append(f"同一单元历年只计一次，共{len(details)}段，假设合计{_fmt(subtotal)}万元。")
@@ -233,49 +261,6 @@ def _annual(text, units, out, notes, warnings):
     if len(rows)!=len(observations):
         warnings.append("同一基期存在多条记录，推演须先核对。")
         return
-    plans=re.findall(rf"([\u4e00-\u9fa5]{{1,18}})每公里({N})万元",text)
-    periods=re.findall(r"(\d{1,3})年分析期",text)
-    if len(plans)==2 and periods and 0<int(periods[-1])<=50:
-        horizon=int(periods[-1])
-        bases=re.findall(rf"以(\d{{4}})年({METRIC})({N})为基期",text)
-        start=max(observations)
-        metric="PCI" if "PCI" in text else None
-        base=start
-        if bases:
-            year,metric,stated=bases[-1]
-            base=int(year)
-            if base not in observations or _num(observations[base].get(metric))!=_num(stated):
-                warnings.append("指定基期与原表不能配对，未覆盖原表。")
-                return
-            targets=re.findall(r"推算到(\d{4})年",text)
-            if targets:
-                start=int(targets[-1])
-        if not metric or not 0<=start-base<=50:
-            return
-        uniform=_last(rf"衰减速率统一改为每年({N})个?点",text)
-        rates=re.findall(rf"每年({N})个?点",text)
-        if uniform is None and (len(rates)!=2 or base!=start):
-            warnings.append("需为两方案分别提供同口径年衰减及基期到实施年的递推方式。")
-            return
-        anchor=observations[base]
-        score=_num(anchor.get(metric))
-        cost_limit=_last(rf"上限(?:假设)?每年({N})万元",text)
-        costs=[]
-        for i,(label,price) in enumerate(plans):
-            label=re.split("初始投入|约|综合单价",label.split("假设")[-1])[0] or f"方案{i+1}"
-            rate=uniform if uniform is not None else _num(rates[i])
-            cost=_num(price)*_num(anchor["长度m"])/1000
-            costs.append(cost)
-            for year in range(start,start+horizon+1):
-                value=score-rate*(year-base)
-                out.append(dict(核查项="假设年度递推",来源=str(anchor.get("行号","待核")),方案=label,
-                                指标=metric,基期年=base,基期分=score,年衰减分=rate,推演年=year,推演分=value,
-                                初始费用万元=cost,首年余额万元=cost_limit-cost if cost_limit is not None else None))
-            notes.append(f"{label}初始{_fmt(cost)}万元，{start}年{metric}从{_fmt(score-rate*(start-base))}分推至{year}年{_fmt(value)}分。")
-        notes.append(f"后者减前者初始费用{_fmt(costs[1]-costs[0])}万元。")
-        if uniform is not None:
-            notes.append("同起点同衰减下轨迹相同，可优先初始费用较低者。")
-        warnings.append("未给后续养护时点、残值与折现条件，仅比较初始投入和假设轨迹，不能认作全寿命现值。")
     sections=re.split(r"[；;。\n]",text)
     forecasts=[]
     for section in sections:
@@ -310,30 +295,90 @@ def _annual(text, units, out, notes, warnings):
 
 
 def _growth(text, units, out, notes, warnings):
-    periods=re.findall(r"(\d{4})至(\d{4})年[^。\n]{0,15}交通量",text)
-    factor=_last(rf"交通增长修正系数({N})",text)
-    growth=_last(rf"年均(?:增长率为)?({N})%",text)
-    if not periods or factor is None or growth is None or len(units)!=1 or "PCI" not in text:
+    """Evaluate a dated traffic window against matched history, never calibrate a model."""
+    periods = re.findall(r"(\d{4})年?至(\d{4})年[^。\n]{0,15}交通量", text)
+    if not periods or "交通增长修正系数" not in text:
         return
-    first,last=map(int,periods[-1])
-    rows=units[0]
-    a,b=rows[0],rows[-1]
-    years=int(b["年份"])-int(a["年份"])
-    if years<=0 or first!=int(b["年份"])+1 or not 0<=last-first<50:
+    fields = set(re.findall(rf"({METRIC})(?:年均|每年|年)?(?:衰减|下降|降幅)", text))
+    if not fields:
+        fields = set(re.findall(METRIC, text))
+    if len(fields) != 1 or len(units) != 1 or len(set(periods)) != 1:
+        warnings.append("需确认唯一的修正指标、同址记录及交通假设起止年，未跨段或跨指标合算。")
+        return
+    metric = fields.pop()
+    # Treat "from X to Y" as one revision. Do not combine two contradictory current values.
+    rates = []
+    factor = None
+    for line in text.splitlines():
+        line = re.sub(rf"年均{N}%改为年均", "年均", line)
+        values = re.findall(rf"(?:年均(?:增长率?)?|年增长率)(?:为|改为|调整为)?([-−负]?{N})(%?)", line)
+        if values:
+            valid = {_num(n) if u == "%" and not n.startswith(("-", "−", "负")) else None for n,u in values}
+            rates.append(valid.pop() if len(valid) == 1 else None)
+        factors = re.findall(rf"交通增长修正系数(?:为|改为|调整为)?([-−负]?{N})(%?)", line)
+        if factors:
+            valid = {_num(n) if not u and not n.startswith(("-", "−", "负")) else None for n,u in factors}
+            factor = valid.pop() if len(valid) == 1 else None
+    if not rates or rates[-1] is None or factor is None:
+        warnings.append("交通增长率需明确百分数，修正系数及其单位须一致。未沿用被更正的数据。")
+        return
+    first, last = map(int,periods[-1])
+    group = units[0]
+    # Later observations, if supplied, can never move or tune the historical anchor.
+    records = [r for r in group if int(r["年份"]) < first]
+    if len(records) < 2 or int(records[-1]["年份"]) != first-1 or not 0 <= last-first < 50:
         warnings.append("递推须核对前后年份与预测起点。")
         return
-    score=_num(b["PCI"])
-    decay=(_num(a["PCI"])-score)/years
+    a, b = records[0], records[-1]
+    if (len({int(r["年份"]) for r in records}) != len(records)
+            or len({(_basis(r, metric), r.get("口径")) for r in records}) != 1
+            or any(_score(r,metric) is None for r in (a,b))):
+        warnings.append("起末观测缺失、同年重复或评分口径不同，不能合算历史斜率。")
+        return
+    score = _num(b[metric])
+    decay = (_num(a[metric])-score) / (first-1-int(a["年份"]))
+    growth = rates[-1]
+    previous = rates[0] if len(rates) > 1 and rates[0] != growth else None
+    additive = "叠加" in text and not any(w in text for w in ("乘以","相乘","×"))
+    bounded = lambda z: z if 0 <= z <= 100 else None
     for year in range(first,last+1):
-        t=year-first+1
-        out.append(dict(核查项="假设交通情景",来源=f"{a.get('行号')}、{b.get('行号')}",推演年=year,
-                        历史年均衰减分=decay,未修正线性外推分=score-decay*t,
-                        交通量相对基期倍数=(1+growth/100)**t,修正系数=factor,**{"增长率%":growth}))
-    notes.append(f"按最新年增长{_fmt(growth)}%计算交通倍数。历史PCI年均衰减{_fmt(decay)}分，未修正线性外推至{last}年为{_fmt(score-decay*t)}分。")
-    warnings.append(f"修正系数{_fmt(factor)}未说明增长率按小数还是百分点代入，且需确认加法或乘法。未把交通倍数直接当作PCI变化。")
+        t = year-first+1
+        trend = score-decay*t
+        data = dict(核查项="假设交通情景", 来源=f"{a.get('行号')}、{b.get('行号')}", 指标=metric,
+                    基期年=first-1, 基期分=score, 推演年=year, 历史年均衰减分=decay,
+                    未修正线性外推分=bounded(trend), 交通量相对基期倍数=(1+growth/100)**t,
+                    修正系数=factor, **{"增长率%":growth})
+        if previous is not None:
+            data.update(原增长率百分数=previous, 原交通倍数=(1+previous/100)**t)
+        if additive:
+            # Separate unit interpretations. Neither one is selected as an estimated fact.
+            data.update(小数代入分=bounded(trend-factor*growth*t/100),
+                        百分点代入分=bounded(trend-factor*growth*t))
+            if previous is not None:
+                data.update(原增长率小数代入分=bounded(trend-factor*previous*t/100),
+                            原增长率百分点代入分=bounded(trend-factor*previous*t))
+        out.append(data)
+    notes.append(f"从{first-1}年{metric}实测{_fmt(score)}分起，历史年均降幅{_fmt(round(decay,5))}分，"
+                 f"按现行年增长{_fmt(growth)}%计算交通倍数。")
+    if decay < 0:
+        notes.append("历史端点净回升，不能把负降幅当成持续改善的保证。")
+    if previous is not None:
+        notes.append(f"原年增长{_fmt(previous)}%仅作变更对照，{last}年交通倍数从"
+                     f"{_fmt(round(data['原交通倍数'],5))}变为{_fmt(round(data['交通量相对基期倍数'],5))}。")
+    if additive:
+        def show(key):
+            value = data[key]
+            return "越界停算" if value is None else _fmt(round(value,5))+"分"
+        notes.append(f"若按加法，年降幅为历史降幅加{_fmt(factor)}乘增长率。{last}年未修正为{show('未修正线性外推分')}，"
+                     f"增长率用小数代入为{show('小数代入分')}，用百分点代入为{show('百分点代入分')}。")
+        warnings.append("两列是同一算式的单位敏感性检查。未明确修正系数对应的增长率单位，不能选定唯一预测或据此确定资金峰值。")
+    else:
+        warnings.append("年降幅的加法或乘法关系与系数单位待核。未把交通倍数直接当作评分变化。")
+    warnings.append("线性外推仅列百分制内的数值。资金需求还需介入条件、处治工程量与单价。")
 
 
 def quantify(text, rows, group_rows, out, notes, warnings, *, unit_prices_handled=False):
+    raw = text
     text=re.sub(r"[ \t　]+","",text)
     start=len(out)
     _joint_limits(text,rows,out,notes,warnings)
@@ -345,7 +390,10 @@ def quantify(text, rows, group_rows, out, notes, warnings, *, unit_prices_handle
             conditions=re.search(r"PQI低于[^。\n]+",text)
             notes.append(f"拟按委托条件联筛，{conditions[0]}。")
             warnings.append("缺逐段评定、病害明细和年度计划，无法确认命中数。截止日之后未更新的检测结果时效存疑。")
-    groups = group_rows(rows) if rows and re.search("每百米|每公里|每米|元/|衰减|每段需|延迟",text) else []
+    groups = group_rows(rows) if rows and re.search("每百米|每公里|每米|元/|衰减|每段需|延迟|交通增长修正系数",text) else []
+    if not unit_prices_handled and compare_lifecycle(raw, groups, out, notes, warnings):
+        notes.insert(0, "以下按委托假设试算，不作为实测或批复。")
+        return
     _portfolio(text,groups,out,notes,warnings)
     if groups:
         _visits(text,groups,out,notes,warnings)
@@ -356,6 +404,7 @@ def quantify(text, rows, group_rows, out, notes, warnings, *, unit_prices_handle
                 _lengths(text,groups,out,notes,warnings)
         if "衰减" in text:
             _annual(text,groups,out,notes,warnings)
+        if "交通增长修正系数" in text:
             _growth(text,groups,out,notes,warnings)
     if len(out)>start:
         notes.insert(0,"以下按委托假设试算，不作为实测或批复。")

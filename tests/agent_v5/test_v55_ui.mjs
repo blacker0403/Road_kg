@@ -237,3 +237,57 @@ test("V5.5 review preview preserves source fields and keyboard navigation", asyn
   assert.equal(await page.locator("img").count(),0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),390);
 });
+
+test("Annual comparison keeps every alternative, renders zero and missing data, and works with arrow keys", async t => {
+  const browser = await chromium.launch({channel:process.env.CHROME_CHANNEL || "chrome", headless:true});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:360,height:790}, serviceWorkers:"block"});
+  page.setDefaultTimeout(5000);
+  const trajectory = [
+    {label:"表处", first:2030, metric:"PCI", scores:[90,87,84], cost:15, balance:0},
+    {label:hostile, first:2030, metric:"PCI", scores:[90,89,88], cost:28, balance:-13},
+    {label:"待复核", first:2030, metric:"PCI", scores:[90,null,null], cost:null, balance:null}
+  ];
+  const item = {title:"基准与假设对照",row_count:9,preview:[{方案:"表处",推演年:2030,推演分:90}],trajectory};
+  const sessions = [{session_id:"s0",project_id:"empty",title:"费用与性能"}];
+  const turns = [{message:"按三种方案比较",result:{delivery_status:"partial",answer:"仅按给定假设比较。",artifacts:[item]}}];
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== base) return route.abort();
+    if (assets.has(url.pathname)) return route.fulfill({path:assets.get(url.pathname)});
+    const data = new Map([["/health",{mode:"offline"}],["/projects",{projects:[{project_id:"empty",display_name:"测试",materials:[]}]}],
+      ["/sessions",{sessions}],["/sessions/s0",{...sessions[0],turns}]]).get(url.pathname.replace("/api/v5_5",""));
+    return data ? route.fulfill({json:data}) : route.abort();
+  });
+  await page.goto(base);
+  await page.click("#menu");
+  await page.locator("#history button").click();
+  const trend = page.locator(".trajectory");
+  const slider = trend.getByRole("slider",{name:"对照年份"});
+  const output = trend.locator("output");
+  assert.equal(await output.textContent(),"2032 年");
+  assert.deepEqual(await trend.locator(".reading").allTextContents(), ["84","88","待核"]);
+  assert.match(await trend.innerText(), /余 0/);
+  assert.match(await trend.innerText(), /超 13/);
+  assert.equal(await trend.locator("img").count(),0);
+  await slider.press("ArrowLeft");
+  assert.equal(await output.textContent(),"2031 年");
+  assert.deepEqual(await trend.locator(".reading").allTextContents(), ["87","89","待核"]);
+  await slider.press("Home");
+  assert.deepEqual(await trend.locator(".reading").allTextContents(), ["90","90","90"]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),360);
+  assert.equal(await trend.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  item.trajectory = [
+    {kind:"sensitivity",label:"历史斜率", first:2030, metric:"PCI", scores:[90,88,86]},
+    {kind:"sensitivity",label:"按小数代入", first:2030, metric:"PCI", scores:[90,87.98,85.96]},
+    {kind:"sensitivity",label:"按百分点代入", first:2030, metric:"PCI", scores:[90,86,82]}
+  ];
+  await page.reload();
+  await trend.waitFor();
+  assert.match(await trend.innerText(), /单位敏感性/);
+  assert.doesNotMatch(await trend.innerText(), /初投|预算|万元/);
+  assert.deepEqual(await trend.locator(".reading").allTextContents(), ["86","85.96","82"]);
+  await slider.press("ArrowLeft");
+  assert.deepEqual(await trend.locator(".reading").allTextContents(), ["88","87.98","86"]);
+  assert.equal(await trend.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+});

@@ -8,7 +8,7 @@ _TITLES = {"跨年与成因核查","工作单与情景试算","指标与原表�
            "跨资料核对底稿","数量台账差异","点位与区间距离", "逐段资料核对与回执草稿",
            "分段费用与方案对照","逐项证据对照","分段判断与复核依据","委托假设核验",
            "委托事项逐段核验","跨期变化与情景取舍","通行与施工安排对照","病害事件与调查率核对",
-           "可行方案分项差距","事件范围与原表交集"}
+           "可行方案分项差距","事件范围与原表交集","工法与分期条件对照"}
 _GROUP = ("分组统计", "年度汇总", "地区明细")
 _AREA = ("年份", "路线", "管理段", "地区", "方向", "车道")
 _SPAN = ("起点m", "终点m")
@@ -41,7 +41,9 @@ def _key(title, row):
     elif title == "跨年与成因核查":
         fields = ("核查项","前期行号","前期年份","本期年份","指标",*_ROW)
     elif title == "基准与假设对照":
-        fields = ("核查项","来源","指标","年份","检测年","基期年","末年")
+        fields = ("方案","情景","推演年","核查项","来源","指标","年份","检测年","基期年","末年","安排")
+    elif title == "工法与分期条件对照":
+        fields = ("核查项","方案","候选",*_ROW)
     elif title in ("跨资料核对底稿","逐段资料核对与回执草稿"):
         fields = ("核查事项",*_ROW)
     elif title == "分段费用与方案对照":
@@ -55,7 +57,7 @@ def _key(title, row):
     elif title in ("跨期变化与情景取舍","通行与施工安排对照"):
         fields = ("核查项","来源","方案","情景","指标","安排","年度","推演年",*_ROW)
     elif title == "委托假设核验":
-        fields = ("核查项","指标","路面类型","路面","来源")
+        fields = ("核查项","指标","路面类型","路面","来源","区间","方案")
     elif title in ("逐项证据对照","分段判断与复核依据","病害事件与调查率核对"):
         fields = _ROW
     elif title == "数量台账差异":
@@ -120,14 +122,26 @@ def compare_turns(before: dict[str,list[dict]], after: dict[str,list[dict]]) -> 
     counts = Counter()
     examples = {}
     columns = set()
+    # A horizon repeats the same offer for each year to keep CSV rows self-contained.
+    # Report each change of those terms once. Yearly scores retain their own keys.
+    offers = set()
+    terms = {"每公里初投万元","计价长度米","初始费用万元","简单年均万元","年度上限万元",
+             "首年余额万元","首年可承担","基期分","实施年","实施起点分","实施前年衰减分","年衰减分"}
 
     def emit(category, field="", old=None, new=None, unit=""):
+        label_key = key
+        if category == "changed" and dict(key).get("核查项") == "假设年度递推" and field in terms:
+            label_key = tuple(pair for pair in key if pair[0] != "推演年")
+            event = label_key, field, old, new
+            if event in offers:
+                return
+            offers.add(event)
         counts[category] += 1
         if len(rows) >= _LIMIT and category != "changed":
             return
         if len(rows) >= _LIMIT and len(examples) >= 3:
             return
-        label = _clip("，".join(f"{k}={v}" for k,v in key), 150)
+        label = _clip("，".join(f"{k}={v}" for k,v in label_key), 150)
         if category == "changed" and field not in examples and len(examples)<3:
             def show(v):
                 return "缺值" if v is None else ("是" if v else "否") if isinstance(v,bool) else str(_clip(v,16))
@@ -157,6 +171,9 @@ def compare_turns(before: dict[str,list[dict]], after: dict[str,list[dict]]) -> 
                 emit("unpaired","单位或口径不同")
                 continue
             skip = {k for k,_ in key} | {"算式","桥梁算式","纯路基算式","随件合并行号","统一编号"}
+            if a.get("核查项") == "假设年度递推" and all(
+                    r.get("分析年") == 0 and r.get("当期初投万元") == r.get("初始费用万元") for r in (a, b)):
+                skip.add("当期初投万元")
             if a.get("类型") in (*_GROUP,"假设长度加权","段落台账","连续记录范围","桩号对照"):
                 for k in ("行号","纯路基行号","前期行号","后期行号"):
                     skip.add(k)

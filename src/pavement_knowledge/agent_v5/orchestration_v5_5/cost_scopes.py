@@ -11,6 +11,48 @@ _SPAN = re.compile(rf"({_POINT})[至到~～—-]({_POINT})(?![\d+])", re.I)
 _RATIO = re.compile(r"计量比例(?:改为|为|按|取)?(\d+(?:\.\d+)?)[%％]")
 _EVENT = re.compile(r"(?:方案|策略|安排)[一二三四五六七八九十甲乙丙丁A-Z\d]")
 _YEAR = re.compile(r"(?<!\d)(\d{4})年")
+_STRUCTURE = r"桥梁|路基|隧道|涵洞"
+_DIMENSION = r"百米|公里|延米|米|平方米"
+_STRUCTURE_RATE = re.compile(
+    rf"({_STRUCTURE})段?(?:修补|养护)?(?:综合)?(?:单价|报价|造价)?"
+    rf"(改为|调整为|修正为|为|按|取|[:：])?(?:每({_DIMENSION}))?约?([-负−]?\d+(?:\.\d+)?)(万元|元)(?:/({_DIMENSION}))?"
+)
+_WIDTH = re.compile(rf"(?:^|[。；;，,、\n])(?:假设)?(?:({_STRUCTURE})段?)?(?:统一|共用)?"
+                    r"(?:计价|路面|车道)?(?:宽度|净宽)(为|改为|调整为|按|取)?(\d+(?:\.\d+)?)米")
+
+
+@dataclass(frozen=True)
+class StructureRate:
+    wan: Decimal
+    per_area: bool
+
+
+def structure_widths(text):
+    """Keep a structure-specific width separate from an explicitly shared width."""
+    widths = {}
+    for label, change, raw in _WIDTH.findall(text):
+        width = _num(raw)
+        widths[label] = width if change in ("改为", "调整为") or widths.get(label, width) == width else None
+    return widths
+
+
+def structure_rates(text):
+    """Bind structure quotes in 万元/m or 万元/㎡. Conflicts affect only the named structure."""
+    rates = {}
+    for match in _STRUCTURE_RATE.finditer(text):
+        label, change, before, raw, currency, after = match.groups()
+        if not (before or after):  # A lump sum is not a rate.
+            continue
+        if change in ("改为", "调整为", "修正为"):
+            rates.pop(label, None)
+        if (before and after or text[match.end():].startswith("/") or raw.startswith(("-", "负", "−"))):
+            rates[label] = None
+            continue
+        scale = {"百米": 100, "公里": 1000}.get(before or after, 1)
+        rate = StructureRate(_num(raw) / (10000 if currency == "元" else 1) / scale,
+                             (before or after) == "平方米")
+        rates[label] = rate if rates.get(label, rate) == rate else None
+    return rates
 
 
 def intervals(text):

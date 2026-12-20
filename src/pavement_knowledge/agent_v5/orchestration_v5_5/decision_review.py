@@ -62,7 +62,10 @@ def _intent(text):
     def any_of(terms):
         return any(x in text for x in terms)
     contribution = any_of(("分项指标对综合","劣化程度排序","影响排序","拉低PQI","分项按劣化"))
-    return Intent(any_of(_HAS_ACTION),any_of(_CONDITION),any_of(_QUALITY) or ("等级" in text and "弯沉" in text),any_of(_CAUSE),contribution)
+    components = "分项" in text and any_of(("取舍","排序","优先","修复顺序","衰减速度","衰变速度"))
+    contribution = contribution or components
+    queue = any_of(_HAS_ACTION) or components or any_of(("优先排序","养护顺序","先后顺序","处治优先","优先次序"))
+    return Intent(queue,any_of(_CONDITION),any_of(_QUALITY) or ("等级" in text and "弯沉" in text),any_of(_CAUSE),contribution)
 
 
 def _serial(rows, data, fields):
@@ -140,6 +143,60 @@ def _component_order(item):
     return " < ".join(" = ".join(values[score]) for score in sorted(values)) or "无有效分项"
 
 
+_PROBES = {"PCI":"病害类型与层位", "RQI":"纵断面与平整度", "RDI":"轮迹深度与积水",
+           "PBI":"跳车点与接缝", "SRI":"摩擦与积水", "PWI":"磨耗与构造深度"}
+
+
+def _component_findings(data, notes, fields):
+    components = [f for f in _COMPONENTS if f in fields]
+    candidates, losses = [], []
+    for row in data:
+        present = {f: row[f] for f in components if row.get(f) is not None}
+        order = sorted(present, key=present.get)
+        distinct = len(set(present.values())) > 1
+        first = [f for f in order if distinct and present[f] == present[order[0]]]
+        later = [f for f in order if distinct and f not in first]
+        changes = {f: row.get(f+"年变化分") for f in present}
+        drops = {f: -d for f,d in changes.items() if d is not None and d < 0}
+        fastest = [f for f, loss in drops.items() if loss == max(drops.values())]
+        conflict = bool(first and fastest and set(first) != set(fastest))
+        ref = str(row.get("行号", "未定位行"))
+        row.update(先核分项="、".join(first) or None, 后续候选="、".join(later) or None,
+                   未参与分项="、".join(f for f in components if f not in present) or None,
+                   最快下降分项="、".join(fastest) or None, 最大年降分=max(drops.values(),default=None),
+                   现场核对="、".join(_PROBES[f] for f in dict.fromkeys(first+fastest)) or "先补同口径分项与病害记录",
+                   核查顺序="低值与降幅交叉复核" if conflict else "现状低项先查" if first else "单项或同分，不强排行内次序")
+        if first:
+            candidates.append(f"{ref}先核{row['先核分项']}（{present[first[0]]:g}分）")
+        if fastest:
+            losses.append(f"{ref}的{row['最快下降分项']}年降{row['最大年降分']:g}分")
+    if candidates:
+        notes.append("分项初筛中，"+"，".join(candidates[:5])+("，其余见表。" if len(candidates)>5 else "。"))
+    if losses:
+        notes.append("按相邻年同址可比分项，"+"，".join(losses[:5])+"。现状低项与降幅最大项不一致时并列调查。")
+    else:
+        notes.append("未取得支持分项下降的相邻年对照，年降幅不能从单年低分反推。")
+    notes.append("优先核实安全异常和快速发展项，再比现状低项。后续候选须经现场排除紧急风险且下周期可复查后才考虑后移。")
+
+
+def _quality_findings(rows, data, assessed, notes):
+    # Missing cells, out-of-scale entries and legitimate differences require different checks.
+    invalid, incomplete = [], []
+    for raw, row in zip(rows, data, strict=True):
+        bad = [f for f in assessed if (n := _number(raw.get(f))) is not None and not 0 <= n <= 100]
+        values = [row[f] for f in _COMPONENTS if f in assessed and row.get(f) is not None]
+        row["异常原列"] = "、".join(bad) or None
+        row["分项极差分"] = round(max(values)-min(values), 8) if len(values) >= 2 else None
+        ref = str(row.get("行号", "未定位行"))
+        if bad:
+            invalid.append(ref)
+        if any(row.get(f) is None and f not in bad for f in assessed):
+            incomplete.append(ref)
+    notes.append(f"所查分数越界{len(invalid)}条" + ("（"+"、".join(invalid[:5])+"）" if invalid else "") +
+                 f"，另有缺测或口径待核{len(incomplete)}条。分项极差按同一行有效分项最高减最低计算，"
+                 "不含综合值。分值不同本身不能证明错录，复算综合值要核适用权重和原始扣分。")
+
+
 def _probe(row):
     road = _text(row.get("路面"))
     if "水泥" in road:
@@ -195,6 +252,8 @@ def review_decision(question, rows, *, followups=(), instructions=""):
     if intent.queue or intent.intervention:
         _queues(rows,data,notes,seen)
     year_fields = [f for f in fields if f in text or f in ("PCI","PQI","RQI")]
+    if intent.contribution:
+        year_fields = fields
     _serial(rows,data,year_fields)
     groups = _THRESHOLD.findall(text)
     exclusions = _GRADE_EXCLUSION.findall(text)
@@ -241,9 +300,11 @@ def review_decision(question, rows, *, followups=(), instructions=""):
             item["预防路径"] = "结构与病害调查支持、仅有轻微表层问题时比较预防措施"
             item["修复路径"] = "局部破损或深层损坏经核实后，按范围与层位比选修复措施"
     if intent.contribution:
+        _component_findings(data, notes, fields)
         notes.append("逐段按有效分项低值先查，相同分并列。分数高低只作复核线索，"
                      "PQI降分贡献还需适用版本、分项权重、扣分曲线与缺项处理规则。")
     if intent.quality:
+        _quality_findings(rows, data, assessed, notes)
         notes.append("缺测原因先对照调查计划、设备日志和原始记录。未实施要补测，已测未录入先追档。"
                      "相邻段只作排查线索，不代填本段。等级限值和评分依据未核清前不直接调级。")
         if omitted:

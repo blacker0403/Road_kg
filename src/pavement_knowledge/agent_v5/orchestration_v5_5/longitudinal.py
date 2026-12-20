@@ -276,7 +276,7 @@ def _series(group,metric,text,project,out,notes,warnings):
     _decrements(points,metric,text,common,out,notes,warnings)
 
 
-def analyze_longitudinal(original, rows, *, followups=(), instructions="", worksheet=None):
+def analyze_longitudinal(original, rows, *, followups=(), instructions="", worksheet=None, growth_handled=False):
     """Never read executable parameters from unverified attachment prose."""
     text = re.sub(r"[ \t　]", "", _replay(original,followups))
     out,notes,warnings = [],[],[]
@@ -289,7 +289,7 @@ def analyze_longitudinal(original, rows, *, followups=(), instructions="", works
             warnings.append("分档所需整数评分或段数待核。")
         return _result(out,notes,warnings)
     compared = compare_reference(text, rows, out, notes, warnings)
-    if traffic_projection(text,rows,out,notes,warnings):
+    if growth_handled or traffic_projection(text,rows,out,notes,warnings):
         return _result(out,notes,warnings)
     if not rows:
         if "衰减曲线" in text and re.search("恢复幅度|持续年数",text):

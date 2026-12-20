@@ -101,7 +101,13 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("未核字段") && columns.includes("核查事项")) {
+  if (columns.includes("推演年") && columns.includes("初始费用万元")) {
+    first = ["方案","推演年","推演分","同年原表分","初始费用万元","首年余额万元","简单年均万元","来源"];
+  } else if (columns.includes("先核分项")) {
+    first = ["行号","年份","先核分项","最快下降分项","最大年降分","核查顺序","后续候选","现场核对"];
+  } else if (columns.includes("候选") && columns.includes("核验路径")) {
+    first = ["行号","年份","候选","条件判断","核验路径","待补或复核","病害原列"];
+  } else if (columns.includes("未核字段") && columns.includes("核查事项")) {
     first = ["行号", "核查事项", "核验状态", "未核字段", "用户补充待核", "建议复核岗位", "复核办法", "等级对照", "PQI减PCI"];
   } else if (columns.includes("方案") && columns.includes("费用元")) {
     first = ["方案", "核查项", "年份", "来源", "覆盖米", "费用元", "追加费用元", "年度预算元", "余额元", "较首项差额元"];
@@ -113,8 +119,10 @@ function previewColumns(columns) {
 
 function reviewJump(item, box) {
   const target = box.querySelector(".scroll");
-  if (!target || item.title !== "委托事项逐段核验") return null;
-  const jump = element("button", "查看逐段核验 ↓", "worksheetJump");
+  const label = new Map([["委托事项逐段核验","逐段核验"],["工法与分期条件对照","工法与分期对照"],
+    ["委托假设核验","假设核验"],["分段判断与复核依据","分段复核"]]).get(item.title);
+  if (!target || !label) return null;
+  const jump = element("button", "查看"+label+" ↓", "worksheetJump");
   jump.onclick = () => {
     target.focus({preventScroll:true});
     box.scrollIntoView({block:"start"});
@@ -141,6 +149,83 @@ function worksheetJump(item, box) {
   return jump;
 }
 
+// Chart values come from the same committed receipt as the CSV. A missing score breaks the line.
+function comparisonChart(series) {
+  if (!Array.isArray(series) || series.length < 2 || series.length > 6) return null;
+  const first = series[0]?.first, metric = series[0]?.metric, count = series[0]?.scores?.length;
+  if (!Number.isInteger(first) || !Number.isInteger(count) || count < 2 || count > 51 ||
+      !series.every(c => c?.first === first && c.metric === metric && Array.isArray(c.scores) &&
+        c.scores.length === count && c.scores.every(v => v == null || (Number.isFinite(v) && v >= 0 && v <= 100)))) return null;
+  const section = element("section", null, "trajectory");
+  const sensitivity = series.every(c => c.kind === "sensitivity");
+  const top = element("div", null, "row");
+  const year = element("output");
+  top.append(element("strong", (sensitivity ? "单位敏感性 · " : "假设轨迹 · ") + metric), year);
+  const svg = (name, attrs, label) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [prop, value] of Object.entries(attrs)) el.setAttribute(prop, value);
+    if (label != null) el.textContent = label;
+    return el;
+  };
+  const graph = svg("svg", {viewBox:"0 0 420 142", "aria-hidden":"true"});
+  const scores = series.flatMap(c => c.scores.filter(Number.isFinite));
+  const floor = Math.max(0, Math.floor((Math.min(...scores, 95) - 1) / 10) * 10);
+  const X = i => 39 + 362 * i / (count-1), Y = v => 14 + 96 * (100-v) / (100-floor);
+  for (const v of [100, (100+floor)/2, floor]) {
+    graph.append(svg("line",{x1:39, y1:Y(v), x2:401, y2:Y(v), stroke:"#dbe4df"}),
+      svg("text",{x:29, y:Y(v)+4, "text-anchor":"end"},v));
+  }
+  graph.append(svg("text",{x:39,y:134},first), svg("text",{x:401,y:134,"text-anchor":"end"},first+count-1));
+  const cursor = svg("line", {y1:9,y2:114,stroke:"#5b7069","stroke-dasharray":"3 4"});
+  graph.append(cursor);
+  const slider = element("input");
+  slider.type = "range"; slider.min = "0"; slider.max = String(count-1); slider.value = slider.max;
+  slider.setAttribute("aria-label","对照年份");
+  const palette = ["#125a50","#9b5023","#415ca3","#8f406d","#5b692e","#2f647a"];
+  const legend = element("div", null, "comparisonRows");
+  const head = element("div");
+  if (sensitivity) legend.classList.add("sensitivity");
+  const labels = sensitivity ? ["系数口径",metric+" 分"] : ["方案",metric+" 分","初投","首年预算"];
+  for (const label of labels) head.append(element("span",label));
+  legend.append(head);
+  const fmt = value => Number.isFinite(value) ? String(value) : "待核";
+  const tracks = series.map((c,j) => {
+    const colour = palette[j];
+    const path = c.scores.map((v,i) => v == null ? "" : (i && c.scores[i-1] != null ? "L":"M")+X(i)+" "+Y(v)).join(" ");
+    graph.append(svg("path",{d:path,fill:"none",stroke:colour,"stroke-width":2.5,
+      "stroke-dasharray":["none","7 3","2 3","11 4 2 4","5 5","12 4"][j]}));
+    const dot = svg("circle",{r:4,fill:colour,stroke:"white","stroke-width":1.5});
+    graph.append(dot);
+    const line = element("div");
+    const label = element("span",c.label);
+    label.prepend(svg("svg",{viewBox:"0 0 16 10","aria-hidden":"true"}));
+    label.firstChild.append(svg("line",{x1:0,y1:5,x2:16,y2:5,stroke:colour,"stroke-width":3}));
+    const reading = element("strong",null,"reading");
+    const remaining = !Number.isFinite(c.balance) ? "待核" : (c.balance < 0 ? "超 " : "余 ") + fmt(Math.abs(c.balance));
+    line.append(label, reading);
+    if (!sensitivity) line.append(element("span",fmt(c.cost)),element("span",remaining,c.balance < 0 ? "overBudget":""));
+    legend.append(line);
+    return i => {
+      const value = c.scores[i];
+      reading.textContent = fmt(value);
+      dot.setAttribute("visibility", value == null ? "hidden" : "visible");
+      if (value != null) { dot.setAttribute("cx",X(i)); dot.setAttribute("cy",Y(value)); }
+    };
+  });
+  slider.oninput = () => {
+    const i = Number(slider.value);
+    year.textContent = (first+i)+" 年";
+    slider.setAttribute("aria-valuetext", year.textContent);
+    cursor.setAttribute("x1",X(i)); cursor.setAttribute("x2",X(i));
+    tracks.forEach(update => update(i));
+  };
+  slider.oninput();
+  const caption = sensitivity ? "拖动年份比较两种代入方式。系数单位未确认，曲线仅供核对，越界后留空。" :
+    "金额单位为万元。拖动年份查看推演分，初投和首年预算不随年份改变。";
+  section.append(top, graph, slider, legend, element("p",caption,"muted"));
+  return section;
+}
+
 function artifact(item) {
   const box = element("figure");
   const rows = item.preview || [];
@@ -164,7 +249,7 @@ function artifact(item) {
         const value = Object.hasOwn(record, field) ? record[field] : null;
         const cell = row.insertCell();
         cell.textContent = value == null ? "—" : typeof value === "boolean" ? (value ? "是" : "否") : String(value);
-        if (["未核字段","复核办法","用户补充待核"].includes(field)) cell.classList.add("auditText");
+        if (["未核字段","复核办法","用户补充待核","条件判断","核验路径","现场核对","待补或复核"].includes(field)) cell.classList.add("auditText");
         if (field === "核验状态" || field === "核验" || (value === true && ["用户点选", "目标优选"].includes(field))) cell.className = "emphasis";
       }
     }
@@ -216,6 +301,8 @@ function showResult(turn, result, message) {
   for (const warning of result.warnings || []) turn.append(element("p", warning, "warning"));
   const answer = turn.querySelector(".answer");
   for (const item of result.artifacts || []) {
+    const chart = comparisonChart(item.trajectory);
+    if (chart) answer.before(chart);
     const box = artifact(item);
     const jump = worksheetJump(item, box) || reviewJump(item, box);
     if (jump) answer.before(jump);
