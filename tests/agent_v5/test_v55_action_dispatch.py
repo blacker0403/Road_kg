@@ -85,3 +85,40 @@ def test_multiple_semantic_requests_do_not_leak_an_old_action(tmp_path,monkeypat
     assert any(t["title"]=="委托事项逐段核验" for t in r["artifacts"])
     r=a.chat("换个问题，只看原表，逐行摘录PCI。",session_id=sid)
     assert all(t["title"]!="委托事项逐段核验" for t in r["artifacts"])
+
+
+def test_pure_computation_does_not_offer_unrelated_field_audits(tmp_path,monkeypatch):
+    a,sid,sent=live_project(tmp_path,monkeypatch,[["预防养护"]])
+    r=a.chat("按路线和年度分组统计PCI均值和有效长度。",session_id=sid)
+    schema=sent[0]["response_format"]["json_schema"]["schema"]["properties"]
+    assert "work" not in schema
+    assert "82.23" in r["answer"] and "预防养护" not in r["answer"]
+
+
+def test_opening_review_identifies_absent_evidence_and_keeps_computed_primary_first(tmp_path,monkeypatch):
+    a,sid,sent=live_project(tmp_path,monkeypatch,[["开放通行"]])
+    r=a.chat("计算PCI均值，另核对既有开放通行记录的安全评估和放行条件。",session_id=sid)
+    options=sent[0]["response_format"]["json_schema"]["schema"]["properties"]["work"]["items"]["enum"]
+    assert "开放通行" in options and "预防养护" not in options
+    assert r["answer"].index("82.23") < r["answer"].index("开放通行逐段核验")
+    sheet=next(x for x in r["artifacts"] if x["title"]=="委托事项逐段核验")
+    assert len(sheet["preview"])==2
+    assert all("安全评估" in z["未核字段"] and "应急通道" in z["未核字段"] for z in sheet["preview"])
+    assert "不能" in r["answer"]
+
+
+def test_model_action_must_match_live_menu_and_never_displaces_a_funding_result(tmp_path,monkeypatch):
+    a,sid,sent=live_project(tmp_path,monkeypatch,[["预防养护"]])
+    r=a.chat("请核对档案版本和归档依据，列出每段PCI。",session_id=sid)
+    assert "预防养护" not in sent[0]["response_format"]["json_schema"]["schema"]["properties"]["work"]["items"]["enum"]
+    assert not any(x["title"]=="委托事项逐段核验" for x in r["artifacts"])
+
+
+def test_grade_comparison_discloses_denominator_and_unpaired_rows(tmp_path,monkeypatch):
+    a,sid,sent=live_project(tmp_path,monkeypatch,[["分项一致性","预防养护"]])
+    r=a.chat("先按原表逐段核对综合指标和分项等级，再判断能否做预防养护。",session_id=sid)
+    assert "分项一致性" in sent[0]["response_format"]["json_schema"]["schema"]["properties"]["work"]["items"]["enum"]
+    assert "等级配对2条" in r["answer"]
+    from pavement_knowledge.agent_v5.orchestration_v5_5.review_actions import execute
+    v=execute(["分项一致性"],[dict(PQI=70,PCI=75)],["查分项一致性"])
+    assert "等级配对0条" in v["summary"] and "不能判断" in v["summary"]

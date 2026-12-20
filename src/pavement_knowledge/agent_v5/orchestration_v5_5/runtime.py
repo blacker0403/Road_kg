@@ -23,6 +23,7 @@ from .worksheet import analyze_worksheet
 from .scenario_checks import analyze_scenarios
 from .reconcile import compare_registers, compare_positions
 from .review import review_sources
+from .resource_choices import funding_choices
 from .screening import screen_needs
 from .diagnosis import diagnose
 from .evidence_review import review_records
@@ -60,6 +61,7 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
     if rows:
         tasks.append(("指标与原表核查", analyze_table, (active, rows), {"bound_scope": True, "bound_interval": interval}))
     for title, tool in (("工作单与情景试算", analyze_worksheet), ("分段费用与方案对照", analyze_unit_scenarios),
+                        ("年度资金约束与分配", funding_choices),
                         ("基准与假设对照", analyze_scenarios), ("委托假设核验", analyze_closed_scenarios),
                         ("跨期变化与情景取舍", analyze_longitudinal), ("通行与施工安排对照", analyze_operations),
                         (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision),
@@ -278,7 +280,8 @@ class Assistant(Sources):
                                if t["result"].get("clarification")][-4:]
         if (rows and not constraint_issue and not selection.scope_note and len(rows)<=50000
                 and not route(requests,"").table_only):
-            context["本地核查工具"] = review_actions.catalogue(projected)
+            if menu := review_actions.catalogue(projected):
+                context["本地核查工具"] = menu
         decision, fault = None, None
         if self.client:
             try:
@@ -310,9 +313,7 @@ class Assistant(Sources):
                 publish_item(title,audit)
                 if title in by_title:
                     steps.append("按委托核对"+"、".join(work)+"，逐项保留原值与未决依据。")
-                    summaries.remove(by_title[title])
-                    summaries.insert(0,by_title[title])
-                    tables.sort(key=lambda t:t[0]!=title)
+                    # A supplementary review cannot displace the selected primary result.
         prior=thread[-1]["result"] if thread else None
         # Deltas are a separate local view. They never become an input to later computation.
         if prior and prior.get("source_revision")!=rev:

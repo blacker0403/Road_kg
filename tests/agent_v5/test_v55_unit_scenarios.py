@@ -203,3 +203,27 @@ def test_ambiguous_or_invalid_replacement_does_not_reuse_old_price(change):
     r = analyze_unit_scenarios(_COMPARE, [segment()], followups=[change])
     assert r["warnings"] and not r["complete"] and "优先" not in r["summary"]
     assert all(x.get("费用元") is None for x in r["rows"] if x.get("方案") == "方案甲")
+
+
+def test_expected_lifetime_is_owned_by_last_priced_treatment():
+    q=("年度预算上限90万元，薄层罩面单价为每千米30万元、预期寿命6年，"
+       "局部修复单价为每千米42万元、预期寿命7年。请逐段比较年均成本。")
+    calc = analyze_unit_scenarios(q,[segment(0,500),segment(500,500)])
+    a,b=totals(calc).values()
+    assert (a["年均下界元"], b["年均上界元"])==(50000,60000)
+    assert {z["年均上界元"] for z in calc["rows"] if z["核查项"]=="分段试算"}=={25000,30000}
+
+
+def test_life_upgrade_scenario_covers_each_unit_once_under_revised_global_budget():
+    q=("预算上限80万元。薄层罩面单价每公里20万元，预期寿命4年，"
+       "修复单价每公里50万元，预期寿命8年。逐段给出资金安排和取舍。")
+    rows=[segment(500,500,PCI=72),segment(0,500,PCI=86),segment(1000,500,PCI=79)]
+    r=analyze_unit_scenarios(q,rows,followups=["预算上限改为50万元。"])
+    allocation=[z for z in r["rows"] if z["核查项"]=="全覆盖分段情景"]
+    assert [(z["起点米"],z["方案"],z["费用元"])for z in allocation]==[
+        (500,"修复",250000),(1000,"薄层罩面",100000),(0,"薄层罩面",100000)]
+    assert allocation[-1]["累计余额元"]==50000
+    assert "适用" in r["summary"]
+    for edit in ("预算上限改为15万元。","所有路段只能选一种，方案互斥。"):
+        r=analyze_unit_scenarios(q,rows,followups=[edit])
+        assert not any(z["核查项"]=="全覆盖分段情景" for z in r["rows"])

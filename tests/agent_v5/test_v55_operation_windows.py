@@ -73,3 +73,27 @@ def test_staggered_order():
     x = analyze_operations("错峰施工比选", units(), worksheet=sheet)
     assert x["rows"][0]["窗口余量天"]==-2
     assert "先排除" in x["summary"]
+
+
+def test_interface_sequences_distinguish_rework_from_traffic_closure():
+    q="比较桥梁伸缩缝与路面加铺的工序安排，交代成品保护、工期和交通干扰。"
+    x=analyze_operations(q,units())
+    plans={v["方案"]:v for v in x["rows"] if v["核查项"]=="接口时序"}
+    assert set(plans)=={"先桥后路","先路后桥","分段搭接"}
+    assert "返工" in plans["先路后桥"]["成品风险"]
+    assert all(p["占道依据"] and p["前置条件"] for p in plans.values())
+    assert not x["complete"] and "应急" in x["summary"]
+
+
+def test_multi_discipline_work_compares_incompatible_and_shared_windows():
+    x=analyze_operations("交安设施与路面养护合并一次施工还是分开做？比较交通干扰。",units())
+    choices=[v for v in x["rows"] if v["核查项"]=="协同施工"]
+    assert len(choices)==2 and all(v.get("适用条件") and v.get("干扰来源") for v in choices)
+    assert "分开" in x["summary"] and "共用" in x["summary"]
+
+
+def test_no_unverified_duration_for_protection_of_finished_work():
+    x=analyze_operations("病害层位未知，多病害处治工序组合如何保护已修部位并减少通行干扰？",units())
+    parts=[v for v in x["rows"] if v["核查项"]=="接口时序"]
+    assert len(parts)>=2 and all(v.get("成品风险") and v.get("工期依据") for v in parts)
+    assert all(v.get("工期天") is None for v in parts)

@@ -32,6 +32,54 @@ def _overlap(a,b,l,h):
     return max(0,min(b,h)-max(a,l))
 
 
+_BOUNDARY = re.compile(r"合同\s*([A-Za-z甲乙丙丁\d])(?:的)?(起点|终点)(?:桩号)?"
+                       r"(?:改为|调整为|更正为|为|是|[:：])?\s*(K\d+(?:\+\d+)?|\d+(?:\.\d+)?(?:米|[mM]))(?![\d+.])")
+
+
+def _join_contracts(text, rows):
+    """Reconcile adjacent contract edges as half-open lengths, never as payment authority."""
+    fields = {}
+    for turn in text.splitlines():
+        pairs = defaultdict(set)
+        for name, role, station in _BOUNDARY.findall(turn):
+            unit = station[-1] in "米mM"
+            value = _station(station[:-1], "米") if unit else _station(station,None)
+            pairs[name.upper(),role].add(value)
+        for key, values in pairs.items():
+            fields[key] = next(iter(values)) if len(values)==1 and "或" not in turn and "可能" not in turn else None
+    if not fields:
+        return [], ""
+    names = sorted({name for name,_ in fields})
+    known = [(a,b) for a in names for b in names if a!=b and
+             fields.get((a,"终点")) is not None and fields.get((b,"起点")) is not None]
+    need = "两份合同原件、行车方向、桩号基准和实际工作内容"
+    pending = [_entry({},"合同相邻边界",need,关系="待核",相交长度m=None,空档m=None)]
+    if len(names)!=2 or not known:
+        return pending,"合同边界组合待确认，请指定相邻的前段终点和后段起点。"
+    if len(known)==2:
+        known.sort(key=lambda pair:fields[pair[0],"起点"])
+    a,b = known[0]
+    end, start = fields[a,"终点"], fields[b,"起点"]
+    lower, upper = fields.get((a,"起点")), fields.get((b,"终点"))
+    if ((lower is not None and lower>=end) or (upper is not None and upper<=start)
+            or any(v is None for v in fields.values())):
+        return pending,"存在冲突或未决端点，合同顺序及范围待核。"
+    left=max(start,lower) if lower is not None else start
+    right=min(end,upper) if upper is not None else end
+    length=max(0,right-left)
+    gap=max(0,start-end)
+    relation="重叠" if length else "有空档" if gap else "端点相接"
+    out=[_entry({},"合同相邻边界",need,前合同=a,后合同=b,前段终点m=end,后段起点m=start,
+                关系=relation,相交长度m=length,空档m=gap)]
+    for row in rows if length else ():
+        lo,hi=_bounds(row)
+        if lo is not None and _overlap(lo,hi,left,right):
+            out.append(_entry(row,"合同交跨段",need,路面=row.get("路面"),重叠起点m=max(lo,left),
+                              重叠终点m=min(hi,right),重叠长度m=_overlap(lo,hi,left,right)))
+    return out,(f"按合同{a}在前、{b}在后且同一桩号基准试核，{relation}。"
+                f"相交{length:g}米，空档{gap:g}米。只接触端点不计重叠，检测行交集不证明重复计量。")
+
+
 def _contract(text,rows):
     # A detection corridor is not a contractual start or end.
     lo = hi = None
@@ -153,6 +201,7 @@ def scenario_review(text,rows,instructions):
     if not rows:
         return out,notes
     handlers=[
+        ("合同" in text and ("交叉" in text or "重叠" in text or "空档" in text),_join_contracts),
         ("科目" in text and "申报" in text and "重叠" in text,_claims),
         ("合同" in text and "计量" in text and "归属" in text,_contract),
         ("交叉引用" in text and "段落" in text,_responsibility),
@@ -213,8 +262,8 @@ def _claims(text,rows):
     """Use separate envelopes per declared item. Never add overlapping work across accounts."""
     intervals={}
     for m in _PAIR.finditer(text):
-        prefix=re.split("[，。；、\n]",text[:m.start()])[-1]
-        if name:=re.search(r"([一-龥]{1,9}?)(?:科目)?申报$",prefix):
+        prefix=re.split(r"[，,。；;、\n：:]|假设|设定|假定",text[:m.start()])[-1].strip()
+        if name:=re.fullmatch(r"([一-龥]{1,16}?)(?:科目)?申报",prefix):
             intervals[name[1]]=_span(m)
     if len(intervals)<2:
         return [],""
@@ -222,8 +271,10 @@ def _claims(text,rows):
         return [],"科目未绑定唯一年度和空间组，暂停跨组分摊。"
     rates={}
     caps={}
-    for clause in re.split("[，。；\n]",text):
-        labels=[name for name in intervals if name in clause]
+    # Consume a label once, longest first (e.g. 路面排水 and 排水).
+    names=re.compile("|".join(map(re.escape,sorted(intervals,key=len,reverse=True))))
+    for clause in re.split("[，,。；;\n]",text):
+        labels=names.findall(clause)
         if rate:=re.search(r"每百米"+_CURRENCY,clause):
             for name in (intervals if "各" in clause else labels):
                 rates[name]=_amount(rate[1])

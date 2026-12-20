@@ -109,3 +109,27 @@ def test_replay_and_grade_endpoints():
     followups = ["按2020年为决策年，比较推迟至2021年与2020年立即养护后结果。"]
     assert items(run(text,[],followups=followups),"降级占比")[0]["降级段数"] == 2
     assert items(run(text,[],followups=followups+["撤销上次补充"]),"降级占比")[0]["降级段数"] == 0
+
+
+def test_user_supplied_rates_keep_the_metric_and_move_the_baseline_independently():
+    rows=series((2022,95),(2024,90),(2025,92))
+    for row,ride in zip(rows,[88,87,86]):
+        row["RQI"]=ride
+    q=("以2022年PCI95、RQI88为基期，按PCI年均衰减2点、RQI年均衰减0.75点，"
+       "推演2024年分项，并与实测比较。")
+    initial=items(run(q,rows),"分项年降幅推演")
+    assert {r["指标"]:r["推演减实测分"] for r in initial}=={"PCI":1,"RQI":-0.5}
+    change="基期改用2024年实测值，即PCI90、RQI87，原假设不变，重新推演2027年。"
+    revised=items(run(q,rows,followups=[change]),"分项年降幅推演")
+    assert {r["指标"]:r["推演分"] for r in revised}=={"PCI":84,"RQI":84.75}
+    assert all(r["基期年"]==2024 and r["实测分"] is None for r in revised)
+    assert not any("行3" in r["来源"] for r in revised)
+
+
+def test_mismatched_baseline_excludes_only_affected_metric_and_rates_do_not_mix_percent():
+    rows=series((2022,95),(2024,90))
+    q="以2022年PCI94、PQI95为基期，PCI年均衰减2点、PQI每年下降1分，推演至2026年。"
+    assert [(r["指标"],r["推演分"]) for r in items(run(q,rows),"分项年降幅推演")]==[("PQI",91)]
+    assert not items(run(q.replace("1分","1%"),rows),"分项年降幅推演")
+    assert not items(run(q,rows+rows[:1]),"分项年降幅推演")
+    assert not items(run(q,rows,followups=["基期改为2023年，重新推演2027年。"]),"分项年降幅推演")

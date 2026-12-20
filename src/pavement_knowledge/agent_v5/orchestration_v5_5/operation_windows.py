@@ -155,6 +155,42 @@ def _batch(text,out,notes):
     notes.append("建议断点处分批，组内仅合并同工序且窗口足够的相接单元。批间等待按（批数−1）×间隔计，不能直接当作封道时长。")
 
 
+def _interfaces(text, out, notes):
+    """Conditional work packages, with no assumed duration or permission to occupy a lane."""
+    bridge = ("伸缩缝" in text or "桥梁" in text) and "路面" in text
+    joint = any(k in text for k in ("交安","安全设施","护栏")) and "合并" in text
+    if joint:
+        out.extend([dict(核查项="协同施工",方案="共用窗口",来源="条件分析",
+                    适用条件="病害与设施位置相接、作业面相容、共同窗口能覆盖关键路径，保留应急通道",
+                    干扰来源="减少反复导改，设备和人员并行可能加长单次占道，先比高峰剩余容量"),
+                    dict(核查项="协同施工",方案="分开实施",来源="条件分析",
+                    适用条件="范围错开、工序冲突或不可共用临时防护，按紧急程度分别留窗",
+                    干扰来源="短窗可恢复通行，但重复布撤和再次封闭会增加累计干扰")])
+        notes.append("按方向、车道和病害桩号与设施缺损位置求交。共用窗口满足安全和分流条件时可减少导改次数，"
+                     "位置或应急条件未核先分开安排。评定均值不能代替缺损分布和分时流量。")
+    if bridge and any(k in text for k in ("工序","先后","时序","先桥","先路","资源调配")):
+        plans=[("先桥后路","先核伸缩缝及桥头标高，移交后衔接面层","后续碾压须保护缝体和锚固区",
+                "桥梁作业及养生后转铺筑，串行时间较长","先保桥头通行，移交后转换导改"),
+               ("先路后桥","缝口位置已定，可预留接口和临时过渡","二次切割、标高错接及已铺面层返工",
+                "路面可先用窗口，另计接口恢复与复验","二次进场及桥头局部再封闭"),
+               ("分段搭接","分离作业面，独立班组、设备和应急通道可用","交叉运输污染、界面漏验",
+                "按最长依赖链加移交间隔，不能把共用设备并行计算","同向工作面不得挤占同一保通空间")]
+        notes.append("标高或锚固约束强时，先核桥梁接口再排路面班组。若桥梁材料未到，可先做接口外的独立段。"
+                     "冲突窗口内把共享机械和防护班组一次只配给一个作业面，另验应急通道。")
+    elif "工序" in text and any(k in text for k in ("成品","已修","多病害","病害层位")):
+        plans=[("分层衔接","同址不同层位先查成因、深度和排水","深层处治后复核承载与接缝，避免再开挖表面",
+                "调查、深层处治、复验和面层恢复顺序相加","一次连续占道，先检验可用窗口"),
+               ("分区流水","病害范围可分离，首区具备独立恢复条件","分区封护，材料运输绕开已修部位",
+                "各区按转序条件衔接，重复布撤另计","缩短单区占用，增加交通转换及接缝复核")]
+        notes.append("同址上下层病害优先排查深层成因，分区独立时比较流水作业。未核病害层位和净窗口前保留两案。")
+    else:
+        return joint
+    for name,basis,risk,time,traffic in plans:
+        out.append(dict(核查项="接口时序",来源="条件分析",方案=name,前置条件=basis,成品风险=risk,
+                        工期依据=time,占道依据=traffic,工期天=None))
+    return True
+
+
 def analyze_operations(original, rows, *, followups=(), instructions="", worksheet=None):
     text = re.sub(r"[ \t　]","",_replay(original,followups))
     out,notes,warnings = [],[],[]
@@ -176,6 +212,9 @@ def analyze_operations(original, rows, *, followups=(), instructions="", workshe
                     "延迟天数","计费月天数","计费依据","调度万元","顺延试算万元","顺延减调度万元","顺延范围米")}))
         _segments(rows,out,"核对材料批次、独立工作面和前置移交日")
         warnings.append("须核班组占用、到货验收日、后续节点时差与计费范围。")
+    elif not sheet.get("rows") and _interfaces(text,out,notes):
+        _segments(rows,out,"核交叉范围、移交条件与成品保护边界")
+        warnings.append("需病害逐项定位、作业量、班产、养生与复核时间、应急及分流条件，不能据此确定封闭时长。")
     elif _TRAFFIC.search(text) or _SCHEDULE.search(text) or (re.search(_BORROW,text) and "半幅" in text):
         options = _options(sheet,out,notes)
         orders = [r for r in sheet.get("rows",[]) if "顺序" in r and "窗口余量天" in r]

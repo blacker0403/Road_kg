@@ -160,8 +160,52 @@ def _skid_report(followups):
     return ""
 
 
+def _spatial_segments(rows,out,metric):
+    """Partition comparable runs at changes in the sign of the spatial first difference."""
+    groups=defaultdict(list)
+    for raw,item in zip(rows,out,strict=True):
+        item.update(分段主项=metric,候选起点m=None,候选终点m=None,相邻主项差分=None,分界依据="定位待核")
+        if _has_span(raw) and raw.get("年份"):
+            groups[(_group(raw),raw["年份"],_basis(raw,metric))].append(item)
+    runs=[]
+    for group in groups.values():
+        previous=None
+        direction=0
+        for item in sorted(group,key=lambda z:_number(z["起点m"])):
+            reason=""
+            score=item.get(metric)
+            if score is None:
+                reason="主项缺测，单列待核"
+            elif previous is None:
+                reason="同口径组起点"
+            elif previous.get(metric) is None:
+                reason="缺测后另起"
+            elif _number(previous["终点m"])!=_number(item["起点m"]):
+                reason="桩号断开或重叠，先核边界"
+            else:
+                change=round(score-previous[metric],8)
+                item["相邻主项差分"]=change
+                sign=(change>0)-(change<0)
+                if direction*sign<0:
+                    reason="相邻分数转折，核现场分界"
+                direction=sign or direction
+            if reason:
+                runs.append([])
+                direction=0
+            runs[-1].append(item)
+            item["分界依据"]=reason or "同向相接且未发生反向变化"
+            previous=item
+    for run in runs:
+        for item in run:
+            item.update(候选起点m=run[0]["起点m"],候选终点m=run[-1]["终点m"])
+    return (f"按{metric}沿桩号的相邻差分划出{len(runs)}个初筛段。差分为后段减前段，方向反转时从后段另起。"
+            "年度、方向、车道、构造物和路面分组，缺测单列。空间变化不表示承载力随时间衰减。"
+            "施工边界须核病害位置、层位、同桩承载检测和交通组织。")
+
+
 def screen_needs(question,rows,*,followups=(),instructions=""):
     text="\n".join((question,*followups))
+    spatial=_any(text,("施工分段","施工划分","分段实施","施工段落划分"))
     continuous="连续" in text and "预防" in text and _any(text,("区段","区间","分段","边界"))
     joint=_any(text,("多指标综合判定","排序出现矛盾","多指标冲突","路段优先处置排序","剩余需求",
                      "规模复核","维持原规模","结合技术状况指标筛选","分段优先顺序"))
@@ -170,7 +214,7 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
     skid="抗滑" in text and _any(text,("等级","降级","处置"))
     traffic=_any(text,("重载方向","养护频次","重载车辆比例","加密频次")) and _any(text,("重载","荷载","交通量"))
     treatment=_treatment(followups)
-    active=bool(rows) and (joint or structure or budget or skid or traffic or treatment or _any(text,_SCREEN))
+    active=bool(rows) and (spatial or joint or structure or budget or skid or traffic or treatment or _any(text,_SCREEN))
     result=dict(applicable=bool(active),complete=False,rows=[],summary="",evidence={},warnings=[])
     if not active:
         return result
@@ -195,6 +239,10 @@ def screen_needs(question,rows,*,followups=(),instructions=""):
         out.append(item)
     _timeline(rows,measures,out,warnings)
     groups=_ranks(rows,measures,out)
+    if spatial:
+        terms=re.findall(r"(PCI|PQI|RQI|RDI|PBI|SRI)(?:的)?(?:空间)?(?:梯度|相邻差|为主|作为主)",text)
+        focus=terms[-1] if terms else "PCI"
+        facts.append(_spatial_segments(rows,out,focus))
     priority=0
     for r,raw in zip(out,rows,strict=True):
         lows=r.pop("低项")

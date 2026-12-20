@@ -18,7 +18,7 @@ _PRICE = re.compile(rf"(?:每({_DIM})(?:造价|单价)?)?{_CHANGE}约?({_N})(万
 _REPLACE = re.compile("改为|改成|调整为|调整至|调至|修正为|提高到|提高至|降至|变更为|更新为")
 _NAME = re.compile(r"(?:方案|策略|安排)[甲乙丙丁戊己庚辛壬癸A-Z\d]")
 _BUDGET = re.compile("预算|经费上限|资金上限|额度上限")
-_LIFE = re.compile(rf"(?:寿命|有效期|使用年限|维持年限){_CHANGE}约?({_N})(?:年?[至到~—-]({_N}))?年")
+_LIFE = re.compile(rf"(?:(?:预期|预计|假设|设计)?(?:使用)?寿命|有效期|使用年限|维持年限){_CHANGE}约?({_N})(?:年?[至到~—-]({_N}))?年")
 _RULE = re.compile(rf"(PCI|PQI|RQI|RDI|PBI|SRI)低于({_N})")
 _SCALE = {"百米": 100, "公里": 1000, "米": 1, "延米": 1}
 _ZERO = Decimal(0)
@@ -222,6 +222,10 @@ def _evaluate(label, plan, units, length, area, width, budget, test, annual, out
             for metric in ("PCI", "PQI", "RQI", *[k for k, _ in _RULE.findall(plan.exclusion)]):
                 if metric in row:
                     detail[metric] = _score(row, metric)
+            if detail["费用元"] is not None and plan.life and 0 < plan.life[0] <= plan.life[1]:
+                low, high = plan.life
+                detail.update(寿命下界年=low, 寿命上界年=high,
+                              年均下界元=detail["费用元"]/high, 年均上界元=detail["费用元"]/low)
             out.append(detail)
     if plan.exclusion and not units:
         coverage = None
@@ -272,6 +276,50 @@ def _evaluate(label, plan, units, length, area, width, budget, test, annual, out
         notes.append(f"同范围预算余{_money(balance)}。" if feasible else f"同范围超预算{_money(-balance)}。")
     out.append(item)
     return item
+
+
+def _coverage_case(text, units, items, budget, test, out, notes):
+    """Reserve the lower quote on every unit first, then test longer life by damage order."""
+    if (len(items)!=2 or len(units)<2 or not budget or budget.unit or test is not None
+            or not any(k in text for k in ("取舍","分段安排","混合","混搭","逐段选择"))
+            or any(k in text for k in ("互斥","只能选一种","统一采用","全段同一"))
+            or any(i["待核段数"] or i["排除段数"] or not i["计价单位"] or i["费用元"] is None
+                   or not i.get("寿命下界年") for i in items)):
+        return
+    cheap, durable = sorted(items,key=lambda item:item["费用元"])
+    if not (cheap["费用元"]<=budget.yuan<durable["费用元"] and
+            cheap["寿命上界年"]<durable["寿命下界年"]):
+        return
+    if len({tuple(r.get(k) for k in ("路线","管理段","方向","车道","年份","路面")) for r in units})!=1:
+        return
+    rows = [r for r in out if r["核查项"]=="分段试算"]
+    pairs = {(r["来源"],r["方案"]):r for r in rows}
+    if len(pairs)!=2*len(units) or any(r.get("PCI") is None or r["费用元"] is None for r in rows):
+        return
+    base = [r for r in rows if r["方案"]==cheap["方案"]]
+    if len(base)!=len(units) or sum(x["费用元"] for x in base)!=cheap["费用元"]:
+        return
+    spare=budget.yuan-cheap["费用元"]
+    ordered = sorted(base,key=lambda r:(r["PCI"],r["起点米"]))
+    chosen = []
+    for row in ordered:
+        alt=pairs[row["来源"],durable["方案"]]
+        extra=alt["费用元"]-row["费用元"]
+        if extra<=0:
+            return
+        upgrade=spare>=extra
+        if upgrade:
+            spare-=extra
+        chosen.append((alt if upgrade else row,upgrade))
+    if not any(flag for _,flag in chosen):
+        return
+    remaining=budget.yuan
+    for row,upgrade in chosen:
+        remaining-=row["费用元"]
+        out.append({**row,"核查项":"全覆盖分段情景","累计余额元":remaining,
+                    "条件依据":"在全覆盖后余款内延长假设寿命" if upgrade else "保留基础投入，换用长寿命档将超出剩余增量"})
+    notes.append("若两种工法均适用且允许分段选择，先预留低价档全覆盖投入，再按PCI由低到高、同分按起桩依次试换长寿命档。"
+                 f"此情景合计{_money(budget.yuan-remaining)}，余{_money(remaining)}。按表中分段年均成本和寿命复核，未推定工程效果。")
 
 
 def _owned(out, notes, warnings):
@@ -377,6 +425,7 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
             measured=length*w*ratio if k in dimensions and length is not None else area
             items.append(_evaluate(k,p,units,length,measured,w,budget,test,annual,out,notes,warnings,ratio))
         base = items[0]
+        _coverage_case(text, units, items, budget, test, out, notes)
         for item in items:
             for key, delta in (("首期含复测元", "首期较首项差额元"), ("费用元", "较首项差额元")):
                 item[delta] = item[key] - base[key] if item[key] is not None and base[key] is not None else None

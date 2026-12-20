@@ -33,6 +33,13 @@ def _interval(text):
             scoped = _ROUTE.search(context) and (_DIRECTION.search(context) or _LANE.search(context) or "桩号" in context)
             if not (declared or scoped):
                 continue
+            # A measured fact locates an observation. In a comparison of the
+            # supplied alternatives it does not bind the whole candidate set.
+            observed = re.match(r"(?:这?一?段|区间|的)*(?:PQI|PCI|RQI|RDI|PBI|SRI)(?:值|只有|仅|为|是|约|低至|达|=)*\d",q[match.end():])
+            restricted = declared or re.search(r"仅限|限于|只查|仅查|只看|仅看|限定|范围|只对|仅对",context)
+            if observed and not restricted and any(k in q for k in ("附单","工作单","候选")) and any(
+                    k in q for k in ("比较","组合","比选","取舍")):
+                continue
             if re.search(r"其中|假设|对照段|摘\d+|相邻段|局部|匝道|补充需求|仅举例", context):
                 continue
             if re.search(r"匝道|对照段|假设段|与相邻", q[match.end():match.end()+14].split("其中")[0]):

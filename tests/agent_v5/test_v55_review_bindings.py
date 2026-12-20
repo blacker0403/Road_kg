@@ -130,3 +130,39 @@ def test_no_alias_pairing_or_misattribution_when_project_identity_conflicts():
     assert "冲突" in r["rows"][0]["核对状态"] and r["rows"][0]["待催反馈"]=="待核"
     r=review("核实应急保通和常规养护触发阈值，给出优先序")
     assert not r["applicable"]
+
+
+def test_account_rate_change_binds_to_label_not_leading_assumption():
+    q=("核重叠并按长度均摊。假设排水科目申报K1+000至K1+200，"
+       "路面排水科目申报K1+100至K1+300，科目额度各为每百米六万元。")
+    g=review(q,"排水科目实际额度是每百米三万元，路面排水科目总额度上限八万元。")["rows"]
+    assert sum(x.get("排水均摊万元",0) for x in g)==6
+    assert sum(x.get("路面排水均摊万元",0) for x in g)==8
+    assert g[1]["路面排水低值优先万元"]==2
+    assert g[1]["重叠科目"]=="排水、路面排水"
+
+
+def test_rate_correction_of_longer_name_does_not_change_shorter_name():
+    q=("核重叠科目。排水科目申报K1+000至K1+200，路面排水科目申报K1+100至K1+300，"
+       "科目额度各为每百米六万元。")
+    g=review(q,"路面排水科目单价改为每百米二万元。")["rows"]
+    assert g[1]["路面排水均摊万元"]==2 and g[1]["排水均摊万元"]==6
+
+
+def test_adjacent_contracts_use_selected_boundaries_and_clip_to_real_rows():
+    q=("核查两份合同桩号交叉和重叠。合同甲终点可能是1210米或1300米，合同乙起点待定。")
+    touching=review(q,"合同甲终点1100m，合同乙起点1100m。")
+    edge=next(x for x in touching["rows"] if x.get("核查事项")=="合同相邻边界")
+    assert edge["相交长度m"]==0 and edge["空档m"]==0 and "相接" in edge["关系"]
+    cross=review(q,"合同甲终点为K1+220，合同乙起点为K1+170。")
+    assert [(x["行号"],x["重叠起点m"],x["重叠终点m"]) for x in cross["rows"]
+            if x.get("核查事项")=="合同交跨段"]==[("行1",1170,1200),("行2",1200,1220)]
+    assert all(x.get("路面")=="沥青" for x in cross["rows"] if "重叠起点m" in x)
+    gap=review(q,"合同甲终点1050米，合同乙起点1150米。")
+    assert gap["rows"][0]["空档m"]==100 and gap["rows"][0]["相交长度m"]==0
+
+
+def test_unresolved_choices_never_promote_a_contract_intersection():
+    x=review("合同A终点1200米，合同B起点1100米，或合同A终点1100米，合同B起点1200米。两合同是否重叠？")
+    assert not any(r.get("相交长度m") is not None for r in x["rows"])
+    assert "待核" in x["summary"] or "待确认" in x["summary"]

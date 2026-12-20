@@ -65,6 +65,21 @@ REVIEWS = {
         "按同一指标和口径比较设计、验收与复测。恢复差为复测减处治前值，设计偏差为复测减设计目标。","核时点和评分版本。只用有对应目标与可比复测值的单元计算达标率，另列未核数量。"),
     "标准适用": Review(("路面","技术等级","标准版本","适用条款","审核状态"),"规范复核岗",
         "仅作随件字段对照。节选提到调查方式或指标名，不能推出完整指标清单或工法门槛。","逐条定位版本、原文、适用对象和审核状态。缺项先核条文适用条件，再确定是否漏测。"),
+    "开放通行": Review(("开放范围","开放时段","安全评估","质量复核","交通防护","应急通道","放行依据"),"现场安全复核岗",
+        "按拟开放范围追查现场安全评估、质量与防护复核及放行记录。路况分和签认登记不能证明已具备开放条件。",
+        "逐段对照评估时点、作业面恢复、临时防护和应急通道。关键记录缺失时标为待核，移交现场有权限人员复查，不出具放行意见。"),
+    "交接条件": Review(("工序编号","交接标准","移交限值","检验批次","实测记录","接收记录"),"工序交接复核岗",
+        "逐项查上道工序交接表的对象、单位、限值方向和复验记录。通用路况评分不能代替移交标准。",
+        "未取到限值时先标待核。破损需核修复与基层交接，平整度需核摊铺与成品检验；确认偏差后再列返修和复验。"),
+    "投入与效果": Review(("项目编号","实际投入","净工程量","施工日期","处治前评分","处治后评分","目标值"),"计划与评价岗",
+        "按同段同口径比较处治前后与目标。投入强度按可核金额除以净工程量，目标偏差按复测值减目标值。",
+        "先核施工与检测先后、覆盖范围及漏项，再查病害层位、荷载变化和材料质量。单期低分不能判高投入低效，缺基线时分列追查。"),
+    "跨站调配": Review(("养护站","上报时间","病害位置","现场风险","检测班组","可用库存","材料需求"),"调度复核岗",
+        "地区、方向不直接等同养护站。先以管辖清单映射到站，按实际有效长度汇总，站内不得重复累计方向和地区小计。",
+        "检测优先核现场风险大且证据不足的段。材料优先给已核实病害、具备作业条件且库存缺口大的站。同级按上报时间，缺时间不强排。"),
+    "变更与追溯": Review(("上报原值","现场核实值","复核日期","更正依据","更正版本","影响项目"),"资料复核岗",
+        "保留原报值便于复原审批依据，但偏差可能传入费用和效果基线。核实后另发更正版可修正后续判断，需同步重算受影响的排序和评价。",
+        "复核前并列原值和口述差异，待同桩原件核准后另立版本、登记影响项目并回查既有决定。不能把更正产生的差值当作养护改善。"),
 }
 FIELDS = frozenset(k for spec in REVIEWS.values() for k in spec.fields)
 _IDENTITIES = {"复核人","检测单位","出具单位标识","签认授权"}
@@ -135,7 +150,7 @@ def execute(actions,rows,requests):
     for name in tasks:
         spec = REVIEWS[name]
         missing = Counter()
-        different = 0
+        different = paired = 0
         for r in rows:
             item = {k:r[k] for k in (*_LOCATION,*_LABELS) if k in r}
             item.update(核查事项=name,建议复核岗位=spec.owner)
@@ -157,11 +172,13 @@ def execute(actions,rows,requests):
                 item["用户补充待核"] = "；".join(claim[-3:])
             _score_card(r,item)
             _pair(r,item,name)
+            paired += item["等级对照"] in ("原列分级不同","原列分级相同")
             different += item["等级对照"]=="原列分级不同"
             output.append(item)
         headline = f"{name}逐段核验{len(rows)}条。"
         if name in ("分项一致性","预防养护"):
-            headline += f"原列PQI与PCI等级不同{different}条。"
+            headline += f"原列PQI与PCI等级配对{paired}条。"
+            headline += f"其中等级不同{different}条。" if paired else "不能判断等级是否一致。"
         if missing:
             headline += "待核字段及缺项数为"+"、".join(f"{k} {n}条" for k,n in missing.most_common(7))+"。"
         else:
@@ -172,10 +189,30 @@ def execute(actions,rows,requests):
 
 
 def catalogue(requests):
-    """Rank operations by overlap with their own evidence descriptors, without inspecting data.
-
-    Prioritize exact field phrases. Generic titles remain available for paraphrases.
-    """
+    """Offer only audits with an identifiable object in the active user commission."""
+    subjects = {
+        "分项一致性":("综合分","分项一致","分项等级","评级","等级差","指标冲突","分项背离","等级矛盾"),
+        "属性更正":("类型标注","属性更正","构造物类型","路面类型差异"),
+        "预防养护":("预防性养护","预防养护","预防处治","功能性处治"),
+        "结构与工艺":("承载","工艺","基层","结构强度","层位","补强","弯沉"),
+        "寿命与处治路径":("设计寿命","大修阈值","提前大修","使用年限","剩余寿命"),
+        "缺测与补测":("补测","缺测原因","追档","漏测","漏填"),
+        "荷载与归因":("超载","轴载","归因","重载","交通量增长"),
+        "档案与版本":("档案","归档","资料版本","跨版本"),
+        "结构清单对照":("结构层","结构清单","竣工图"),
+        "独立签认":("签认","补签","独立复核","独立检测"),
+        "完工与责任":("责任期","保修","缺陷责任","完工确认"),
+        "计划执行偏差":("执行偏差","实际进度","计划偏差","执行情况"),
+        "估算与结算":("决算","结算","计量偏差","造价偏差"),
+        "资金与分期":("分期","资金归属","资金缺口","额度归属","资金节奏"),
+        "设计与复测":("设计偏差","复测值","验收值","设计指标"),
+        "标准适用":("标准适用","规范适用","条文适用","适用性","分级标准"),
+        "开放通行":("开放通行","放行条件","恢复通行","开放交通"),
+        "交接条件":("工序交接","上道工序","移交标准","交接检查"),
+        "投入与效果":("投入效果","投入大","绩效偏差","效益偏差","养护效果评价"),
+        "跨站调配":("跨站","各站","养护站"),
+        "变更与追溯":("现场核实","上报偏差","上报数据","保留原值","更正记录"),
+    }
     def grams(text):
         words = re.findall(r"[一-龥]+",text)
         return {word[i:i+2] for word in words for i in range(len(word)-1)}
@@ -187,4 +224,7 @@ def catalogue(requests):
         lexical = sum(1/frequency[k] for k in query & docs[name])
         anchored = sum(len(k) for k in subject.fields if len(k)>=3 and not k.isascii() and any(k in q for q in requests))
         return lexical + anchored
-    return sorted(REVIEWS,key=relevance,reverse=True)
+    candidates=[name for name,spec in REVIEWS.items() if any(
+        word in turn for turn in requests for word in (name,*subjects.get(name,()),
+            *(k for k in spec.fields if len(k)>=4 and not k.isascii())))]
+    return sorted(candidates,key=relevance,reverse=True)[:6]

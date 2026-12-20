@@ -234,3 +234,20 @@ def test_fast_ordinal_layers_equal_slow_pareto_removal():
             reference.update(dict.fromkeys(border,tier))
             left-=border
         assert layers(points)==reference==layers(reversed(points))
+
+
+def test_spatial_turning_points_preserve_declining_run_without_reordering_source():
+    rows=[obs(3,66,97),obs(1,81,80),obs(4,74,88),obs(2,72,94)]
+    x=check(rows,"请根据分项空间分布做施工分段。",["改按PCI梯度确定分界。"])
+    assert [r["行号"] for r in x["rows"]]==["行3","行1","行4","行2"]
+    assert [(r["候选起点m"],r["候选终点m"]) for r in x["rows"]]==[(100,400),(100,400),(400,500),(100,400)]
+    assert x["rows"][2]["相邻主项差分"]==8 and "转折" in x["rows"][2]["分界依据"]
+    assert "承载" in x["summary"] and "PCI" in x["summary"]
+
+
+def test_spatial_candidates_never_cross_missing_scores_gaps_and_pavement_changes():
+    rows=[obs(1,82,80),obs(2,None,80),obs(3,74,80),obs(4,67,80,路面="水泥"),obs(6,63,80)]
+    x=check(rows,"按PCI梯度给施工分段和边界。")
+    assert all(r["候选终点m"]-r["候选起点m"]==100 for r in x["rows"])
+    assert "缺测" in x["rows"][1]["分界依据"]
+    assert x["rows"][4]["相邻主项差分"] is None

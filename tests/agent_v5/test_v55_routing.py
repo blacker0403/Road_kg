@@ -138,3 +138,18 @@ def test_sheet_declared_for_a_different_direction_keeps_the_table_only(tmp_path)
     result=agent.chat("上行列出PCI并比较随件方案。",session_id=agent.create_session(pid))
     assert titles(result)=={T} and "方向" in result["answer"] and "未套用" in result["answer"]
     assert "目标优选" not in str(agent.client.contexts) and result["delivery_status"]=="partial"
+
+
+def test_observed_low_score_does_not_narrow_a_requested_sheet_comparison(tmp_path):
+    data = DATA.replace("2022,S988,上行,A,0,100", "2021,S988,上行,A,100,200")
+    agent = Assistant(tmp_path/"comparison")
+    pid = agent.import_project("d.csv", data.encode(), "比选", "m")["project_id"]
+    agent.add_material(pid,"预算.md",WORK.encode())
+    sid = agent.create_session(pid)
+    first = agent.chat("S988上行K0+000至K0+100段PCI为69。比较附单全部候选的资源和效果。", session_id=sid)
+    def matches(result):
+        tab=next(z for z in result["artifacts"] if z["title"]==W)
+        return {r["组合"]:r["原表已配对"] for r in tab["preview"]}
+    assert matches(first)=={"A":True,"B":True}
+    limited = agent.chat("范围改为K0+000至K0+100，按此范围再比选。", session_id=sid)
+    assert matches(limited)=={"A":True,"B":False}
