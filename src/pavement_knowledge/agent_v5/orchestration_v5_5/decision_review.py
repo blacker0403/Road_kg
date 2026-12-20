@@ -11,6 +11,7 @@ import re
 
 from .diagnosis import _basis, _score, _year
 from .priorities import layers
+from .risk_segments import provisional_queue
 from .tabular import _metrics, _number, _text
 from .worksheet import _replay
 
@@ -176,7 +177,9 @@ def review_decision(question, rows, *, followups=(), instructions=""):
     result = dict(applicable=False,complete=False,rows=[],summary="",warnings=[],evidence={})
     text = _replay(question,followups).upper()
     intent = _intent(text)
-    if not rows or not any(vars(intent).values()):
+    if not rows:
+        return provisional_queue(text) or result
+    if not any(vars(intent).values()):
         return result
     if len(rows)>50000:
         result.update(applicable=True,summary="分段判读需按路线或年度拆分，原表统计另列。",
@@ -189,7 +192,7 @@ def review_decision(question, rows, *, followups=(), instructions=""):
     duplicate_count = sum(k for k in seen.values() if k>1)
     if duplicate_count:
         notes.append(f"同址同年重复记录共{duplicate_count}条，待核实唯一版本。未纳入跨年或组内排序。")
-    if intent.queue:
+    if intent.queue or intent.intervention:
         _queues(rows,data,notes,seen)
     year_fields = [f for f in fields if f in text or f in ("PCI","PQI","RQI")]
     _serial(rows,data,year_fields)
@@ -232,6 +235,9 @@ def review_decision(question, rows, *, followups=(), instructions=""):
             has_history = any(item.get(f+"年变化分") is not None for f in year_fields)
             item["时机意见"] = ("列入下一周期优先调查候选，先核"+"、".join(falling)+"下降原因" if falling
                            else "保持跟踪，复核区间内病害" if has_history else "单期先补同桩前期及病害，时机待核")
+            if not has_history and (tier:=item["初筛批次"]):
+                item["时机意见"] = ("首批核损坏范围及结构，确认实质损坏后比较局部与深层修复"
+                                if tier==1 else f"第{tier}批核查，排除安全与结构异常后再比预防处治和继续观察")
             item["预防路径"] = "结构与病害调查支持、仅有轻微表层问题时比较预防措施"
             item["修复路径"] = "局部破损或深层损坏经核实后，按范围与层位比选修复措施"
     if intent.contribution:

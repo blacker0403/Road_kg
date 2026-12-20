@@ -15,6 +15,7 @@ from .changes import compare_turns
 from .delivery import compose
 from .briefing import briefing
 from .scope import select
+from . import incident_scope, tradeoffs
 from .routing import label_references, route, scope_issue, selected_documents, topic
 from .private_qwen import InferenceError
 from .sources import Sources, file_hash
@@ -27,6 +28,7 @@ from .resource_choices import funding_choices
 from .screening import screen_needs
 from .diagnosis import diagnose
 from .evidence_review import review_records
+from .defect_evidence import analyze_defect_evidence
 from .dossiers import TITLE as DOSSIER_TITLE, analyze_dossiers
 from .unit_scenarios import analyze_unit_scenarios
 from .closed_scenarios import analyze_closed_scenarios
@@ -67,7 +69,8 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
                         (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision),
                         ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
                         ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs),
-                        ("跨年与成因核查", diagnose), ("逐项证据对照", review_records)):
+                        ("跨年与成因核查", diagnose), ("逐项证据对照", review_records),
+                        ("病害事件与调查率核对", analyze_defect_evidence)):
         tasks.append((title, tool, (original, rows), {"followups": followups}))
     tasks.append(("规范与随件核对", analyze_anchors, (active, rows), {}))
     bound = {analyze_table: plan.statistical, analyze_worksheet: plan.worksheet,
@@ -183,9 +186,13 @@ class Assistant(Sources):
             steps.append("已切换问题，保留原对话，本轮重新确定范围和条件。")
         selection = select(requests, rows)
         requests = selection.active
+        event = incident_scope.intersect(requests,selection.rows)
+        interval = selection.constraints.get("interval")
+        if event is not None:
+            selection.rows,interval,event_report = event
         if rows:
             rows = selection.rows
-            if not rows:
+            if not rows and event is None:
                 if "待核" in selection.description:
                     note = f"{selection.description}。已暂停使用本轮范围，未将其他记录转入本次结果。"
                 else:
@@ -214,9 +221,10 @@ class Assistant(Sources):
             warnings.append("存在未保存计算结果的公式单元格，已标记不可用。请在原表软件中重新计算并另存后导入。")
         if selection.scope_note:
             warnings.append(selection.scope_note)
-        tools = list(_calculate(requests[0], requests[1:], rows, instructions, attachments,
-                                interval=selection.constraints.get("interval"),
-                                provisional=bool(selection.scope_note)))
+        tools = [(incident_scope.TITLE,_validate(event_report))] if event is not None else []
+        if rows or event is None:
+            tools.extend(_calculate(requests[0], requests[1:], rows, instructions, attachments,
+                                    interval=interval,provisional=bool(selection.scope_note)))
         if rows and not tools and scope_warnings:
             # A narrowing or expansion may be meaningful even without a metric.
             # Expose only the count and the missing dimensions, never assume a score.
@@ -260,6 +268,12 @@ class Assistant(Sources):
                    "本地计算摘要（指标仅统计有效值）": project_evidence(evidence_brief),
                    "已载入检测表": bool(rows), "补充资料份数": len(attachments)}
         ready = [name for name,_ in tables if name in by_title and name in evidence_brief]
+        comparison = None
+        if tradeoffs.SHEET in ready and not conflicts:
+            receipt = next(p for name,p in tables if name==tradeoffs.SHEET)
+            comparison = tradeoffs.prepare(requests,receipt["rows"],evidence_brief[tradeoffs.SHEET])
+            if comparison:
+                context["比较维度"] = list(comparison.axes)
         if len(ready)>1 and not conflicts:
             context["可作主项的成果"] = ready
         if gaps:
@@ -314,6 +328,10 @@ class Assistant(Sources):
                 if title in by_title:
                     steps.append("按委托核对"+"、".join(work)+"，逐项保留原值与未决依据。")
                     # A supplementary review cannot displace the selected primary result.
+        if comparison and not conflicts:
+            value=_validate(comparison.render(getattr(decision,"axis",""),receipt["evidence_id"]))
+            publish_item(tradeoffs.TITLE,value)
+            steps.append("先按整套约束筛选，再逐项计算各方案与可行最优值的差距。")
         prior=thread[-1]["result"] if thread else None
         # Deltas are a separate local view. They never become an input to later computation.
         if prior and prior.get("source_revision")!=rev:

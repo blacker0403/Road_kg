@@ -55,6 +55,7 @@ class Decision(BaseModel):
     question: str = Field(max_length=500)
     checks: tuple[Check,...] = ()
     primary: str = ""
+    axis: str = ""
     work: tuple[str,...] = ()
 
     @model_validator(mode="after")
@@ -147,6 +148,10 @@ def _request(context):
     elif choices and context.get("备选问题"):
         schema["properties"]["question"]["enum"]=["",*context["备选问题"]]
     system = REVIEW_SYSTEM if review and choices else GUIDED_SYSTEM if choices else SYSTEM
+    if axes := context.get("比较维度"):
+        schema["properties"]["axis"]={"type":"string","enum":axes}
+        schema["required"].append("axis")
+        system+="\naxis 选择最新委托优先比较的维度。仅决定讲解顺序，不能变更方案、修改约束或跨维度打分。"
     if actions := context.get("本地核查工具"):
         schema["properties"]["work"] = {"type":"array","items":{"type":"string","enum":actions},"maxItems":2}
         schema["properties"] = {"work":schema["properties"].pop("work"), **schema["properties"]}
@@ -252,6 +257,8 @@ class PrivateQwen:
                 if context.get("仍可询问") is False and reply.get("question"):
                     raise InferenceError("invalid")
                 if "primary" in reply and reply["primary"] not in context.get("可作主项的成果",[]):
+                    raise InferenceError("invalid")
+                if ("axis" in reply or context.get("比较维度")) and reply.get("axis") not in context.get("比较维度",[]):
                     raise InferenceError("invalid")
                 if "checks" in reply:
                     plan=context.get("判读任务",{})

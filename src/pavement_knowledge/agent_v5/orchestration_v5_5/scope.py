@@ -188,7 +188,7 @@ def _dimensions(q, spec, unresolved, follow):
         elif key=="direction" and not exclusive and len(set(values))==1 and not follow and re.search("各方向|所有方向|不同方向|分方向|上下行",q):
             continue
         spec[key]=_lane_labels(values) if key=="lane" else sorted(set(values))
-    if "上下行" in q:
+    if "上下行" in q or re.search(r"(?:纳入|改为|改成|改按|按)双向|双向(?:均|都|一并|同时|分别)?纳入",q):
         spec["direction"]=["上行","下行"]
     if "所有方向" in q:
         spec["direction"]=[]

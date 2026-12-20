@@ -97,3 +97,88 @@ def test_no_unverified_duration_for_protection_of_finished_work():
     parts=[v for v in x["rows"] if v["核查项"]=="接口时序"]
     assert len(parts)>=2 and all(v.get("成品风险") and v.get("工期依据") for v in parts)
     assert all(v.get("工期天") is None for v in parts)
+
+
+def test_asset_label_is_not_a_bridge_work_order():
+    q = "附件构造物含桥梁。工序要求护栏更换先于路面加铺，比较共用窗口与分开实施。"
+    x = analyze_operations(q, [dict(units()[0], 构造物="桥梁")], instructions="先桥后路")
+    assert "先桥" not in str(x) and "伸缩缝" not in str(x)
+    plans = [r for r in x["rows"] if r["核查项"] == "协同施工"]
+    assert len(plans) == 2 and all(r["前置关系"] == "护栏→加铺" for r in plans)
+    assert all(r["移交核对"] and r["干扰来源"] for r in plans)
+
+
+def test_shared_window_does_not_create_a_precedence_or_ignore_sheet():
+    x = analyze_operations("排水与路面施工共用窗口还是分开实施？比较交通干扰。", [],
+                           worksheet={"rows": [dict(组合="A", 工作="占道施工", 核验="资源可行")]})
+    assert any(r.get("组合") == "A" for r in x["rows"])
+    plans = [r for r in x["rows"] if r["核查项"] == "协同施工"]
+    assert len(plans) == 2 and all(r["前置关系"] == "未指定" for r in plans)
+
+
+def test_lane_options_apply_only_explicit_common_constraints():
+    q = ("车道封闭窗口上限8小时，最低通行净宽3.5米，导改费预算6万元。"
+         "方案A封闭右车道，封闭时长9小时，剩余净宽3.7米，导改费42000元；"
+         "方案B占道6小时，剩余净宽3.2米，导改费7万元。")
+    x = analyze_operations(q, [], followups=["方案B导改费改为5万元"], instructions="方案A导改费1万元")
+    a, b = [r for r in x["rows"] if r["核查项"] == "占道约束"]
+    assert (a["窗口余量小时"], a["净宽余量米"], a["费用余量万元"]) == (-1, .2, 1.8)
+    assert (b["窗口余量小时"], b["净宽余量米"], b["费用余量万元"]) == (2, -.3, 1)
+    assert "超窗" in x["summary"] and "净宽不足" in x["summary"] and not x["complete"]
+
+
+def test_lane_cost_conflicts_and_missing_limits_stay_unknown():
+    x = analyze_operations("占道方案甲导改费3万元，导改费5万元；方案乙净宽3米，工期5天。项目预算20万元。", [])
+    a, b = [r for r in x["rows"] if r["核查项"] == "占道约束"]
+    assert a["导改费万元"] is None and b["净宽余量米"] is None
+    assert b["占道小时"] is None and b["费用上限万元"] is None
+
+
+def test_reversed_sequence_preserves_other_explicit_dependencies():
+    x = analyze_operations("工序要求护栏先于加铺，排水先于加铺。比较共用窗口与分开施工。", [],
+                           followups=["调整为先加铺再更换护栏。"])
+    plan = next(r for r in x["rows"] if r["核查项"] == "协同施工")
+    assert set(plan["前置关系"].split("、")) == {"加铺→护栏", "排水→加铺"}
+
+
+def test_different_modes_do_not_form_a_single_unnamed_closure():
+    x = analyze_operations("借道封闭4小时，导改费3万元；半幅封闭8小时，导改费2万元。", [])
+    plans = {r["方案"]: r for r in x["rows"] if r["核查项"] == "占道约束"}
+    assert set(plans) == {"借道", "半幅"}
+    assert plans["借道"]["占道小时"] == 4 and plans["半幅"]["导改费万元"] == 2
+
+
+def test_missing_window_and_unit_rates_do_not_create_totals():
+    x = analyze_operations("封闭右车道，方案甲占道时长4小时，导改费2万元/天。方案乙占道时长6小时。", [])
+    a, b = [r for r in x["rows"] if r["核查项"] == "占道约束"]
+    assert a["导改费万元"] is None and b["窗口余量小时"] is None
+
+
+def test_daily_impact_and_independent_traffic_charges_are_never_added_as_same_unit():
+    text=("比较占道和交通组织。方案丁占道工期3天，日均影响车辆约4000辆次，通行能力折减系数0.75，"
+          "上游渐变段长度75m、作业区长度800m、下游渐变段长度90m。"
+          "方案戊工期5天，日均影响2500辆次，临时标志标线费用约2.8万元。")
+    x=analyze_operations(text,[],followups=["方案戊工期改为4天。"])
+    a,b=[r for r in x["rows"] if r["核查项"]=="工期累计影响"]
+    assert a["累计影响辆次"]==12000 and b["累计影响辆次"]==10000
+    assert a["三段合计米"]==965 and b["三段合计米"] is None
+    assert a["按保留比例的损失天"]==.75 and a["按损失比例的损失天"]==2.25
+    assert b["标志标线元"]==28000 and a["标志标线元"] is None
+    assert "安全净空" in x["summary"] and "方案戊" in x["summary"] and not x["complete"]
+
+
+def test_daily_costs_never_bind_a_project_total_to_a_rate():
+    q="补测需占道。A方案需封闭路肩4天，日均延误成本3000元。B方案工期3天，延误成本2万元。"
+    rows=[r for r in analyze_operations(q,[])["rows"] if r["核查项"]=="工期累计影响"]
+    assert len(rows)==2 and rows[0]["累计延误成本元"]==12000 and rows[1]["累计延误成本元"] is None
+
+
+def test_work_dependencies_with_a_cycle_do_not_imply_a_valid_sequence():
+    x=analyze_operations("排水先于加铺，加铺先于标线，标线先于排水。比较共用窗口和分开施工。",[])
+    assert "循环" in x["summary"] and not x["complete"]
+    assert not any(r.get("核查项")=="协同施工" for r in x["rows"])
+
+
+def test_reverse_requirements_in_one_message_need_a_resolution():
+    x=analyze_operations("标线先于排水，排水先于标线。比较共用窗口和分开施工。",[])
+    assert "相互前置" in x["summary"] and not x["complete"]

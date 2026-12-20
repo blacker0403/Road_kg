@@ -516,7 +516,8 @@ def _option_limits(resource, burden, original, changes, codes):
     aliases = [("资源", "预算", "经费", "资金"), ("负担", "劳力占用", "干扰程度", "延误")]
     pending = False
     edit = r"调整为|调整至|改为|改成|调至|降至|提高至|设为|变更为|缩减至|减少到|降低到|提高到"
-    marker = r"上限|限额|不得超过|不超过|控制在|预算|可用额度|实际可用经费"
+    actual = r"实际(?:可)?(?:动用|支配|使用|用)的?(?:经费|资金|预算)(?:额度|金额)?"
+    marker = rf"{actual}|上限|限额|不得超过|不超过|控制在|预算|可用额度"
     quantity = r"([+−-]?\.*\d[\d.]*)\s*([a-zA-Z\u4e00-\u9fff㎡%·]*)"
     for clause in re.split(r"[，,。；;\n]", changes):
         if any(k in clause for k in ("经费","资金","额度","预算")) and any(
@@ -526,7 +527,7 @@ def _option_limits(resource, burden, original, changes, codes):
         before = re.search(rf"(?:{marker})\s*(?:从|由)\s*(\d[\d.]*)\s*(.*?)(?:{edit})",clause)
         if before:
             clause = clause[:before.start(1)].rstrip("从由 ") + clause[before.end():]
-        match = re.search(rf"({marker})(?:假设)?(?:{edit}|为|是)?\s*{quantity}",clause)
+        match = re.search(rf"({marker})(?:假设)?(?:{edit}|就是|为|是)?\s*{quantity}",clause)
         if not match:
             if before or re.search(rf"(?:{marker})\s*(?:{edit})",clause):
                 raise ValueError("变更后的上限未明确，不沿用旧上限推荐。")
@@ -534,7 +535,7 @@ def _option_limits(resource, burden, original, changes, codes):
         if match[1] == "预算" and any(
                 re.search(rf"{re.escape(code)}(?:方案)?的?$",clause[:match.start()]) for code in codes):
             continue
-        name = clause[:match.start()] + (match[1] if match[1] in {"预算","实际可用经费"} else "")
+        name = clause[:match.start()] + (match[1] if match[1]=="预算" or re.fullmatch(actual,match[1]) else "")
         name = re.sub(r"\([^()]*\)|（[^（）]*）", "", name).strip().rstrip("数")
         given = re.split(r"不变|假设|以内|之内",match[3],1)[0]
         if given=="万":

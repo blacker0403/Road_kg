@@ -206,3 +206,14 @@ def test_full_coverage_and_deadline_are_cumulative_requirements():
     assert "逾期2天" in c["核验"] and c["最迟可开工日序"]==56
     assert "甲日序46交件，余" not in r["summary"] and "乙日序" in r["summary"]
     assert r["evidence"]["feasible_count"]==1
+
+
+def test_confirmation_of_actual_pool_closes_uncertainty_without_a_change_verb():
+    q="预算上限50万元，实际动用的经费额度还没定下来。"
+    for answer,n in [("实际可动用的经费额度就是23万元。",23),("经费实际可用额度为50万元。",50),
+                     ("已确认实际可用经费是18万元。",18)]:
+        r=calc(OPTIONS,answer,question=q)
+        assert r["evidence"]["resource_cap"]==n and not r["evidence"]["available_unconfirmed"]
+        assert all(not t["实际额度待核"] and t["资源上限"]==n for t in r["rows"])
+    dubious=calc(OPTIONS,"实际可动用的经费额度是18万元还是25万元，尚未确定。",question=q)
+    assert not dubious["complete"] and not any(t.get("目标优选") for t in dubious["rows"])

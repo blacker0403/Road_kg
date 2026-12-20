@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from .diagnosis import _basis, _score
 from .longitudinal_grades import compare_grades
+from .traffic_scenarios import traffic_projection
 from .scenario_checks import _groups, _ID, _METRICS, _N, _result, _source, _SPAN, _value, _year
 from .worksheet import _fmt, _num, _replay
 
@@ -285,6 +286,8 @@ def analyze_longitudinal(original, rows, *, followups=(), instructions="", works
             compare_grades(text,out,notes,warnings)
         except ValueError:
             warnings.append("分档所需整数评分或段数待核。")
+        return _result(out,notes,warnings)
+    if traffic_projection(text,rows,out,notes,warnings):
         return _result(out,notes,warnings)
     if not rows:
         if "衰减曲线" in text and re.search("恢复幅度|持续年数",text):

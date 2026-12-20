@@ -90,7 +90,7 @@ def _missing_state(value):
     raw = str(value).strip() if value is not None else ""
     if raw in {"未检测", "未提供", "缺测", "空白", "公式结果不可用"}:
         return raw
-    if raw in {"-", "--", "—", "–"}:
+    if raw in {"-", "--", "—", "–", "－", "短横线"}:
         return "短横线"
     return "空白" if not raw else "不可用"
 
@@ -826,6 +826,22 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
         warnings.add("仅能核对检测序列，缺少独立养护记录，不能推定未养护。")
     if "按路面" in q and "路面" not in present:
         warnings.add("缺少路面类型，无法完成分类。")
+    # Project a long-form extract before detail enrichment, in source and
+    # requested metric order. A missing label is data on this sheet.
+    if (fields and not stats and not supplement and not grade_request
+            and all(k in q for k in ("行号","指标名称","指标值"))
+            and any(k in q for k in ("抄录","摘录","转录"))
+            and not any(k in q for k in ("只取有效","筛选","筛出","仅取","仅列有效","降序","升序"))):
+        output=[]
+        for r in data:
+            for f in fields:
+                v=r.get(f)
+                if v is None:
+                    v="未提供列" if f not in present else r.get(f+"原始状态","冲突待核")
+                output.append({"行号":r["行号"],"指标名称":f.removesuffix("原列"),"指标值":v})
+        return {**result, "complete":not warnings, "rows":output,
+                "summary":f"按原表行序和指定的指标次序摘录，共{len(output)}项。缺项保留原始状态。",
+                "evidence":build_evidence(data,fields,[],len(output)), "warnings":sorted(warnings)}
     mean_filter = _mean_filter(q, fields) if stats else None
     plan = compile_plan(q, fields, len(data))
     details = not stats or (not supplement and (plan.order or plan.all_valid or plan.grade_gap or

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import re
+from graphlib import CycleError, TopologicalSorter
 
 from .scenario_checks import _result
+from .worksite_limits import cumulative_impact, lane_limits
 from .worksheet import _fmt, _num, _replay
 
 
-_TRAFFIC = re.compile("保通|交通组织|施工组织|通行保障|通行影响|通行能力|应急通行|单侧通行|分段通行|封道|封闭施工|半幅封闭|错峰|占道|导改")
+_TRAFFIC = re.compile("保通|交通组织|施工组织|通行保障|通行影响|通行能力|应急通行|单侧通行|分段通行|封道|车道封闭|封闭(?:左|右|内侧|外侧)?车道|封闭施工|半幅封闭|错峰|占道|导改")
 _SCHEDULE = re.compile("插排|工序调度|工序组合|分期施工|分期实施|分期养护|连续施工|分批实施|合并施工")
 _BORROW = r"(?:借(?:用|道)?对向(?:车道|行车道)?|借道)"
 _HALF = r"(?:分段)?半幅(?:封闭|施工|通行)?"
@@ -46,7 +48,7 @@ def _detour(text, out, notes):
                          ("半幅","分段换边，复核瓶颈净宽、队列回溢和重复转换时间")):
         body = values[mode]
         out.append(dict(核查项="组织方案", 来源="委托假设", 方案=mode,
-                        费用万元=_value(body,"费用|投入|成本|造价","万元"),
+                        费用万元=_value(body,"费用|投入|成本|造价",r"万元(?![/／每])"),
                         工期天=_value(body,"工期|耗时|用时","天"), 通行条件=policy))
     a,b = out[-2:]
     for key,unit,more,less in (("费用万元","万元","多","少"),("工期天","天","长","短")):
@@ -157,17 +159,51 @@ def _batch(text,out,notes):
 
 def _interfaces(text, out, notes):
     """Conditional work packages, with no assumed duration or permission to occupy a lane."""
-    bridge = ("伸缩缝" in text or "桥梁" in text) and "路面" in text
-    joint = any(k in text for k in ("交安","安全设施","护栏")) and "合并" in text
+    bridge = re.search("伸缩缝|桥梁(?:维修|施工|加固|养护|作业)|先桥后路|先路后桥", text) and re.search("路面|加铺|铺筑|先路|后路", text)
+    trades = r"护栏|交安设施|安全设施|交安|排水|标线|照明|加铺|铺筑|路面"
+    action = r"(?:更换|维修|安装|施工|修复|养护|工程|作业)?"
+    edge = re.compile(rf"({trades}){action}(先于|早于|晚于|后于|→)(?:路面)?({trades})")
+    ordered = re.compile(rf"先(?:做|施工|更换|安装)?({trades}){action}[，,]?(?:再|后)(?:做|施工|更换|安装)?(?:路面)?({trades})")
+    dependencies = {}
+    for turn in text.splitlines():
+        seen=set()
+        links = [f"{b}→{a}" if op in ("晚于","后于") else f"{a}→{b}" for a,op,b in edge.findall(turn)]
+        links.extend(f"{a}→{b}" for a,b in ordered.findall(turn))
+        for link in links:
+            pair = frozenset(link.split("→"))
+            if len(pair) == 2:
+                if pair in seen and dependencies[pair]!=link:
+                    out.append(dict(核查项="依赖冲突",前置关系=dependencies[pair]+"、"+link,核验="相互前置"))
+                    notes.append("同轮出现相互前置的工序，先确认有效顺序，暂不排期。")
+                    return True
+                seen.add(pair)
+                dependencies[pair] = link
+    joint = bool(dependencies or (re.search("交安|安全设施|护栏|排水|标线|照明",text)
+                  and re.search("路面|加铺|铺筑",text) and re.search("合并|共用|分开|协同|同步|工序|时序",text)))
     if joint:
-        out.extend([dict(核查项="协同施工",方案="共用窗口",来源="条件分析",
-                    适用条件="病害与设施位置相接、作业面相容、共同窗口能覆盖关键路径，保留应急通道",
-                    干扰来源="减少反复导改，设备和人员并行可能加长单次占道，先比高峰剩余容量"),
-                    dict(核查项="协同施工",方案="分开实施",来源="条件分析",
-                    适用条件="范围错开、工序冲突或不可共用临时防护，按紧急程度分别留窗",
-                    干扰来源="短窗可恢复通行，但重复布撤和再次封闭会增加累计干扰")])
-        notes.append("按方向、车道和病害桩号与设施缺损位置求交。共用窗口满足安全和分流条件时可减少导改次数，"
-                     "位置或应急条件未核先分开安排。评定均值不能代替缺损分布和分时流量。")
+        relation = "、".join(dependencies.values()) or "未指定"
+        graph=TopologicalSorter()
+        for link in dependencies.values():
+            before,after=link.split("→")
+            graph.add(after,before)
+        try:
+            graph.prepare()
+        except CycleError:
+            out.append(dict(核查项="依赖冲突",前置关系=relation,核验="循环待解"))
+            notes.append("前置关系存在循环，先更正依赖，再比较工序排期。")
+            return True
+        handoff = "核前序验收、作业面移交、设备净空和成品保护，未移交不转序"
+        if "护栏" in text:
+            handoff += "，复核护栏基础、临时防护与铺后标高"
+        for plan, condition, impact in (
+            ("共用窗口","位置相交、作业面相容且共同窗口覆盖关键路径，保留应急通道",
+             "减少重复导改，按依赖串行移交，共享机械不得重复占用，连续减容可能跨高峰"),
+            ("分开实施","范围错开、作业冲突或不能共用防护时分别留窗",
+             "分次恢复通行，重复布撤、二次进场和再封闭增加累计干扰")):
+            out.append(dict(核查项="协同施工", 方案=plan, 来源="委托关系与条件分析", 前置关系=relation,
+                            移交核对=handoff, 适用条件=condition, 干扰来源=impact))
+        notes.append(f"前置关系{relation}。{handoff}。共用窗口按依赖链核作业、移交和布撤时间，"
+                     "仅独立作业面及班组可并行。按方向车道核位置交集，分流或应急条件未核先分开安排。")
     if bridge and any(k in text for k in ("工序","先后","时序","先桥","先路","资源调配")):
         plans=[("先桥后路","先核伸缩缝及桥头标高，移交后衔接面层","后续碾压须保护缝体和锚固区",
                 "桥梁作业及养生后转铺筑，串行时间较长","先保桥头通行，移交后转换导改"),
@@ -195,6 +231,9 @@ def analyze_operations(original, rows, *, followups=(), instructions="", workshe
     text = re.sub(r"[ \t　]","",_replay(original,followups))
     out,notes,warnings = [],[],[]
     sheet = worksheet or {}
+    impact=cumulative_impact(text,out,notes)
+    if impact:
+        warnings.append("累计影响为委托假设，尚需核各方案交通组织和现场净空。")
     if "关键路径" in text and "中断" in text:
         days = _value(text,"恢复|恢复时间|恢复时长","天")
         out.append(dict(核查项="依赖传递",来源="委托假设",恢复天数=days,直接影响="仅限方向和桩号相交且依赖通行的前置作业",
@@ -212,10 +251,13 @@ def analyze_operations(original, rows, *, followups=(), instructions="", workshe
                     "延迟天数","计费月天数","计费依据","调度万元","顺延试算万元","顺延减调度万元","顺延范围米")}))
         _segments(rows,out,"核对材料批次、独立工作面和前置移交日")
         warnings.append("须核班组占用、到货验收日、后续节点时差与计费范围。")
-    elif not sheet.get("rows") and _interfaces(text,out,notes):
+    elif _interfaces(text,out,notes):
+        _options(sheet,out,notes)
+        lane_limits(text,out,notes)
         _segments(rows,out,"核交叉范围、移交条件与成品保护边界")
         warnings.append("需病害逐项定位、作业量、班产、养生与复核时间、应急及分流条件，不能据此确定封闭时长。")
     elif _TRAFFIC.search(text) or _SCHEDULE.search(text) or (re.search(_BORROW,text) and "半幅" in text):
+        quantified = lane_limits(text,out,notes)
         options = _options(sheet,out,notes)
         orders = [r for r in sheet.get("rows",[]) if "顺序" in r and "窗口余量天" in r]
         if orders:
@@ -227,7 +269,7 @@ def analyze_operations(original, rows, *, followups=(), instructions="", workshe
             _detour(text,out,notes)
         elif "合并" in text and re.search("工序|分批|进退场",text):
             _batch(text,out,notes)
-        elif not options:
+        elif not options and not quantified and not impact:
             _windows(text,out,notes)
         if "低替代" in text or "可替代性低" in text:
             notes.append("优先按低替代通道边界拆分，通道单独留窗，其余相接段可同工序合并。先定位通道所在段，避免同时封堵两端。")

@@ -6,6 +6,8 @@ from decimal import Decimal
 import re
 
 from .diagnosis import _score
+from .itemized_costs import compare_itemized
+from .balance_options import balance_options
 from .scenario_checks import _count, _groups, _result
 from .scenario_quantities import _disjoint, _area, _SYMMETRY, _DIRECTION_RATE
 from .cost_scopes import intervals, restrict, ratio_of, dated_costs, changes
@@ -342,6 +344,11 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
         symmetric = _SYMMETRY.search(text)
         if any(len({str(r[k]) for r in rows if r.get(k)}) > 1 for k in ("项目ID", "project_id")):
             raise ValueError("不同项目不能共用工程量。")
+        base = _normalise(question)
+        if uses := balance_options(text):
+            return _owned(*uses, [])
+        if comparison := compare_itemized(base, text[len(base):].splitlines()):
+            return _owned(*comparison, [])
         spans = intervals(text)
         ratio = ratio_of(text)
         if "第" in text and ("变更为" in text or "申请增加" in text):

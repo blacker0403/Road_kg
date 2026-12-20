@@ -36,7 +36,9 @@ _EXTRA = {"管理段": "raw_section", "行号": "source_record_id", "地区": "r
           "检测年": "as_of_year", "长度": "segment_length_m"}
 _INDICATOR_NAMES = {field:_NAMES[field] for field in onboarding.INDICATORS if field in _NAMES}
 _SCORE_FIELDS = {name:field for field,name in _INDICATOR_NAMES.items()}
-_COMPARISON = {"评分版本","检测机构","检测单位","检测方法","弯沉单位",*(f+"口径" for f in SCORES)}
+_COMPARISON = {"评分版本","检测机构","检测单位","检测方法","弯沉单位",*(f+"口径" for f in SCORES),
+               "病害编号","事件ID","事件编号","病害类型","损坏类型","部位","病害位置m","发生单元数",
+               "调查单元数","发生率阈值%","处治完成日期","检测日期"}
 _PHYSICAL = {"start_m", "end_m", "segment_length_m", "as_of_year"}
 
 
@@ -95,7 +97,7 @@ def _read_table(store, meta):
             if field in _PHYSICAL or field in onboarding.INDICATORS:
                 number = normalized.get(field)
                 if number is not None or (field in _PHYSICAL or str(val).strip() not in
-                        ("未检测", "未提供", "缺测", "未知", "-", "—", "－", "空白", "")):
+                        ("未检测", "未提供", "缺测", "未知", "-", "--", "—", "–", "－", "短横线", "空白", "")):
                     val = number
             if (index, col) in formulas and val is None:
                 val = "公式结果不可用"
