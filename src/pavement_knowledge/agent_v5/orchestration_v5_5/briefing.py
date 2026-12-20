@@ -51,6 +51,9 @@ def _decisions(data,choices):
     if data.get("status")=="infeasible" or data.get("feasible_count")==0:
         choices["revise"]="现有约束下不作推荐。先核对冲突项，获准调整相应条件后再比选。"
         return
+    if focus:=data.get("focus"):
+        choices["focus"]=f"本次重点核对{focus}的工期、覆盖与班组。其余安排供比较，尚未选定。"
+        return
     if kind not in limits:
         return
     state,required,criteria=limits[kind]

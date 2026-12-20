@@ -120,9 +120,18 @@ def _candidate_checks(rows, evidence, clauses):
     if members is not None:
         allowed = set(members)
         for row in rows:
-            name = row.get("组合") or row.get("方案")
+            name = row.get("组合") or row.get("方案") or row.get("安排")
             if name and not set(name.split("+")) <= allowed:
                 return "含本次比较范围以外的方案。"
+        if any(not set(r["id"].split("+")) <= allowed for r in evidence.get("alternatives", ())):
+            return "汇总含本次比较范围以外的方案。"
+    if evidence.get("type")=="年内交接":
+        for key, flag, name in (("selected","用户点选","点选"), ("focus","比较重点","重点"), ("baseline","指定基准","基准")):
+            chosen = [r for r in rows if r.get(flag)]
+            if [r.get("安排") for r in chosen] != ([evidence[key]] if evidence.get(key) else []):
+                return f"{name}安排与汇总不一致。"
+            if key=="selected" and chosen and evidence.get("selected_feasible") is not (chosen[0]["核验"]=="窗口内可行"):
+                return "点选安排的可行性与汇总不一致。"
     target = next(("经费余量" if reserve_priority(c) else c for c in reversed(clauses)
                    if c in _TARGETS or reserve_priority(c)), None)
     if evidence.get("objective_status")=="quantified" and candidates:
@@ -190,6 +199,7 @@ def _arithmetic(r):
         return all(_number(r.get(k)) for k in keys)
     for a,b,c in (("可用窗口天","方案工期天","窗口余量天"),
                   ("可用","支出","余额"),("最迟交件日序","交件日序","余裕天数"),
+                  ("陈述交件日序","交件日序","陈述减复算天数"),
                   ("每日班组上限","每日班组数","每日剩余班组数"),("假设值分","原值分","假设减原值分"),
                   ("声明终点米","声明起点米","桩差米"),("基期值","年末值","累计折减分"),
                   ("上年值","年末值","年度降幅分"),("当年到位万元","当年总支出万元","当年余量万元")):
@@ -199,6 +209,8 @@ def _arithmetic(r):
         if not _same(r["开工日序"]+r["作业天数"]-1+r["复核天数"],r["交件日序"]):
             return f"{code}的交件日序与开工、作业及复核天数不符。"
     if r.get("核验")=="窗口内可行":
+        if r.get("要求全覆盖") and (not has("覆盖行数","应覆盖行数") or r["覆盖行数"]<r["应覆盖行数"]):
+            return f"{code}未证明全覆盖，不能列为窗口内可行。"
         for a,b in (("每日班组数","每日班组上限"),("交件日序","最迟交件日序"),("最早开工日序","开工日序")):
             if has(a,b) and r[a]>r[b]:
                 return f"{code}的{a}超出{b}约束，不能列为窗口内可行。"

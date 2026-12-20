@@ -65,7 +65,7 @@ def prepare(requests,rows,info):
     if kind=="候选比选":
         rows=[r for r in rows if r.get("类型")!="检测长度明细"]
     if kind not in _SPECS or not rows or len(rows)>4096 or any(info.get(k) for k in (
-            "source_conflict","scope_conflict","mixed_effect_units","unmatched_count","available_unconfirmed")):
+            "source_conflict","scope_conflict","selection_conflict","incomplete_comparison","mixed_effect_units","unmatched_count","available_unconfirmed")):
         return None
     if not info.get("comparison_members") and not any(k in "\n".join(requests) for k in ("比","取舍","优先","选择","建议","调整","重排","推荐")):
         return None
@@ -78,7 +78,8 @@ def prepare(requests,rows,info):
     eligible=[r for r in rows if r[state]==passed]
     if not eligible:
         return None
-    out=[{"方案":r[label],"核验":r[state]} for r in rows]
+    out=[{"方案":r[label],"核验":r[state],
+          **{k:r[k] for k in ("用户点选","指定基准","比较重点") if k in r}} for r in rows]
     notes={}
     for key,goal,unit in spec:
         if not all(_number(r.get(key)) or (
@@ -97,7 +98,7 @@ def prepare(requests,rows,info):
             view[key+"距最优"]=(float(abs(Decimal(str(raw[key]))-Decimal(str(best))))
                               if raw[state]==passed else None)
     condition="按各维度分别比较，差距为与该项最优值的绝对差，不跨单位加总。"
-    if selected:=info.get("selected") or info.get("baseline"):
+    if selected:=info.get("selected") or info.get("baseline") or info.get("focus"):
         if not any(r[label]==selected for r in rows):
             return None
         condition+=f"保留指定的{selected}作为对照，不替换用户选择。"

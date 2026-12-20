@@ -82,7 +82,7 @@ def _replay(question, followups):
             elif clears_population(clause):
                 # Already applied to the shared observation population.
                 continue
-            elif clause in ("取消点选", "取消选择"):
+            elif clause in ("取消点选", "取消选择", "取消比较重点", "取消重点", "取消基准"):
                 turn.append(clause)
             elif clause.startswith(("撤销","取消","撤回")):
                 target = re.sub(r"(?:变更|修改|调整)$", "", clause[2:])
@@ -414,7 +414,7 @@ def _estimate(lines, data, changes, notes, out, warnings):
     return not (overlap or unknown)
 
 
-def _window(lines, changes, notes, out, warnings, data, *, declared):
+def _window(lines, changes, notes, out, warnings, data, scope, *, declared):
     year, earliest, latest, limit = [_num(v, integer=True) for v in _one(lines,"建议年度")]
     year = _num(_changed(changes,"建议年度",year),integer=True)
     earliest = _num(_changed(changes,"最早开工日序",earliest),integer=True)
@@ -426,6 +426,17 @@ def _window(lines, changes, notes, out, warnings, data, *, declared):
     header, arrangements = _table(lines,"安排")
     if header[1:5]!=["开工日序","作业天数","每日班组数","复核天数"] or len(header)!=6 or "覆盖" not in header[-1]:
         raise ValueError("安排表的工期、班组、复核与覆盖字段待核。")
+    arrangements = scope.narrow(arrangements, notes, warnings)
+    codes = {r[0] for r in arrangements}
+    # A quoted outcome is a check on the calculation, never an edit to an input.
+    # Compare claims on the current turn only. A later revision can change the outcome.
+    claims = {}
+    for code, day in re.findall(
+            r"(?:方案|安排)?([甲乙丙丁戊己庚辛壬癸A-Z])(?:方案|安排)?的?交件日序(?:算出来|算出|计算结果)?(?:是|为|=)?\s*(\d{1,3})(?![\d.])",
+            changes.split("\n")[-1]):
+        claims.setdefault(code,set()).add(int(day))
+    discrepancy = False
+
     def iso(ordinal):
         if not 1<=ordinal<=365+calendar.isleap(year):
             return "超出本年度"
@@ -470,13 +481,26 @@ def _window(lines, changes, notes, out, warnings, data, *, declared):
         if reasons:
             notes.append(f"{code}日序{delivery}交件，{state}。")
         out.append(dict(安排=code, 年度=year, 最早开工日序=earliest, 最迟交件日序=latest, 每日班组上限=limit,
+                        用户点选=code==scope.picked, 比较重点=code==scope.focus, 指定基准=code==scope.reference,
+                        要求全覆盖=full, 应覆盖行数=len(data) if full and data else None,
                         开工日期=iso(start), 完工日期=iso(finish), 交件日期=iso(delivery),
                         作业天数=days, 复核起始日序=finish+1 if check else None, 来源=f"年内交接/{year}/{code}", 开工日序=start, 完工日序=finish,
                         每日剩余班组数=limit-teams, 复核天数=check, 交件日序=delivery, 余裕天数=latest-delivery, 每日班组数=teams,
                         班组日=teams*days, 覆盖行数=covered, 核验=state))
+        if code in claims:
+            values = claims[code]
+            if len(values) == 1:
+                said = next(iter(values))
+                out[-1].update(陈述交件日序=said, 陈述减复算天数=said-delivery)
+                if said != delivery:
+                    discrepancy = True
+                    warnings.append(f"{code}陈述交件日序{said}，开工日计第1天，按{start}+{days}−1+{check}复算为{delivery}，陈述减复算{said-delivery:+d}天。请核日期口径。")
+            else:
+                discrepancy = True
+                warnings.append(f"{code}交件日序有多项陈述，保留工作单复算结果，请核原始记录。")
         last_start = latest-days-check+1
         out[-1]["最迟可开工日序"] = last_start if last_start>=max(earliest,restart or 0) and teams<=limit else None
-        if delivery>latest and out[-1]["最迟可开工日序"] is not None:
+        if delivery>latest and out[-1]["最迟可开工日序"] is not None and len(reasons)==1:
             notes.append(f"{code}原安排不可行。若可调整开工且班组可用，保持工期和复核天数时，最迟须在日序{last_start}开工，才可在日序{latest}交件。")
         if data:
             gap = max(0, len(data)-covered)
@@ -494,20 +518,32 @@ def _window(lines, changes, notes, out, warnings, data, *, declared):
         notes.append(f"按本次全覆盖要求，补交范围共{len(data)}行，最迟交件日序{latest}。"
                      "逐行确认缺件名称、责任单位及复核回执。超时会挤占后续验收窗口，整体验收是否顺延还须核实节点及剩余时差。")
     valid = [r for r in out if r["核验"]=="窗口内可行"]
-    if valid:
+    if not valid:
+        notes.append("本次范围内没有同时满足所列约束的安排。")
+    if scope.focus in codes:
+        target = next(r for r in out if r["比较重点"])
+        notes.insert(0,f"重点复核{scope.focus}，日序{target['交件日序']}交件，{target['核验']}，"
+                       f"每日{target['每日班组数']}组，覆盖容量{target['覆盖行数']}行。")
+    if scope.reference in codes:
+        base = next(r for r in out if r["指定基准"])
+        for row in out:
+            row.update(较基准交件差天=row["交件日序"]-base["交件日序"],
+                       较基准班组日差=row["班组日"]-base["班组日"],较基准覆盖差行=row["覆盖行数"]-base["覆盖行数"])
+        notes.append(f"以{scope.reference}为对照，差额按本安排减基准计算。")
+    if valid and not (scope.picked or scope.focus or (scope.members or set()) - codes or
+                      (scope.reference and scope.reference not in codes)):
         early = min(valid,key=lambda r:r["交件日序"])
         wide = max(valid,key=lambda r:r["覆盖行数"])
         notes.append(f"{early['安排']}日序{early['交件日序']}交件，余{early['余裕天数']}天，覆盖{early['覆盖行数']}行。")
         if wide["覆盖行数"]>early["覆盖行数"]:
             notes.append(f"若优先扩大覆盖，可取{wide['安排']}（{wide['覆盖行数']}行，余{wide['余裕天数']}天）。")
-    choice = re.findall(r"(?:优先考虑|改选|选定|我选)(?:方案)?([甲乙丙丁戊己庚辛壬癸A-Z])", changes)
-    if choice:
-        picked = next((r for r in out if r["安排"] == choice[-1]), None)
-        if picked and picked in valid:
-            notes.insert(0,f"按指定偏好复核{choice[-1]}，每日余{picked['每日剩余班组数']}组，"
+    if scope.picked in codes:
+        picked = next(r for r in out if r["用户点选"])
+        if picked in valid:
+            notes.insert(0,f"按点选复核{scope.picked}，每日余{picked['每日剩余班组数']}组，"
                            f"交件缓冲为{latest}−{picked['交件日序']}={picked['余裕天数']}天，班组数与天数分开核算。")
         else:
-            warnings.append("指定安排未通过窗口核验，不自动替换。")
+            warnings.append(f"点选{scope.picked}未通过窗口核验，不自动替换。")
     if data and ("归属" in changes or "年度" in changes):
         years = sorted({str(r["年份"]) for r in data if r.get("年份")})
         if years:
@@ -517,7 +553,7 @@ def _window(lines, changes, notes, out, warnings, data, *, declared):
         if missing:
             warnings.append("、".join(missing)+"缺PQI，建议退回补正评定依据。可先登记齐备部分，未核标段对应关系及接收条件前不认定通过。")
     warnings.append("作业日序不代表封路时段，分段开放和保通条件需另核。")
-    return restart is None and (not full or bool(data)) and (not choice or picked in valid)
+    return restart is None and (not full or bool(data)) and not discrepancy
 
 
 def _refs(name, ref):
@@ -1222,7 +1258,7 @@ def analyze_worksheet(question: str, rows: list[dict], *, instructions: str = ""
         elif "建议年度" in keys:
             kind = "年内交接"
             declared = "\n".join(line for line in text.splitlines() if "|" not in line)
-            complete = _window(lines,changes,notes,out,warnings,rows,declared=declared)
+            complete = _window(lines,changes,notes,out,warnings,rows,scope,declared=declared)
         elif "代号" in keys and "候选工作" in text:
             kind = "候选比选"
             complete = _options(lines,text,rows,changes,notes,out,warnings,scope,provisional=provisional)
@@ -1253,7 +1289,7 @@ def analyze_worksheet(question: str, rows: list[dict], *, instructions: str = ""
             if isinstance(v,Decimal):
                 row[k] = int(v) if v == int(v) else float(v)
     evidence = _statistics(kind,out,warnings)
-    if kind in {"分期投资","候选比选"}:
+    if kind in {"分期投资","候选比选","年内交接"}:
         excluded = {code for code in (scope.members or ()) if _excluded(changes,code)}
         complete = scope.reconcile(kind,out,evidence,warnings,excluded) and complete
         evidence["warning_count"] = len(warnings)

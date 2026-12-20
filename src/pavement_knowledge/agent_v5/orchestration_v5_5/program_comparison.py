@@ -216,7 +216,7 @@ def _sequence(pairs,singles,records,out,notes,warnings):
         warnings.append("逐段工期、实际作业界面和绕行能力未绑定，不能把人日直接换算为日期。")
 
 
-def _handoff(work,records,out,notes,warnings):
+def _handoff(work,records,out,notes,warnings,info):
     sites={tuple(r.get(k) for k in (*_SITE,"起点m","终点m")) for r in records.values()}
     feasible=[]
     for r in work:
@@ -231,7 +231,7 @@ def _handoff(work,records,out,notes,warnings):
                         本年动作=("先闭合已开工单元的作业和复核，余窗留给缺陷返修及交接" if ok else "原排程不采用，先调整开工、资源或复核窗口"),
                         次年动作="逐段复核未完界面、临时防护和通行状态，再计剩余量并核次年窗口" if gap!=0 else
                         "核对逐行交接回执，再安排复查，未销项的按剩余量接续"))
-    if feasible:
+    if feasible and not any(info.get(k) for k in ("selected","focus","incomplete_comparison","selection_conflict")):
         fast=min(feasible,key=lambda r:r["交件日序"])
         wide=max(feasible,key=lambda r:(r["覆盖行数"],r["余裕天数"]))
         notes.append(f"若优先留出返修时间，先核{fast['安排']}，余{fast['余裕天数']}天。若优先减少跨年待续，"
@@ -294,7 +294,7 @@ def analyze_program(question,rows,*,followups=(),instructions="",worksheet=None)
         if any(k in text for k in ("时序","衔接","连续作业","绕行","班组互斥")):
             _sequence(pairs,singles,records,out,notes,warnings)
     elif kind=="年内交接" and any(k in text for k in ("跨年","次年","年末","下年","接续","集中","分摊")):
-        _handoff(work,records,out,notes,warnings)
+        _handoff(work,records,out,notes,warnings,worksheet["evidence"])
     elif kind=="性能情景":
         _horizon(text,work,out,notes,warnings)
     return _result(out,notes,warnings)

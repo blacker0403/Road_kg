@@ -42,6 +42,91 @@ _RATES = {key:re.compile(rf"(?:{label})(?:约|为|是|改为|调整为|更正为
           for key,(label,unit) in _DAYS.items()}
 
 
+_DAMAGE_RATE = re.compile(
+    r"(?:(摘\d+)的?)?(横缝|纵缝|坑槽|裂缝)(?:当前)?(?:扩展|发展|增长)速率"
+    r"(?:假设)?(?:修正一下[，,])?(?:按|为|是|改为|调整为|修正为|更正为|[:：=])?"
+    r"([+-]?\d{1,10}(?:\.\d{1,8})?)([a-zA-Z²米厘毫平方0-9]+[/／每][天日年月])"
+    r"(?:(?:仅|只)适用于(摘\d+))?"
+)
+_SURVEY = re.compile(r"(?:方案([甲乙丙丁戊己庚辛壬癸A-Z])|([甲乙丙丁戊己庚辛壬癸A-Z])方案)"
+                     r"(?:为)?(?:针对|对|给|在)?(摘\d+)(?![\d、及和与至到])")
+
+
+def _survey_rates(text, refs):
+    """Bind each daily rate to an explicit observation and damage column."""
+    rates = {}
+    for turn in text.splitlines():
+        assigned = defaultdict(set)
+        reset = set()
+        for m in _DAMAGE_RATE.finditer(turn):
+            ref, kind, value, unit, only = m.groups()
+            valid = (unit in {"米/日","米/天","m/日","m/天","米每日","米每天"}
+                     and not value.startswith(("+","-")) and not turn[m.end():].startswith(("至","~","～","以上","以下")))
+            if only:
+                reset.add(kind)
+                valid = valid and ref in (None,only)
+            target = only or ref
+            for key in ([target] if target else refs):
+                assigned[kind,key].add(_num(value) if valid else None)
+        for kind in reset:
+            rates[kind] = {}
+        for (kind,ref), values in assigned.items():
+            if ref in refs:
+                rates.setdefault(kind,{})[ref] = next(iter(values)) if len(values)==1 else None
+    return rates
+
+
+def survey_wait(text, rows, out, notes):
+    """Non-overlapping tasks. Waiting growth is rate(second) times duration(first)."""
+    if "补测" not in text or "速率" not in text or not re.search("排序|顺序|先后|排期",text):
+        return
+    jobs = {r["方案"][2:]: r for r in out if r.get("核查项")=="工期累计影响"}
+    refs = {}
+    for turn in text.splitlines():
+        bindings = defaultdict(set)
+        for prefix,suffix,ref in _SURVEY.findall(turn):
+            bindings[prefix or suffix].add(ref)
+        for name,values in bindings.items():
+            refs[name] = next(iter(values)) if len(values)==1 else None
+    if (len(jobs)!=2 or set(jobs)!=set(refs) or len(set(refs.values()))!=2
+            or any(not ref or sum(row.get("行号")==ref for row in rows)!=1 for ref in refs.values())):
+        return
+    days = {k:r["工期天"] for k,r in jobs.items()}
+    if not all(d and d==int(d) for d in days.values()):
+        return
+    rates = _survey_rates(text,set(refs.values()))
+    if not rates:
+        return
+    costs = [r["累计延误成本元"] for r in jobs.values()]
+    total = sum(costs) if None not in costs else None
+    a,b = jobs
+    notes.append(f"若依次补测且中间无间隔，两种顺序均占{_fmt(sum(days.values()))}天。"
+                 + (f"按各自日均延误费用计算，合计均为{_fmt(total)}元。" if total is not None else "合计延误费用待核。"))
+    for kind,values in sorted(rates.items()):
+        options = []
+        for first,second in ((a,b),(b,a)):
+            wait = int(days[first])
+            rate = values.get(refs[second])
+            growth = rate*wait if rate is not None else None
+            record = dict(核查项="补测等待",来源="委托假设",顺序=f"{first}→{second}",病害=kind,先测行号=refs[first],
+                          等待行号=refs[second],等待天数=wait,后测起日=wait+1,总工期天=sum(days.values()),
+                          后段假设日增米=rate,等待增量米=growth,累计延误成本元=total)
+            out.append(record)
+            options.append(record)
+        if any(r["等待增量米"] is None for r in options):
+            notes.append(f"{kind}日增量缺值、冲突或单位待核，暂不按此项排序。")
+        else:
+            best,other = sorted(options,key=lambda r:r["等待增量米"])
+            detail = f"{kind}按后测段日增量乘等待天数，"
+            if best["等待增量米"]==other["等待增量米"]:
+                notes.append(detail+f"两种顺序均增{_fmt(best['等待增量米'])}米。")
+            else:
+                notes.append(detail+f"按此项先核{best['顺序']}，首段第1天开始，后段第{best['后测起日']}天开始，"
+                             f"等待增量{_fmt(best['等待增量米'])}米，反序为{_fmt(other['等待增量米'])}米。")
+    notes.append("这里只计补测前的等待增量，不跨病害相加。补测不能阻止病害继续发展。"
+                 "先核坑槽等即时风险、天气和可用封闭窗口。公路等级仅作复核线索，不能代替实测交通量。")
+
+
 def cumulative_impact(text,out,notes):
     """A daily rate is integrated only against the duration of the same option."""
     if not re.search(r"日均影响|每天影响|(?:日均|每天|每日)延误",text):

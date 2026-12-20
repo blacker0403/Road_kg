@@ -508,7 +508,7 @@ def _annotate(rows, text, fields, warnings):
                             r[f + "相邻差"] = _delta(r.get(f), last.get(f)) if gap == 0 and comparable else None
                             r[f + "相邻方向"] = _change_direction(r[f + "相邻差"])
                 last = r
-    if re.search("相邻年度|相邻年份|年度间|跨年|逐年|年度变化|变化|退化|衰减|衰变|趋势|断裂|突变|历年|两年|两期|劣化|下降|年度衔接", text):
+    if re.search("相邻年度|相邻年份|年度间|跨年|逐年|年度变化|变化|退化|衰减|衰变|趋势|断裂|突变|历年|两年|两期|劣化|下降|降幅|上升|增幅|年度衔接", text):
         for key, group in _group(rows, (*DIM[1:], *DIST[:2])).items():
             if None in key[-2:]:
                 warnings.add("桩号不全的记录未跨年配对。")
@@ -543,7 +543,10 @@ def _annotate(rows, text, fields, warnings):
                             warnings.add("属性或口径变化的指标未算差值。")
                             continue
                         change = _delta(r.get(f), previous.get(f))
+                        r["前期"+f] = previous.get(f)
                         r[f + "变化"] = change
+                        if re.search("下降|降幅|降低",text):
+                            r[f+"降幅"] = -change if change is not None else None
                         r[f + "变化方向"] = _change_direction(change)
                         r[f + "年均变化"] = _round(change / gap, 6) if change is not None and gap > 0 else None
                 previous = r
@@ -687,6 +690,8 @@ def _detail(rows, text, fields, warnings, *, selected=None):
     if condition:
         op, val = revised[-1] if revised else condition.groups()
         threshold = float(val)
+    delta = re.search(r"(年均)?(下降|降幅|降低|退化|衰减|劣化|上升|增幅|变化绝对值|绝对变化|变化)(?:量|幅度|值)?\s*$",prefix) if condition else None
+    adjacent_years = delta and re.search(r"相邻(?:两|的)?年|连续两年|同比",text)
     output = []
     point_scores = set(dict(plan.references))
     if re.search(r"\d分",text):
@@ -759,8 +764,17 @@ def _detail(rows, text, fields, warnings, *, selected=None):
                 r[f+"比较阈值"] = limit
                 r[f+"距阈值"] = None if f in invalid_units else _delta(r.get(f), limit)
         if condition:
-            if re.search("下降|降幅|降低|退化|衰减|劣化", prefix):
-                compare = [-r[f+"变化"] for f in candidates if r.get(f+"变化") is not None]
+            if delta:
+                if adjacent_years and (r.get("前期年份") is None or r["年份"]-r["前期年份"]!=1):
+                    continue
+                axis = "年均变化" if delta[1] else "变化"
+                compare = [r[f+axis] for f in candidates if r.get(f+axis) is not None]
+                if "绝对" in delta[2]:
+                    compare = [abs(x) for x in compare]
+                elif delta[2] in ("下降","降幅","降低","退化","衰减","劣化"):
+                    compare = [-x for x in compare if x<=0]
+                elif delta[2] in ("上升","增幅"):
+                    compare = [x for x in compare if x>=0]
                 if not compare:
                     continue
             matches = [x for x in (compare or [r.get(f) for f in fields]) if x is not None]

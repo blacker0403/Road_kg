@@ -6,11 +6,15 @@ import re
 
 CODE = r"[甲乙丙丁戊己庚辛壬癸A-Z]"
 OPTION = rf"{CODE}(?:\+{CODE})?"
-_NAME = rf"(?:方案)?{CODE}(?:方案)?"
+_TAG = r"(?:方案|安排)?"
+_NAME = rf"{_TAG}{CODE}{_TAG}"
 _LIST = re.compile(rf"(?<![A-Z]){_NAME}(?:(?:、|和|与|及)?{_NAME})*(?![A-Z])")
-_COUNT = re.compile(r"(?:共)?(?:两|二|三|四|五|六|七|八|九|十|\d+)(?:套|个|项|种)(?:跨年|分期|投资|工作|候选|备选|养护|的)*方案")
-_PICK = re.compile(rf"(?:我|本次|这次|现在|请|决定|确定|最终)*(?:改选|选定|选择|采用|点选|选)(?:方案)?({OPTION})(?:方案)?(?:优先|为准|执行|作为(?:首选|最终方案))?")
-_ALL = {"恢复全部方案","比较所有方案","比较全部方案","恢复所有方案","全部方案重新纳入","不限方案"}
+_COUNT = re.compile(r"(?:共)?(?:两|二|三|四|五|六|七|八|九|十|\d+)(?:套|个|项|种)(?:跨年|分期|投资|工作|候选|备选|养护|交接|的)*(?:方案|安排)")
+_PICK = re.compile(rf"(?:我|本次|这次|现在|请|决定|确定|最终)*(?:改选|选定|选择|采用|点选|选){_TAG}({OPTION}){_TAG}(?:优先|为准|执行|作为(?:首选|最终方案))?")
+_FOCUS = re.compile(rf"(?:请)?(?:(?:把|将){_TAG}({CODE}){_TAG}作为(?:主要比较对象|比较重点|重点核查对象)|"
+                    rf"(?:重点比较|重点复核|优先考虑){_TAG}({CODE}){_TAG})")
+_REFERENCE = re.compile(rf"(?:请)?以{_TAG}({CODE}){_TAG}为基准")
+_ALL = {"恢复全部安排","比较全部安排","比较所有安排","恢复全部方案","比较所有方案","比较全部方案","恢复所有方案","全部方案重新纳入","不限方案"}
 
 
 def _members(clause: str) -> set[str] | None:
@@ -36,6 +40,8 @@ def _members(clause: str) -> set[str] | None:
 class Comparison:
     members: frozenset[str] | None = None
     picked: str | None = None
+    focus: str | None = None
+    reference: str | None = None
 
     def narrow(self, body, notes, warnings):
         if self.members is None:
@@ -59,10 +65,18 @@ class Comparison:
     def reconcile(self, kind, rows, evidence, warnings, excluded=()):
         """Return whether the comparison can be treated as fully bound."""
         annual = kind == "分期投资"
-        field = "方案" if annual else "组合"
+        window = kind == "年内交接"
+        field = "方案" if annual else "安排" if window else "组合"
         members = {code for r in rows if field in r for code in r[field].split("+")}
         if self.members is not None:
             evidence["comparison_members"] = sorted(self.members)
+        if window:
+            for key, name, code in (("focus","重点",self.focus), ("baseline","基准",self.reference)):
+                if code and code not in members:
+                    warnings.append(f"指定{name}{code}在本轮可核范围外，未以其他安排替代。")
+                    evidence["incomplete_comparison"] = True
+                else:
+                    evidence[key] = code
         if self.picked:
             selected = next((r for r in rows if r.get("用户点选")), None)
             if selected is None:
@@ -71,29 +85,39 @@ class Comparison:
                 return False
             if annual:
                 evidence.update(selected=self.picked, selected_feasible=selected["整套核验"]=="逐年可行")
+            if window:
+                evidence.update(selected=self.picked, selected_feasible=selected["核验"]=="窗口内可行")
             if not evidence.get("selected_feasible"):
                 return False
         if self.members and not self.members.issubset(members.union(excluded)):
             evidence["incomplete_comparison"] = True
             return False
-        return True
+        return not evidence.get("incomplete_comparison")
 
 
 def comparison(text: str) -> Comparison:
-    members, picked = None, None
+    members = picked = focus = reference = None
     for part in re.split(r"[，,。；;\n]", text):
         clause = "".join(part.split())
         if clause in _ALL:
             members = None
         elif clause in ("取消点选","暂不选定","取消选择","清除选择"):
             picked = None
+        elif clause in ("取消比较重点","取消重点"):
+            focus = None
+        elif clause == "取消基准":
+            reference = None
+        elif target := _FOCUS.fullmatch(clause):
+            focus = target[1] or target[2]
+        elif base := _REFERENCE.fullmatch(clause):
+            reference = base[1]
         elif choice := _PICK.fullmatch(clause):
             picked = choice[1]
-        elif members is not None and (m := re.fullmatch(rf"(?:重新纳入|纳入|加入|恢复)(?:方案)?({CODE})(?:方案)?", clause)):
+        elif members is not None and (m := re.fullmatch(rf"(?:重新纳入|纳入|加入|恢复){_TAG}({CODE}){_TAG}", clause)):
             members.add(m[1])
         elif (subset := _members(clause)) is not None:
             members = subset
-    return Comparison(frozenset(members) if members else None, picked)
+    return Comparison(frozenset(members) if members else None, picked, focus, reference)
 
 
 def reserve_priority(clause):

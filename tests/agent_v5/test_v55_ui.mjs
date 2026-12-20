@@ -324,7 +324,8 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
     {title:"工作单与情景试算",preview:[{余量:0,资源:9,目标位次:2,核验:"资源可行",组合:"丙"}]},
     {title:"工作单与情景试算",preview:[{指标:"PCI",年末值:82,情景年份:2027,本年等待分差:3,累计等待分年:6,情景:"每年折减"}]},
     {title:"委托事项逐段核验",preview:[{路线:"甲",未核字段:"签收",核查事项:"计划变更与交接",审批登记状态:"未提供",在途变更状态:"待复核",引用对照:"引用前版",行号:"段甲"}]},
-    {title:"工法与分期条件对照",preview:[{陈述PCI:83,适用状态:"原始证据待核",证据性质:"委托陈述",候选:"加铺",陈述路面:"水泥"}]}
+    {title:"工法与分期条件对照",preview:[{陈述PCI:83,适用状态:"原始证据待核",证据性质:"委托陈述",候选:"加铺",陈述路面:"水泥"}]},
+    {title:"工作单与情景试算",preview:[{覆盖行数:5,核验:"逾期3天",比较重点:true,用户点选:false,交件日序:77,最迟交件日序:74,余裕天数:-3,安排:"庚",陈述交件日序:78,陈述减复算天数:1}]}
   ];
   const sessions=[{session_id:"s0",project_id:"empty",title:"主项复核"}];
   const turns=[{message:"对照复核",result:{delivery_status:"partial",answer:"核对原表。",artifacts:items}}];
@@ -361,12 +362,18 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
   for (const [i,order] of [
     [23,["情景","情景年份","累计等待分年","本年等待分差","年末值"]],
     [24,["行号","引用对照","审批登记状态","在途变更状态"]],
-    [25,["候选","证据性质","适用状态","陈述路面"]]
+    [25,["候选","证据性质","适用状态","陈述路面"]],
+    [26,["安排","核验","比较重点","用户点选","交件日序","最迟交件日序","余裕天数","陈述交件日序","陈述减复算天数"]]
   ]) {
     const box = page.locator(".scroll").nth(i);
     assert.deepEqual((await box.locator("th").allTextContents()).slice(0,order.length),order);
     assert.equal(await box.locator("td").count(),Object.keys(items[i].preview[0]).length);
   }
+  const focus=page.locator(".worksheetJump").filter({hasText:"重点 庚"});
+  assert.match(await focus.innerText(), /逾期3天/);
+  assert.doesNotMatch(await focus.innerText(), /点选/);
+  await focus.press("Enter");
+  assert.ok(await page.locator(".scroll").nth(26).evaluate(el=>document.activeElement===el));
   assert.deepEqual((await page.locator(".scroll").nth(22).locator("th").allTextContents()).slice(0,3),["组合","核验","目标位次"]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
 });

@@ -6,7 +6,7 @@ from graphlib import CycleError, TopologicalSorter
 
 from .scenario_checks import _result
 from . import work_packages
-from .worksite_limits import contraflow, cumulative_impact, lane_limits
+from .worksite_limits import contraflow, cumulative_impact, lane_limits, survey_wait
 from .worksheet import _fmt, _num, _replay
 
 
@@ -268,6 +268,7 @@ def analyze_operations(original, rows, *, followups=(), instructions="", workshe
     sheet = worksheet or {}
     impact=cumulative_impact(text,out,notes)
     if impact:
+        survey_wait(text,rows,out,notes)
         warnings.append("累计影响为委托假设，尚需核各方案交通组织和现场净空。")
     if "关键路径" in text and "中断" in text:
         days = _value(text,"恢复|恢复时间|恢复时长","天")

@@ -103,6 +103,9 @@ function previewColumns(columns) {
   let first;
   if (columns.includes("整套核验") && columns.includes("年度")) {
     first = ["方案","年度","整套核验","用户点选","当年核验","余额","金额单位","可用","支出","转入","新增","余额算式","覆盖行数","占用天数"];
+  } else if (columns.includes("安排") && columns.includes("最迟交件日序")) {
+    first = ["安排","核验","比较重点","用户点选","交件日序","最迟交件日序","余裕天数","陈述交件日序","陈述减复算天数",
+      "最迟可开工日序","每日班组数","班组日","覆盖行数","未覆盖行数","指定基准","较基准交件差天","较基准班组日差","较基准覆盖差行"];
   } else if (columns.includes("累计等待分年")) {
     first = ["情景","情景年份","累计等待分年","本年等待分差","年末值","指标","基期值","触阈判定","等待口径"];
   } else if (columns.includes("审批登记状态")) {
@@ -199,10 +202,11 @@ function worksheetJump(item, box) {
   const rows = item.preview || [];
   const scroll = box.querySelector(".scroll");
   const annual = rows.some(row => Object.hasOwn(row, "整套核验") && Object.hasOwn(row, "年度"));
-  const [name, status] = annual ? ["方案","整套核验"] : ["组合","核验"];
+  const handoff = rows.some(row => Object.hasOwn(row, "安排") && Object.hasOwn(row, "最迟交件日序"));
+  const [name, status] = annual ? ["方案","整套核验"] : [handoff ? "安排" : "组合","核验"];
   if (!scroll || !rows.some(row => Object.hasOwn(row, name) && Object.hasOwn(row, status))) return null;
   const facts = [];
-  for (const [field, label] of [["用户点选", "点选"], ["目标优选", "目标优选"]]) {
+  for (const [field, label] of [["用户点选", "点选"], ["比较重点", "重点"], ["指定基准", "基准"], ["目标优选", "目标优选"]]) {
     const selected = new Set(rows.filter(row => row[field] === true && row[name] != null)
       .map(row => [row[name], row[status]].filter(v => v != null).join(" · ")));
     if (selected.size) facts.push(label + " " + [...selected].join("、"));
@@ -318,7 +322,7 @@ function artifact(item) {
         const cell = row.insertCell();
         cell.textContent = value == null ? "—" : typeof value === "boolean" ? (value ? "是" : "否") : String(value);
         if (["未核字段","复核办法","用户补充待核","条件判断","核验路径","寿期核验","基准核验","现场核对","待补或复核","复测范围","对照布点","执行条件","暂记处理","补调处理","次年动作","取舍依据","待补项","核验条件","排查步骤","提前条件","偏差风险","应核原件"].includes(field)) cell.classList.add("auditText");
-        if (field === "核验状态" || field === "核验" || (value === true && ["用户点选", "目标优选"].includes(field))) cell.className = "emphasis";
+        if (field === "核验状态" || field === "核验" || (value === true && ["用户点选", "目标优选", "比较重点"].includes(field))) cell.className = "emphasis";
       }
     }
     scroll.append(table);

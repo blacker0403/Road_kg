@@ -56,7 +56,47 @@ def _losses(p, years):
     return [d*factor**(t if mode=="递增" else 1) for t in range(1,years+1)]
 
 
-def _conditional_history(rows, metric, base, out, notes, warnings):
+def _trial_horizon(text, last):
+    """Only a request to set rates permits an empirical sensitivity example."""
+    if (not re.search(r"(?:自行|分别|请|合理)(?:设定|假定|选取|设置)(?:两种)?(?:衰变|衰减|退化|下降)速率",text)
+            or _parameters(text) or re.search(r"不要假设|不作假设|不得假设|禁止假设|只列公式|%|％|分[/／]年",text)):
+        return None
+    periods = {_count(n) for n in re.findall(r"未来(\d{1,4}|[一二两三四五六七八九十])年",text)}
+    periods.update(int(y)-last for y in re.findall(r"(?:推演|预测|递推|外推|试算)(?:到|至)(\d{4})年",text))
+    if not periods and "未来若干年" in text:
+        return 3
+    return next(iter(periods)) if len(periods)==1 and 1<=next(iter(periods))<=100 else None
+
+
+def _stress_paths(context, years, horizon, out, notes, warnings, *, describe):
+    # Given two descriptive rates d and u, compare S(t)=S(0)-t*r without clipping.
+    metric = context["指标"]
+    observations = [(y, years[y][0]) for y in sorted(years) if _score(years[y][0],metric) is not None]
+    d = context["历史年均降幅分"]
+    if len(observations)<3 or d<0:
+        return
+    slopes = [((_value(a,metric)-_value(b,metric))/(j-i), i, j)
+              for (i,a),(j,b) in zip(observations,observations[1:])]
+    high, first, last = max(slopes)
+    if high<=d:
+        return
+    if describe:
+        notes.append(f"另按委托做{horizon}年敏感性试算。暂把端点年均降幅{_fmt(round(d,5))}分作为不增长情景，"
+                     f"把相继有效观测中最大的年化降幅{_fmt(round(high,5))}分（{first}至{last}年）作为增长压力情景。"
+                     "按末次分减年数乘假设年降幅。两档仅作压力对照，不代表交通与评分的因果关系。")
+    source = _source([r for _,r in observations])
+    for label, rate in (("交通不增长",d),("交通增长",high)):
+        for n in range(1,horizon+1):
+            estimate = context["末次分"]-n*rate
+            if not 0<=estimate<=100:
+                warnings.append(f"{source}的{label}情景在{context['末年']+n}年评分越界，停止外推。")
+                break
+            out.append(dict(context,核查项="交通敏感性试算",来源=source,情景=label,性质="假设压力试算，未标定",
+                            knowledge_kind="model_prediction",假设年降幅分=rate,压力起年=first,压力止年=last,
+                            推演年=context["末年"]+n,试算分=round(estimate,6)))
+
+
+def _conditional_history(rows, metric, base, out, notes, warnings, text):
     """Observed slopes are descriptive. Neither counterfactual is identified by the slope."""
     groups = defaultdict(lambda:defaultdict(list))
     for row in rows:
@@ -89,6 +129,8 @@ def _conditional_history(rows, metric, base, out, notes, warnings):
                        缺测年份="、".join(gaps),历史年均降幅分=loss)
         for scenario,rate in (("交通不增长","d"),("交通增长","(d+δ)")):
             out.append(dict(context,情景=scenario,条件年降幅分=rate,条件轨迹=f"{_fmt(final)}−n×{rate}"))
+        if horizon := _trial_horizon(text,last):
+            _stress_paths(context, years, horizon, out, notes, warnings, describe=shown<4)
         if shown<4:
             trend = "回升" if loss<0 else "下降" if loss>0 else "持平"
             notes.append(f"{_source(endpoints)}的{metric}从{first}年{_fmt(initial)}到{last}年{_fmt(final)}，"
@@ -116,7 +158,7 @@ def traffic_projection(text, rows, out, notes, warnings):
             targets.add(str(origin+_count(count)))
     if dual and len(metrics)==1 and len(bases)<=1 and not (
             len(bases)==len(targets)==1 and _losses(_parameters(text),1)):
-        _conditional_history(rows,metrics[0],origin if bases else None,out,notes,warnings)
+        _conditional_history(rows,metrics[0],origin if bases else None,out,notes,warnings,text)
         return True
     if len(bases)!=1 or len(targets)!=1 or len(metrics)!=1:
         warnings.append("交通试算待核唯一指标、基期年和目标年，未以末次记录替代基期。")
