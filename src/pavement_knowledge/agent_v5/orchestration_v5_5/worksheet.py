@@ -794,9 +794,10 @@ def _unbound_comparison(out, notes, warnings):
     """No measured records, pairs, physical coverage or feasibility assertions."""
     ready=[]
     for row in out:
-        reasons=[s for s in row["核验"].split("、") if s!="原表未配对"]
+        reasons=[s for s in row["核验"].split("、") if s not in {"原表未配对","范围待核"}]
         row["假设量化条件"]="、".join(reasons) or "满足附单数值条件"
         row["假设目标并列第一"]=False
+        row["假设目标位次"]=None
         if not reasons and row["目标状态"]=="quantified" and not row["实际额度待核"]:
             ready.append(row)
     if ready:
@@ -808,6 +809,7 @@ def _unbound_comparison(out, notes, warnings):
             best=fn(r[key] for r in ready)
             for r in ready:
                 r["假设目标并列第一"]=r[key]==best
+                r["假设目标位次"]=1+sum(fn(o[key],r[key])!=r[key] for o in ready)
             names="、".join(r["组合"] for r in ready if r["假设目标并列第一"])
             notes.append(f"仅按附单假设，{objective}优先时数值排在首位的是{names}。")
     warnings.append("原表桩号单位待核，仅独立比较附单单项数值，不能认定实际覆盖、范围配对或可合选。")
@@ -835,7 +837,9 @@ def _options(lines, text, data, changes, notes, out, warnings, *, provisional=Fa
         counts[ref] = counts.get(ref,0)+1
     unmatched = {code for code,refs in references.items() if any(counts.get(ref)!=1 for ref in refs)}
     if unmatched:
-        warnings.append("部分候选所引记录缺失或不唯一，只保留假设量价，不列入已配对方案。")
+        warnings.append("当前记录中部分候选所引记录缺失或不唯一，只保留假设量价，不列入已配对方案。")
+    elif provisional:
+        notes.append("各候选引用行在本次候选记录中均能唯一定位，空间范围另核。")
     raw_effects = {r[0]:_num(r[4]) for r in body}
     for record in body:
         prefix = rf"(?:方案)?{re.escape(record[0])}(?:方案)?的?"
@@ -898,13 +902,18 @@ def _options(lines, text, data, changes, notes, out, warnings, *, provisional=Fa
                 reasons.append(f"覆盖不足{_fmt(floor-benefit)}{dimensions[1]}")
             if load_cap is not None and load>load_cap:
                 reasons.append("负担超限"+_fmt(load-load_cap))
-            paired = not any(r[0] in unmatched for r in group)
-            if not paired:
+            missing = any(not counts.get(ref) for r in group for ref in references[r[0]])
+            duplicate = any(counts.get(ref,0)>1 for r in group for ref in references[r[0]])
+            identity = "、".join(label for flag,label in ((missing,"未见引用行"),(duplicate,"引用行不唯一")) if flag)
+            paired = not identity and not provisional
+            if identity:
                 reasons.append("原表未配对")
+            if provisional:
+                reasons.append("范围待核")
             if paired and size==2 and (frozenset(r[0] for r in group) in spatial_conflicts or _overlap(group,data)):
                 reasons.append("范围重叠，不能合选")
             state = "、".join(reasons) or "资源可行"
-            out.append(dict(组合=code, 原表已配对=paired, 来源="+".join(r[2] for r in group), 工作="；".join(r[1] for r in group),
+            out.append(dict(组合=code, 原表已配对=paired, 引用行号核对=identity or "所引行均唯一", 来源="+".join(r[2] for r in group), 工作="；".join(r[1] for r in group),
                             资源口径=resource, 资源单位=_dimension(resource), 资源上限=cap, 资源=cost, 余量=cap-cost if cost is not None else None,
                             效果口径=effect, 效果单位=_dimension(effect), 效果=benefit, 效果下限=floor, 原效果列值=raw,
                             比选目标=objective, 目标状态=status, 实际额度待核=uncertain,
@@ -1102,6 +1111,8 @@ def _statistics(kind, out, warnings):
         stats["resource_cap"] = out[0]["资源上限"] if out else None
         stats["burden_cap"] = out[0]["负担上限"] if out else None
         stats["unmatched_count"] = sum(r.get("原表已配对") is False for r in out)
+        if any("范围待核" in r["核验"] for r in out):
+            stats["provisional"]=True
         stats["mixed_effect_units"] = any(r.get("效果单位")=="混合待核" for r in out)
         stats["preferred"] = [r["组合"] for r in out if r.get("目标优选") and re.fullmatch(_OPTION_ID,r["组合"])]
     if kind=="分期投资" and out:
@@ -1166,7 +1177,7 @@ def analyze_worksheet(question: str, rows: list[dict], *, instructions: str = ""
             complete = _window(lines,changes,notes,out,warnings,rows,declared=declared)
         elif "代号" in keys and "候选工作" in text:
             kind = "候选比选"
-            complete = _options(lines,text,[] if provisional else rows,changes,notes,out,warnings,provisional=provisional)
+            complete = _options(lines,text,rows,changes,notes,out,warnings,provisional=provisional)
             if not provisional and "工程量" in question and "长度" in question:
                 _quantity(rows,notes,out,warnings)
                 complete = False

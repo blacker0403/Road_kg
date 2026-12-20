@@ -60,6 +60,9 @@ def required_job(requests,options,rows=None):
         if GRADE in options and "弯沉" in q and ("等级" in q or "分级" in q) and any(
                 k in q for k in ("复核","核查","核对","比对")):
             return GRADE
+        if LOTS in options and any(k in q for k in ("标段","合段","合并施工","连续施工")) and any(
+                k in q for k in ("划分","归并","合并","合分","分散","分开")):
+            return LOTS
     return None
 
 
@@ -199,45 +202,87 @@ def _detail(job,rows,out,notes,warnings):
         warnings.append("中点仅作复测定位建议，非原始测点或规范间距，实际布设按现场条件复核。")
 
 
-def _lots(rows,out,notes,warnings):
-    def sort_key(index):
-        r=rows[index]
-        return (_group(r)[:6],_geom(r) or (float("inf"),float("inf")),index)
-    groups=[]
-    boundaries=Counter((_group(r)[:6],j,x) for r in rows for j,x in enumerate(_geom(r) or ()))
-    def identified(r):
-        return (_geom(r) and all(_text(r.get(k)) for k in ("路线","年份","方向","路面","构造物"))
-                and all(boundaries[_group(r)[:6],j,x]==1 for j,x in enumerate(_geom(r))))
-    for i in sorted(range(len(rows)),key=sort_key):
+def _pack(rows):
+    """Partition by station connectivity. Isolate every overlapping source, including nested spans."""
+    def location(r):
+        return (_text(r.get("项目ID")),_text(r.get("project_id")),*_group(r)[:6])
+    order=sorted(range(len(rows)),key=lambda i:(location(rows[i]),_geom(rows[i]) or (float("inf"),),i))
+    blocked=set()
+    furthest={}
+    for i in order:
         r=rows[i]
         span=_geom(r)
-        bound=identified(r)
-        if groups and bound:
-            prev=rows[groups[-1][-1]]
-            prior=_geom(prev)
-            if prior and identified(prev) and _group(prev)==_group(r) and prior[1]==span[0]:
-                groups[-1].append(i)
+        if not span:
+            blocked.add(i)
+            continue
+        a,b=span
+        key=location(r)
+        if (not all(_text(r.get(k)) for k in ("年份","路线","方向","路面"))
+                or _text(r.get("长度m")) and (_number(r["长度m"]) is None or abs(_number(r["长度m"])-(b-a))>1e-6)):
+            blocked.add(i)
+        end,other=furthest.get(key,(a,None))
+        if end>a:
+            blocked.update((i,other))
+        if b>end:
+            furthest[key]=b,i
+    clusters=[]
+    for i in order:
+        if clusters and i not in blocked:
+            prev=clusters[-1][-1]
+            x,y=rows[prev],rows[i]
+            if (prev not in blocked and location(x)==location(y) and _group(x)==_group(y)
+                    and _geom(x)[1]==_geom(y)[0]):
+                clusters[-1].append(i)
                 continue
-        groups.append([i])
+        clusters.append([i])
+    return clusters
+
+
+def _lots(rows,out,notes,warnings,requests):
+    from .worksheet import _replay
+    from .worksite_limits import contraflow
+    direction=contraflow(_replay(requests[0],requests[1:])) if requests else ""
+    clusters=_pack(rows)
+    confirmed=0
+    n_borrow=0
     keyed={}
-    for n,members in enumerate(groups,1):
+    for n,members in enumerate(clusters,1):
         left,right=_geom(rows[members[0]]),_geom(rows[members[-1]])
         a,b=left[0] if left else None,right[1] if right else None
-        for i in members:
-            item=_base(rows[i],LOTS)
-            item.update(候选作业段=n,作业段起点m=a,作业段终点m=b,作业段范围米=round(b-a,6) if a is not None else None,
-                        原表构造物=rows[i].get("构造物"),原表路面=rows[i].get("路面"),
-                        组成记录数=len(members),合并节约元=None,
-                        合并条件="核工艺相容和保通窗口，比较共用进退场及布撤费用与连续占道增量",
-                        分开条件="核分批调度、重复布撤、驻地及多次验收费用，保留独立开通窗口")
+        length=round(b-a,6) if a is not None else None
+        known=_text(rows[members[0]].get("构造物")) not in {"","不详","未知","待核","冲突"}
+        borrow=bool(direction and direction==rows[members[0]].get("方向"))
+        n_borrow+=int(borrow)
+        for j,i in enumerate(members):
+            r=rows[i]
+            item=_base(r,LOTS)
+            if not j or not known:
+                confirmed+=1
+            start,stop=(a,b) if known else _geom(r) or (None,None)
+            item.update(候选作业段=confirmed,作业段起点m=start,作业段终点m=stop,
+                        作业段范围米=round(stop-start,6) if start is not None else None,
+                        原表构造物=r.get("构造物"),原表路面=r.get("路面"),
+                        组成记录数=len(members) if known else 1,合并节约元=None,
+                        协同组=n,协同起点m=a,协同终点m=b,协同范围米=length,
+                        结构边界="构造物同类，核工艺" if known else "构造物待核，假设相容才可共用进场",
+                        交通假设=direction+"整幅封闭、对向双向通行" if borrow else "共用导改窗口待核",
+                        可少进场次数=len(members)-1,计次口径="同组一次汇总，不按组成行累加",
+                        合并条件="同一窗口可共用进退场及布撤时，比较固定费与连续占道增量",
+                        分开条件="分批调度，核重复布撤、驻地及多次验收费用，保留独立开通窗口")
             keyed[i]=item
     out.extend(keyed[i] for i in range(len(rows)))
-    notes.append(f"按行分开共{len(rows)}条，按已知同组、同构造物且端点相接归并成{len(groups)}个候选作业段。"
-                 "合并净节约按减少的进退场和管理固定费减去新增保通、转场及协调成本核对。")
-    warnings.append("未绑定单价和实际合同边界，不报节约额。缺界桩或结构信息的记录需先核对。")
+    saving=len(rows)-len(clusters)
+    notes.append(f"按行分开共{len(rows)}条，按已核的构造物边界保留{confirmed}个候选作业段。"
+                 f"若相接段工艺相容且同一窗口可共用进场，试分{len(clusters)}个协同组，较逐条进场最多减少{saving}次。"
+                 f"在相同工程量下，合并净节约按{saving}乘每次可避免费用，再减新增保通、转场和协调费。"
+                 "差额为正且窗口足够时优先核合并，否则分开安排。")
+    if n_borrow:
+        notes.append(f"对{direction}对应的{n_borrow}个组按整幅封闭、对向双向通行假设核对，"
+                     "不计本幅换边，但需核对向容量、中央开口、隔离、应急通道和一次封闭时长。")
+    warnings.append("结构缺失时协同组仅用于比较管理成本，实际作业面仍分列。无已核单价不报节约额，交通假设不代表许可。")
 
 
-def fulfil(job,rows):
+def fulfil(job,rows,*,requests=()):
     if not job or job==DEFAULT or job not in offer(rows):
         return None
     notes,out,warnings=[],[],[]
@@ -246,7 +291,7 @@ def fulfil(job,rows):
     elif job==DEFECT:
         _defects(rows,out,notes,warnings)
     elif job==LOTS:
-        _lots(rows,out,notes,warnings)
+        _lots(rows,out,notes,warnings,requests)
     else:
         _detail(job,rows,out,notes,warnings)
     if not out:
@@ -265,6 +310,13 @@ def audit(receipt,rows,job):
     fields=[k for k in _DEFECTS if any(k in r or k+"原列" in r for r in rows)] if job==DEFECT else [None]
     if not size or len(source)!=size*len(fields):
         return "未逐行覆盖原表"
+    if job==LOTS:
+        for n,members in enumerate(_pack(rows),1):
+            left,right=_geom(rows[members[0]]),_geom(rows[members[-1]])
+            width=round(right[1]-left[0],6) if left and right else None
+            if any(source[i].get("协同组")!=n or source[i].get("协同范围米")!=width
+                   or source[i].get("可少进场次数")!=len(members)-1 for i in members):
+                return "协同范围或进场次数不符"
     domain=defaultdict(list)
     if job in RANK_METRICS:
         metric=RANK_METRICS[job]

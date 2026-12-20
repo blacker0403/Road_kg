@@ -157,3 +157,20 @@ def lane_limits(text, out, notes):
     if states:
         notes.append("负余量方案需调整后再比。缺值或冲突保留待核，量化核对不代表获准占道。")
     return bool(states)
+
+def contraflow(text):
+    """An explicit full-carriageway hypothesis, scoped to the closed direction."""
+    selected=""
+    for turn in text.splitlines():
+        if any(k in turn for k in ("撤销对象待核","取消借道","不得全封闭","改为半幅","恢复半幅","不能封闭","不允许封闭","不再借道")):
+            selected=""
+            continue
+        if not re.search("整幅封闭|全幅封闭|封闭(?:上行|下行)?(?:整幅|全幅)|全封闭",turn):
+            continue
+        directions=set(re.findall("上行|下行",turn))
+        if (len(directions)==1 and re.search("对向(?:双车道|车道)?(?:实行|组织|改为)?双向通行",turn)
+                and not any(k in turn for k in ("禁止","不允许","不能","能否","是否","不得","不具备","不采用","暂不","无需全封闭"))):
+            selected=directions.pop()
+        else:
+            selected=""
+    return selected

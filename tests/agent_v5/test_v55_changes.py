@@ -92,3 +92,17 @@ def test_row_provenance_cannot_switch_candidate_without_warning():
     a = dict(组合="甲",来源="1",资源上限=30)
     result = diff([a],[{**a,"来源":"2","资源上限":50}])
     assert result["evidence"]["unpaired"] and not result["evidence"]["changed"]
+
+@pytest.mark.parametrize("title,values,key",[
+    ("现场排查与处置约束",dict(核查项="方向偏差排查",路径="同步调档",起点m=0,终点m=200),"调档等待工作日"),
+    ("逐段判据与分向需求",dict(核查项="中修需求",判据指标="PCI",行号="A"),"判据界值"),
+    ("养护等待期轨迹与累计损失",dict(来源="A",指标="RQI",推演年=2027,基期年=2023),"累计损失分年"),
+    ("空间覆盖与插补核查",dict(核查项="内部空档",起点m=0,终点m=200,指标="PCI"),"空档米"),
+    ("预测指标覆盖与检测条件复核",dict(核查项="年度预测覆盖",来源="A",年份=2028,情景="乙",指标="PCI"),"年末值"),
+    ("同址病害与指标跟踪",dict(前期行号="A",行号="B",前期年份=2021,年份=2022),"横缝原列差"),
+])
+def test_schema_key_is_also_enabled_in_comparison(title,values,key):
+    result=diff([{**values,key:0}],[{**values,key:1}],title)
+    change,=result["rows"]
+    assert change["表名"]==title and (change["上轮"],change["本轮"])==(0,1)
+    assert change["字段"]==key and change["变化"]=="值变化"

@@ -994,7 +994,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
     summary.extend(field_checks(q, data, observed, fields, present, warnings))
     if precision and observed:
         summary.append("原值按表保留，各列直接从原值四舍五入，缺值不补零。")
-    if "双向" in q and (observed or aggregates):
+    if "双向" in q.replace("双向通行","").replace("双向行驶","") and (observed or aggregates):
         summary.append(direction_checks(observed or selected, fields, DIM, UNITS, warnings))
     if any(f+"优良率%" in g for g in aggregates for f in fields):
         summary.append("记录优良率按原表优、良条数除以有效分级条数计算，不按分值补级。")

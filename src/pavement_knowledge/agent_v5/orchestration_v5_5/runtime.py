@@ -12,6 +12,9 @@ from ..orchestration_v5_4.privacy import screen
 from .anchors import analyze_anchors
 from .alternatives_matrix import analyze_alternatives
 from .history import History, encode
+from .observation_coverage import TITLE as COVERAGE_TITLE, analyze_coverage
+from .spatial_gaps import TITLE as SPATIAL_TITLE, analyze_spatial_gaps
+from .tracking import TITLE as TRACK_TITLE, analyze_tracking
 from .changes import compare_turns
 from .claim_comparison import TITLE as CLAIM_TITLE, analyze_claims
 from .delivery import compose
@@ -76,6 +79,7 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
                         ("工法与分期条件对照", analyze_alternatives), (PROGRAM_TITLE, analyze_program),
                         (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision), (CLAIM_TITLE, analyze_claims),
                         (CRITERIA_TITLE, analyze_criteria), (INVESTIGATION_TITLE, analyze_investigation),
+                        (COVERAGE_TITLE, analyze_coverage), (SPATIAL_TITLE, analyze_spatial_gaps), (TRACK_TITLE, analyze_tracking),
                         ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
                         ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs),
                         ("跨年与成因核查", diagnose), ("逐项证据对照", review_records),
@@ -90,17 +94,21 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
     worksheet = None
     growth_handled = False
     for title, tool, args, extra in tasks:
-        if provisional and tool is not analyze_table:
+        if tool is analyze_tracking:
+            extra["provisional"] = provisional
+        elif provisional and tool is not analyze_table:
             # A standalone budget or declared offer is independent of provisional measurements.
             if tool is not analyze_worksheet or not re.search(r"(?m)^\s*\|?\s*(?:新增额度|代号)\s*\|",plan.worksheet):
                 continue
-            args = (original, [])
+            # Retain reference keys alone. They prove neither measured extent nor eligibility.
+            ids = [{"行号":r.get("行号")} for r in rows] if "候选工作" in plan.worksheet else []
+            args = (original, ids)
             extra["provisional"] = True
         if plan.table_only and tool not in (analyze_table, analyze_dossiers):
             continue
         if tool is analyze_unit_scenarios and owns_costs:
             continue
-        if tool in (analyze_longitudinal, analyze_delay, analyze_operations, analyze_alternatives, analyze_program):
+        if tool in (analyze_longitudinal, analyze_delay, analyze_operations, analyze_alternatives, analyze_program, analyze_coverage):
             extra["worksheet"] = worksheet
         if tool is analyze_worksheet and (plan.ambiguous or (issue := scope_issue(plan.worksheet,rows))):
             owns_costs = True
@@ -194,6 +202,11 @@ class Assistant(Sources):
         rows = self.read_rows(meta)
         steps.append(f"核对项目原件，共 {len(rows)} 行、{len(attachments)} 份随件。" if rows else "按本次委托核对假设。")
         all_rows = rows
+        # Partition before resolving project scope and before any observation tool.
+        # Preserve all labels for redaction even when a row is not a measurement.
+        rows = [r for r in all_rows if str(r.get("knowledge_kind","")).strip().lower()!="model_prediction"]
+        if len(rows)<len(all_rows):
+            warnings.append(f"原件中另有{len(all_rows)-len(rows)}条模型预测，未计入原表实测，也未作为计价或推演基期。")
         offset, requests = topic(label_references(requests,attachments))
         thread = session["turns"][offset:]
         if offset and not thread:
@@ -215,7 +228,7 @@ class Assistant(Sources):
                         note += "逐段更正还需同方向、同车道的病害位置及现场核实类型。"
                     if thread and thread[-1]["result"].get("artifacts"):
                         note += "上轮已交付内容仍可回看，未转记为本次数据。"
-                result.update(delivery_status="blocked_missing_data", local_only=True, answer=note)
+                result.update(delivery_status="blocked_missing_data", local_only=True, answer="".join(warnings)+note)
                 self.history.publish(session, message, result, [])
                 return result
             if selection.description:
@@ -307,9 +320,9 @@ class Assistant(Sources):
         context["前轮已问"] = [project_text(t["result"]["clarification"],aliases) for t in thread
                                if t["result"].get("clarification")][-4:]
         handoff = task_handoff.Handoff()
-        if (rows and not constraint_issue and not selection.scope_note and len(rows)<=50000
+        if (rows and not constraint_issue and len(rows)<=50000
                 and not route(requests,"").table_only):
-            handoff=task_handoff.prepare(projected,rows)
+            handoff=task_handoff.prepare(projected,rows, provisional=bool(selection.scope_note))
             handoff.describe(context)
         required_job=handoff.required
         decision, fault = None, None
@@ -341,8 +354,16 @@ class Assistant(Sources):
         if mission and mission != commission_actions.DEFAULT and mission in context.get("主项工具",()):
             steps.append(f"本轮主项选用{mission}，按当前范围逐行核对。")
             try:
-                receipt = commission_actions.fulfil(mission,rows)
+                if mission==commission_actions.LOTS:
+                    receipt=commission_actions.fulfil(mission,rows,requests=requests)
+                else:
+                    receipt=commission_actions.fulfil(mission,rows)
                 mission_issue = commission_actions.audit(receipt,rows,mission)
+                if not mission_issue and selection.scope_note:
+                    receipt["complete"]=False
+                    receipt["summary"]="仅核对候选原表记录，桩号单位待核。"+receipt["summary"]
+                    for entry in receipt["rows"]:
+                        entry["范围状态"]="桩号单位待核"
                 if not mission_issue:
                     _validate(receipt)
             except (ArithmeticError,ValueError,TypeError,IndexError,KeyError):

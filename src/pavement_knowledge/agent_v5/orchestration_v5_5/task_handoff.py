@@ -60,7 +60,7 @@ def _matches(text, groups):
     return all(any(word in text for word in terms) for terms in groups)
 
 
-def prepare(requests,rows):
+def prepare(requests,rows,*,provisional=False):
     if not rows or not requests:
         return Handoff()
     text=_replay(requests[0],requests[1:])
@@ -76,6 +76,12 @@ def prepare(requests,rows):
         text=turns[0]
     raw=jobs.offer(rows)
     required=jobs.required_job(turns,raw,rows)
+    if provisional:
+        # Only explicit row checks survive a provisional extent. No ranking,
+        # lot formation, field placement, physical quantities or recommendations.
+        if required in (jobs.GRADE,jobs.DEFECT):
+            return Handoff((jobs.DEFAULT,required),required)
+        return Handoff()
     allowed=[job for job in raw if job==required or (
         job in _OBJECTS and _matches(text,_OBJECTS[job]))]
     if _matches(text,(("相邻","邻段","相接","两侧","前后段","左右段"),("分差","低分","低的","排序","排名","位次","先核"))):

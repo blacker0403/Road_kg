@@ -2441,3 +2441,7 @@ R08 在 `7e929ce` 上重新随机抽取 100 题。种子为 `07aa0f74eddde6b4cad
 - 内网模型 10 个合成委托均收到有效响应，9 个主项选择与预期一致，另 1 个病害补调由本地补核。临时 18793 工作台另发 4 次合成请求，共 2,308 tokens，账本均正常。验证阈值更新、撤销、缺失方向、等待损失、键盘聚焦、CSV 下载和重新载入。临时服务已关闭，正式工作台未改。
 - `CHROME_CHANNEL=chromium node --test tests/agent_v5/test_v55_ui.mjs` 离线 8 项通过。Phase E 的 `uv run --offline --no-sync python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only` 主线 426 和评估 376 项均无漂移，候选清单摘要 `e89c0e0049295b1753cbbeaed9bcc94151003eb735d341ce0bdb4d58a4e5a835`。
 - 在 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src` 及独立临时目录下运行 `uv run --offline --no-sync python -B -m pytest -p no:cacheprovider --basetemp="$D" --tb=short -W error::FutureWarning -q tests/agent_v5 -o addopts=''` 全量 1,980 项通过。单跑 `tests/agent_v5/test_v55_*.py` 共 1,241 项通过。下批按新种子抽样，不重答旧批或调换试题。
+
+### V5.5 R11（2026-12-20）
+
+`bd7fd94` 随机 100 题，A53、主要交付 69，必要核验 29/29，分向 61/61，阻断 0。未达标。分开引用行与施工范围，补充缺段、同址跟踪及预测隔离。`pytest tests/agent_v5` 2,063 项、浏览器 8 项通过，Phase E 无漂移。[命令、产物及下一轮依赖](agent_v5_5.md#r11-后的验证)

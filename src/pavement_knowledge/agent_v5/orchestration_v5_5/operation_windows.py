@@ -5,7 +5,7 @@ import re
 from graphlib import CycleError, TopologicalSorter
 
 from .scenario_checks import _result
-from .worksite_limits import cumulative_impact, lane_limits
+from .worksite_limits import contraflow, cumulative_impact, lane_limits
 from .worksheet import _fmt, _num, _replay
 
 
@@ -277,6 +277,12 @@ def analyze_operations(original, rows, *, followups=(), instructions="", workshe
                 out.append(dict(核查项="错峰顺序",来源="核算工作单",**{k:r.get(k) for k in (
                     "顺序","占用天数","窗口余量天","绕行成本万元","后段等待损失分","作业期暴露车次")}))
             notes.append("先排除窗口余量为负的顺序，再比较绕行费和后段等待损失。暴露车次不能换算为实际延误。")
+        elif (closed:=contraflow(text)) and any(r.get("方向")==closed for r in rows):
+            out.append(dict(核查项="组织方案",方案=closed+"整幅封闭",来源="委托假设",
+                            通行条件="对向双向通行，核中央开口、物理隔离及对向高峰余量",
+                            导改投入="布撤、隔离、巡查与救援费用另计，省去本幅分批换边", 占道天数依据="工序依赖链加养生、交接和恢复时间"))
+            notes.append(f"按委托假设，{closed}整幅作业、对向双向通行。同一窗口内共用布撤，先核对向双向需求与剩余容量，"
+                         "容量不足或救援受阻时拆分窗口复核。")
         elif re.search(_BORROW,text) and "半幅" in text:
             _detour(text,out,notes)
         elif "合并" in text and re.search("工序|分批|进退场",text):

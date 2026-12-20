@@ -24,6 +24,7 @@ from .dossiers import DOSSIER_FIELDS
 from .anchors import EXCERPT_FIELDS
 from .review_actions import FIELDS as REVIEW_FIELDS
 from .investigation import CONSTRAINT_FIELDS
+from .observation_coverage import CONDITION_FIELDS
 from .criteria import EXTRA_FIELDS as CRITERIA_FIELDS
 from .defect_costs import FIELDS as DEFECT_QUANTITIES
 from .import_checks import csv_lines, excel_cells, metric_aliases, unit_hints
@@ -40,7 +41,7 @@ _EXTRA = {"管理段": "raw_section", "行号": "source_record_id", "地区": "r
 _INDICATOR_NAMES = {field:_NAMES[field] for field in onboarding.INDICATORS if field in _NAMES}
 _SCORE_FIELDS = {name:field for field,name in _INDICATOR_NAMES.items()}
 _COMPARISON = {"评分版本","检测机构","检测单位","检测方法","弯沉单位",*(f+"口径" for f in SCORES),
-               "病害编号","事件ID","事件编号","病害类型","损坏类型","部位","病害位置m","发生单元数",
+               "knowledge_kind","病害编号","事件ID","事件编号","病害类型","损坏类型","部位","病害位置m","发生单元数",
                "调查单元数","发生率阈值%","处治完成日期","检测日期"}
 _PHYSICAL = {"start_m", "end_m", "segment_length_m", "as_of_year"}
 
@@ -86,7 +87,7 @@ def _read_table(store, meta):
         original = raw[index - (1 if path.suffix.lower() == ".parquet" else 2)]
         record = {k: v for k, v in original.items() if k not in aliases and (
             k in BUSINESS_FIELDS or k in CONSTRAINT_FIELDS or k in CRITERIA_FIELDS or k in REVIEW_FIELDS or k in DOSSIER_FIELDS or k in EXCERPT_FIELDS
-            or k in DEFECT_QUANTITIES or k in _COMPARISON or (k not in cols and _key(k) in NAMES))}
+            or k in DEFECT_QUANTITIES or k in CONDITION_FIELDS or k in _COMPARISON or (k not in cols and _key(k) in NAMES))}
         for col, dest in cols.items():
             field, _, year = dest.partition("@")
             if year and str(normalized["as_of_year"]) != year:

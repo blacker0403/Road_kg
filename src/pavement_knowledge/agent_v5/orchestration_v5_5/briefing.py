@@ -29,6 +29,9 @@ def _decisions(data,choices):
         "分期投资":("整套核验","逐年可行",[("覆盖行数",max),("累计支出",min),("占用天数",min)]),
         "年内交接":("核验","窗口内可行",[("余裕天数",max),("班组日",min),("覆盖行数",max)]),
     }
+    if data.get("provisional"):
+        choices["check"]="引用行号与里程范围分开核对。确认桩号单位后再核实际覆盖与组合条件。"
+        return
     if data.get("pending_amendments"):
         choices["pending"]="原方案仅作基准。先核调整后的可用时段、关键工序工期和新增费用，再复核可行范围。"
         return

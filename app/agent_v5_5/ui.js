@@ -101,7 +101,13 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("调档等待工作日")) {
+  if (columns.includes("调查安排") && columns.includes("对照依据")) {
+    first = ["前期行号","行号","前期年份","年份","PCI变化分","PQI变化分","横缝原列差","纵缝原列差","坑槽原列差","调查安排","对照依据","范围状态"];
+  } else if (columns.includes("并集米") || columns.includes("空档米")) {
+    first = ["核查项","行号","年份","方向","车道","起点m","终点m","并集米","重叠米","空档米","指标","原始状态","情景估值","检验数","平均绝对误差分","可信度","性质"];
+  } else if (columns.includes("已推演") || columns.includes("条件缺项")) {
+    first = ["核查项","来源","情景","年份","指标","已推演","年末值","假定样本覆盖率百分数","未推演指标","受限判断","原始分差","对照状态","条件缺项","分项复核"];
+  } else if (columns.includes("调档等待工作日")) {
     first = ["年份","上行行号","下行行号","上行PQI减下行","路径","首轮范围","全案工时上限","调档等待工作日","排查步骤","取舍依据"];
   } else if (columns.includes("承载核验")) {
     first = ["行号","年份","原表构造物","承载核验","构造物核验","交通核验","资金核验","提前条件"];
@@ -111,7 +117,7 @@ function previewColumns(columns) {
     first = ["来源","指标","基期年","基期分","推演年","推演分","累计损失分年","累计损失下界分年","累计损失上界分年","依据"];
   } else if (columns.includes("主项")) {
     first = ["行号","年份","指标","原列状态","原列值","原列单位","组内复核位次","原表分值","与前段差分","与后段差分",
-      "建议断面m","候选作业段","作业段范围米","原表PCI等级","弯沉核对","既有路网对照","暂记处理","补调处理","对照布点"];
+      "范围状态","建议断面m","候选作业段","作业段范围米","协同组","协同范围米","交通假设","可少进场次数","结构边界","原表PCI等级","弯沉核对","既有路网对照","暂记处理","补调处理","对照布点"];
   } else if (columns.includes("陈述年份")) {
     first = ["核查项","指标","陈述年份","陈述值","原表年份","原表值","条件差额分","影响","行号","待补项"];
   } else if (columns.includes("新增缺口") || columns.includes("至少待续行数") || columns.includes("候选归口") || columns.includes("目标年分值")) {
@@ -128,7 +134,7 @@ function previewColumns(columns) {
   } else if (columns.includes("方案") && columns.includes("费用元")) {
     first = ["方案", "核查项", "年份", "来源", "覆盖米", "费用元", "追加费用元", "年度预算元", "余额元", "较首项差额元"];
   } else if (columns.includes("组合") && columns.includes("核验")) {
-    first = ["组合", "核验", "用户点选", "目标优选", "余量", "资源", "资源单位", "效果", "效果单位", "负担", "负担单位"];
+    first = ["组合", "核验", "假设目标位次", "引用行号核对", "用户点选", "目标优选", "余量", "资源", "资源单位", "效果", "效果单位", "负担", "负担单位"];
   } else return columns;
   return [...first.filter(key => columns.includes(key)), ...columns.filter(key => !first.includes(key))];
 }
@@ -137,6 +143,7 @@ function reviewJump(item, box) {
   const target = box.querySelector(".scroll");
   const label = new Map([["委托事项逐段核验","逐段核验"],["工法与分期条件对照","工法与分期对照"],
     ["委托假设核验","假设核验"],["分段判断与复核依据","分段复核"],
+    ["预测指标覆盖与检测条件复核","覆盖与条件"],["空间覆盖与插补核查","缺段与插补"],["同址病害与指标跟踪","病害跟踪"],
     ["现场排查与处置约束","排查约束"],["逐段判据与分向需求","分向判据"],["养护等待期轨迹与累计损失","等待损失"],
     ["主项逐段复核","主项复核"],["补充陈述与原表对照","口述对照"],["项目取舍与分期核查","项目取舍"]]).get(item.title);
   if (!target || !label) return null;
