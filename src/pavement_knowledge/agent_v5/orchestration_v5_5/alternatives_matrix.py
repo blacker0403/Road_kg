@@ -7,6 +7,7 @@ import re
 
 from ..domain_search import _rows
 from .diagnosis import _score
+from .engineering_checks import recycling, reported_bases
 from .scenario_checks import _ID, _SPAN, _result
 from .screening import _ranks
 from .tabular import _text
@@ -31,7 +32,7 @@ _TERMS = {
     "结构": ("半刚性基层补强", "基层补强", "结构补强", "结构性修复"),
     "面层": ("铣刨加铺", "铣刨重铺", "面层铣刨加铺"),
     "预防": ("预防养护", "预防性养护", "预防处治"),
-    "再生": ("热再生", "就地热再生"),
+    "再生": ("热再生", "就地热再生", "就地再生", "冷再生", "就地冷再生"),
     "修复": ("中修", "大修", "表层修复", "薄层罩面"),
 }
 _GROUP = re.compile(r"(PCI|PQI|RQI)\s*(不低于|低于|≥|<)\s*(\d+(?:\.\d+)?)")
@@ -160,6 +161,7 @@ def _matrix(text, rows, methods, out, notes, warnings):
         warnings.append(f"{len(rows)}条记录与{len(methods)}项工法的逐行对照超过{_MAX_CELLS}行。"
                         "仅列全量字段覆盖和候选核查条件，需按年份、方向或桩段拆分后逐行比选。")
         return
+    claims = reported_bases(text, rows, warnings) if "再生" in methods.values() else {}
     cut = _cut(text, warnings)
     counts = Counter()
     metrics = ("PCI", "PQI")
@@ -177,7 +179,10 @@ def _matrix(text, rows, methods, out, notes, warnings):
             site.update(委托分组=group, 指标=metric, 分界分=limit)
             counts[group] += 1
         for name, kind in methods.items():
-            out.append(dict(site, 核查项="分段工法对照", 输入序号=i, **_entry(row, name, kind, group, low)))
+            entry = _entry(row, name, kind, group, low)
+            if kind == "再生":
+                entry.update(recycling(row, claims))
+            out.append(dict(site, 核查项="分段工法对照", 输入序号=i, **entry))
     notes.append(f"按{len(rows)}条原始记录分别对照{'、'.join(methods)}，各年和方向独立保留。")
     if cut:
         notes.append(f"按委托的{cut[0]}界线{cut[1]:g}分，低于{counts['低于界线']}条，不低于{counts['不低于界线']}条，"
@@ -188,7 +193,8 @@ def _matrix(text, rows, methods, out, notes, warnings):
     if "结构" in kinds:
         notes.append("同桩承载不足时先核补强，承载稳定且损伤限于面层时优先比表层方案。PCI、PQI无法单独判定损伤深度。")
     if "再生" in kinds:
-        notes.append("沥青段先验旧料能否再用，水泥或交替段先按界面分段，定位沥青层后再比。")
+        notes.append("逐段核基层、承载和再生层位。半刚性基层查反射裂缝，柔性基层查永久变形。"
+                     "沥青段先验旧料能否再用，水泥或交替段先按界面分段，定位沥青层后再比。")
     if "交替" in text:
         notes.append("口述交替范围须与原行、分界桩及层位配对，不能把整条路线都列为交叉可选。")
     if "预防" in kinds and "修复" in kinds:
@@ -253,14 +259,16 @@ def analyze_alternatives(question, rows, *, followups=(), instructions="", works
     joint = "合并" in text and _has(text, ("分立", "分开立项", "分别立项", "分别列入")) and _has(text, ("结构", "承载"))
     staged = _has(text, ("分期", "跨年", "分年度", "分年实施")) and _has(text, ("补强", "结构处治", "预防养护", "预防性养护")) and _has(text, ("衔接", "拆分", "等待", "工序"))
     selection = _has(text, _TARGET) and _has(text, ("工法", "工艺", "补强", "养护", "修复", "再生", "铣刨", "处治"))
-    methods = _methods(text) if selection else {}
+    targeted = "再生" in text and _has(text, ("筛选","重新筛","适合","适用","可选","可行"))
+    methods = _methods(text) if selection or targeted else {}
     if methods is None:
         warnings.append(f"候选工法超过{_MAX_METHODS}项，请分批比选。未截取部分候选排序。")
         methods = {}
     elif not methods and _has(text, ("工艺选型", "工法选型", "工法矩阵", "工艺矩阵")):
         methods = {"表层恢复方向": "修复", "结构处治方向": "结构"}
         notes.append("未指定工艺清单，先比较两类调查方向。")
-    if not (joint or staged or len(methods) >= 2):
+    matrix = len(methods) >= 2 or (targeted and "再生" in methods.values())
+    if not (joint or staged or matrix):
         return _result([], [], warnings)
     if len({_read(r, k) for r in rows for k in ("项目ID", "project_id") if _read(r, k)}) > 1:
         return _result([], [], ["项目标识不一致，须分别比选。"])
@@ -268,7 +276,7 @@ def analyze_alternatives(question, rows, *, followups=(), instructions="", works
         _joint(out, notes, warnings)
     if staged:
         _stages(worksheet, out, notes, warnings)
-    if len(methods) >= 2:
+    if matrix:
         if rows:
             _matrix(text, rows, methods, out, notes, warnings)
         else:

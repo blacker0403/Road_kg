@@ -251,7 +251,10 @@ def _evaluate(label, plan, units, length, area, width, budget, test, annual, out
     balance = limit - first if limit is not None and first is not None else None
     feasible = None if balance is None or pending or plan.staged or (plan.exclusion and not coverage) else balance >= 0
     item.update(计量比例=ratio, 每米宽费用元=coverage*rate.yuan*ratio if coverage and rate and rate.unit=="平方米" else None, 覆盖米=coverage, 面积平方米=area, 宽度米=width, 排除段数=excluded, 待核段数=pending,
-                首期含复测元=first, 费用元=total, 同范围预算元=limit, 余额元=balance, 预算可行=feasible)
+                首期含复测元=None if plan.piece_length is not None and plan.pieces>1 else first,
+                费用元=total, 同范围预算元=limit, 余额元=balance, 预算可行=feasible)
+    if plan.piece_length is not None and plan.pieces>1:
+        notes.append("分段报价按全部分段合计。首期实施段数与各段完工日期未定，分批占资及恢复起点逐段另核。")
     if annual or plan.life:
         if plan.life and 0 < plan.life[0] <= plan.life[1]:
             low, high = plan.life
@@ -462,7 +465,9 @@ def analyze_unit_scenarios(question, rows, *, followups=(), instructions=""):
                 warnings.append("覆盖范围、计价面积或排除条件未配齐，保留各项费用，不作差额优选。")
             for key, delta in (("首期含复测元", "首期较首项差额元"), ("费用元", "较首项差额元")):
                 item[delta] = item[key] - base[key] if comparable and item[key] is not None and base[key] is not None else None
-            if item is not base and item["首期较首项差额元"] is not None:
+            if item is not base and item["较首项差额元"] is not None:
+                notes.append(f"{item['方案']}较{base['方案']}总费用差额{_money(item['较首项差额元'])}。")
+            elif item is not base and item["首期较首项差额元"] is not None:
                 notes.append(f"{item['方案']}较{base['方案']}首期差额{_money(item['首期较首项差额元'])}。")
         if (len(items) == 2 and items[1]["较首项差额元"] is not None
                 and all(x["预算可行"] is True and x["覆盖米"] == length and x["费用元"] is not None for x in items)

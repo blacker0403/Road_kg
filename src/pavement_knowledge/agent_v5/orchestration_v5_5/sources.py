@@ -42,7 +42,8 @@ _INDICATOR_NAMES = {field:_NAMES[field] for field in onboarding.INDICATORS if fi
 _SCORE_FIELDS = {name:field for field,name in _INDICATOR_NAMES.items()}
 _COMPARISON = {"评分版本","检测机构","检测单位","检测方法","弯沉单位",*(f+"口径" for f in SCORES),
                "knowledge_kind","病害编号","事件ID","事件编号","病害类型","损坏类型","部位","病害位置m","发生单元数",
-               "调查单元数","发生率阈值%","处治完成日期","检测日期"}
+               "调查单元数","发生率阈值%","处治完成日期","检测日期",
+               *(f+"状态" for f in SCORES), *("设计"+f for f in SCORES), *("设计"+f+"单位" for f in SCORES)}
 _PHYSICAL = {"start_m", "end_m", "segment_length_m", "as_of_year"}
 
 

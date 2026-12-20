@@ -306,7 +306,10 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
     {title:"养护等待期轨迹与累计损失",preview:[{累计损失分年:0,推演年:2030,指标:"PQI",来源:"本轮假设"}]},
     {title:"同址病害与指标跟踪",preview:[{调查安排:"加密待核",对照依据:"表内",前期行号:"行甲",行号:"行乙",横缝原列差:0}]},
     {title:"空间覆盖与插补核查",preview:[{年份:2022,并集米:350,空档米:0,核查项:"覆盖并集"}]},
-    {title:"预测指标覆盖与检测条件复核",preview:[{条件缺项:"版本",核查项:"同址条件对照",指标:"PCI",原始分差:0}]}
+    {title:"预测指标覆盖与检测条件复核",preview:[{条件缺项:"版本",核查项:"同址条件对照",指标:"PCI",原始分差:0}]},
+    {title:"抗滑介入时点与折现对照",preview:[{分析年:2,候选介入年:4,核查项:"年度轨迹",道路现值万元:0}]},
+    {title:"逐项追档与补测队列",preview:[{责任岗位:"检测岗",指标顺位:1,行号:"行甲",指标:"车辙",预留元:0}]},
+    {title:"工法与分期条件对照",preview:[{基层核对状态:"待核",基层陈述:"柔性基层",行号:"行乙",RDI:0}]}
   ];
   const sessions=[{session_id:"s0",project_id:"empty",title:"主项复核"}];
   const turns=[{message:"对照复核",result:{delivery_status:"partial",answer:"核对原表。",artifacts:items}}];
@@ -321,12 +324,12 @@ test("Commission, supplemental and cost checks keep decision columns first on a 
   await page.goto(base);
   await page.click("#menu");
   await page.locator("#history button").click();
-  for (const [i,label] of ["主项复核","口述对照","项目取舍","分向判据","等待损失","病害跟踪","缺段与插补","覆盖与条件"].entries()) {
+  for (const [i,label] of ["主项复核","口述对照","项目取舍","分向判据","等待损失","病害跟踪","缺段与插补","覆盖与条件","介入时点","补测队列","工法与分期对照"].entries()) {
     await page.getByRole("button",{name:"查看"+label+" ↓"}).press("Enter");
     const box=page.locator(".scroll").nth(i);
     assert.ok(await box.evaluate(el=>document.activeElement===el));
     const keys=await box.locator("th").allTextContents();
-    assert.equal(keys[0],["行号","核查项","核查项","行号","来源","前期行号","核查项","核查项"][i]);
+    assert.equal(keys[0],["行号","核查项","核查项","行号","来源","前期行号","核查项","核查项","候选介入年","行号","行号"][i]);
     assert.equal(keys.length,Object.keys(items[i].preview[0]).length);
     if (i!==1) assert.ok((await box.locator("td").allTextContents()).includes("0"));
   }

@@ -240,7 +240,7 @@ def _handoff(work,records,out,notes,warnings):
     warnings.append("覆盖容量不等于完工量。平分窗口前须分别留足复核和恢复通行时间，不能按行数推算两段各完成一半。")
 
 
-_TARGET = re.compile(r"(?:目标年(?:份)?(?:改为|调整为|为|是|[:：])?|判定|判断|预测至|推算至|核查|截至|到)\s*(20\d{2})年")
+_TARGET = re.compile(r"(?:目标年(?:份)?(?:改为|调整为|为|是|[:：])?|判定|判断|(?:推演|预测|推算|外推|延伸)(?:至|到)|核查|截至)\s*(20\d{2})年")
 
 
 def _horizon(text,work,out,notes,warnings):

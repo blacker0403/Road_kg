@@ -160,8 +160,84 @@ def funding_choices(question,rows,*,followups=(),instructions=""):
     text=re.sub(r"[ \t]","",_replay(question,followups))
     if "补测" in text and "窗口" in text and ("顺序" in text or "优先" in text):
         return _survey(text,rows)
+    if "预留" in text and any(k in text for k in ("资金分配","资金比例","跨类别","分配测算")):
+        return _reserve(text,rows)
     if "调剂" in text and "长度" in text and ("均摊" in text or "比例" in text) and "优先" in text:
         return _pool(text,rows)
     if "总预算" in text and "面积" in text and any(k in text for k in ("延期","推迟","延后")) and "%" in text:
         return _pressure(text)
     return _result([],[],[])
+
+
+_CATEGORIES={"路基":"路面","路面":"路面","桥梁":"桥梁","桥面":"桥梁","隧道":"隧道","涵洞":"涵洞"}
+
+
+def _reserve(text, rows):
+    """A declared reserve is taken just once. Compare neutral shares of the residual pool."""
+    request=None
+    for turn in text.splitlines():
+        for sentence in re.split("[。；;]",turn):
+            if "预留" not in sentence or "%" not in sentence:
+                continue
+            values=set(re.findall(r"(?<![\d.+\-−])(\d+(?:\.\d+)?)%",sentence))
+            # A reserve must name one asset in its own clause, or explicitly
+            # refer back to the proportion in the immediately preceding clause.
+            clauses=re.split("[，,]",sentence)
+            names=set()
+            for j,clause in enumerate(clauses):
+                if "预留" not in clause:
+                    continue
+                scope=clause
+                if j and "%" not in clause and "比例" in clause:
+                    scope=clauses[j-1]+clause
+                if "%" in scope:
+                    names.update(_CATEGORIES[k] for k in _CATEGORIES if k in scope)
+            request=(names,values)
+    if request is None:
+        return _result([],[],["预留类别、比例及可调总额需分别确认，未自行给出最低投入。"])
+    names,values=request
+    if len(names)!=1 or len(values)!=1 or not rows:
+        return _result([],[],["预留类别或比例未能唯一对应原表范围，暂不分配。"])
+    reserve=names.pop()
+    percent=_num(values.pop())
+    if not 0<=percent<=100:
+        return _result([],[],["预留比例不在0至100%以内，未扣减。"])
+    try:
+        if len({tuple(r.get(k) for k in ("项目ID","project_id",*_SITE)) for r in rows})!=1:
+            raise ValueError
+        lengths=_lengths(rows)
+        stocks=defaultdict(Decimal)
+        refs=defaultdict(list)
+        for r,length in zip(rows,lengths,strict=True):
+            key=_CATEGORIES.get(r.get("构造物"))
+            if not key or r.get("knowledge_kind")=="model_prediction":
+                raise ValueError
+            stocks[key]+=length
+            refs[key].append(str(r.get("行号","待核")))
+        classes=sorted(k for k in stocks if k!=reserve)
+        if len(classes)<2:
+            raise ValueError
+    except (ValueError,ArithmeticError):
+        return _result([],[],["需同年同向、区间无重叠且能唯一归类的记录，预留之外至少有两个可核类别。"])
+    pool=_parameter(text,"总预算|总经费|可分配总额|资金总额","万元")
+    money=pool*10000 if pool is not None else None
+    if money is not None and money*100!=int(money*100):
+        money=None
+    out=[]
+    notes=[f"{reserve}按委托假设预留{_fmt(percent)}%，余{_fmt(100-percent)}%在{'、'.join(classes)}间比较。"
+           "按原表构造物互斥归口，桥面不重复计入路面。预留比例不代表实测长度占比。"]
+    for plan,weights in (("按实列长度",[stocks[k] for k in classes]),("剩余等分",[Decimal(1)]*len(classes))):
+        # Joint weights avoid intermediate rounding of the reserve or the conditional amounts.
+        shares=[percent*sum(weights),*((100-percent)*w for w in weights)]
+        fractions=_apportion(100,shares)
+        amounts=_apportion(money,shares) if money is not None else [None]*len(shares)
+        for k,ratio,cap in zip([reserve,*classes],fractions,amounts,strict=True):
+            out.append(dict(核查项="跨类别条件分配",方案=plan,类别=k,来源="、".join(refs[k]) or "委托假设",
+                           原表长度米=stocks.get(k),条件比例百分数=ratio,条件金额元=cap,
+                           最低维持元=cap if k==reserve else None,
+                           最低核定="按本轮预留假设" if k==reserve else "逐项核必要安全维护、已承诺合同和不可延期需求",
+                           弹性核定="单列预留，不再分配" if k==reserve else "条件额度减核定底线，负值记缺口并重排"))
+        notes.append(plan+"下"+"、".join(f"{key}{_fmt(value)}%" for key,value in zip(classes,fractions[1:]))+"。")
+    notes.append("按长度可保持每米同额，等分可提高短类别的单位里程额度。先核各类底线，"
+                 "任一类别不能满足时先补足缺口，再对可调整部分复算。百分比和金额分别按最大余数法取整至百分之一和分。")
+    return _result(out,notes,["未给可分配总额，仅比比例。" if money is None else "核实锁定支出与分类单价后再定实付。"])

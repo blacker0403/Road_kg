@@ -162,7 +162,7 @@ def annotate_completeness(data, plan, text):
 def summarize_operations(plan, text, data, output, fields, warnings):
     notes = []
     details = [r for r in output if r.get("类型")=="逐行核查"]
-    if plan.all_valid:
+    if plan.all_valid and not column_selection(text,fields):
         n = sum(r.get("完整性")=="合格" for r in data)
         notes.append(f"按所列字段核查，合格{n}条，缺测{len(data)-n}条。零值属于有值记录。")
     if plan.order and "等级" in text and not any(
@@ -221,3 +221,68 @@ def missing_lengths(record, group, unit, scale, distance, digits, denominator):
     missing = sum(Decimal(str(r["长度m"])) for r in group if r.get("完整性")=="缺测")
     record["缺项长度"+unit] = distance(float(missing), scale, digits)
     record["缺项长度占比%"] = (float((100*missing/total).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)) if total else None)
+
+
+@dataclass(frozen=True)
+class Presence:
+    """A nullable source column is a different operand from a score list."""
+    field: str
+    filled: bool
+
+    def status(self, row):
+        if (self.field not in row or self.field in row.get("_conflict_fields", ()) or
+                row[self.field]=="公式结果不可用"):
+            return None
+        if row.get(self.field+"原始状态") in ("不可用","公式结果不可用"):
+            return None
+        return row[self.field] not in (None,"")
+
+    def matches(self, row):
+        return self.status(row) is self.filled
+
+
+_SELECT = re.compile(r"筛(?:选)?出?|选出|找出|提取|摘录|挑出|列出|只列|仅列|仅统计|只统计")
+_STATE = re.compile(r"(?P<field>[A-Z]{2,5}(?:等级)?|技术等级|路面等级|路面类型|路面|构造物类型|构造物|车道号?|"
+                    r"方向|年份|路线|管理段|地区|完工状态|签认状态|起点桩号|终点桩号|长度)"
+                    r"(?:字段|一栏|栏|列|值)?(?:是|为)?(?P<state>非空|不为空|已填|有值|空白?|缺测|缺失|未填)"
+                    r"(?=的|记录|路段|区段|行|项|$)")
+
+
+def column_selection(text, fields):
+    """Bind a single source predicate. Multi-field logic belongs to the set operation."""
+    choices = []
+    for clause in re.split("[，,。；;\n]", text):
+        verb = _SELECT.search(clause)
+        if not verb or "不筛选" in clause or "缺测的记录条数" in clause:
+            continue
+        match = _STATE.search(clause, verb.end())
+        if not match:
+            continue
+        prefix = clause[verb.end():match.start()]
+        if re.search(r"[A-Z]{2,5}[、及和或与]$",prefix):
+            continue
+        name = match["field"]
+        if name.endswith("等级") and name[:-2] in fields:
+            name = "原表"+name
+        elif name+"原列" in fields:
+            name += "原列"
+        elif name[0].isascii() and name not in fields:
+            continue
+        name = {"车道号":"车道","路面类型":"路面","构造物类型":"构造物",
+                "起点桩号":"起点m","终点桩号":"终点m","长度":"长度m"}.get(name,name)
+        choices.append(Presence(name,match["state"] in ("已填","有值","非空","不为空")))
+    return choices[-1] if choices else None
+
+
+def full_comparison(text, pair, predicates):
+    """A request for every difference plus the qualifying years is a projection."""
+    if not pair or len(predicates)!=1 or not isinstance(predicates[0][2],str):
+        return False
+    left, _, right = predicates[0]
+    if {left,right} != set(pair.groups()):
+        return False
+    for clause in re.split("[，,。；;\n]",text):
+        if re.search("逐年|每年|各年|按年|分年度|逐行|逐段|逐条",clause) and re.search("差值|之差|差额",clause):
+            if "命中" not in clause and "筛出" not in clause and "筛选" not in clause:
+                return True
+    return False

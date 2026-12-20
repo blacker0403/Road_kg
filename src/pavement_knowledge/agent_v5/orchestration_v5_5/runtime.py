@@ -15,6 +15,8 @@ from .history import History, encode
 from .observation_coverage import TITLE as COVERAGE_TITLE, analyze_coverage
 from .spatial_gaps import TITLE as SPATIAL_TITLE, analyze_spatial_gaps
 from .tracking import TITLE as TRACK_TITLE, analyze_tracking
+from .service_horizon import TITLE as SERVICE_TITLE, analyze_service_horizon
+from .survey_queue import TITLE as SURVEY_TITLE, analyze_survey_queue
 from .changes import compare_turns
 from .claim_comparison import TITLE as CLAIM_TITLE, analyze_claims
 from .delivery import compose
@@ -73,12 +75,13 @@ def _calculate(original, followups, rows, instructions, attachments=(), *, inter
         tasks.append(("指标与原表核查", analyze_table, (active, rows),
                       {"bound_scope": True, "bound_interval": interval, "provisional": provisional}))
     for title, tool in (("工作单与情景试算", analyze_worksheet), ("分段费用与方案对照", analyze_unit_scenarios),
-                        ("年度资金约束与分配", funding_choices),
+                        ("年度资金约束与分配", funding_choices), (SERVICE_TITLE, analyze_service_horizon),
                         ("基准与假设对照", analyze_scenarios), ("委托假设核验", analyze_closed_scenarios),
                         ("跨期变化与情景取舍", analyze_longitudinal), (DELAY_TITLE, analyze_delay), ("通行与施工安排对照", analyze_operations),
                         ("工法与分期条件对照", analyze_alternatives), (PROGRAM_TITLE, analyze_program),
                         (DOSSIER_TITLE, analyze_dossiers), (REVIEW_TITLE, review_decision), (CLAIM_TITLE, analyze_claims),
                         (CRITERIA_TITLE, analyze_criteria), (INVESTIGATION_TITLE, analyze_investigation),
+                        (SURVEY_TITLE, analyze_survey_queue),
                         (COVERAGE_TITLE, analyze_coverage), (SPATIAL_TITLE, analyze_spatial_gaps), (TRACK_TITLE, analyze_tracking),
                         ("数量台账差异", compare_registers), ("点位与区间距离", compare_positions),
                         ("跨资料核对底稿", review_sources), ("分项复核顺序", screen_needs),

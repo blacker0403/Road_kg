@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import re
 
 from .diagnosis import _basis, _score, _year
+from .engineering_checks import field_checks, performance_checks, reliability_checks
 from .priorities import layers
 from .risk_segments import provisional_queue
 from .tabular import _metrics, _number, _text
@@ -64,8 +65,11 @@ def _intent(text):
     contribution = any_of(("分项指标对综合","劣化程度排序","影响排序","拉低PQI","分项按劣化"))
     components = "分项" in text and any_of(("取舍","排序","优先","修复顺序","衰减速度","衰变速度"))
     contribution = contribution or components
-    queue = any_of(_HAS_ACTION) or components or any_of(("优先排序","养护顺序","先后顺序","处治优先","优先次序"))
-    return Intent(queue,any_of(_CONDITION),any_of(_QUALITY) or ("等级" in text and "弯沉" in text),any_of(_CAUSE),contribution)
+    queue = any_of(_HAS_ACTION) or components or any_of(("优先排序","养护顺序","先后顺序","处治优先","优先次序",
+                                                        "分级排序","优先养护","优先安排养护","按病害"))
+    origin = any_of(_CAUSE) or any_of(("成因","归因","病因","主导机理")) or (
+        any_of(("未达","达标","绩效")) and any_of(("材料","工序","工艺","开放交通")))
+    return Intent(queue,any_of(_CONDITION),any_of(_QUALITY) or ("等级" in text and "弯沉" in text),origin,contribution)
 
 
 def _serial(rows, data, fields):
@@ -353,6 +357,10 @@ def review_decision(question, rows, *, followups=(), instructions=""):
                          "还需各方案恢复值、衰减和失效界限，才能累计窗口内有效服务年数。")
     if intent.cause:
         _diagnostic(text,rows,data,notes)
+    field_checks(text,rows,data,notes)
+    performance_checks(text,rows,data,notes)
+    if intent.quality and "PCI" in text:
+        reliability_checks(rows,data,notes)
     if any(k in text for k in ("趋势","衰减","衰变","年变化","速率","下一年度")):
         valid=sum(any(r.get(f+"年变化分") is not None for f in year_fields) for r in data)
         notes.insert(0,f"同址同口径且相邻两年可比的后期记录有{valid}条，年变化按本年减上年。"

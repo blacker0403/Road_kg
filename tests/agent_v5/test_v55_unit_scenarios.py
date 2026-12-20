@@ -139,6 +139,8 @@ def test_one_scope_split_or_whole_not_summed_together():
     a, b = totals(r).values()
     assert a["费用元"] == 800000 and b["费用元"] == 960000
     assert b["较首项差额元"] == 160000 and not r["complete"]
+    assert b["首期较首项差额元"] is None and b["首期含复测元"] is None
+    assert "总费用差额16万元" in r["summary"]
     mismatch = analyze_unit_scenarios(q, [segment(length=800)])
     assert mismatch["warnings"] and not mismatch["complete"] and not mismatch["rows"]
 

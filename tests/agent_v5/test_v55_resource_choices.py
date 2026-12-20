@@ -75,3 +75,26 @@ def test_budget_activations_require_a_valid_scope_and_cannot_invent_a_new_rate()
     # An explicit alternative amount needs a decision, not the first number.
     uncertain=choice(QUERY,"可调剂总额为40万元或50万元，目前待定。")
     assert not any(r.get("按长度均摊元") is not None for r in uncertain["rows"])
+
+def test_two_conditional_asset_budgets_keep_the_reserve_and_reconcile_cents():
+    rows=[dict(z,构造物=t) for z,t in zip(ROWS,["路基","桥梁","桥梁"])]
+    q="路面、桥梁、隧道跨类别资金分配，列最低和弹性投入。总预算为7万元。"
+    f="隧道按假设全线长度占比12.5%预留。"
+    items=choice(q,f,rows=rows)["rows"]
+    groups={s:[r for r in items if r["方案"]==s] for s in ("按实列长度","剩余等分")}
+    assert all(len(rs)==3 and sum(round(r["条件金额元"]*100) for r in rs)==7000000 for rs in groups.values())
+    grouped={r["类别"]:r for r in groups["按实列长度"]}
+    assert grouped["隧道"]["条件金额元"]==8750 and grouped["隧道"]["原表长度米"] is None
+    assert grouped["桥梁"]["原表长度米"]==300 and grouped["桥梁"]["最低维持元"] is None
+    assert grouped["路面"]["条件金额元"]==15312.5
+    assert all(r["条件金额元"] is None for r in choice(q.split("总预算")[0],f,rows=rows)["rows"])
+    assert choice(q,f,"撤销上次补充",rows=rows)["rows"]==[]
+
+
+def test_tunnel_reserve_requires_an_explicit_assumption_and_no_overlap():
+    rows=[dict(z,构造物=t) for z,t in zip(ROWS,["路基","桥梁","桥梁"])]
+    q="路面、桥梁、隧道资金比例分配，隧道占5%。"
+    assert not choice(q,rows=rows)["rows"]
+    for bad in ([*rows,rows[0]], [*rows,dict(rows[0],构造物="其他",年份=2017)]):
+        assert not choice(q,"按隧道长度占比8%预留。",rows=bad)["rows"]
+    assert not choice(q,"隧道按120%预留。",rows=rows)["rows"]

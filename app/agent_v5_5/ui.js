@@ -101,7 +101,15 @@ const tableLayout = new ResizeObserver(entries => {
 // Only the chat preview changes order. Keep every supplied column and the original files.
 function previewColumns(columns) {
   let first;
-  if (columns.includes("调查安排") && columns.includes("对照依据")) {
+  if (columns.includes("候选介入年")) {
+    first = ["候选介入年","核查项","分析年","介入状态","低于门槛年数下界","低于门槛年数上界","年末SFC","严格低于门槛","支出项","道路现值万元","社会现值万元","合计现值万元","比较口径"];
+  } else if (columns.includes("指标顺位") && columns.includes("责任岗位")) {
+    first = ["行号","年份","指标","路径","指标顺位","组内批次","责任岗位","原始状态","资源安排","预留元","有值项依据","处置条件"];
+  } else if (columns.includes("基层核对状态")) {
+    first = ["行号","年份","候选","基层原列","基层陈述","基层核对状态","再生筛选","条件判断","基层专项核查","分项条件","待补或复核"];
+  } else if (columns.includes("荷载核查") || columns.includes("主因判定") || columns.includes("同口径连续满分期数")) {
+    first = ["行号","年份","构造物","病害原列","主因判定","初筛批次","分层核查","PCI","同口径连续满分期数","时机意见","判别依据","材料核查","工艺核查","开放时点核查","荷载核查","环境核查","处治条件"];
+  } else if (columns.includes("调查安排") && columns.includes("对照依据")) {
     first = ["前期行号","行号","前期年份","年份","PCI变化分","PQI变化分","横缝原列差","纵缝原列差","坑槽原列差","调查安排","对照依据","范围状态"];
   } else if (columns.includes("并集米") || columns.includes("空档米")) {
     first = ["核查项","行号","年份","方向","车道","起点m","终点m","并集米","重叠米","空档米","指标","原始状态","情景估值","检验数","平均绝对误差分","可信度","性质"];
@@ -144,6 +152,7 @@ function reviewJump(item, box) {
   const label = new Map([["委托事项逐段核验","逐段核验"],["工法与分期条件对照","工法与分期对照"],
     ["委托假设核验","假设核验"],["分段判断与复核依据","分段复核"],
     ["预测指标覆盖与检测条件复核","覆盖与条件"],["空间覆盖与插补核查","缺段与插补"],["同址病害与指标跟踪","病害跟踪"],
+    ["抗滑介入时点与折现对照","介入时点"],["逐项追档与补测队列","补测队列"],
     ["现场排查与处置约束","排查约束"],["逐段判据与分向需求","分向判据"],["养护等待期轨迹与累计损失","等待损失"],
     ["主项逐段复核","主项复核"],["补充陈述与原表对照","口述对照"],["项目取舍与分期核查","项目取舍"]]).get(item.title);
   if (!target || !label) return null;

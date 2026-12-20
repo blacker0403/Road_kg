@@ -13,7 +13,7 @@ from .tabular_evidence import build_evidence
 from .tabular_requests import mean_fields, site_mean, missing_note, score_distances, plan_interval, plan_coverage
 from .tabular_plan import (
     annotate_completeness, compile_plan, dimensions, geometry_counts, missing_lengths, operation_text,
-    rank_rows, requested_pair, summarize_operations,
+    rank_rows, requested_pair, summarize_operations, column_selection, full_comparison,
 )
 from .tabular_comparisons import (
     cumulative, describe_comparisons, explain_results, ledger_requested, structure_ledger, supplemental_details,
@@ -133,6 +133,7 @@ def _normalize(source, index, columns, precision=()):
         if field in row and row[field] != val:
             row[field] = None
             row["_conflict"] = True
+            row.setdefault("_conflict_fields", []).append(field)
         else:
             row[field] = val
     row["行号"] = row.get("行号") or row.get("原表行号") or str(index)
@@ -595,7 +596,13 @@ def _matches(row, predicates, warnings, use_any):
 
 def _detail(rows, text, fields, warnings, *, selected=None):
     plan = compile_plan(text, fields)
-    if plan.all_valid or plan.grade_gap:
+    presence = column_selection(text, FIELDS)
+    if plan.all_valid and presence:
+        for row in rows:
+            value = presence.status(row)
+            row["完整性"] = "合格" if value else "缺测" if value is False else "待核"
+            row["缺项"] = "无" if value else presence.field
+    elif plan.all_valid or plan.grade_gap:
         annotate_completeness(rows, plan, text)
     ledger = ledger_requested(text)
     if not ledger:
@@ -604,7 +611,7 @@ def _detail(rows, text, fields, warnings, *, selected=None):
     diff = "差值" in text or "差额" in text or bool(_SUBTRACT.search(text))
     if "桥梁" in text and "路基" in text and diff:
         pair = None
-    missing = not (plan.all_valid or plan.geometry_counts or plan.grade_gap) and re.search(
+    missing = not (presence or plan.all_valid or plan.geometry_counts or plan.grade_gap) and re.search(
         r"为空的|为空白的|缺测[^，。]*单独|仅摘录缺测|筛出[^，。]*空|空白[^，。]*筛|筛[^，。]*缺失", text)
     missing_clause = next((m for clause in re.split("[，。；：]", text)
                            if (m := re.match(r"(.*?)(均|都|全部|同时)?(?:为空白?|缺失|缺测)", clause))
@@ -628,6 +635,8 @@ def _detail(rows, text, fields, warnings, *, selected=None):
         condition = None
     revised = re.findall(r"(?:阈值|界限|标准)?(?:改为|更正为|调整为)\s*" + _LIMIT.pattern, text)
     predicates = _row_predicates(text, warnings)
+    if diff and full_comparison(text, pair, predicates):
+        predicates = []
     # Independent threshold sets are decisions on the same observation, not
     # one global conjunction that hides rows satisfying just one policy.
     policies = {}
@@ -664,6 +673,10 @@ def _detail(rows, text, fields, warnings, *, selected=None):
         point_scores.update(left for left,_,_ in predicates)
     precision = precision_plan(text, fields) if any("_raw" in row for row in rows) else {}
     for r in rows:
+        if presence:
+            if not presence.matches(r):
+                continue
+            r[presence.field+"填报"] = "已填" if presence.filled else "未填"
         if "已完工" in text:
             status = r.get("完工状态")
             if status and status not in ("已完工", "完工", "已竣工", "竣工"):
@@ -689,7 +702,7 @@ def _detail(rows, text, fields, warnings, *, selected=None):
         omitted = [s for s in fields if r.get(s) is None]
         if missing and not (all if require_all else any)(r.get(f) is None for f in missing_fields):
             continue
-        if plan.all_valid and r.get("完整性")!="合格":
+        if plan.all_valid and not presence and r.get("完整性")!="合格":
             if re.search("标注|标明|注明|标记|逐行|逐条|缺在哪", text):
                 output.append({**{k:v for k,v in r.items() if not k.startswith("_") and
                                (k not in FIELDS or k in fields)}, "类型":"缺项复核"})
@@ -819,7 +832,8 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                 break
             if interval := declared_interval(line):
                 break
-    applicable = bool(plan.order or interval or window is not None or stats or fields or grade_request or _GEOMETRY.search(q) or ledger_requested(q)
+    presence = column_selection(q, FIELDS)
+    applicable = bool(presence or plan.order or interval or window is not None or stats or fields or grade_request or _GEOMETRY.search(q) or ledger_requested(q)
                       or ("覆盖" in q and "补测" in q) or re.search(
         "已完工|双向|路面等级|桩号|方向字段|原表|摘录|核对.*重复|重复检测|逐段|逐条|查表|检测记录|检测数据|衰变趋势|技术状况数据", q))
     result = dict(applicable=applicable, complete=False, rows=[], evidence={}, warnings=[], summary="")
@@ -851,9 +865,11 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                          ("地区", "按地区|分地区|各地区")):
         if re.search(pattern, text if supplement else q) and any(not r.get(dim) for r in data):
             warnings.add(f"部分记录缺少{dim}，无法确认所属组。")
+    if presence and presence.field not in present:
+        warnings.add(f"未提供{presence.field}列，不能核实该列逐行的填报状态。")
     if grade_request and "原表"+grade_request[1]+"等级" not in present:
         warnings.add(f"未提供原表{grade_request[1]}等级列，不能按评分补填。")
-    if not fields and not stats and not grade_request and not _GEOMETRY.search(q) and not re.search("不涉及指标|仅核对桩号|仅查方向|方向字段|病害类型", q):
+    if not fields and not stats and not presence and not grade_request and not _GEOMETRY.search(q) and not re.search("不涉及指标|仅核对桩号|仅查方向|方向字段|病害类型", q):
         fields = [f for f in FIELDS if f in present]
     if "各分项指标数值" in q and not supplement:
         fields = list(dict.fromkeys([*fields, *(f for f in SCORES if f in present)]))
@@ -909,7 +925,7 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                re.search("逐段|逐条|各段.*值|逐行|降序|升序|列出各段|列出[^，。]*行号", q)))
     # An independently requested attachment summary retains its original denominator.
     subset = (stats and not mean_filter and not supplement and window is None and not partial_bridge
-              and (plan.all_valid or (re.search(r"筛出|筛选|找出|列出|仅统计|只统计|命中记录|选中记录", q)
+              and (presence or plan.all_valid or (re.search(r"筛出|筛选|找出|列出|仅统计|只统计|命中记录|选中记录", q)
               and re.search(r"低于|高于|超过|小于|大于|等于|[<>≥≤]|为空|(?:缺失|缺测|空白)的(?!(?:记录)?条数)|等级为", q)))
               and not (plan.whole or plan.geometry_counts or plan.grade_gap))
     if overall and re.search("缺测|缺失|为空", q):
@@ -989,6 +1005,16 @@ def analyze_table(question: str, rows: list[dict], *, instructions: str = "", fi
                                "requires_origin_check":True}
     summary = [f"范围内 {len(data)} 条，" + (f"分 {len(aggregates)} 组。" if stats else f"结果 {len(output)} 条。")]
     observed = [r for r in output if r.get("类型") == "逐行核查"]
+    if presence:
+        key = presence.field
+        if key in present:
+            states = [presence.status(r) for r in data]
+            filled, blank, pending = (states.count(state) for state in (True, False, None))
+            summary.append(f"{key}已填{filled}条、未填{blank}条，按{'已填' if presence.filled else '未填'}筛选。")
+            if pending:
+                warnings.add(f"{key}另有{pending}条缺列、冲突或不可用，未当作空白或已填。")
+        else:
+            summary.append(f"未提供{key}列，不能认定各行均为空白。")
     if comparison_note:
         summary.append(comparison_note)
     summary.extend(field_checks(q, data, observed, fields, present, warnings))

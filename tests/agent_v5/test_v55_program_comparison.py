@@ -188,3 +188,11 @@ def test_estimates_for_a_pending_increment_do_not_generate_an_available_balance(
     pair=next(r for r in take(result,"增量缺口") if r["保留方案"]=="甲" and r["待加入"]=="乙")
     assert pair["新增缺口"] is None and "待核" in pair["合选核验"]
     assert all(r["保留方案"]!="乙" for r in take(result,"增量缺口"))
+
+def test_historical_range_is_not_a_forecast_target():
+    data=[dict(DATA[0],年份=2016,RQI=80),dict(DATA[0],行号="摘2",年份=2015,RQI=82)]
+    q="请用2015年到2016年的资料做工作单情景推演。"
+    result=run(q,sheet=PROJECTION,rows=data)
+    assert not any(r.get("核查项")=="目标年边界" for a in result.values() for r in a["rows"])
+    updated=run(q,"请推演到2018年。",sheet=PROJECTION,rows=data)
+    assert take(updated,"目标年边界")[0]["目标年分值"]==78
