@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>养护工作台 · 沥青检测资料</title>
+  <link rel="stylesheet" href="workbench.css">
+  <script type="module" src="workbench.js"></script>
+</head>
+<body>
+  <div id="shell">
+    <nav id="rail" aria-label="项目与原件">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="#096d5d"/>
+          <path d="m6 25 7-19m13 19L19 6M16 8v3m0 4v4m0 4v3" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"/>
+        </svg>养护工作台
+      </div>
+      <div id="nav"></div>
+      <div class="rail-end">
+        <a href="http://127.0.0.1:8786/agent_s02/" target="_blank" rel="noopener noreferrer">S02 合成示例 ↗</a>
+        <span id="mode"></span>
+      </div>
+    </nav>
+    <main>
+      <header>
+        <button id="left" class="flat mobile" aria-label="项目与工作表">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <h1>沥青检测资料</h1>
+        <span id="stage"></span>
+        <button id="right" class="flat mobile">问题与步骤</button>
+      </header>
+      <div id="notice" role="alert"></div>
+      <div id="scroll"><div id="body" tabindex="-1"></div></div>
+      <footer id="actions"></footer>
+    </main>
+    <aside id="inspector" aria-label="本轮复核与工作步骤"><div id="details"></div></aside>
+  </div>
+  <div role="status" id="progress"></div>
+  <dialog id="drawer" aria-label="侧栏"><button id="close">关闭</button></dialog>
+  <dialog id="source" aria-label="原表行"></dialog>
+</body>
+</html>
