@@ -240,7 +240,7 @@ function showReview() {
     box("between", row(uploadControl(), switchMode()), s && button("重新分析", analyze, "flat")),
     muted("每份最多 100 MiB　已选 " + selectedCount(d) + " / " + d.sheets.length + " 张表"),
     d.analysis_pending && box("hint", "上次分析尚未结束，可手动修改或重新读取草稿。"),
-    s ? reviewSheet(d, s, catalog.fields, edit) : title("请添加原始检测表")),
+    s ? reviewSheet(d, s, catalog, edit) : title("请添加原始检测表")),
     [hints.length && box("issues", title("未采用的明细（" + hints.length + "）"),
       hints.map(s => button("核对 " + sheetName(s), () => selectSheet(s), "link"))),
     d.analysis && muted("本轮分析调用模型 " + d.analysis.model_calls + " 次"),
@@ -409,7 +409,7 @@ function query(params) {
   run("核对本版实测与原格…", async () => showQuery(await api(currentVersion() + "/query", params)));
 }
 function showQuery(q) {
-  screen("实测查询", versionNav(), box("stack", versionHeading(), result(q), queryForm(query, q.scope),
+  screen("实测查询", versionNav(), box("stack", versionHeading(), result(q), queryForm(query, q.scope, q.run_id),
     facts(q.rows, catalog.fields, source, query), pages(q, q.total, page => replay(q.run_id, page))),
   [box("run-meta", title(q.original_execution ? "本次回看" : "本次查询"),
     muted(q.actions.join("、") + "　模型调用 " + q.model_calls + " 次"),

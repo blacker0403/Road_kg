@@ -6,7 +6,7 @@ const filters = {year:"检测年", route:"路线", section:"管理段", directio
 const describe = scope => Object.entries(filters).filter(([key]) => scope[key] != null)
   .map(([key, label]) => label + " " + scope[key]).join("　");
 
-export function queryForm(query, current = {}) {
+export function queryForm(query, current = {}, runId) {
   const restriction = current.fact_id && row(bold("仅查选定记录"), field("选定记录", {
     type:"hidden", name:"fact_id", value:current.fact_id
   }), button("取消单条限定", () => restriction.remove(), "link"));
@@ -17,6 +17,7 @@ export function queryForm(query, current = {}) {
     e.preventDefault();
     const data = Object.fromEntries([...new FormData(e.target)].map(([key,v]) => [key,v.trim()]).filter(([,v]) => v));
     if (data.year) data.year = Number(data.year);
+    if (runId) data.run_id = runId;
     query(data);
   }}, restriction, box("filters", inputs), row(field("输入问题", {name:"question", maxLength:1000,
     placeholder:"查 PCI，或追问原表在哪、上次做过哪些操作"}), el("button", {className:"primary"}, "查询实测")));

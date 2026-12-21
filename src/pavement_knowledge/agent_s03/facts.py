@@ -179,7 +179,7 @@ def _rows(data, scope):
 
 
 def _read(db, project, version, run_id=None):
-    if run_id:
+    if run_id is not None:
         row = db.execute(
             "SELECT doc FROM queries WHERE project=? AND version=? AND id=?", (project, version, run_id)
         ).fetchone()
@@ -340,10 +340,12 @@ class Queries:
             origin="local",
         )
 
-    def query(self, project, version, question, **scope):
+    def query(self, project, version, question, *, run_id=None, **scope):
         data, paths = self._version(project, version)
+        # The displayed run supplies replay context only. A new B1 read uses
+        # its own selectors and always receives a fresh server-generated ID.
         with self.store.transaction() as db:
-            prior = _read(db, project, version)
+            prior = _read(db, project, version, run_id)
         available = [f for f in data["facts"] if f["indicator"] == "pci_standard_t"]
         if not available:
             raise Problem(422, "此版本没有已核实的标准 PCI 实测值。")

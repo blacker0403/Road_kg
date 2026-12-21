@@ -27,6 +27,13 @@ ALIASES = {
     "施工时间": "construction_date", "资料所属年份": "document_year", "资料可用时间": "available_at",
     **{normalized(label): key for key, label in FIELDS.items()},
 }
+# An identified source dimension is part of the original observation. Only
+# genuinely missing dimensions may be assigned from candidate columns.
+PROTECTED_FIELDS = {
+    "route_id", "raw_section", "direction_code", "lane_code", "start_m", "end_m", "raw_batch",
+    "as_of_year", "survey_date", "pavement_type", "annotation_year", "construction_date",
+    "document_year", "available_at",
+}
 ASPHALT_LABELS = {"沥青", "沥青路面", "沥青混凝土", "沥青混凝土路面", "沥青砼", "沥青砼路面", "asphalt", "ac"}
 _STATION = re.compile(r"[Kk]?(\d+)\+(\d{1,3}(?:\.\d+)?)")
 _KEYS = {"mapping", "stake_unit", "selected", "locked", "year", "exclude_rows", "materials", "resolutions"}
@@ -86,8 +93,8 @@ def _bindings(sheet, changes):
         if original == field:
             mapping[col] = field
             continue
-        if original in {"as_of_year", "pavement_type", "survey_date"}:
-            raise ValueError("不能忽略或替换原表材质和检测期。")
+        if original in PROTECTED_FIELDS:
+            raise ValueError("不能忽略或替换原表已识别的路段、批次、时间或材质字段。")
         if field:
             kind = sheet["candidates"].get(col)
             manual_score = (field == "pci_standard_t" and kind == "数值"
@@ -165,7 +172,8 @@ def dictionary_for(sheets: list[dict]) -> dict:
     for sheet in sheets:
         signature = sheet["signature"]
         for column, field in sheet["manual_mapping"].items():
-            decisions[signature][column].add(field)
+            if sheet["original_mapping"].get(column) not in PROTECTED_FIELDS:
+                decisions[signature][column].add(field)
         if sheet["manual_unit"]:
             decisions[signature][None].add(sheet["stake_unit"])
     result = {}

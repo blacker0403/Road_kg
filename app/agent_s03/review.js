@@ -38,11 +38,13 @@ function controls(sheet, edit) {
     !hasYear && label("检测年", year), button(locked ? "解除锁定" : "锁定此表", () => edit(sheet, {locked:!locked})));
 }
 
-function mapping(sheet, fields, analysis, edit) {
+function mapping(sheet, {fields, protected_fields}, analysis, edit) {
+  const fixed = new Set(Object.values(sheet.original_mapping).filter(key => protected_fields.includes(key)));
+  const available = Object.fromEntries(Object.entries(fields).filter(([key]) => !fixed.has(key)));
   const rows = sheet.columns.map(col => {
     const original = sheet.original_mapping[col], target = sheet.mapping[col];
-    const protectedField = ["pavement_type","as_of_year","survey_date"].includes(original);
-    const choices = {"":"不采用", ...(original ? {[original]:fields[original]} : fields)};
+    const protectedField = fixed.has(original);
+    const choices = {"":"不采用", ...(original ? {[original]:fields[original]} : available)};
     const profile = sheet.profiles?.[col], example = profile?.example;
     const suggestion = analysis?.suggestions[col];
     const apply = next => edit(sheet, {mapping:{[col]:next}});
@@ -51,7 +53,7 @@ function mapping(sheet, fields, analysis, edit) {
     return [box("column", bold(col), muted((profile?.nonempty ?? "—") + " 行非空")),
       box("sample", source), box("target", picker(col + "的目标字段", choices, target || "", e => apply(e.target.value),
         sheet.locked || protectedField || (!original && !sheet.candidates[col])),
-      suggestion && !target && button("采用建议 · " + fields[suggestion], () => apply(suggestion), "link", {disabled:sheet.locked})),
+      suggestion && !fixed.has(suggestion) && !target && button("采用建议 · " + fields[suggestion], () => apply(suggestion), "link", {disabled:sheet.locked})),
       box("basis", sheet.reasons[col], unit && muted("单位 " + unit))];
   });
   return table("字段映射与原格示例", ["原列 / 影响行数","原值示例","目标字段","依据与单位"], rows);
@@ -78,7 +80,7 @@ function decisions(sheet, edit) {
       button("撤回采信", () => remove("resolutions", id), "link", {disabled:sheet.locked}))));
 }
 
-export function reviewSheet(draft, sheet, fields, edit) {
+export function reviewSheet(draft, sheet, catalog, edit) {
   const checked = Object.entries(sheet.manual_mapping).some(([col,key]) => key && sheet.mapping[col] === key);
   const analysis = draft.analysis?.sheets.find(s => s.sheet_id === sheet.id);
   const same = draft.sheets.filter(s => s.id !== sheet.id && s.signature === sheet.signature
@@ -93,7 +95,7 @@ export function reviewSheet(draft, sheet, fields, edit) {
       : box("hint", sheet.issues.map(text => el("p", {}, text)))),
     analysis && box("advice", bold(analysisStatus[analysis.status]), analysis.role && "　" + analysis.role,
       analysis.review && "　" + analysis.review, draft.analysis.fallback && "　可手动核对"),
-    sheet.selectable && mapping(sheet, fields, analysis, edit),
+    sheet.selectable && mapping(sheet, catalog, analysis, edit),
     !!same.length && sheet.selectable && !sheet.locked && row(button("批用到同结构表（" + same.length + "）", share),
       muted("只同步映射与单位，跳过手改和锁定表。")),
     sheet.selectable && decisions(sheet, edit));

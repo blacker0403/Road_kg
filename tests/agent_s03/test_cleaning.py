@@ -637,3 +637,51 @@ def test_candidate_examples_require_exact_normalized_road_header_and_matching_ty
     assert profiles["路况调查年份"] == {"nonempty": 1}
     assert profiles["起始里程"] == {"nonempty": 1, "example": {"cell": "M2", "raw_value": "K12+010"}}
     assert profiles["路面检测年份"] == {"nonempty": 1, "example": {"cell": "N2", "raw_value": "2024"}}
+
+
+@pytest.mark.parametrize("column", [
+    "路线", "管理段", "方向", "车道", "起点(m)", "终点(m)", "检测批次", "检测年", "检测日期",
+    "路面类型", "养护标注年份", "施工日期", "资料年份", "资料实际可用时间",
+])
+def test_original_identity_survives_edit_batch_dictionary_and_preflight(tmp_path, column):
+    from pavement_knowledge.agent_s03 import apply_edits, dictionary_for, preview
+    header = HEADER + ",管理段,检测批次,检测日期,养护标注年份,施工日期,资料年份,资料实际可用时间"
+    rows = [ROW + f",{section},A,2025-06-01,2024,2024-02-01,2025,2025-09-02" for section in ("甲", "乙")]
+    path, sheet = inventory(tmp_path, rows, header)
+    _, other = inventory(tmp_path, rows, header, "同结构.csv", "f2")
+    field = sheet["original_mapping"][column]
+    for batch in (False, True):
+        with pytest.raises(ValueError):
+            apply_edits([sheet, other], sheet["id"], {"mapping": {column: ""}}, batch=batch)
+    bad = {sheet["signature"]: {"mapping": {column: ""}}}
+    _, inherited = inventory(tmp_path, rows, header, "字典.csv", "f3", bad)
+    assert inherited["mapping"][column] == field
+    assert not dictionary_for([sheet | {"manual_mapping": {column: ""}}])
+    forged = sheet | {"mapping": {k: v for k, v in sheet["mapping"].items() if k != column},
+                      "original_mapping": {}}
+    with pytest.raises(ValueError):
+        preview({"f1": path}, [forged])
+    view = preview({"f1": path}, [sheet])
+    assert len(view["facts"]) == 2 and view["summary"]["effective_m"] == 200
+    assert {f["sources"][0]["raw_location"]["raw_section"] for f in view["facts"]} == {"甲", "乙"}
+
+
+def test_candidate_cannot_replace_identified_lane_but_score_can_be_corrected(tmp_path):
+    from pavement_knowledge.agent_s03 import apply_edits, preview
+    path, sheet = inventory(tmp_path, [ROW + ",2,75"], HEADER + ",编号代字,破损评分")
+    for mapping in ({"车道": "", "编号代字": "lane_code"}, {"编号代字": "lane_code"}):
+        with pytest.raises(ValueError):
+            apply_edits([sheet], sheet["id"], {"mapping": mapping})
+    fixed = apply_edits([sheet], sheet["id"], {"mapping": {"标准PCI": "", "破损评分": "pci_standard_t"}})
+    fact, = preview({"f1": path}, fixed)["facts"]
+    assert fact["lane"] == "1" and fact["pci"] == 75
+
+
+@pytest.mark.parametrize("value,code", [("", "blank"), ("未检测", "not_tested"), ("未提供", "not_provided")])
+def test_missing_rqi_does_not_report_pci(tmp_path, value, code):
+    from pavement_knowledge.agent_s03 import preview
+    path, sheet = inventory(tmp_path, [ROW.replace(",88", "," + value)], HEADER.replace("标准PCI", "RQI"))
+    view = preview({"f1": path}, [sheet])
+    problem, = view["issues"]
+    assert problem["code"] == code and problem["sources"][0]["field"] == "rqi_t"
+    assert "PCI" not in problem["message"] and problem["message"] in view["summary"]["corrections"]

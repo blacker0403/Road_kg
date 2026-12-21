@@ -15,7 +15,7 @@ _METRICS = INDICATORS | {"rut_depth_mm", "iri_m_per_km", "dr_pct"}
 _STATES = {"": "blank", "空白": "blank", "未检": "not_tested", "未测": "not_tested",
            "未检测": "not_tested", "未提供": "not_provided", "冲突": "conflict"}
 _MESSAGES = {
-    "blank": "PCI 留空。", "not_tested": "PCI 未检测。", "not_provided": "PCI 未提供。",
+    "blank": "指标值留空。", "not_tested": "该指标未检测。", "not_provided": "该指标未提供。",
     "formula": "公式没有可核准的实测原值。", "invalid": "指标原值无效，请核对原格。",
     "conflict": "原表标记冲突，请核对原值。", "excluded": "已按人工决定排除。",
     "non_asphalt": "非沥青材质已排除。", "unknown": "材质待核，请提供沥青材质依据。",

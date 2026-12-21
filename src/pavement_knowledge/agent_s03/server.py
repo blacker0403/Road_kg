@@ -20,6 +20,7 @@ from ..agent_v5.orchestration_v5_5.server import problem
 from . import FIELDS
 from .boundary import API, Boundary
 from .facts import Queries
+from .fields import PROTECTED_FIELDS
 from .store import Store
 
 STATE = Path.home() / "Library/Application Support/RoadAgent/S03"
@@ -68,6 +69,7 @@ class Confirm(Strict):
 
 
 class Read(Strict):
+    run_id: str | None = Field(None, pattern="^[a-f0-9]{32}$")
     question: str = Field("查 PCI", min_length=1, max_length=1000)
     year: int | None = Field(None, ge=1900, le=2099)
     route: str | None = Field(None, min_length=1, max_length=250)
@@ -117,6 +119,7 @@ def create_app(agent):
         return dict(
             token=token,
             fields=FIELDS,
+            protected_fields=sorted(PROTECTED_FIELDS),
             mode="qwen" if agent.model else "offline",
             version="S03",
             **agent.catalog(),

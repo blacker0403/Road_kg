@@ -345,3 +345,46 @@ def test_code_binding_does_not_hide_restricted_input_from_the_read_planner(work)
     request = {"question": f"查{label}方向的 PCI", "direction": label}
     assert work.c.post(path + "/query", json=request).status_code == 422
     assert ok(work.c.get(path + "/history"))["total"] == 0
+
+
+def test_follow_up_binds_opened_run_despite_intervening_queries_and_allows_new_scope(work, tmp_path):
+    path = root(ok(work.confirm(work.ready(ROW, OTHER))))
+    endpoint = path + "/query"
+    all_rows = ok(work.c.post(endpoint, json={"year": 2025}))
+    fact_id = next(row["id"] for row in all_rows["rows"] if row["pci"] == 0)
+    one = ok(work.c.post(endpoint, json={"fact_id": fact_id}))
+    assert all_rows["mean"] == 44 and one["mean"] == 0
+    with closing(Work(tmp_path)) as other:
+        for selected, competing in ((all_rows, {"fact_id": fact_id}), (one, {"year": 2025})):
+            opened = ok(work.c.get(path + "/history/" + selected["run_id"]))
+            latest = ok(other.c.post(endpoint, json=competing))
+            for question, action in (("原表在哪？", "B4"), ("刚才做过哪些操作？", "F1"), ("上次的 PCI", "F1")):
+                body = opened["scope"] | {"question": question, "run_id": opened["run_id"]}
+                follow = ok(work.c.post(endpoint, json=body))
+                assert follow["run_id"] == selected["run_id"] and follow["actions"] == [action]
+                assert follow["scope"] == selected["scope"] and follow["mean"] == selected["mean"]
+                assert follow["steps"] == selected["steps"] and follow["model_calls"] == 0
+                assert follow["original_execution"]["actions"] == ["B1"]
+            assert ok(work.c.post(endpoint, json={"question": "原表在哪？"}))["run_id"] == latest["run_id"]
+    assert ok(work.c.get(path + "/history"))["total"] == 4
+    conflict = {"run_id": all_rows["run_id"], "fact_id": fact_id, "question": "原表在哪？"}
+    assert work.c.post(endpoint, json=conflict).status_code == 409
+    fresh = ok(work.c.post(endpoint, json={"run_id": one["run_id"], "question": "查 PCI", "year": 2025}))
+    assert fresh["run_id"] != one["run_id"] and fresh["scope"] == {"year": 2025}
+    assert fresh["mean"] == 44 and ok(work.c.get(path + "/history"))["total"] == 5
+
+
+def test_run_binding_rejects_foreign_project_version_and_invalid_ids(work):
+    first = ok(work.confirm(work.ready(ROW)))
+    base = root(first)
+    run = ok(work.c.post(base + "/query", json={}))
+    other = root(ok(work.confirm(work.ready(ROW))))
+    next_version = root(ok(work.confirm(work.ready(OTHER, project_id=first["project_id"]))))
+    for path in (other, next_version):
+        for question in ("查询 PCI", "原表在哪？", "上次做过什么？"):
+            body = {"run_id": run["run_id"], "question": question}
+            assert work.c.post(path + "/query", json=body).status_code == 404
+        assert ok(work.c.get(path + "/history"))["total"] == 0
+    for invalid in ("", "bad", 1, ["a" * 32]):
+        assert work.c.post(base + "/query", json={"run_id": invalid}).status_code == 422
+    assert work.c.post(base + "/query", json={"run_id": "0" * 32}).status_code == 404

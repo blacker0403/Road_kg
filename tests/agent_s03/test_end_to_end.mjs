@@ -339,3 +339,69 @@ book.save(sys.argv[1])
     await p.keyboard.press("Escape");
   }
 });
+
+test("原表身份字段不可解除或改用候选列，评分仍可人工核对", async t => {
+  const {page:p, dir} = await start(t);
+  const path = join(dir, "身份核对.csv");
+  const ids = header + ",管理段,检测批次,检测日期,编号代字,破损评分";
+  await writeFile(path, [ids, row + ",甲,A,2025-01-01,2,79", row + ",乙,A,2025-01-01,2,80"].join("\n"));
+  await load(p, path);
+  const pick = name => p.getByLabel(name + "的目标字段", {exact:true});
+  await pick("路线").waitFor();
+  for (const key of ["路线","管理段","方向","车道","起点(m)","终点(m)","检测年","检测日期","路面类型","检测批次"]) {
+    assert.ok(await pick(key).isDisabled(), key);
+    assert.ok(await pick(key).inputValue(), key);
+  }
+  assert.equal(await pick("编号代字").locator('option[value="lane_code"]:not(:disabled)').count(), 0);
+  assert.ok(await pick("标准PCI").isEnabled());
+  assert.ok(await pick("破损评分").isEnabled());
+  await click(p, "全量预检");
+  await see(p, "新增实测 2");
+  await see(p, "有效覆盖 0.2 km");
+});
+
+test("回看选定成果后追问原表和步骤，其他客户端查数不改变绑定", async t => {
+  const {page:p, dir, catalog} = await start(t);
+  const path = join(dir, "回看.csv");
+  await writeFile(path, [header, row, row.replace("12000,12100","12100,12200").replace(",88",",0")].join("\n"));
+  await load(p, path);
+  await click(p, "全量预检");
+  await click(p, "确认入库");
+  await see(p, "入库回执");
+  const submit = async (action, question) => {
+    if (question) await p.getByLabel("输入问题").fill(question);
+    const reply = p.waitForResponse(r => r.url().endsWith("/query"));
+    await action();
+    const response = await reply;
+    assert.equal(response.status(), 200);
+    return response.json();
+  };
+  const query = question => submit(() => click(p, "查询实测"), question);
+  const full = await submit(() => click(p, "查询本版实测"));
+  await see(p, "44.00 分");
+  const one = await submit(() => button(p,"单独查询").last().click());
+  await see(p, "0.00 分");
+  const {token} = await catalog();
+  const endpoint = new URL("/api/s03/projects/" + full.project_id + "/versions/1/query", p.url()).href;
+  for (const [selected, competing] of [[full, one], [one, full]]) {
+    await click(p, "查询历史");
+    // The oldest run of this size is the one opened before any competing reads.
+    const name = new RegExp("回看.*2025.*" + selected.count + " 条实测");
+    await p.getByRole("button", {name}).last().click();
+    await see(p, selected.mean.toFixed(2) + " 分");
+    const reply = await p.request.post(endpoint, {data:competing.scope, headers:{"X-S03-Token":token}});
+    assert.equal(reply.status(), 200);
+    for (const [question, action] of [["原表在哪？","B4"], ["刚才做过哪些操作？","F1"]]) {
+      const answer = await query(question);
+      assert.equal(answer.run_id, selected.run_id);
+      assert.equal(answer.total, selected.total);
+      assert.deepEqual(answer.actions, [action]);
+      assert.deepEqual(answer.scope, selected.scope);
+    }
+  }
+  await click(p, "取消单条限定");
+  const fresh = await query("查询 2025 年 PCI");
+  assert.equal(fresh.mean, 44);
+  assert.notEqual(fresh.run_id, full.run_id);
+  assert.deepEqual(fresh.scope, {year:2025});
+});
