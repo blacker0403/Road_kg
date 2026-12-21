@@ -305,6 +305,37 @@ def assess(rows, *, planning: bool, followup: bool = False, material_count: int 
     return dict(applicable=True, complete=bool(n), rows=out, evidence=evidence, warnings=warnings, summary=summary)
 
 
+def overview(report, *, planning):
+    """Lead with what this question asks for. Full per-field checks remain in the signed table."""
+    head = report["rows"][0]
+    n = head["检测记录数"]
+    if not n:
+        return report["summary"]
+    years = [int(y) for y in head["检测年份"].split("、") if y.isdigit()]
+    period = head["检测年份"]
+    if len(years)>2 and years==list(range(years[0],years[-1]+1)):
+        period = f"{years[0]}–{years[-1]}"
+    pairs = head["相邻年可比PCI对数"]
+    if planning:
+        first = report["summary"].partition("。")[0]+"。"
+        levels = [r["说明"] for r in report["rows"] if r["核查项"]=="规划适用性"]
+        return (first+f"同址相邻年可比 PCI 共{pairs}对。"+levels[1]+levels[2].partition("。")[0]+"。")
+    scores = report["evidence"]["valid"]
+    full = "、".join(k for k,v in scores.items() if v==n)
+    absent = "、".join(k for k,v in scores.items() if not v)
+    partial = "，".join(f"{k} 缺 {n-v:,} 条" for k,v in scores.items() if 0<v<n)
+    sources = f'{head["来源表数"]} 张表，' if head["来源表数"] else ""
+    details = [f"{period} 年共 {sources}{n:,} 条检测记录。" if years else f"共 {sources}{n:,} 条检测记录，年份待核。"]
+    if full:
+        details.append(full+" 均有有效值。")
+    if partial:
+        details.append(partial+"。")
+    if absent:
+        details.append("未见有效的 "+absent+"。")
+    details.append(f"同址相邻年可比 PCI 共{pairs:,}对。")
+    return "".join(details)
+
+
 def followup_summary(report, *, planning, focus):
     """Answer a different question against the same signed observations, without re-aggregating."""
     rows = report["rows"]

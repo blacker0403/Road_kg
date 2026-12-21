@@ -11,7 +11,7 @@ const statusNames = new Map([
 let project, sessionId, busy = false, offline = false;
 let projects = [], sessions = [];
 let uploadLimits, multiSource = false, archived = false;
-let importCheck = false, adviceLimit = 0, autoAvailable = false;
+let importCheck = false, adviceLimit = 0, autoAvailable = false, liveSteps = false;
 
 function element(tag, value, className) {
   const node = document.createElement(tag);
@@ -20,7 +20,7 @@ function element(tag, value, className) {
   return node;
 }
 
-async function api(path, body) {
+async function api(path, body, onStep) {
   const importing = path.startsWith("/imports");
   const options = {cache:"no-store", redirect:"error", signal:AbortSignal.timeout(importing ? 900000 : 180000)};
   if (body) {
@@ -38,6 +38,7 @@ async function api(path, body) {
     if (importing) throw new Error(path === "/imports/commit" ? "未收到导入结果，请先刷新项目核对，避免重复提交。" : "未收到文件处理结果，请检查本地连接后重试。");
     throw new Error(error.name === "TimeoutError" ? "等待超时，请刷新历史核对是否已完成。" : "无法连接本地服务，请检查连接后刷新。");
   }
+  if (onStep && response.ok) return readRun(response, onStep);
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
     const error = new Error(typeof data?.detail === "string" ? data.detail : "服务响应异常（" + response.status + "），请刷新后重试。");
@@ -45,6 +46,32 @@ async function api(path, body) {
     throw error;
   }
   return data;
+}
+
+// The one POST owns the run. A disconnect may occur after commit, so never auto-resubmit.
+async function readRun(response, onStep) {
+  const lost = "未收到完整答复，请先刷新历史记录，避免重复执行。";
+  if (!response.body || !response.headers.get("content-type")?.startsWith("application/x-ndjson")) throw new Error(lost);
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const chunk = await reader.read().catch(()=>{ throw new Error(lost); });
+      buffer += decoder.decode(chunk.value || new Uint8Array(), {stream:!chunk.done});
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let event;
+        try { event = JSON.parse(line); } catch { throw new Error(lost); }
+        if (event?.type === "error") throw new Error(typeof event.detail === "string" ? event.detail : lost);
+        if (event?.type === "result" && typeof event.result?.answer === "string") return event.result;
+        if (event?.type !== "step" || !Number.isSafeInteger(event.step?.seq) || event.step.seq<1) throw new Error(lost);
+        onStep(event.step);
+      }
+      if (chunk.done) throw new Error(lost);
+    }
+  } finally { reader.releaseLock(); }
 }
 
 function notice(text, error = false) {
@@ -624,6 +651,7 @@ async function health() {
   offline = data.mode === "offline";
   uploadLimits = data.upload_limits_mib;
   multiSource = Boolean(data.multi_source);
+  liveSteps = Boolean(data.live_steps);
   importCheck = Boolean(data.import_check);
   adviceLimit = !offline && data.import_agent && Number.isSafeInteger(data.advice_columns) ? data.advice_columns : 0;
   autoAvailable = Boolean(adviceLimit && data.auto_analysis && importCheck);

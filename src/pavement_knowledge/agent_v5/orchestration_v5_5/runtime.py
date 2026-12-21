@@ -13,6 +13,7 @@ from .anchors import analyze_anchors
 from .baseline_review import TITLE as BASELINE_TITLE, analyze_baseline
 from .alternatives_matrix import analyze_alternatives, declared_comparison
 from .history import History, encode
+from .run_trace import RunTrace
 from .observation_coverage import TITLE as COVERAGE_TITLE, analyze_coverage
 from .spatial_gaps import TITLE as SPATIAL_TITLE, analyze_spatial_gaps
 from .tracking import TITLE as TRACK_TITLE, analyze_tracking
@@ -23,13 +24,13 @@ from .claim_comparison import TITLE as CLAIM_TITLE, analyze_claims
 from .delivery import compose
 from .briefing import briefing
 from .scope import select
-from . import commission_actions, incident_scope, tradeoffs
+from . import commission_actions, forecast_dialogue, incident_scope, tradeoffs
 from .routing import label_references, route, scope_issue, selected_documents, topic
 from .private_qwen import InferenceError
 from .sources import Sources
 from .multi_source import add_trace, public_sources
-from .project_assessment import assess, followup_summary, is_observation
-from .workbench_tools import (ANALYSIS, INVENTORY, PLANNING, TITLES, Call, WorkbenchQwen,
+from .project_assessment import assess, followup_summary, is_observation, overview
+from .workbench_tools import (ANALYSIS, FORECAST, INVENTORY, PLANNING, TITLES, Call, WorkbenchQwen,
                               assessment_advice, local_focus, local_task, record_action, selection_context)
 from .tabular import analyze_table, observation_rows
 from .worksheet import analyze_worksheet
@@ -184,19 +185,24 @@ class Assistant(Sources):
     def artifact(self, key, sid):
         return self.history.artifact(key, sid)
 
-    def chat(self, message, *, session_id):
+    def chat(self, message, *, session_id, progress=None):
         if not isinstance(message, str) or not 0 < len(message.strip()) <= 12000:
             raise ValueError("请填写不超过 12000 字的委托。")
         if not re.fullmatch(r"[a-f0-9]{32}", session_id):
             raise KeyError("无效会话编号。")
         lock = isolated(self.root/(session_id+".lock"))
+        trace = RunTrace(progress)
         try:
             with portalocker.Lock(lock, mode="a", timeout=0, fail_when_locked=True):
-                return self._answer(message.strip(), self.session(session_id))
+                trace.begin("核对会话和项目版本")
+                return self._answer(message.strip(), self.session(session_id), trace)
         except portalocker.exceptions.LockException:
             raise ValueError("当前会话仍在核算，请稍后刷新。") from None
+        except Exception:
+            trace.failed()
+            raise
 
-    def _answer(self, message, session):
+    def _answer(self, message, session, trace):
         sid, pid = session["session_id"], session["project_id"]
         meta, rev, instructions, attachments = self.snapshot(pid)
         if meta.data_version != session["data_version"]:
@@ -205,8 +211,11 @@ class Assistant(Sources):
                       evidence=[], artifacts=[], warnings=[], steps=[], model_used=False, local_only=False,
                       actions=[], model_calls=0, thinking_requested=False, reasoning_tokens=None)
         warnings, steps, evidence = result["warnings"], result["steps"], result["evidence"]
+        if self.client is None or isinstance(self.client, WorkbenchQwen) or trace.listener:
+            result["run_steps"] = trace.records
         screened = screen(message)
         if not screened.allowed:
+            trace.finish("输入未通过隐私检查，未调用模型。", "blocked")
             result.update(local_only=True, delivery_status="blocked_missing_data",
                           answer="未发送或保存这段内容。请移除凭据及个人信息，原始表格或规范请通过本地导入后再提问。")
             return result
@@ -214,6 +223,8 @@ class Assistant(Sources):
         requests = history + [message]
         if len(requests) > 32 or sum(map(len, requests)) > 18000:
             raise ValueError("本会话已达到可核对的上下文上限，请另开对话。")
+        trace.finish("版本一致，已核对本轮输入。")
+        trace.begin("读取检测资料")
         rows = self.read_rows(meta)
         steps.append(f"核对项目原件，共 {len(rows)} 行、{len(attachments)} 份随件。" if rows else "按本次委托核对假设。")
         all_rows = rows
@@ -222,36 +233,57 @@ class Assistant(Sources):
         rows = [r for r in all_rows if is_observation(r)]
         if len(rows)<len(all_rows):
             warnings.append(f"原件中另有{len(all_rows)-len(rows)}条模型预测或补值，未计入原表实测，也未作为计价或推演基期。")
+        trace.finish(f"{len(rows):,} 条原始记录，{len(attachments)} 份随件。")
+        trace.begin("确认本轮范围")
         offset, requests = topic(label_references(requests,attachments))
         thread = session["turns"][offset:]
         if offset and not thread:
             steps.append("已切换问题，保留原对话，本轮重新确定范围和条件。")
         # Scoping remains local. Changing the deliverable must not silently widen a
         # previously requested route, year or lane. Explicit new topics reset both.
-        selection = select(requests, rows)
-        requests = selection.active
         previous = thread[-1]["result"] if thread else {}
         previous_task = previous.get("task")
+        native = isinstance(self.client, WorkbenchQwen)
+        interactive = native or self.client is None
+        prior_forecast = next((t["result"] for t in reversed(thread) if t["result"].get("forecast")),None)
+        forecast = interactive and forecast_dialogue.requested(requests,previous)
+        scope_requests = requests
+        if forecast and forecast_dialogue.all_segments(requests[-1]):
+            scope_requests = [requests[-1]]
+        if forecast and prior_forecast and forecast_dialogue.predicted_year_query(requests[-1],prior_forecast["forecast"]):
+            scope_requests = [*requests[:-1], "查看预测结果"]
+        selection = select(scope_requests, rows)
+        trace.finish(f"匹配 {len(selection.rows):,} 条记录。" if rows else "本轮没有项目检测表。",
+                     "blocked" if rows and not selection.rows else "done")
+        if scope_requests is requests:
+            requests = selection.active
         aliases = aliases_for(meta, all_rows, attachments, requests)
         fault = None
-        native = isinstance(self.client, WorkbenchQwen)
-        task = local_task(requests[-1], previous_task)
-        call = Call(task, "followup" if thread else "new", focus=local_focus(requests[-1]))
+        task = FORECAST if forecast else local_task(requests[-1], previous_task)
+        call = Call(task, "followup" if thread else "new", focus="show" if forecast else local_focus(requests[-1]))
+        trace.begin("由 Qwen 选择工具" if native and (not rows or selection.rows) else "在本机确定任务")
         if native and (not rows or selection.rows):
             prompt = [project_text(text, aliases) for text in requests]
             try:
-                call = self.client.choose(selection_context(prompt, previous_task, len(rows), len(attachments)),
-                                          sid, session["revision"]+1, result)
+                proposed = self.client.choose(selection_context(prompt,previous_task,len(rows),len(attachments),
+                                              forecast=forecast,prior_result=bool(prior_forecast)),
+                                              sid, session["revision"]+1, result)
                 result["model_used"] = True
-                steps.append("Qwen 通过原生函数调用选择了"+TITLES[call.tool]+"。")
+                steps.append("Qwen 通过原生函数调用选择了"+TITLES[proposed.tool]+"。")
+                if (proposed.tool==FORECAST) != forecast:
+                    steps.append("模型选择与明确的任务范围不符，按本轮委托使用本机工具。")
+                else:
+                    call = proposed
             except InferenceError as exc:
                 fault = str(exc)
                 result["local_only"] = True
                 warnings.append(_explain_error(fault))
                 steps.append("未取得有效的模型工具调用，改用本地任务判断。")
+        fallback = bool(fault or (native and result["model_used"] and not call.key))
+        trace.finish(("已转为本地判断，" if fallback else "")+TITLES[call.tool], "fallback" if fallback else "done")
         is_report = call.tool in (INVENTORY, PLANNING)
         task_start = max(offset, previous.get("task_start", offset))
-        changed = (previous_task != call.tool and (is_report or previous_task in (INVENTORY,PLANNING)))
+        changed = (previous_task != call.tool and (is_report or forecast or previous_task in (INVENTORY,PLANNING,FORECAST)))
         if thread and (changed or (call.key and call.relation == "new")):
             task_start = session["revision"]
             steps.append("按最新问题切换核算任务，保留已指定的检测范围。")
@@ -307,8 +339,17 @@ class Assistant(Sources):
             warnings.append("存在未保存计算结果的公式单元格，已标记不可用。请在原表软件中重新计算并另存后导入。")
         if selection.scope_note:
             warnings.append(selection.scope_note)
+        if forecast:
+            prior_spec = prior_forecast.get("forecast") if prior_forecast else None
+            plan = forecast_dialogue.request(message,prior_spec,view=call.focus if call.key else None)
+            result["local_only"] = not result["model_used"]
+            tables = forecast_dialogue.deliver(self,result,trace,call,fault,selection,rows,plan,
+                        prior_forecast,meta,attachments,recovery=bool(not prior_forecast and
+                        any(forecast_dialogue.explicit(t["message"]) for t in session["turns"][offset:])))
+            return self._publish(session,message,result,tables,meta,trace)
         tools = [(incident_scope.TITLE,_validate(event_report))] if event is not None else []
         report, reused = None, False
+        trace.begin(TITLES[call.tool])
         if is_report:
             # A scoped assessment is reusable only with a matching immutable receipt.
             # Never infer the scope from counts (two directions may have equal lengths).
@@ -331,6 +372,8 @@ class Assistant(Sources):
                 steps.append("逐项核对有效分母、定位条件、同址相邻年记录和规划输入。")
             if reused or call.focus != "overview":
                 report["summary"] = followup_summary(report,planning=call.tool==PLANNING,focus=call.focus)
+            elif interactive:
+                report["summary"] = overview(report,planning=call.tool==PLANNING)
             tools.append((title, _validate(report)))
         elif independent:
             tools.append(("工法与分期条件对照",_validate(independent)))
@@ -349,6 +392,14 @@ class Assistant(Sources):
             coverage=[dict(年份=y,路线=r,方向=d,匹配记录数=n) for (y,r,d),n in counts.items()]
             tools.append(("范围核对",dict(complete=False,rows=coverage,evidence={"matched":len(rows)},
                           warnings=[],summary=f"已匹配 {len(rows)} 条，按年、路线和方向列出原表覆盖情况。")))
+        computed = [title for title, item in tools if item["rows"]]
+        if reused:
+            trace.finish("已核对上轮范围、资料版本和结果摘要。", "reused")
+        elif computed:
+            trace.finish("、".join(computed))
+        else:
+            trace.finish("本轮未生成计算表。", "blocked" if rows and not tools else "done")
+        trace.begin("校验计算结果")
         tables, summaries, evidence_brief = [], [], {}
         # Quarantine contradictions before they become artifacts, evidence,
         # recommendations or inputs for a future turn. Keep independent work.
@@ -430,9 +481,12 @@ class Assistant(Sources):
             context.pop("备选问题", None)
             context.pop("判读任务", None)
         decision = None
+        trace.finish(f"核对了 {len(evidence)} 项依据。" if evidence else "没有可核验的结果表。",
+                     "blocked" if conflicts else "done")
         if native and call.key and is_report and (call.focus != "overview" or len(context["可选意见"])==1):
             steps.append("已按模型所选重点完成核查，直接交付核验结果，未重复调用模型整理。")
         elif self.client and not fault and (not native or call.key):
+            trace.begin("由 Qwen 核对答复重点")
             try:
                 if native:
                     decision = self.client.conclude(context, sid, session["revision"]+1, result, call)
@@ -441,7 +495,9 @@ class Assistant(Sources):
                     decision = self.client.decide(context, sid, session["revision"]+1)
                 result["model_used"] = True
                 steps.append("Qwen 根据核算摘要整理答复。")
+                trace.finish("已收到模型对核算摘要的反馈。")
             except InferenceError as exc:
+                trace.finish("未取得可用反馈，保留本地核算结果。", "fallback")
                 fault = str(exc)
                 if native and call.key:
                     warnings.append("模型已选用工具，答复整理未完成。"+_explain_error(fault))
@@ -454,6 +510,7 @@ class Assistant(Sources):
         elif not fault:
             result["local_only"] = True
             steps.append("未匹配项目原表，仅在本地核对本轮独立情景。")
+        trace.begin("整理答复与表格")
         if decision and decision.primary and decision.primary in context.get("可作主项的成果",[]):
             # Order verified deliverables only. The model cannot change any cell or
             # promote a draft's status by choosing it as the main subject.
@@ -607,9 +664,15 @@ class Assistant(Sources):
             tables = []
         result.update(answer="\n\n".join(parts), delivery_status=status,
                       warnings=list(dict.fromkeys(warnings)), model_error=fault)
+        trace.finish(f"已整理 {len(result['artifacts']) if reused else len(tables)} 份表格。" if evidence else "已整理本轮说明。")
+        return self._publish(session,message,result,tables,meta,trace)
+
+    def _publish(self, session, message, result, tables, meta, trace):
+        trace.begin("复核来源和版本")
         with self.imports.locked():
-            if self.snapshot(pid)[1] != rev:
+            if self.snapshot(session["project_id"])[1] != result["source_revision"]:
                 raise ValueError("作答期间资料发生变化，本轮未发布，请按最新资料重新核对。")
             self.imports.verify(meta)
+            trace.finish("与本轮读取的资料一致。")
             self.history.publish(session, message, result, tables)
         return result

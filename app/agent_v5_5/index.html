@@ -45,6 +45,12 @@
       <button id="menu" class="mobile" aria-label="项目与历史对话" aria-controls="sidebar" aria-expanded="false">☰</button>
       <strong id="heading">道路养护研究</strong>
       <span id="mode">正在连接</span>
+      <button id="toggleRun" aria-expanded="false" aria-controls="workPanel" aria-label="工作步骤" hidden>
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <rect x="2" y="3" width="16" height="14" rx="2.5"/><path d="M12 3v14M5 7h4M5 10h3"/>
+        </svg>
+        <span>工作步骤</span>
+      </button>
     </header>
     <section id="feed" aria-label="对话记录" tabindex="0">
       <div id="welcome" class="wrap">
@@ -81,6 +87,25 @@
       </form>
     </footer>
   </main>
+  <button id="runShade" aria-label="收起工作步骤" tabindex="-1" hidden></button>
+  <section id="workPanel" aria-labelledby="runTitle" hidden>
+    <div class="runHead row">
+      <h2 id="runTitle">工作步骤</h2>
+      <button id="closeRun" aria-label="关闭工作步骤" title="关闭工作步骤">
+        <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <path d="M5 5l10 10M15 5L5 15"/>
+        </svg>
+      </button>
+    </div>
+    <div class="runNav">
+      <select id="runPicker" aria-label="选择对话轮次"></select>
+      <div id="runStatus" role="status" aria-live="polite"></div>
+    </div>
+    <div id="runScroll" tabindex="0" role="region" aria-label="步骤与执行回执">
+      <ol id="timeline" aria-label="工作步骤时间线"></ol>
+      <div id="runNotes"></div>
+    </div>
+  </section>
   <dialog id="sourceDialog" aria-labelledby="sourceTitle">
     <div class="row">
       <h2 id="sourceTitle">检测表原件</h2>

@@ -764,3 +764,126 @@ for (const width of [1366,360]) test("Default Agent analyzes each format once be
   assert.equal(commits.length,1);
   await ui("cancel").click();assert.deepEqual(errors,[]);
 });
+
+for (const width of [1366, 900, 360]) test("Live run panel, saved steps and concise delivery "+width, async t=>{
+  const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL||"chrome",headless:true});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width,height:840},serviceWorkers:"block"});
+  page.setDefaultTimeout(4000);
+  const errors=[],turns=[];
+  const ui=id=>page.locator("#"+id);
+  page.on("pageerror",err=>errors.push(err.message));
+  const project={project_id:"p",display_name:"试验路网",years:[2024,2025],unit_count:4,materials:[]};
+  const session={project_id:"p",session_id:"s1",title:"盘点资料"};
+  const annual=Array.from({length:5},(_,i)=>({预测年:2026+i,预测均值:89-i,基期均值:90,基期年:2025,指标:"PCI",
+    累计降幅:i+1,预测单元数:2,knowledge_kind:"model_prediction"}));
+  const one={seq:1,state:"done",title:"读取检测资料",detail:"4 条原始记录。",elapsed_ms:92};
+  const two={seq:2,state:"done",title:"计算逐段年度预测",detail:"覆盖 2 条记录。",elapsed_ms:1421};
+  const reply={answer:"未来五年 PCI 均值预计从 90 分降至 85 分。",model_used:true,model_calls:1,reasoning_tokens:123,
+    thinking_requested:true,delivery_status:"delivered",steps:["核对试算口径"],task:"forecast_performance",
+    evidence:[{id:"E1",title:"年度预测",summary:"按路线、方向和桩号核对。"}],warnings:["注意口径。",hostile],
+    actions:[{title:"路面性能衰减预测",tool:"forecast_performance",origin:"model",status:"ok",summary:"两个单元。"}],
+    run_steps:[one,two],forecast:{metric:"PCI",origin:2025,horizon:5,projected:2,baseline_rows:2},
+    artifacts:[{title:"PCI 年度预测",columns:Object.keys(annual[0]),preview:annual,row_count:5,
+      download_url:route+"csv",preview_url:route+"html"},
+      {title:"PCI 逐段预测",columns:["方向","2030年"],preview:[{方向:"上行","2030年":85}],row_count:2,
+       download_url:route+"csv",preview_url:route+"html"},
+      {title:"PCI 相邻年拟合依据",columns:["前期行号"],preview:[{前期行号:hostile}],row_count:2}]};
+  const first={message:"核对原始表",result:{answer:"第一轮答复",model_used:false,delivery_status:"delivered",steps:["核对了原表"]}};
+  turns.push(first);
+  await page.addInitScript(({one,two,reply})=>{
+    const native=window.fetch;
+    window.sends=0;
+    window.fetch=(path,...rest)=>{
+      if(!String(path).endsWith("/chat/stream"))return native(path,...rest);
+      window.sends++;
+      const enc=new TextEncoder();
+      const body=new ReadableStream({start(c){
+        function line(e){return enc.encode(JSON.stringify(e)+"\n");}
+        const first=line({type:"step",step:{...one,state:"running"}});
+        // Split a Chinese character across chunks, combine two other events in one.
+        c.enqueue(first.slice(0,first.length-13)); c.enqueue(first.slice(first.length-13));
+        window.deliver=()=>{
+          const end=[{type:"step",step:one},{type:"step",step:two},{type:"result",result:reply}];
+          if(window.sends===1)c.enqueue(enc.encode(end.map(e=>JSON.stringify(e)+"\n").join("")));
+          c.close();
+        };
+      }});
+      return Promise.resolve(new Response(body,{headers:{"content-type":"application/x-ndjson"}}));
+    };
+  },{one,two,reply});
+  await page.route("**/*",req=>{
+    const url=new URL(req.request().url());
+    if(url.origin!==base)return req.abort();
+    if(assets.has(url.pathname))return req.fulfill({path:assets.get(url.pathname)});
+    const path=url.pathname.replace("/api/v5_5","");
+    if(path.endsWith("/chat"))errors.push("a second chat request was sent");
+    const data=new Map([["/health",{mode:"qwen",live_steps:true,model:"Qwen",remaining_calls:384}],
+      ["/projects",{projects:[project]}],["/sessions",{sessions:[session]}],["/sessions/s1",{...session,turns}]]).get(path);
+    return data?req.fulfill({json:data}):req.abort();
+  });
+  await page.goto(base);
+  if(width<800)await ui("menu").click();
+  await ui("history").locator("button").click();
+  await page.getByText("第一轮答复").waitFor();
+  const mobile=width<1150;
+  await ui("message").fill("基于现有数据做五年性能预测");
+  await ui("send").click();
+  await page.waitForFunction(()=>window.sends===1 && typeof window.deliver==="function");
+  if(mobile)await ui("toggleRun").click();
+  await ui("workPanel").getByText("读取检测资料",{exact:true}).waitFor();
+  assert.equal(await page.locator("#timeline [data-state=running]").count(),1);
+  assert.equal(await page.locator("article .answer").count(),1);
+  if(!mobile)assert.ok(await ui("workPanel").evaluate(p=>p.getBoundingClientRect().left>=document.querySelector("main").getBoundingClientRect().right-1));
+  turns.push({message:"基于现有数据做五年性能预测",result:reply});
+  await page.evaluate(()=>window.deliver());
+  await page.locator("#timeline [data-state=done]").last().waitFor();
+  assert.equal(await page.locator("#timeline li").count(),2);
+  assert.match(await ui("workPanel").innerText(),/1\.4.*秒/);
+  assert.equal(await ui("runPicker").inputValue(),"1");
+  assert.equal(await page.locator("article .actionLog").count(),0);
+  assert.ok(await ui("workPanel").evaluate(p=>p.scrollWidth<=p.clientWidth));
+  if(process.env.UI_PREVIEW)await page.screenshot({path:process.env.UI_PREVIEW+"/done-"+width+".png"});
+  await ui("runPicker").selectOption("0");
+  assert.match(await ui("timeline").innerText(),/核对了原表/);
+  assert.doesNotMatch(await ui("timeline").innerText(),/秒|毫秒|计算逐段/);
+  await ui("closeRun").click();
+  await page.locator("article").last().locator(".answer").waitFor();
+  const card=page.locator("article").last();
+  assert.equal(await card.locator(".answer").innerText(),reply.answer);
+  assert.equal(await card.locator(".forecastChart").count(),1);
+  assert.equal(await card.locator("figure:visible").count(),0);
+  assert.doesNotMatch(await card.innerText(),/注意口径|onerror|推理用量/);
+  await card.locator(".tables summary").click();
+  assert.ok(await card.locator("figure:visible").count()>=2);
+  await card.locator(".showRun").click();
+  await ui("workPanel").waitFor();
+  assert.equal(await ui("runPicker").inputValue(),"1");
+  if(mobile) {
+    await page.keyboard.press("Escape");
+    assert.ok(await ui("workPanel").isHidden());
+    assert.ok(await card.locator(".showRun").evaluate(el=>el===document.activeElement));
+  }
+  await page.reload();
+  await page.locator("article").last().locator(".answer").waitFor();
+  if(mobile)await ui("toggleRun").click();
+  assert.equal(await page.locator("#timeline [data-state=done]").count(),2);
+  assert.equal(await page.locator("img").count(),0);
+  await ui("closeRun").click();
+  assert.ok(await ui("feed").evaluate(f=>f.scrollWidth<=f.clientWidth));
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+  if(process.env.UI_PREVIEW)await page.screenshot({path:process.env.UI_PREVIEW+"/brief-"+width+".png"});
+  await ui("message").fill("只看上行");
+  await ui("send").click();
+  await page.waitForFunction(()=>window.sends===1);
+  await page.evaluate(()=>window.deliver());
+  await page.waitForFunction(()=>document.querySelector("#message").value==="");
+  await ui("message").fill("一次不完整的请求");
+  await ui("send").click();
+  await page.waitForFunction(()=>window.sends===2);
+  await page.evaluate(()=>window.deliver());
+  await ui("status").getByText(/刷新/).waitFor();
+  assert.equal(await page.evaluate(()=>window.sends),2);
+  assert.equal(await ui("message").inputValue(),"一次不完整的请求");
+  assert.deepEqual(errors,[]);
+});

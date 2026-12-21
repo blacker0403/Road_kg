@@ -1,5 +1,6 @@
 """Loopback-only V5.5 API. No proxy, production workspace, inference or network on import."""
 import csv
+import json
 from email import policy
 from email.parser import BytesParser
 from html import escape
@@ -9,9 +10,10 @@ from typing import Literal
 from unicodedata import normalize
 from urllib.parse import urlencode
 
+import anyio
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
@@ -287,6 +289,36 @@ class Message(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
 
 
+async def _stream_turn(agent, sid, message):
+    """A single POST owns both execution and the response. No polling or second dispatch."""
+    send, receive = anyio.create_memory_object_stream(64)
+
+    def progress(step):
+        anyio.from_thread.run_sync(send.send_nowait, {"type":"step", "step":step})
+
+    async def compute():
+        async with send:
+            try:
+                result = await run_in_threadpool(agent.chat, message, session_id=sid, progress=progress)
+                event = {"type":"result", "result":result}
+            except (KeyError, FileNotFoundError):
+                event = {"type":"error", "detail":"项目或会话不存在，请刷新后再试。"}
+            except ValueError:
+                event = {"type":"error", "detail":"请确认资料版本、会话状态和输入内容，刷新后查看历史记录。"}
+            except Exception:
+                event = {"type":"error", "detail":"本轮处理未完成，请刷新查看历史记录。"}
+            try:
+                await send.send(event)
+            except anyio.BrokenResourceError:
+                pass
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(compute)
+        async with receive:
+            async for event in receive:
+                yield json.dumps(event,ensure_ascii=False,allow_nan=False,separators=(",",":")) + "\n"
+
+
 def create_app(agent):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     app.add_middleware(LocalBoundary)
@@ -334,7 +366,8 @@ def create_app(agent):
     @app.get(API+"/health")
     def health():
         client = agent.client
-        return {"version":VERSION, "multi_source":True, "mode":"qwen" if client else "offline", "model":MODEL if client else None,
+        return {"version":VERSION, "multi_source":True, "live_steps":True,
+                "mode":"qwen" if client else "offline", "model":MODEL if client else None,
                 "import_check":True, "import_agent":isinstance(client, WorkbenchQwen),
                 "auto_analysis":isinstance(client, WorkbenchQwen), "advice_columns":MAX_COLUMNS,
                 "upload_limits_mib":{"project":PROJECT_MIB, "material":MATERIAL_MIB},
@@ -408,6 +441,10 @@ def create_app(agent):
     @app.post(API+"/sessions/{sid}/chat")
     def chat(sid: str, data: Message):
         return agent.chat(data.message, session_id=sid)
+
+    @app.post(API+"/sessions/{sid}/chat/stream")
+    def stream_chat(sid: str, data: Message):
+        return StreamingResponse(_stream_turn(agent,sid,data.message), media_type="application/x-ndjson")
 
     @app.get(API+"/artifacts/{key}")
     def artifact(request: Request, key: str, sid: str, format: Literal["csv","json","html"], page: int = Query(1,ge=1)):

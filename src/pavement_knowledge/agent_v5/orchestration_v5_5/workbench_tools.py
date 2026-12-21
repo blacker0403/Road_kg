@@ -11,10 +11,13 @@ from .private_qwen import InferenceError, MODEL, PrivateQwen, _request, _unique
 INVENTORY = "inspect_inventory"
 PLANNING = "assess_five_year_plan"
 ANALYSIS = "run_project_analysis"
-TITLES = {INVENTORY:"检测资料盘点", PLANNING:"五年规划适用性评估", ANALYSIS:"专项核算与证据核验"}
+FORECAST = "forecast_performance"
+TITLES = {INVENTORY:"检测资料盘点", PLANNING:"五年规划适用性评估", ANALYSIS:"专项核算与证据核验",
+          FORECAST:"路面性能衰减预测"}
 _DESCRIPTIONS = {
     INVENTORY:"盘点本项目有哪些原始检测资料、指标覆盖、有哪些缺失和应补哪些数据。逐段筛选或指定指标求值请选专项核算。",
-    PLANNING:"评估能否支持五年养护规划、现有数据能做哪一步、依据与缺口。判断可行性和追问先补什么均用本工具。具体算式或工作单试算请选专项核算。",
+    PLANNING:"仅评估能否做养护规划、依据与缺口。实际计算衰减或展示预测结果请用 forecast_performance。",
+    FORECAST:"按项目实测做未来路面性能衰减预测，或查看预测年度均值、逐段结果、降幅、计算方法。预测后的简短范围追问延续本任务。用户另给固定年降幅、投资方案或工作单用专项核算。",
     ANALYSIS:"在本轮授权范围执行专项分析，包括逐段查询、汇总数值、指标变化、指定方案试算、证据核验、规范与随件核对、一般咨询。",
 }
 _SYSTEM = """你为道路养护工作台选择一个本机只读函数。必须调用且只能调用一个函数。
@@ -24,13 +27,17 @@ relation 是 new（独立问题或改变目标）或 followup（同一目标的�
 
 
 _FOCI = ("overview","basis","next_steps","budget","structure")
+VIEWS = ("calculate","show","segments","method","decline","coverage")
 
 
 def _catalog():
     tools = []
     for name, description in _DESCRIPTIONS.items():
         fields = dict(relation=dict(type="string",enum=["new","followup"]))
-        if name!=ANALYSIS:
+        if name==FORECAST:
+            fields["view"] = dict(type="string",enum=list(VIEWS),
+                description="计算或重算 calculate，查看结果 show，所有路段明细 segments，解释方法 method，降幅最大 decline，覆盖与遗漏 coverage。")
+        elif name!=ANALYSIS:
             fields["focus"] = dict(type="string",enum=list(_FOCI),
                 description="一般盘点或判断能否支持选 overview，追问原因选 basis，补数顺序选 next_steps，资金条件选 budget，结构强度选 structure。")
         tools.append(dict(type="function",function=dict(name=name, description=description,strict=True,
@@ -47,7 +54,9 @@ class Call:
 
     def bind(self):
         args = {"relation":self.relation}
-        if self.tool!=ANALYSIS:
+        if self.tool==FORECAST:
+            args["view"] = self.focus
+        elif self.tool!=ANALYSIS:
             args["focus"] = self.focus
         return dict(id=self.key,type="function",function=dict(name=self.tool,arguments=_json(args)))
 
@@ -67,11 +76,11 @@ def _parse_call(message,secret):
             or secret in key or private_payload(key) or fn["name"] not in TITLES):
         raise InferenceError("invalid")
     args = json.loads(fn["arguments"],object_pairs_hook=_unique)
-    expected = {"relation"} if fn["name"]==ANALYSIS else {"relation","focus"}
+    expected = {"relation"} if fn["name"]==ANALYSIS else {"relation","view" if fn["name"]==FORECAST else "focus"}
     if (not isinstance(args,dict) or set(args)!=expected or args["relation"] not in ("new","followup")
-            or args.get("focus","overview") not in _FOCI):
+            or args.get("focus","overview") not in _FOCI or args.get("view","show") not in VIEWS):
         raise InferenceError("invalid")
-    return Call(fn["name"],args["relation"],key,args.get("focus","overview"))
+    return Call(fn["name"],args["relation"],key,args.get("view",args.get("focus","overview")))
 
 
 class WorkbenchQwen(PrivateQwen):
@@ -131,8 +140,9 @@ def local_task(message, previous):
     return ANALYSIS
 
 
-def selection_context(projected, previous, count, materials):
+def selection_context(projected, previous, count, materials, *, forecast=False, prior_result=False):
     return {"最新问题":projected[-1],"上轮主任务":TITLES.get(previous,"无"),
+            "本轮明确要求计算或查看性能预测":forecast, "本对话已有预测成果":prior_result,
             "最近的用户条件":projected[:-1][-2:],"已载入检测记录":bool(count),"补充资料份数":materials}
 
 

@@ -40,7 +40,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/research_
 **Agent V5.2 对话工作台** · [http://127.0.0.1:8782/agent_v5/](http://127.0.0.1:8782/agent_v5/)
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/agent_v5/run_agent_v5_server.py --port 8782 --mode live --profile pro
+PYTHONPATH=.:src uv run --locked python -B scripts/agent_v5/run_agent_v5_server.py --port 8782 --mode live --profile pro
 ```
 
 工作台和命令行默认使用 Pro。可在工作台选择 Standard 或本地离线模式。模型、思考强度和输出上限见 [V5 配置](configs/agent_v5/agent_v5.yaml)。`deepseek-v4-pro` 是外部模型名称。在线对话可能产生费用，发送“你是什么模型？”仅在本地核对配置。[健康检查](http://127.0.0.1:8782/api/v5/health)
