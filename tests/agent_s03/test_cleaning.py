@@ -413,3 +413,114 @@ def test_decision_counts_and_redacted_non_asphalt(tmp_path):
     assert [final["summary"][k] for k in ("observed_added", "source_only", "pending_rows", "excluded")] == [2, 2, 1, 1]
     repeat = preview({"f1": path}, selected, final["facts"])
     assert repeat["summary"]["observed_added"] == 0 and repeat["summary"]["source_only"] == 0
+
+
+@pytest.mark.parametrize("name", ["预测结果.xlsx", "修补后评分.xlsx", "重算PCI.xlsx"])
+def test_original_filename_cannot_be_overruled_by_generic_tab(tmp_path, name):
+    from pavement_knowledge.agent_s03 import apply_edits
+    _, sheets = workbook(tmp_path, name, [HEADER.split(",")], [ROW.split(",")])
+    assert not sheets[0]["selectable"]
+    with pytest.raises(ValueError):
+        apply_edits(sheets, sheets[0]["id"], {"selected": True})
+
+
+@pytest.mark.parametrize(("column", "value"), [("评分版本", "修补后"), ("评分版本", "预测"),
+                                                ("口径", "重算"), ("评分版本", "重算2024")])
+def test_row_level_nonstandard_score_basis_is_never_observed(tmp_path, column, value):
+    from pavement_knowledge.agent_s03 import preview
+    path, sheet = inventory(tmp_path, [ROW + "," + value, ROW + ",标准"], HEADER + "," + column)
+    view = preview({"f1": path}, [sheet])
+    assert [(issue["code"], issue["row"]) for issue in view["issues"]] == [("basis", 2)]
+    assert [s["row"] for f in view["facts"] for s in f["sources"]] == [3]
+
+
+@pytest.mark.parametrize("code", ["SRI", "PBI", "PWI", "IRI", "DR", "RD"])
+def test_manual_pci_cannot_replace_a_different_named_measurement(tmp_path, code):
+    from pavement_knowledge.agent_s03 import apply_edits
+    col = code + "自编得分"
+    _, sheet = inventory(tmp_path, [ROW + ",87"], HEADER + "," + col)
+    with pytest.raises(ValueError):
+        apply_edits([sheet], sheet["id"], {"mapping": {"标准PCI": "", col: "pci_standard_t"}})
+
+
+def test_equivalent_survey_date_spelling_is_one_conflict(tmp_path):
+    from pavement_knowledge.agent_s03 import preview
+    path, sheet = inventory(tmp_path, [ROW + ",2025/01/01", ROW.replace("88", "87") + ",2025-01-01"],
+                            HEADER + ",检测日期")
+    view = preview({"f1": path}, [sheet])
+    fact, = view["facts"]
+    assert fact["state"] == "conflict" and fact["survey_date"] == "2025-01-01"
+    assert [s["times"]["survey_date"] for s in fact["sources"]] == ["2025/01/01", "2025-01-01"]
+
+
+def test_replayed_cell_cannot_silently_change_its_fact_or_transformation(tmp_path):
+    from pavement_knowledge.agent_s03 import apply_edits, preview
+    path, sheet = inventory(tmp_path, [ROW.replace(",2025", "")], HEADER.replace(",检测年", ""))
+    first = apply_edits([sheet], sheet["id"], {"year": 2024})
+    old = preview({"f1": path}, first)["facts"]
+    later = apply_edits([sheet], sheet["id"], {"year": 2025})
+    with pytest.raises(ValueError, match="原格"):
+        preview({"f1": path}, later, old)
+    old[0]["sources"][0]["value"] = 90
+    with pytest.raises(ValueError, match="原格"):
+        preview({"f1": path}, first, old)
+
+
+def test_dictionary_merges_independent_decisions_and_marks_conflicts(tmp_path):
+    from pavement_knowledge.agent_s03 import apply_edits, dictionary_for
+    header = "路线代字,方向,车道,起点,终点,检测年,路面类型,标准PCI"
+    sheets = [inventory(tmp_path, [ROW], header, f"{i}.csv", str(i))[1] for i in range(3)]
+    ids = [s["id"] for s in sheets]
+    changed = apply_edits(sheets, ids[0], {"mapping": {"路线代字": "route_id"}})
+    changed = apply_edits(changed, ids[1], {"stake_unit": "m"})
+    merged = dictionary_for(changed)
+    assert merged == dictionary_for(changed[::-1])
+    assert merged[sheets[0]["signature"]] == {"mapping": {"路线代字": "route_id"}, "stake_unit": "m"}
+    conflict = apply_edits(changed, ids[2], {"stake_unit": "km"})
+    conflict_dict = dictionary_for(conflict)
+    assert conflict_dict == dictionary_for(conflict[::-1])
+    _, other = inventory(tmp_path, [ROW], header, "新.csv", "new", conflict_dict)
+    assert other["mapping"]["路线代字"] == "route_id" and other["stake_unit"] is None
+    assert "字典" in "".join(other["issues"]) and "冲突" in "".join(other["issues"])
+    disputed = apply_edits(changed, ids[2], {"mapping": {"路线代字": "raw_section"}})
+    _, other = inventory(tmp_path, [ROW], header, "新.csv", "new", dictionary_for(disputed))
+    assert "路线代字" not in other["mapping"] and other["stake_unit"] == "m"
+
+
+@pytest.mark.parametrize("field,other", [("项目ID", "P2"), ("project_id", ""), ("项目标识", "=A1")])
+def test_project_identity_conflicts_are_isolated_from_unrelated_sheets(tmp_path, field, other):
+    from pavement_knowledge.agent_s03 import preview
+    p, ambiguous = inventory(tmp_path, [ROW + ",P1", ROW + "," + other], HEADER + "," + field)
+    q, plain = inventory(tmp_path, [ROW.replace("G1", "G2")], name="无标识.csv", file_id="q")
+    view = preview({"f1": p, "q": q}, [ambiguous, plain])
+    assert [f["route"] for f in view["facts"]] == ["G2"]
+    assert [(i["code"], i["row"]) for i in view["issues"]] == [("project_identity", 2), ("project_identity", 3)]
+
+
+def test_cross_file_and_existing_project_identity_consistency(tmp_path):
+    from pavement_knowledge.agent_s03 import preview
+    p, first = inventory(tmp_path, [ROW + ",P1,付款1"], HEADER + ",项目标识,项目编号")
+    q, second = inventory(tmp_path, [ROW + ",P2,付款2"], HEADER + ",project_id,项目编号", "另.csv", "q")
+    r, third = inventory(tmp_path, [ROW + ",P1,付款3"], HEADER + ",项目ID,项目编号", "同.csv", "r")
+    files = {"f1": p, "q": q, "r": r}
+    ambiguous = preview(files, [first, second])
+    assert not ambiguous["facts"] and len(ambiguous["issues"]) == 2
+    base = preview(files, [first, third])
+    assert len(base["facts"]) == 1 and len(base["facts"][0]["sources"]) == 2
+    appended = preview(files, [second], base["facts"])
+    assert appended["facts"] == base["facts"] and appended["issues"][0]["code"] == "project_identity"
+    assert appended["summary"]["duplicates"] == 0
+
+
+@pytest.mark.parametrize(("flag", "expected"), [("未检测", "not_tested"), ("未提供", "not_provided")])
+def test_explicit_record_status_explains_unusable_numbers(tmp_path, flag, expected):
+    from pavement_knowledge.agent_s03 import preview
+    p, sheet = inventory(tmp_path, [ROW + "," + flag], HEADER + ",记录状态")
+    view = preview({"f1": p}, [sheet])
+    assert view["issues"][0]["code"] == expected and view["summary"]["observed_added"] == 0
+    assert all(f["pci"] is None for f in view["facts"])
+
+
+def test_workbook_collection_name_does_not_hide_independent_tab_roles(tmp_path):
+    _, sheets = workbook(tmp_path, "检测资料汇总.xlsx", [HEADER.split(",")], [ROW.split(",")], extras=True)
+    assert sheets[0]["selected"] and not any(s["selected"] for s in sheets[1:])

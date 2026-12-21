@@ -15,7 +15,7 @@ from ..agent_v5.orchestration_v5_5 import import_checks, sheet_import, sources
 from .fields import ALIASES, FIELDS, _STATION, _apply, distance, header_unit, identity, text
 
 _ROLES = {
-    "prediction": ("预测", "模型输出", "重算结果", "修补后"),
+    "prediction": ("预测", "模型输出", "重算", "修补后", "折减", "prediction", "recomputed"),
     "cover": ("封面", "目录", "说明"), "summary": ("汇总", "统计表", "合计"),
     "traffic": ("交通", "车流"), "structure": ("结构", "基层"),
     "damage": ("病害", "损坏明细"), "maintenance": ("养护台账", "养护记录", "施工台账"),
@@ -26,7 +26,10 @@ _ROLES = {
 def _role(sheet):
     if any("隐藏" in note for note in sheet["issues"]):
         return "hidden"
-    title = sheet["sheet_name"] or Path(sheet["name"]).stem
+    filename = normalized(Path(sheet["name"]).stem)
+    if any(word in filename for word in _ROLES["prediction"]):
+        return "prediction"
+    title = normalized(sheet["sheet_name"] or filename)
     for role, terms in _ROLES.items():
         if any(word in title for word in terms):
             return role
@@ -75,6 +78,23 @@ def records(path, sheet):
         if len(row) > len(columns) and any(v is not None for v in row[len(columns):]):
             raise ValueError(f"第{n}行字段多于表头，无法核对列位置。")
         yield n, {col: row[i] if i < len(row) else None for i, col in enumerate(columns)}
+
+
+def project_identity(path, sheet):
+    """Apply the V5.5 project check only to retained rows and identity columns."""
+    columns = {col: [] for col in sheet["columns"] if normalized(col) in {"项目id", "projectid", "项目标识"}}
+    if not columns:
+        return None
+    excluded = set(sheet["exclude_rows"])
+    formulas = set()
+    for number, row in records(path, sheet):
+        if number in excluded:
+            continue
+        for col, values in columns.items():
+            values.append(row[col])
+            if text(row[col]).startswith("="):
+                formulas.add((number, col))
+    return import_checks.check_project_identity(columns, formulas)
 
 
 def row_unit(sheet, row, col):
@@ -193,6 +213,8 @@ def _sheet(path, sheet, meta, dictionary):
     else:
         import_checks.excel_cells(path, sheet["sheet_name"], layout=sheet.get("layout"))
     if sheet["selectable"] and (entry := dictionary.get(sheet["signature"])):
+        if entry.get("conflicts"):
+            sheet["issues"].append("项目字典决定冲突，请核对" + "、".join(entry["conflicts"]) + "。")
         proposed = deepcopy(sheet)
         try:
             _apply(proposed, {k: entry[k] for k in ("mapping", "stake_unit") if k in entry})

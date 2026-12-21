@@ -4,9 +4,10 @@ from __future__ import annotations
 from collections import Counter
 from copy import deepcopy
 
+from ..agent_v5.orchestration_v5_5.import_checks import ProjectIdentityError
 from .coverage import coverage
 from .fields import _apply
-from .inventory import inspect_file
+from .inventory import inspect_file, project_identity
 from .observations import observations
 
 
@@ -31,6 +32,27 @@ def _verified(files, sheets):
         yield path, fresh
 
 
+def _check_scope(files, sheets, existing):
+    selected = list(_verified(files, sheets))
+    known = {s["project_identity"] for f in existing for s in f["sources"] if s.get("project_identity")}
+    incoming = set()
+    for path, sheet in selected:
+        try:
+            sheet["project_identity"] = project_identity(path, sheet)
+        except ProjectIdentityError as exc:
+            sheet["identity_issue"] = str(exc)
+        else:
+            if sheet["project_identity"]:
+                incoming.add(sheet["project_identity"])
+    # Without a base identity neither of two conflicting uploads takes precedence.
+    valid = known or incoming
+    for path, sheet in selected:
+        declared = sheet.get("project_identity")
+        if declared and (len(valid) != 1 or declared not in valid):
+            sheet["identity_issue"] = "项目标识与基版或其他表不一致，请核对后分项目导入。"
+        yield path, sheet
+
+
 def _resolve(fact, choice, issues):
     sources = fact["sources"]
     measured = [source for source in sources if source["state"] == "observed"]
@@ -48,19 +70,26 @@ def _resolve(fact, choice, issues):
                 pci=primary["value"] if fact["indicator"] == "pci_standard_t" else None)
 
 
+def _conversion(key, source):
+    # A rename or new upload ticket is harmless. Reinterpreting the same physical
+    # cell under a different year, unit, metric or evidence requires review.
+    return (key, *(source.get(k) for k in ("state", "value", "field", "transform", "positions",
+                                           "material_evidence", "times", "metrics")))
+
+
 def preview(files: dict, sheets: list[dict], existing: list[dict] | None = None) -> dict:
     facts = {f["id"]: deepcopy(f) for f in existing or []}
     previous = len(facts)
     new_sources = set()
     observed_before = {k for k, f in facts.items() if f["state"] == "observed"}
     issues, choices, duplicate_count = [], {}, 0
-    source_ids = {s["id"] for f in facts.values() for s in f["sources"]}
+    conversions = {s["id"]: _conversion(k, s) for k, f in facts.items() for s in f["sources"]}
     known = {(k, s["state"], s["value"]) for k, f in facts.items() for s in f["sources"]}
     changed = set()
     accepted = {k: f["primary_source_id"] for k, f in facts.items()
                 if f.get("primary_source_id") and len({s["value"] for s in f["sources"]
                                                       if s["state"] == "observed"}) > 1}
-    for path, sheet in _verified(files, sheets):
+    for path, sheet in _check_scope(files, sheets, facts.values()):
         for key, source_id in sheet["resolutions"].items():
             if choices.setdefault(key, source_id) != source_id:
                 raise ValueError("同一事实存在矛盾的采信决定。")
@@ -71,10 +100,13 @@ def preview(files: dict, sheets: list[dict], existing: list[dict] | None = None)
                 continue
             key, source = fact["id"], fact["sources"][0]
             marker = (key, source["state"], source["value"])
-            if source["id"] in source_ids:
+            conversion = _conversion(key, source)
+            if source["id"] in conversions:
+                if conversions[source["id"]] != conversion:
+                    raise ValueError("同一原格的事实键或转换结果已变化，请核对检测期、单位和字段。")
                 duplicate_count += 1
                 continue
-            source_ids.add(source["id"])
+            conversions[source["id"]] = conversion
             new_sources.add(source["id"])
             if marker in known:
                 duplicate_count += 1

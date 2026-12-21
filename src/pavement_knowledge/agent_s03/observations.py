@@ -8,7 +8,7 @@ from openpyxl.utils import get_column_letter
 
 from ..agent_v5.import_fields import INDICATORS, YEAR, normalized
 from .fields import distance, identity, text
-from .inventory import records, row_unit
+from .inventory import _ROLES, records, row_unit
 
 _TIMES = ("survey_date", "annotation_year", "construction_date", "document_year", "available_at")
 _METRICS = INDICATORS | {"rut_depth_mm", "iri_m_per_km", "dr_pct"}
@@ -19,6 +19,7 @@ _MESSAGES = {
     "formula": "公式没有可核准的实测原值。", "invalid": "指标原值无效，请核对原格。",
     "conflict": "原表标记冲突，请核对原值。", "excluded": "已按人工决定排除。",
     "non_asphalt": "非沥青材质已排除。", "unknown": "材质待核，请提供沥青材质依据。",
+    "project_identity": "项目标识待核。",
     "basis": "非实测或指标口径待核，不作为标准 PCI。",
     "location": "请核对路线、起终桩、方向和桩号单位。", "period": "请核对检测日期与检测年份。",
     "mapping": "请核对字段映射，不能将多列绑定到同一字段。",
@@ -62,8 +63,8 @@ def _period(values, fallback):
             return None
         if year and year != str(survey.year):
             return None
-        year = str(survey.year)
-    return int(year) if YEAR.fullmatch(year) else None
+        year, stamp = str(survey.year), _raw(survey)
+    return (int(year), stamp or None) if YEAR.fullmatch(year) else None
 
 
 def _material(raw, evidence):
@@ -85,7 +86,11 @@ def _basis(row):
         if name in {"记录状态", "检测状态", "pci状态", "knowledgekind", "数据性质", "记录类型", "数据类型", "数据来源类型"}:
             if text(value).casefold() not in {"", "observed", "measurement", "正常", "已检测", "实测", "原始实测", "实测值"}:
                 return False
-        if name in {"pci口径", "指标口径", "评分口径", "pci类型"}:
+        if name in {"评分版本", "pci评分版本"} and (
+            text(value).startswith("=") or any(token in normalized(text(value)) for token in _ROLES["prediction"])
+        ):
+            return False
+        if name in {"口径", "pci口径", "指标口径", "评分口径", "pci类型"}:
             if normalized(text(value)) not in {"标准", "原始", "标准pci", "规范", "规范pci", "实测", "标准值"}:
                 return False
     return True
@@ -119,13 +124,21 @@ def _observation(sheet, n, row, columns, excluded):
         return None, issue("excluded", source)
     if material:
         return None, issue(material, source)
+    if sheet.get("identity_issue"):
+        problem = issue("project_identity", source)
+        problem["message"] = sheet["identity_issue"]
+        return None, problem
     if not field or len(columns) != len(sheet["mapping"]):
         return None, issue("mapping", source)
+    for col, status in row.items():
+        if normalized(col) in {"记录状态", "检测状态", "pci状态"} and text(status) in _STATES and text(status):
+            return None, issue(_STATES[text(status)], source)
     if not _basis(row):
         return None, issue("basis", source)
-    year = _period(raw, sheet["year"])
-    if not year:
+    period = _period(raw, sheet["year"])
+    if not period:
         return None, issue("period", source)
+    year, survey_date = period
     positions, bounds = {}, {}
     for key in ("start_m", "end_m"):
         col = columns.get(key)
@@ -141,7 +154,8 @@ def _observation(sheet, n, row, columns, excluded):
             or None in bounds.values() or bounds["end_m"] <= bounds["start_m"]):
         return None, issue("location", source)
     state, value = _metric(raw[field], field)
-    source.update(state=state, value=value, positions=positions, material=raw.get("pavement_type"),
+    source.update(state=state, value=value, project_identity=sheet.get("project_identity"),
+                  positions=positions, material=raw.get("pavement_type"),
                   material_evidence=evidence, times={k: raw[k] for k in _TIMES if k in raw},
                   metrics={}, references={})
     for key, col in columns.items():
@@ -160,7 +174,7 @@ def _observation(sheet, n, row, columns, excluded):
     source["raw_location"] = keys
     location = dict(section=keys["raw_section"] or None, route=keys["route_id"], direction=direction,
                     lane=lane, granularity="lane" if lane else "direction" if direction else "route", **bounds)
-    key = dict(**location, year=year, survey_date=raw.get("survey_date") or None,
+    key = dict(**location, year=year, survey_date=survey_date,
                batch=keys["raw_batch"] or None, indicator=field,
                score_version=text(row.get("评分版本")) or None)
     fact = dict(**key, id=identity(key), pci=value if field == "pci_standard_t" else None, state=state,

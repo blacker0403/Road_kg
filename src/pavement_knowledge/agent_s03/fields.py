@@ -1,6 +1,7 @@
 """Validated per-sheet decisions. Only mappings and units can cross sheet boundaries."""
 from __future__ import annotations
 
+from collections import defaultdict
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
@@ -9,7 +10,7 @@ import math
 import re
 
 from ..agent_v5.import_fields import INDICATORS, LABELS, normalized
-from ..agent_v5.orchestration_v5_5.import_advice import _allowed
+from ..agent_v5.orchestration_v5_5.import_advice import _SCORE_CODES, _allowed
 
 FIELDS = {k: LABELS[k] for k in sorted(INDICATORS | {
     "route_id", "raw_section", "direction_code", "lane_code", "start_m", "end_m",
@@ -77,7 +78,7 @@ def _bindings(sheet, changes):
             kind = sheet["candidates"].get(col)
             manual_score = (field == "pci_standard_t" and kind == "数值"
                             and not any(word in normalized(col) for word in ("分级", "等级", "权重", "系数"))
-                            and not any(code in normalized(col) for code in ("mqi", "rqi", "pqi", "rdi", "pssi")))
+                            and not any(code in normalized(col) for code in (*_SCORE_CODES, "iri", "rd", "dr")))
             if original or field not in FIELDS or not kind or not (manual_score or field in _allowed(col, kind)):
                 raise ValueError("原列语义或类型与目标字段不符。")
             mapping[col] = field
@@ -146,11 +147,25 @@ def apply_edits(sheets: list[dict], sheet_id: str, edits: dict, *, batch: bool =
 
 
 def dictionary_for(sheets: list[dict]) -> dict:
-    result = {}
+    decisions = defaultdict(lambda: defaultdict(set))
     for sheet in sheets:
-        if sheet["manual_mapping"] or sheet["manual_unit"]:
-            entry = {"mapping": deepcopy(sheet["manual_mapping"])}
-            if sheet["manual_unit"]:
-                entry["stake_unit"] = sheet["stake_unit"]
-            result[sheet["signature"]] = entry
+        signature = sheet["signature"]
+        for column, field in sheet["manual_mapping"].items():
+            decisions[signature][column].add(field)
+        if sheet["manual_unit"]:
+            decisions[signature][None].add(sheet["stake_unit"])
+    result = {}
+    for signature, columns in decisions.items():
+        entry = {"mapping": {}}
+        conflicts = []
+        for column, options in columns.items():
+            if len(options) != 1:
+                conflicts.append(column if column is not None else "桩号单位")
+            elif column is None:
+                entry["stake_unit"] = next(iter(options))
+            else:
+                entry["mapping"][column] = next(iter(options))
+        if conflicts:
+            entry["conflicts"] = sorted(conflicts)
+        result[signature] = entry
     return result
