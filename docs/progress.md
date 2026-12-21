@@ -2,7 +2,7 @@
 
 ## 阶段总览与快速索引（截至 2026-12-21）
 
-> **阅读提示**　按时间正序追加。最新记录见 [S01 交互评审](#agent-s01-review)，前一项见 [V5.5 多表导入与交互编排](#agent-v55-multisource)。上一批评测见 [R21](#agent-v55-r21)，此前为 [V5.5 第十八批随机样本](#v55-r182026-12-20)，另见 [V5.5 各批对照](agent_v5_5.md#开发测评记录) 和 [V5.5 第七批随机样本](#agent-v55-r07-20261220)，此前为 [V5.5 第六批随机样本](#agent-v55-r06-20261220)，此前为 [V5.5 第五批随机样本](#agent-v55-r05-20261220)，此前为 [V5.5 第四批随机样本](#agent-v55-r04-20261220)，此前为 [V5.5 第三批随机样本](#agent-v55-r03-20261220)，此前为 [V5.5 随机评测与交叉复核](#agent-v55-r02-20261220)，此前为 [V5.3 评审修复与复验](#agent-v53-review-20261217)，此前为 [V5.3 地区规划与人工确认](#agent-v53-20261217)、[V5.2 对话快捷命令](#agent-v5-slash-20261217)、[V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [S02 只读查询与真实步骤](#agent-s02-workbench)，此前为 [S01 交互评审](#agent-s01-review) 和 [V5.5 多表导入与交互编排](#agent-v55-multisource)。上一批评测见 [R21](#agent-v55-r21)，此前为 [V5.5 第十八批随机样本](#v55-r182026-12-20)，另见 [V5.5 各批对照](agent_v5_5.md#开发测评记录) 和 [V5.5 第七批随机样本](#agent-v55-r07-20261220)，此前为 [V5.5 第六批随机样本](#agent-v55-r06-20261220)，此前为 [V5.5 第五批随机样本](#agent-v55-r05-20261220)，此前为 [V5.5 第四批随机样本](#agent-v55-r04-20261220)，此前为 [V5.5 第三批随机样本](#agent-v55-r03-20261220)，此前为 [V5.5 随机评测与交叉复核](#agent-v55-r02-20261220)，此前为 [V5.3 评审修复与复验](#agent-v53-review-20261217)，此前为 [V5.3 地区规划与人工确认](#agent-v53-20261217)、[V5.2 对话快捷命令](#agent-v5-slash-20261217)、[V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -2580,3 +2580,41 @@ for d in data results databases archive; do ln -s "$ROOT/$d" "$mirror/$d"; done
 ```
 
 **停止位置。** 关闭原型即可退出，刷新会舍弃页面内的示例选择。回退时可在隔离工作树撤销本阶段的文档提交。既有工作台、服务、原始资料、历史版本和账本没有迁移。真实导入、预测运行、跨轮恢复与业务效果尚未验证。负责人验收并另行授权前不进入 S02。
+
+<a id="agent-s02-workbench"></a>
+## 2026-12-21　S02 沥青路况对话、任务记录和真实步骤
+
+**阶段结论。** 已完成只读样例的技术验收，[启动和三条试用路径](agent_s02.md)供负责人复查。基于 S01 `27d6500` 在 `codex/road-agent-s02` 独立工作树实现。入口为 `scripts/agent_s02/run_workbench.py` 和 `app/agent_s02/`，后端为 `src/pavement_knowledge/agent_s02/`。结合设计文档第 13–18、25–28 页和工具专项方案 B1、B4、F1，采用一个主 Agent、本机受限工具、独立原表核验器和事务记录。前端用带游标的增量轮询，补齐事件序号后再显示当前轮次。
+
+| 验收内容 | 观察结果 |
+|---|---|
+| 有成果 | 西段 2025 年上行 K12–K13 第 1 车道为 94.1 分，原表 west.csv J2。已核验取数成果按编号复用，未重查 B1。东段同位置为 81.2 分 |
+| 只有评估或没有记录 | 西段 2025 年有示例归档评估，没有预测表。东段无对应记录。追问所有路段仍显示五年预测未生成，不返回其他类型的表 |
+| 全表和单行 | 西段 2025 年 10/12，等权均值 83.12 分，区分空值、未检测、冲突和实测零。西段 2024 年全表点 J15，回看步骤后追问仍为 94.2 分，换到 2025 年为 92.8 分 |
+| 中断、重试和迟到 | 同号同内容只执行一次，同号不同内容拒收。取消已发出的模型请求会等执行回执，保留已发生的费用。查询与回看互不抢占，旧范围不能发布到新修订。检查点变更、错行、错年份、撤权和版本变化均阻断相应交付 |
+
+**内网实测。** 开发中使用两个合成问题，从 S02 编排调用已配置的 `qwen4-35b-a3b`。既有交互账本从 55/500 到 57/500，未新建额度。两次均收到原生 `tool_calls`，首轮复合问题选 B1、B4、F1，耗时 24.15 秒，后续“把刚才的检测值帮我抄出来”仅选 F1，耗时约 0.32 秒。两次共 753 个输入、107 个输出 token。原表、打开成果、步骤、缺失预测及离线重开五个动作均为零次新模型请求。该结果只验证本阶段关键路径，不能推断严格解码覆盖、通用问答准确率或真实工程效果。本阶段未启动新的随机百题测评。
+
+**发布验收。** Python 联合 2,161 项通过，含 S02 166 项、V5.5 1,989 项及历史发布完整性 6 项。Chromium 64 项通过，含 S02 模拟接口 30 项、真实 HTTP 服务与离线后端 2 项、S01 原型 18 项、V5.5 界面 14 项。真实本机服务用临时端口和状态，覆盖桌面与窄屏、重载、改年、多轮追问、追溯、排序和项目切换。网络断开、迟到、模型阻塞、暂停后重启与异常回执使用受控故障注入。已验证 48 个合成原表锚点。Ruff 0.14.10 检查通过，无项目依赖变动。
+
+**清单。** 登记前原校验器仅报告隔离分支的 22 个新增文件。新建 `configs/thesis_evaluation_v3/mainline_agent_s02_sha256.json`，保持上一版 481 项和历史材料摘要原样，另固定上一版清单本身与 22 个新文件。只切换 `core/manifests.py` 的活动清单和固定摘要。原校验器检查主线 504 项、独立诊断 170 项、旧客户端 751 项、Phase E 376 项、9 份 F0 清单共 830 项，均无漂移。原工作区在开工前已有 README 和 12 个 V5.5 在研文件，未纳入本阶段登记和提交。零漂移结论适用于隔离发布版，保留在研差异的工作区仍会报告这 12 项。
+
+**复验。** 使用仓库已有环境及本机 Playwright、Chromium。在含原位受控材料的仓库根目录设 `ROOT`，在隔离发布工作树设 `WT`。先确认两处 `archive` 的 Git 树相同且均无待提交变更。以下省略本机 Node 依赖路径和日志重定向。
+
+```sh
+cd "$WT"
+Q=$(mktemp -d)
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src UV_PROJECT_ENVIRONMENT="$ROOT/.venv"
+export S02_PYTHON="$ROOT/.venv/bin/python"
+CHROME_CHANNEL=chromium TMPDIR="$Q" node --test tests/agent_s02/*.mjs docs/agent_s01/review.test.mjs tests/agent_v5/test_v55_ui.mjs
+mirror=$(mktemp -d "$Q/verification.XXXXXXXX")
+cp -R src scripts tests configs app docs ontology AGENTS.md PROJECT_CONTEXT.md README.md .python-version pyproject.toml uv.lock "$mirror/"
+for d in data results databases archive; do ln -s "$ROOT/$d" "$mirror/$d"; done
+cd "$mirror"
+"$S02_PYTHON" -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+uv run --offline --no-sync python -B -m pytest -q -o addopts='' -p no:cacheprovider \
+  --basetemp="$Q/release-test" --tb=short -W error::FutureWarning \
+  tests/agent_s02 tests/agent_v5/test_v55_*.py tests/thesis_evaluation_v3/test_release_integrity.py
+```
+
+**停止位置。** 仅交付两个确认的合成沥青快照和只读工作台，未开启真实项目接入、导入或预测。已有 8782、8785 和原始资料保持独立。可关闭 8786 退出，在隔离工作树检出 S01 基准复核旧版。S03 需另行授权。

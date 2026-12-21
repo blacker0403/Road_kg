@@ -1,0 +1,173 @@
+// Exercise the actual local HTTP server, UI, DuckDB and SQLite together. No model or mocked API.
+import {test} from "node:test";
+import {createRequire} from "node:module";
+import {spawn} from "node:child_process";
+import {once} from "node:events";
+import {mkdtemp} from "node:fs/promises";
+import {fileURLToPath} from "node:url";
+import {createServer} from "node:net";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
+import assert from "node:assert/strict";
+const {chromium}=createRequire(import.meta.url)("playwright");
+const root=fileURLToPath(new URL("../../", import.meta.url));
+const python=process.env.S02_PYTHON || join(root,".venv/bin/python");
+const shot=async(p,name)=>{
+  if(process.env.S02_SHOTS) await p.screenshot({path:join(process.env.S02_SHOTS,name+".png")});
+};
+const click=(page,key)=>page.locator(`[data-action="${key}"]:visible`).first().click();
+async function server(t) {
+  const state=await mkdtemp(join(tmpdir(),"road-agent-s02-"));
+  const reservation=createServer();
+  reservation.listen(0,"127.0.0.1");
+  await once(reservation,"listening");
+  const {port}=reservation.address();
+  reservation.close();
+  await once(reservation,"close");
+  const home="http://127.0.0.1:"+port;
+  const proc=spawn(python,["-B","scripts/agent_s02/run_workbench.py","--state-dir",state,
+    "--mode","offline","--port",String(port)], {cwd:root,env:{...process.env,PYTHONPATH:".:src"}});
+  let log="";
+  proc.stdout.on("data",s=>log+=s);
+  proc.stderr.on("data",s=>log+=s);
+  t.after(async()=>{
+    if (proc.exitCode==null && proc.signalCode==null) {
+      proc.kill("SIGTERM");
+      await once(proc,"exit");
+    }
+  });
+  for(let i=0;i<120;i++) {
+    if(proc.exitCode!==null) break;
+    try {if ((await fetch(home+"/api/s02/bootstrap")).ok) return home;} catch {}
+    await delay(100);
+  }
+  throw Error("local service unavailable: "+log.slice(-300));
+}
+test("真实本机服务 · 查询、回看、切换、追溯、窄屏与重连", async t=>{
+  const base=await server(t);
+  const browser=await chromium.launch({headless:true});
+  t.after(()=>browser.close());
+  const p=await browser.newPage({viewport:{width:1440,height:900},locale:"zh-CN",serviceWorkers:"block"});
+  const errors=[],submissions=[];
+  p.setDefaultTimeout(4500);
+  p.on("pageerror",e=>errors.push(e.message));
+  p.on("console",m=>{if(m.type()==="error") errors.push(m.text());});
+  p.on("request",r=>{
+    if (new URL(r.url()).origin!==base) errors.push("unexpected external request");
+    if (r.method()==="POST" && r.url()===base+"/api/s02/runs") submissions.push(r.postDataJSON().intent);
+  });
+  const answer=async value=>p.locator("#answer").filter({hasText:value}).waitFor();
+  await p.goto(base);
+  await p.locator(".welcome").waitFor();
+  await shot(p,"start");
+  await click(p,"example");
+  await answer("94.1");
+  assert.match(await p.locator("#answer").innerText(),/west.csv.*J2.*原表/);
+  for(const id of ["B1","B4","F1"]) assert.ok((await p.locator("#timeline").innerText()).includes(id));
+  const first=await p.locator("[data-run]").first().getAttribute("data-run");
+  await shot(p,"fact");
+  await click(p,"source");
+  await p.locator("#modal .source-grid").waitFor();
+  assert.match(await p.locator("#modal").innerText(),/west.csv.*第 2 行.*J2.*94.1/s);
+  await shot(p,"source");
+  await click(p,"trace");
+  await p.locator("#answer").filter({hasText:/^原表在/}).waitFor();
+  await click(p,"open");
+  await answer("94.1");
+  assert.doesNotMatch(await p.locator("#timeline").innerText(),/B1|B4/);
+  await click(p,"forecast");
+  await answer("未生成");
+  assert.match(await p.locator("#answer").innerText(),/只找到资料评估/);
+  assert.equal(await p.locator(".sheet").count(),0);
+  await click(p,"assessment");
+  await p.locator(".assessment").waitFor();
+  await p.locator(`[data-run="${first}"]`).click();
+  await answer("94.1");
+  assert.ok(await p.locator("#locked").isVisible());
+  await click(p,"latest");
+  await p.locator(".assessment").waitFor();
+  await p.locator("#project").selectOption("east");
+  await p.locator(".welcome").waitFor();
+  await click(p,"fact");
+  await answer("81.2");
+  await click(p,"forecast");
+  await answer("未生成");
+  assert.doesNotMatch(await p.locator("#answer").innerText(),/评估|94\.1/);
+  await p.reload();
+  await answer("未生成");
+  assert.equal(await p.locator("#project").inputValue(),"east");
+  assert.equal(await p.locator("[data-run]").count(),2);
+  await p.locator("#project").selectOption("west");
+  await p.locator(".assessment").waitFor();
+  await p.locator("#unit").selectOption("all");
+  await click(p,"fact");
+  await answer("10/12");
+  await p.locator("#direction").selectOption("下行");
+  await p.locator("#thread tbody tr").first().filter({hasText:"下行"}).waitFor();
+  await p.locator("#sort").selectOption("asc");
+  await p.waitForFunction(()=>document.querySelector(".score")?.textContent==="0");
+  await shot(p,"all");
+  await p.setViewportSize({width:390,height:844});
+  await click(p,"details");
+  await p.locator("#drawer #timeline").waitFor();
+  await shot(p,"drawer");
+  await p.keyboard.press("Escape");
+  await p.locator("#drawer").waitFor({state:"hidden"});
+  await shot(p,"mobile");
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),390);
+  assert.deepEqual(submissions,["ask","trace","open","forecast","assessment","fact","forecast","fact"]);
+  assert.deepEqual(errors,[]);
+});
+
+test("真实追问 · 先核对选定原行，再切换年份和成果类型", async t=>{
+  const base=await server(t);
+  const browser=await chromium.launch({headless:true});
+  t.after(()=>browser.close());
+  const p=await browser.newPage({viewport:{width:1280,height:820},locale:"zh-CN",serviceWorkers:"block"});
+  p.setDefaultTimeout(6000);
+  const problems=[];
+  p.on("pageerror",e=>problems.push(e.message));
+  p.on("request",r=>{if(new URL(r.url()).origin!==base) problems.push("unexpected external request");});
+  const answer=async value=>p.locator("#answer").filter({hasText:value}).waitFor();
+  const send=async text=>{
+    await p.locator("#question").fill(text);
+    await p.locator("#question").press("Enter");
+    await p.locator(".user p").filter({hasText:text}).waitFor();
+  };
+  await p.goto(base);
+  await p.locator(".welcome").waitFor();
+  await p.selectOption("#year","2024");
+  await p.selectOption("#unit","all");
+  await click(p,"fact");
+  await answer("11/12");
+  await p.locator("#thread tbody tr").nth(1).getByRole("button").click();
+  await p.locator("#modal .source-grid").filter({hasText:"J15"}).waitFor();
+  await click(p,"trace");
+  await answer("J15");
+  assert.match(await p.locator(".context").innerText(),/上行 K13–K14/);
+  assert.equal(await p.locator("#thread table").count(),0);
+  await shot(p,"trace");
+  await click(p,"steps");
+  await answer("定位了检测原表");
+  assert.doesNotMatch(await p.locator("#thread").innerText(),/94\.2|平均/);
+  await p.reload();
+  await answer("定位了检测原表");
+  await send("这个原行的 PCI 是多少？");
+  await answer("94.2");
+  assert.doesNotMatch(await p.locator("#answer").innerText(),/平均/);
+  assert.equal(await p.inputValue("#unit"),"up-13");
+  await send("去年呢？");
+  await answer("92.8");
+  assert.equal(await p.inputValue("#year"),"2025");
+  await send("原表在哪？");
+  await answer("J3");
+  await click(p,"forecast");
+  await answer("只找到资料评估");
+  await send("给我看看，所有路段");
+  await answer("未生成五年预测表");
+  assert.equal(await p.locator("#thread table").count(),0);
+  assert.doesNotMatch(await p.locator("#timeline").innerText(),/B1|B4/);
+  assert.match(await p.locator(".run-summary").innerText(),/模型请求 0 次/);
+  assert.deepEqual(problems,[]);
+});

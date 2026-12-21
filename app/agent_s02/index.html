@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>养护工作台 · 路况查询</title>
+  <link rel="stylesheet" href="workbench.css">
+  <script defer src="icons.js"></script>
+  <script defer src="workbench.js"></script>
+</head>
+<body>
+  <div id="shell">
+    <nav id="rail" aria-label="项目与历史">
+      <div class="brand"><span data-icon="brand"></span><b>养护工作台</b>
+        <button class="tool close-panel" data-action="close" aria-label="关闭项目导航" data-icon="X"></button></div>
+      <label class="project-picker" for="project">
+        <span data-icon="FolderOpen"></span>
+        <span class="project-label">
+          <select id="project" disabled aria-label="选择示例项目"><option>正在读取项目</option></select>
+          <small id="project-info">沥青路面 · 合成样例</small></span><span data-icon="ChevronDown"></span>
+      </label>
+      <div class="rail-head"><h2>最近对话</h2>
+        <button class="tool" data-action="refresh" aria-label="刷新历史" title="刷新历史" data-icon="RefreshCw"></button>
+      </div>
+      <div id="history"></div>
+      <div class="rail-end"><button class="nav-btn" data-action="help"><span data-icon="CircleHelp"></span>使用说明</button>
+        <div class="mode"><span data-icon="ShieldCheck"></span><span id="mode">只读查询</span></div>
+      </div>
+    </nav>
+    <main id="main">
+      <header id="top">
+        <div class="row title"><button data-action="nav" class="tool" aria-label="打开项目与历史" data-icon="PanelLeft"></button>
+          <h1>路况查询</h1><span class="tag">示例</span><span id="caption"></span>
+        </div>
+        <button class="tool" data-action="details" aria-label="本轮详情" title="本轮详情"><span data-icon="PanelRight"></span><span>本轮步骤</span></button>
+      </header>
+      <div id="viewport"><div id="thread"><p class="muted">正在读取已确认的示例项目…</p></div></div>
+      <div id="composer"><div class="measure">
+        <div role="alert" id="notice" hidden></div>
+        <div id="locked" hidden></div>
+        <form id="compose">
+          <div class="actions">
+            <button class="chip" type="button" data-action="fact"><span data-icon="Table2"></span>查 PCI</button>
+            <button class="chip" type="button" data-action="assessment">查看资料评估</button>
+            <button class="chip" type="button" data-action="forecast">查看已有五年预测</button>
+          </div>
+          <div class="editor">
+            <label class="sr" for="question">输入问题</label>
+            <textarea id="question" rows="2" maxlength="1200" disabled placeholder="想核对哪个路段？输入问题，按回车发送"></textarea>
+            <div class="editor-row">
+              <div class="scope">
+                <label><span data-icon="Route"></span><select id="unit" disabled aria-label="选择方向和路段"></select><i data-icon="ChevronDown"></i></label>
+                <label><span data-icon="Calendar"></span><select id="year" disabled aria-label="选择检测年"></select><i data-icon="ChevronDown"></i></label>
+              </div>
+              <button class="send" id="send" type="submit" aria-label="发送" title="发送" disabled data-icon="ArrowUp"></button>
+            </div>
+          </div>
+        </form>
+      </div></div>
+    </main>
+    <aside id="inspector" aria-label="本轮详情">
+      <div class="side-heading"><h2>本轮详情</h2><span id="turn"></span>
+        <button class="tool close-panel" data-action="close" aria-label="关闭本轮详情" data-icon="X"></button>
+      </div>
+      <div class="tabs" role="group" aria-label="详情视图">
+        <button data-tab="work" aria-pressed="true">工作步骤</button>
+        <button data-tab="evidence" aria-pressed="false">依据</button>
+        <button data-tab="results" aria-pressed="false">成果</button>
+      </div>
+      <div id="detail-body"></div>
+    </aside>
+  </div>
+  <dialog id="drawer" aria-label="工作台面板"></dialog>
+  <dialog id="modal" aria-labelledby="modal-title">
+    <header><h2 id="modal-title"></h2>
+      <button class="tool" data-action="close" aria-label="关闭" data-icon="X"></button>
+    </header><div class="modal-body"></div>
+  </dialog>
+  <span class="sr" id="live" role="status" aria-live="polite"></span>
+  <noscript>请启用 JavaScript，以便读取本地示例和工作记录。</noscript>
+</body>
+</html>
