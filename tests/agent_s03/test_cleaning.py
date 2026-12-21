@@ -524,3 +524,28 @@ def test_explicit_record_status_explains_unusable_numbers(tmp_path, flag, expect
 def test_workbook_collection_name_does_not_hide_independent_tab_roles(tmp_path):
     _, sheets = workbook(tmp_path, "检测资料汇总.xlsx", [HEADER.split(",")], [ROW.split(",")], extras=True)
     assert sheets[0]["selected"] and not any(s["selected"] for s in sheets[1:])
+
+
+@pytest.mark.parametrize("header", ["项目（ID）", "项目ID：", "project.id"])
+def test_punctuated_project_headers_preserve_identity_checks(tmp_path, header):
+    from pavement_knowledge.agent_s03 import preview
+    path, sheet = inventory(tmp_path, [ROW + ",P1", ROW + ",P2"], HEADER + "," + header)
+    view = preview({"f1": path}, [sheet])
+    assert not view["facts"] and [i["code"] for i in view["issues"]] == ["project_identity"] * 2
+
+
+@pytest.mark.parametrize("second", ["P2", "", "=A1"])
+def test_punctuated_alias_columns_do_not_overwrite_each_other(tmp_path, second):
+    from pavement_knowledge.agent_s03 import preview
+    path, sheet = inventory(tmp_path, [ROW + ",P1," + second], HEADER + ",项目（ID）,项目ID：")
+    view = preview({"f1": path}, [sheet])
+    assert not view["facts"] and view["issues"][0]["code"] == "project_identity"
+    if second == "=A1":
+        assert "公式" in view["issues"][0]["message"]
+
+
+def test_equal_punctuated_aliases_propagate_to_existing_project_checks(tmp_path):
+    from pavement_knowledge.agent_s03 import preview
+    path, sheet = inventory(tmp_path, [ROW + ",P1,P1"], HEADER + ",项目（ID）,project.id")
+    fact, = preview({"f1": path}, [sheet])["facts"]
+    assert fact["sources"][0]["project_identity"] == "P1"

@@ -82,19 +82,21 @@ def records(path, sheet):
 
 def project_identity(path, sheet):
     """Apply the V5.5 project check only to retained rows and identity columns."""
-    columns = {col: [] for col in sheet["columns"] if normalized(col) in {"项目id", "projectid", "项目标识"}}
+    columns = [col for col in sheet["columns"] if normalized(col) in {"项目id", "projectid", "项目标识"}]
     if not columns:
         return None
     excluded = set(sheet["exclude_rows"])
-    formulas = set()
+    # All aliases declare the same identity. Append every cell to the canonical
+    # column so punctuation variants neither disappear nor overwrite one another.
+    values, formulas = [], []
     for number, row in records(path, sheet):
         if number in excluded:
             continue
-        for col, values in columns.items():
+        for col in columns:
             values.append(row[col])
             if text(row[col]).startswith("="):
-                formulas.add((number, col))
-    return import_checks.check_project_identity(columns, formulas)
+                formulas.append((number, "项目ID"))
+    return import_checks.check_project_identity({"项目ID": values}, formulas)
 
 
 def row_unit(sheet, row, col):
