@@ -117,3 +117,80 @@ def test_question_cannot_ignore_unselected_direction_or_override_a_bound_fact(wo
         work.c.post(path + "/query", json={"question": "查上行的 PCI", "fact_id": down_id}).status_code == 422
     )
     assert work.c.post(path + "/query", json={"question": "查下行的 PCI"}).status_code == 422
+
+
+def test_replay_rejects_different_text_year_and_station_but_allows_original_scope(work):
+    earlier = ROW.replace("2025", "2024").replace(",88", ",81")
+    p = root(ok(work.confirm(work.ready(ROW, earlier, OTHER)))) + "/query"
+    prior = ok(work.c.post(p, json={"year": 2024}))
+    assert prior["mean"] == 81
+    for question in ("2025 年原表在哪？", "2025 年的工作步骤呢？"):
+        response = work.c.post(p, json={"question": question})
+        assert response.status_code == 409 and "先查询" in response.json()["detail"]
+    assert ok(work.c.post(p, json={"question": "2024 年原表在哪？"}))["run_id"] == prior["run_id"]
+    selected = ok(work.c.post(p, json={"fact_id": prior["rows"][0]["id"]}))
+    same = ok(work.c.post(p, json={"question": "2024 年上行 K12+000 至 K12+100 的原表在哪？"}))
+    assert same["run_id"] == selected["run_id"]
+    assert work.c.post(p, json={"question": "上行 K12+100 至 K12+200 的原表在哪？"}).status_code in {409, 422}
+    assert work.c.post(p, json={"question": "下行的原表在哪？"}).status_code in {409, 422}
+
+
+def test_year_route_section_and_direction_narrow_candidates_without_collapsing_ambiguity(work):
+    older = ROW.replace("2025", "2024").replace(",88", ",78")
+    down = ROW.replace("上行", "下行").replace(",88", ",61")
+    second_route = ROW.replace("G1", "G2").replace(",88", ",62")
+    d = work.upload(
+        work.create(),
+        older + ",甲",
+        ROW + ",甲",
+        down + ",甲",
+        second_route + ",甲",
+        ROW.replace(",88", ",46") + ",乙",
+        header=HEADER + ",管理段",
+    )
+    p = root(ok(work.confirm(ok(work.post(d))))) + "/query"
+    query = "上行 K12+000 至 K12+100 的 PCI 是多少？"
+    assert ok(work.c.post(p, json={"question": "2024年" + query}))["mean"] == 78
+    assert (
+        ok(work.c.post(p, json={"question": "2025年" + query, "route": "G1", "section": "甲"}))["mean"] == 88
+    )
+    assert ok(work.c.post(p, json={"question": query, "year": 2025, "section": "乙"}))["mean"] == 46
+    assert work.c.post(p, json={"question": query, "year": 2025, "route": "G1"}).status_code == 422
+    assert (
+        ok(work.c.post(p, json={"question": "查下行的 PCI", "direction": "下行", "year": 2025}))["mean"] == 61
+    )
+    assert work.c.post(p, json={"question": "查上行的 PCI", "direction": "下行"}).status_code == 422
+
+
+def test_replay_has_its_own_execution_accounting_and_preserves_original(work):
+    class SimulatedPlanner:
+        def choose(self, text, context, allowed, required, trace):
+            trace["model_calls"] += 1
+            return required
+
+    work.agent.model = SimulatedPlanner()
+    p = root(ok(work.confirm(work.ready(ROW))))
+    q = ok(work.c.post(p + "/query", json={"question": "查 PCI"}))
+    assert q["origin"] == "qwen" and q["model_calls"] == 1
+    work.agent.model = None
+    for replay in (
+        ok(work.c.post(p + "/query", json={"question": "原表在哪"})),
+        ok(work.c.get(p + "/history/" + q["run_id"])),
+    ):
+        assert replay["origin"] == "local" and replay["model_calls"] == 0
+        assert replay["original_execution"] == {"origin": "qwen", "model_calls": 1, "actions": ["B1"]}
+    assert ok(work.c.get(p + "/history"))["runs"][0]["model_calls"] == 1
+
+
+def test_relative_year_uses_local_calendar_and_missing_year_never_falls_back(work):
+    from datetime import date
+
+    current = date.today().year
+    prior = ROW.replace("2025", str(current - 1))
+    older = OTHER.replace("2025", str(current - 2))
+    p = root(ok(work.confirm(work.ready(prior, older)))) + "/query"
+    last = ok(work.c.post(p, json={"question": "去年的 PCI 是多少？"}))
+    assert (last["mean"], last["scope"]["year"]) == (88, current - 1)
+    assert work.c.post(p, json={"question": "今年的 PCI 是多少？"}).status_code == 422
+    assert work.c.post(p, json={"question": "今年原表在哪？"}).status_code in {409, 422}
+    assert ok(work.c.post(p, json={"question": "前年的 PCI 是多少？"}))["mean"] == 0

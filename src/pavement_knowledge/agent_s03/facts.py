@@ -2,6 +2,7 @@
 
 from bisect import bisect_left
 from collections import Counter, defaultdict
+from datetime import date
 from itertools import accumulate
 import json
 from statistics import fmean
@@ -140,6 +141,72 @@ def _step(seq, target, action):
     return dict(seq=seq, time=now(), object_id=target, actor="本机", status="completed", stage=action)
 
 
+def _plan(question, project, version, available, prior, scope, model):
+    """Bind time and explicit selectors before S02 checks whether a station is unique."""
+    text = planner._compact(question)
+    today = date.today().year
+    years = sorted({f["year"] for f in available})
+    requested = {int(y) for y in planner._YEAR.findall(text)}
+    requested.update(today - offset for label, offset in planner._RELATIVE.items() if label in text)
+    if len(requested) > 1 or not requested.issubset(years):
+        raise Problem(422, "请选择当前资料中一个可用的检测年份。")
+    try:
+        intent = planner._intent(text, {"has_fact": bool(prior)}, scoped=True)
+    except planner.Clarify:
+        intent = None  # Let the regular S02 planner produce its controlled clarification.
+    historical = intent and intent.actions[0] != "B1"
+    previous = prior["scope"] if historical and prior else {}
+    if historical and (
+        not prior
+        or any(previous.get(k) != v for k, v in scope.items())
+        or requested
+        and previous["year"] not in requested
+    ):
+        raise Problem(409, "原成果范围不同，请先查询对应路段和年份的 PCI。")
+    bound = previous | scope
+    year = next(iter(requested), bound.get("year", years[-1]))
+    if "year" in bound and bound["year"] != year:
+        raise Problem(422, "问题与选定年份不同，请核对检测期。")
+    candidates = [f for f in available if _match(f, bound | {"year": year})]
+    if not candidates:
+        raise Problem(422, "当前范围没有对应的标准 PCI 记录。")
+    # S02 expects a station when a bare direction changes the unit. If the
+    # direction is already fixed by a structured selector, validate it here.
+    directions = {"上行", "下行"} | {f["direction"] for f in available if f["direction"]}
+    explicit = [d for d in directions if d in text]
+    if any(not any(f["direction"] == d for f in candidates) for d in explicit):
+        raise Problem(422, "问题中的方向与已选范围不符，请核对路段。")
+    if bound.get("direction") in explicit:
+        text = text.replace(bound["direction"], "")
+    context = dict(
+        units=[_unit(f) for f in candidates],
+        unit_id=bound.get("fact_id", "all"),
+        has_fact=bool(prior),
+        has_history=bool(prior),
+        year=year,
+        years=years,
+        as_of_year=today,
+        route=bound.get("route"),
+        session_id=project + "/" + str(version),
+    )
+    plan = planner.plan(text, context=context, allowed=("B1", "B4", "F1"), model=model)
+    if not plan["actions"] or plan["kind"] not in {"fact", "steps"}:
+        raise Problem(422, plan["clarification"] or "请只查询 PCI、原格或已核验的工作步骤。")
+    if plan["actions"][0] != "B1":
+        # A model-dependent intent can also become a replay. Recheck all
+        # explicit bindings without allowing the model to widen the scope.
+        if (
+            not prior
+            or any(prior["scope"].get(k) != v for k, v in scope.items())
+            or requested
+            and plan["year"] != prior["scope"]["year"]
+            or plan["unit_id"] != "all"
+            and plan["unit_id"] != prior["scope"].get("fact_id")
+        ):
+            raise Problem(409, "请先查询当前版本及所选范围的 PCI。")
+    return plan
+
+
 class Queries:
     def __init__(self, store):
         self.store = store
@@ -189,7 +256,16 @@ class Queries:
         rows, _ = _rows(data, run["scope"])
         selected = page_of(rows, page, size)
         _check_cells(data, paths, (s for f in selected for s in f["sources"]))
-        return run | dict(rows=selected, page=page, size=size)
+        original = {k: run[k] for k in ("origin", "model_calls", "actions")}
+        return run | dict(
+            rows=selected,
+            page=page,
+            size=size,
+            original_execution=original,
+            actions=["F1"],
+            model_calls=0,
+            origin="local",
+        )
 
     def query(self, project, version, question, **scope):
         data, paths = self._version(project, version)
@@ -198,37 +274,20 @@ class Queries:
         available = [f for f in data["facts"] if f["indicator"] == "pci_standard_t"]
         if not available:
             raise Problem(422, "此版本没有已核实的标准 PCI 实测值。")
-        years = sorted({f["year"] for f in available})
         if "fact_id" in scope:
             matched = next((f for f in available if f["id"] == scope["fact_id"]), None)
             if not matched:
                 raise Problem(404, "所选实测不属于此项目版本。")
             scope.setdefault("year", matched["year"])
-        units = [_unit(f) for f in available]
-        context = dict(
-            units=units,
-            unit_id=scope.get("fact_id", "all"),
-            has_fact=bool(prior),
-            has_history=bool(prior),
-            year=scope.get("year", years[-1]),
-            years=years,
-            as_of_year=years[-1],
-            route=scope.get("route"),
-            session_id=project + "/" + str(version),
-        )
-        plan = planner.plan(question, context=context, allowed=("B1", "B4", "F1"), model=self.store.model)
-        if not plan["actions"] or plan["kind"] not in {"fact", "steps"}:
-            raise Problem(422, plan["clarification"] or "请只查询 PCI、原格或已核验的工作步骤。")
+        plan = _plan(question, project, version, available, prior, scope, self.store.model)
+        if plan["actions"][0] != "B1":
+            return self.replay(project, version, prior["run_id"]) | dict(
+                actions=plan["actions"], origin=plan["origin"], model_calls=plan["calls"]
+            )
         if "fact_id" in scope and scope["fact_id"] != plan["unit_id"]:
             raise Problem(422, "问题与选定实测单元不同，请核对范围。")
         if plan["unit_id"] != "all":
             scope["fact_id"] = plan["unit_id"]
-        if plan["actions"][0] != "B1":
-            if not prior or any(prior["scope"].get(k) != v for k, v in scope.items()):
-                raise Problem(409, "请先查询当前版本及所选范围的 PCI。")
-            return self.replay(project, version, prior["run_id"]) | {"actions": plan["actions"]}
-        if "year" in scope and scope["year"] != plan["year"]:
-            raise Problem(422, "问题与选定年份不同，请核对检测期。")
         scope["year"] = plan["year"]
         run_id = new_id()
         steps = [_step(1, run_id, "B1 绑定项目和不可变版本")]
