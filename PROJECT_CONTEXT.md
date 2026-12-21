@@ -2,6 +2,8 @@
 
 ## 当前状态速览（2026-12-21）
 
+**Agent V6 阶段 1（原生工具循环与 ACI 底座）已完成本机技术验收，待授权登记主线清单及启动阶段 2。** [详细设计规格](docs/superpowers/specs/2026-12-21-agent-v6-stage1-design.md) · [验收记录](docs/progress.md#agent-v6-stage1)。新增独立目录 `src/pavement_knowledge/agent_v6/`、`configs/agent_v6/`、`scripts/agent_v6/run_cli.py`、`tests/agent_v6/`（共 40 个新增未跟踪文件，零改动既有主线、受控资料与冻结清单）。实现 11 个 MCP 同构只读 ACI 工具（双数据源只读适配 `agent_s03` SQLite 版本化项目与 `WorkspaceManager` 地区/内置路网项目）、原生多调用 ReAct 循环、冻结前缀 KV-Cache、220B `<agent_status>` 宿主状态栏、三层渐进式 Skills（5 项）、L1–L4 上下文压缩与结构化交付门禁。经两轮 `review-astra`（`persistent`）独立审计修复 46 项缺陷，并在 6 轮内网 `qwen4-35b-a3b` 真实联调后再修 6 项实测问题。离线回归 **100/100 通过**（`-W error::FutureWarning`，0 外部调用）；6 轮合成内网 Qwen 探针 **6/6 轮交付**（18 次 HTTP 200，耗时 22 秒，`UNIQUE_SYSTEM_HASHES=1`，源库 SHA-256 零变化，离线 CLI 回放退出码 0 且本地展示核验原格与规范原文）。既有 9 份 F0 封存清单 830 项零漂移；主线 `mainline_agent_s03_sha256.json` 保持未改动（`--verify-only` 报告 12 项既有 V5.5 在研差异 + 39 项未登记 V6 新文件），待确认是否新建独立 V6 阶段 1 版本化清单后再提交推送。阶段 2 尚未启动。
+
 **S03 沥青检测资料工作台已完成本机技术验收。** [打开独立入口](http://127.0.0.1:8787/agent_s03/) · [启动和合成样例](docs/agent_s03.md) · [验收记录](docs/progress.md#agent-s03-workbench)。可把多份 XLSX 与 UTF-8 CSV 暂存到一个新项目或追加至已有项目，每份最多 100 MiB。默认分析字段，资料员复核原格、冲突及全量预检后再确认入库。明确非沥青排除，未知材质待核。可按版本查询标准 PCI、回看步骤、核验原格及确认恢复旧资料。状态独立保存在 `~/Library/Application Support/RoadAgent/S03/`。已用合成资料和一次内网 Qwen 字段建议验证，尚未使用真实工程资料验收。跨年宽表需先转逐检测期明细。S04 尚未启动。
 
 **S02 只读工作台已完成技术验收，待负责人试用。** [启动与三条验收路径](docs/agent_s02.md) · [测试和版本记录](docs/progress.md#agent-s02-workbench)。独立入口 `http://127.0.0.1:8786/agent_s02/`，两个合成沥青项目，支持 B1 查询 PCI、B4 原行追溯、F1 查阅已核验成果与步骤。支持离线和内网 Qwen。仅限样例，未接真实导入或预测，未恢复暂停的 V5.5 试验。

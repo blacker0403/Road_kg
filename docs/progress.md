@@ -2666,3 +2666,39 @@ uvx --offline --from 'ruff==0.14.10' ruff check --no-cache src/pavement_knowledg
 **发布后复验**　`18d3559` 快进同步到原工作区后，重复上述 `tests/agent_s03` 专项和 `node --test tests/agent_s03/test_end_to_end.mjs`，分别通过 168 项和 9 项。原工作区的 `--verify-only` 仍然报告开工时已有的 12 个 V5.5 在研差异，未增加新差异。原有 README 和 12 个在研文件共 13 项，内容摘要与 Git 状态逐一相同。零漂移结论仅适用于隔离发布版。
 
 按[启动说明](agent_s03.md#启动和隔离)运行 8787 内网模式。仅监听本机，检查时正式目录为 0 个项目、0 个草稿。启动接口及六个静态文件均返回 200，文件逐字节核对一致。未认证的草稿读取返回 403。Chromium 仅用同源 GET 验证默认分析、多选、390 像素工作步骤侧栏及键盘关闭。原有 8785、8786 首页仍返回 200。内网模型列表中有配置的 Qwen，启动检查未发起推理或创建正式资料。
+
+<a id="agent-v6-stage1"></a>
+
+## 2026-12-21　Agent V6 阶段 1（原生工具循环、MCP 同构 ACI 与内网 Qwen 联调验收）
+
+**阶段结论**　依据《AI Agents in Depth》（v3.0）第 2、4 章核心工程规范，完成面向公路预防性养护决策的新一代底座 `agent_v6` 阶段 1 研发、两轮独立 `review-astra`（`persistent`）代码审计修复及可控内网 `qwen4-35b-a3b` 端到端联调验收。[阶段 1 详细设计](superpowers/specs/2026-12-21-agent-v6-stage1-design.md)。所有代码、配置、脚本与测试严格隔离在新增目录内，零修改既有 `agent_v5/`、`agent_s03/`、受控数据、环境锁及历史封存清单。待项目负责人确认是否新建 V6 阶段 1 独立主线清单并提交推送，未获授权前不启动阶段 2。
+
+### 产物清单
+
+- **核心运行时与 ACI 工具（12 个模块，[src/pavement_knowledge/agent_v6/](../src/pavement_knowledge/agent_v6/)）**：`__init__.py`、`schemas.py`、`artifact_store.py`、`status_bar.py`、`skills.py`、`context_manager.py`、`transport.py`、`guardrails.py`、`domain_adapter.py`、`tools.py`、`session_store.py`、`loop.py`。
+  - **11 个 MCP 同构只读工具**：`inspect_project_inventory`、`query_measured_records`、`trace_source_cells`、`assess_planning_readiness`、`run_performance_forecast`、`screen_treatments_and_voi`、`generate_maintenance_plan`、`compare_scenarios`、`lookup_normative_clauses`、`inspect_artifact`、`load_skill`；进程内直接执行，导出标准 OpenAI `tools` 与 MCP `inputSchema` / `outputSchema` / `annotations` 契约，不引入独立 MCP 进程或新增依赖。
+  - **双数据源只读适配**：通过 `?mode=ro` + `PRAGMA query_only=ON` 只读消费 `agent_s03` SQLite 版本化沥青项目，同时只读兼容 `WorkspaceManager` 地区项目与内置 7 条高速挂载路网（完整继承 H1 654 条 `quality_blocked` 隔离、起报年材质切换过滤、按评分版本分离统计、资料可用时间先于年度唯一性截断与多来源次指标独立冲突判定）。
+  - **原生多调用循环与隐私边界**：支持单轮并行原生 `tool_calls`、不可变冻结前缀（KV-Cache 稳定）、220B `<agent_status>` 状态栏、L1–L4 有界压缩（压缩后首条非系统消息维持 `user` 角色）、外送前预检（阻断未落盘且不污染后续轮次）、模型侧派生统计/锚点脱敏投影与 CLI 本地明细/原格/规范原文渲染、结构化 `Delivery` 交付门禁（含 `plan_level`、`horizon_years` 与反防御性 L1/L2/L3 分层表达）。
+- **提示词与三层渐进式技能（11 个文件，[configs/agent_v6/](../configs/agent_v6/)）**：`system_prompt.md` 及 5 项技能（`data_inventory_audit`、`five_year_deterioration_forecast`、`normative_treatment_screening`、`portfolio_plan_and_budget_tradeoff`、`artifact_review_and_cell_trace`）的 `SKILL.md` 与 `references/checks.md`。
+- **CLI 与离线回放入口（[scripts/agent_v6/run_cli.py](../scripts/agent_v6/run_cli.py)）**：支持 `--backend s03|workspace`、`--mode offline|qwen`、`--surge`、`--max-calls`、`--trace-file` 及带 `wire` + `turns_sha256` + `turn_wire_sha256` + 显式 `--session-id` 完整性核验的只读 `--replay-file`。
+- **离线回归套件（14 个测试文件，[tests/agent_v6/](../tests/agent_v6/)）**：覆盖 ACI 契约、双数据源只读性、成果存储与状态栏、KV-Cache 字节稳定与 L1–L4 压缩、技能加载与交付门禁、S01 五轮回放及两轮独立审计与内网实测暴露的全部边界场景。
+
+### 实际命令与验收结果
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v6
+git diff --name-only -- src configs scripts tests app
+```
+
+| 检查项 | 实测结果 |
+|---|---|
+| 离线 pytest 回归（`tests/agent_v6`） | **100 passed, 0 failed**（耗时 `8.60s`，`-W error::FutureWarning`，0 外部模型调用） |
+| 独立代码审查与修复 | 两轮 `review-astra`（`persistent`）共检出并修复 **46 项**（首轮 23 项 + 二轮 23 项），内网实测后再修 **6 项**（外送策略区分助手自写 Markdown 汇总表与用户粘贴原表、规范标准号+标题组合补齐至 `top_k`、汇总免过度翻页、跨成果工具范围匹配、探索性钻取防劫持主范围、`L1` 就绪度防误触方案要求） |
+| 内网 `qwen4-35b-a3b` 6 轮可控联调 | 独立临时目录 `/private/tmp/roadkg-v6-qwen-probe-v3` + 合成 S03 14 段项目（含实测零值、未检测、未提供、冲突、1 条水泥排除）+ 独立 SQLite 账本（`--surge`，`thinking=True`）。**6/6 轮全部完成交付**（第 1、4、5 轮 `complete`，第 2、3、6 轮 `partial`），共 **18 次 HTTP 200**，总耗时 **22 秒**，0 次隐私误拒；第 3 轮零重算直查第 1 段 2026 年 PCI `90.0`；第 4 轮私有模式准确汇报 2023/2024/2025 PCI 均值 `90.5 / 88.5 / 79.5`（剔除零值 `87.5`）；第 5 轮返回 3 条去重逐字核验的 `JTG 5142-2019` 条款；第 4、6 轮验证 `<delivery_check>` 拒绝自愈正常；`UNIQUE_SYSTEM_HASHES=1`；源 S03 目录前后 SHA-256 完全一致（`9ef8ff61cf1a13bb`）；`verify_trace` 通过；离线 CLI `--replay-file` 退出码 `0` 且本地渲染 `原格核验通过 检测.csv CSV H26 92` 及 3 条规范原文摘录 |
+| 历史封存与受控资产核验 | 9 份 F0 归档封存清单共 **830 项**全部 `drift=[]`；既有代码/配置/脚本/测试零改动 |
+
+### 阻塞事项与下一阶段依赖
+
+- **主线清单登记待授权**：受控活动清单 `configs/thesis_evaluation_v3/mainline_agent_s03_sha256.json` 与 `src/pavement_knowledge/core/manifests.py` 保持未修改。当前只读运行 `verify_mainline()` 报告 51 项差异，准确由开工前已存在的 **12 项 V5.5 在研文件**（与 `HEAD 7645f2a` 一致）与本次新增的 **39 项未登记 `agent_v6` 文件**组成。待负责人决定是否新建版本化清单（如 `mainline_agent_v6_stage1_sha256.json`）登记阶段 1 增量并提交推送。
+- **已知边界**：阶段 1 仅交付 CLI 与离线确定性回放，不启动独立 Web 服务；真实工程资料未接入内网模型，所有联调均基于合成项目。
+- **下一阶段依赖**：待负责人验收阶段 1 并明确授权后，按 6 阶段总路线图启动 **阶段 2（第 7 章前半：可观测性 Trace、确定性外部 Verifier、轨迹前缀回归、Boundary/Retention 测试集与特性开关）**。

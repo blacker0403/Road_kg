@@ -1,0 +1,246 @@
+"""JSON contracts. Only the host binds a session to a project and release."""
+from __future__ import annotations
+
+import json
+import re
+from hashlib import sha256
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+def canonical(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def split_handoff(content):
+    """Only the host can put a raw handoff before the escaped user request."""
+    if content.startswith("<handoff>"):
+        card, end = json.JSONDecoder().raw_decode(content, len("<handoff>"))
+        if isinstance(card, dict) and content.startswith("</handoff>\n<user_request>", end):
+            return card, content[end + len("</handoff>\n"):]
+    return {}, content
+
+
+def real_request(message):
+    return message["role"] == "user" and split_handoff(message.get("content") or "")[1].startswith("<user_request>")
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+Text = Annotated[str, Field(min_length=1, max_length=160)]
+Metric = Literal["PCI", "PQI", "RQI", "RDI", "SRI", "PBI", "PWI", "PSSI"]
+Status = Literal["complete", "partial", "empty", "superseded"]
+SPATIAL = ("route", "section", "direction", "lane", "segment_id", "start_m", "end_m")
+ARTIFACT_REF = re.compile(r"(?<![A-Za-z0-9_])art_[0-9a-f]{16}(?![A-Za-z0-9_])")
+ArtifactID = Annotated[str, Field(pattern=r"^art_[0-9a-f]{16}$")]
+
+
+class Filters(Strict):
+    route: Text | None = None
+    section: Text | None = None
+    direction: Text | None = None
+    lane: Text | None = None
+    segment_id: Text | None = None
+    start_m: float | None = None
+    end_m: float | None = None
+    year: int | None = Field(None, ge=1900, le=2200)
+    as_of_year: int | None = Field(None, ge=1900, le=2200)
+    metric: Metric | None = None
+    all_segments: bool | None = None
+
+    @model_validator(mode="after")
+    def bounds(self):
+        if self.year is not None and self.as_of_year is not None and self.year != self.as_of_year:
+            raise ValueError("year 与 as_of_year 不能指定不同年份")
+        if self.start_m is not None and self.end_m is not None and self.start_m >= self.end_m:
+            raise ValueError("桩号区间为空")
+        if self.all_segments and any(getattr(self, k) is not None for k in SPATIAL):
+            raise ValueError("全路段与局部范围冲突")
+        return self
+
+
+class PlanFilters(Filters):
+    metric: Metric | Literal["MQI"] | None = None
+
+
+class ScopeBinding(Filters):
+    metric: Metric | Literal["MQI", "net_benefit_m2"] = "PCI"
+    strategy: Text | None = None
+    budget_yuan: float | None = Field(None, ge=0)
+    decay_model: Text | None = None
+    horizon_years: int = Field(5, ge=1, le=5)
+    inherited_from_turn: int | None = None
+
+    def summary(self) -> dict:
+        return self.model_dump(exclude_none=True, exclude={"inherited_from_turn"})
+
+    def commission(self):
+        """A measured year and a cutoff represent the same origin only for derived products."""
+        return {k: getattr(self, k) for k in (*SPATIAL, "all_segments") if getattr(self, k) is not None} | {
+            "origin": self.as_of_year or self.year}
+
+    def constraints(self, kind):
+        fields = ("strategy", "budget_yuan") if kind == "plan" else ("decay_model",)
+        return {k: getattr(self, k) for k in ("metric", "horizon_years", *fields)}
+
+    @property
+    def digest(self) -> str:
+        return sha256(canonical(self.summary()).encode()).hexdigest()
+
+    def merge(self, changes: dict | None = None, **kwargs) -> ScopeBinding:
+        data = self.model_dump(exclude_none=True)
+        patch = PlanFilters.model_validate(changes or {}).model_dump(exclude_unset=True) | kwargs
+        if "metric" in patch and "strategy" not in patch:
+            data.pop("strategy", None)
+            data.pop("budget_yuan", None)
+        if patch.get("year") is not None:
+            data.pop("as_of_year", None)
+        if patch.get("as_of_year") is not None:
+            data.pop("year", None)
+        if patch.get("all_segments"):
+            for key in SPATIAL:
+                data.pop(key, None)
+        elif any(k in patch for k in SPATIAL):
+            data.pop("all_segments", None)
+        merged = data | patch
+        return ScopeBinding.model_validate({k: v for k, v in merged.items() if v is not None})
+
+
+class IssueItem(Strict):
+    code: str
+    message: str
+
+
+class ToolError(IssueItem):
+    retryable: bool = False
+
+
+class PaginationInfo(Strict):
+    offset: int = 0
+    limit: int = 15
+    total_rows: int
+    truncated: bool
+    next_args: dict | None = None
+
+
+class AnnualProjection(Strict):
+    year: int
+    pci: float
+    pci_min: float | None = None
+    pci_max: float | None = None
+
+
+class FieldSlice(Strict):
+    field: Literal["treatments", "options", "yearly"]
+    offset: int = Field(ge=0)
+    total: int = Field(gt=0)
+    items: list[dict] = Field(min_length=1, max_length=15)
+
+    @model_validator(mode="after")
+    def validate_slice(self):
+        if self.offset + len(self.items) > self.total:
+            raise ValueError("明细分片越界")
+        if self.field == "yearly":
+            for item in self.items:
+                AnnualProjection.model_validate(item)
+        return self
+
+
+class ProvenanceRef(Strict):
+    fact_id: str | None = None
+    row_key: str | None = None
+    file: str | None = None
+    sheet: str | None = None
+    row: int | None = None
+    column: str | None = None
+    sha256: str | None = None
+
+
+class ArtifactMeta(Strict):
+    artifact_id: str
+    session_id: str
+    created_turn: int
+    tool_name: str
+    artifact_kind: str
+    status: Status
+    knowledge_kind: str
+    project_id: str
+    data_version: str
+    parameter_version: str
+    scope_digest: str
+    scope_summary: dict
+    row_count: int
+    key_metrics: dict
+    storage_path: str
+    content_sha256: str
+
+
+class LedgerEntry(Strict):
+    artifact_id: str
+    artifact_kind: str
+    created_turn: int
+    status: Status
+    scope_match: bool
+    row_count: int
+    summary: str
+    deliverable: bool
+
+
+class SessionState(Strict):
+    session_id: str
+    project_id: str
+    data_version: str
+    parameter_version: str
+    read_only: Literal[True] = True
+    turn: int = 0
+    active_scope: ScopeBinding = Field(default_factory=ScopeBinding)
+    active_scopes: dict[Literal["forecast", "plan"], ScopeBinding] = {}
+    artifact_ledger: list[LedgerEntry] = []
+    required: list[str] = []
+    requested_horizon: int | None = Field(None, ge=1, le=5)
+    missing_deliverables: list[str] = []
+    loaded_skills: list[str] = []
+    step: int = 0
+    tool_calls: int = 0
+    max_steps: int = 8
+    max_tool_calls_per_turn: int = 12
+
+    def scope_for(self, kind):
+        previous = self.active_scopes.get(kind)
+        if previous is None:
+            return self.active_scope
+        return self.active_scope.merge(**previous.constraints(kind))
+
+
+class ToolReceipt(Strict):
+    ok: bool
+    tool_name: str
+    artifact_id: str | None = None
+    artifact_kind: str | None = None
+    status: Literal["complete", "partial", "empty", "error"]
+    summary: str
+    metrics: dict[str, Any] = {}
+    preview: list[dict] = Field(default_factory=list, max_length=15)
+    pagination: PaginationInfo | None = None
+    issues: list[IssueItem] = []
+    provenance: list[ProvenanceRef] = []
+    error: ToolError | None = None
+
+
+class TurnResult(Strict):
+    answer: str
+    delivery_status: Literal["complete", "partial", "incomplete"]
+    state: SessionState
+    receipts: list[ToolReceipt] = []
+    gate_failures: list[str] = []
+
+
+class ToolSpec(Strict):
+    name: str
+    description: str
+    inputSchema: dict
+    outputSchema: dict
+    annotations: dict[str, bool]

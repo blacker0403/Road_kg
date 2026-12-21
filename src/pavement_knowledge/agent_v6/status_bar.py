@@ -1,0 +1,82 @@
+"""The full ledger lives in SessionState. Its bounded XML view favours current results."""
+from html import escape
+from hashlib import sha256
+
+from .schemas import SPATIAL, LedgerEntry, ScopeBinding, SessionState
+
+
+def refresh(state: SessionState, artifacts) -> SessionState:
+    binding = (state.project_id, state.data_version, state.parameter_version)
+    scope = state.active_scope
+    ledger = []
+    newer = set()
+    for item in reversed(artifacts):
+        if (item.session_id != state.session_id or
+                (item.project_id, item.data_version, item.parameter_version) != binding):
+            raise ValueError("会话绑定与成果版本不符")
+        kind = item.artifact_kind
+        actual = ScopeBinding(**item.scope_summary)
+        if kind in {"cell_trace", "normative_refs", "comparison"}:
+            match = True
+        elif kind == "measured_query":
+            match = all(getattr(actual, k) == getattr(scope, k) for k in (*SPATIAL, "year", "as_of_year", "metric"))
+        elif kind in {"forecast", "plan", "screening", "readiness", "inventory"}:
+            match = actual.commission() == scope.commission()
+            if kind in {"forecast", "plan"}:
+                match &= actual.constraints(kind) == state.scope_for(kind).constraints(kind)
+        else:
+            match = item.scope_digest == scope.digest
+        status = item.status
+        valid = item.row_count > 0 and status in ("complete", "partial")
+        metrics = item.key_metrics
+        if kind == "forecast":
+            valid = (valid and item.knowledge_kind == "model_prediction"
+                     and metrics.get("valid_values", 0) > 0)
+        if kind in {"forecast", "plan"}:
+            years = metrics.get("horizon_years")
+            valid &= years == actual.horizon_years
+            if kind in state.required and state.requested_horizon:
+                valid &= years == state.requested_horizon
+        if not match and kind in newer:
+            status = "superseded"
+        if match and valid:
+            newer.add(kind)
+        summary = f"{kind} {item.row_count} 行"
+        if kind == "forecast":
+            summary += f"，有效预测 {metrics.get('valid_values', 0)} 个"
+        ledger.append(LedgerEntry(artifact_id=item.artifact_id, artifact_kind=kind,
+                                  created_turn=item.created_turn, scope_match=match, status=status,
+                                  row_count=item.row_count, summary=summary, deliverable=match and valid))
+    state.artifact_ledger = ledger[::-1]
+    state.missing_deliverables = [k for k in state.required if k not in newer]
+    return state
+
+
+def _short(text, limit=22):
+    value = escape(str(text))
+    return value if len(value.encode()) <= limit else "#" + sha256(value.encode()).hexdigest()[:10]
+
+
+def render_status(state: SessionState) -> str:
+    """220 UTF-8 bytes also bounds token count for byte-fallback Qwen/DeepSeek."""
+    scope = state.active_scope
+    version = "/".join(_short(v) for v in (state.project_id, state.data_version, state.parameter_version))
+    flags = f"RO {version} t{state.turn} step={state.step}/{state.max_steps} calls={state.tool_calls}/{state.max_tool_calls_per_turn}"
+    inherit = scope.inherited_from_turn
+    flags += f" scope={scope.digest[:8]}" + (f"@{inherit}" if inherit else "")
+    gaps = ",".join(state.missing_deliverables) or "-"
+    flags += f" need={_short(gaps, 26)}"
+    skills = ",".join(s.split("_")[0] for s in state.loaded_skills) or "-"
+    parts = [flags, "skills=" + _short(skills, 32)]
+    def xml():
+        return "<agent_status>" + " ".join(parts) + "</agent_status>"
+    if len(xml().encode()) > 220:
+        parts = [f"RO {_short(version, 10)} t{state.turn} step={state.step} calls={state.tool_calls}",
+                 f"scope={scope.digest[:8]}@{inherit or 0} need={_short(gaps)} skills={_short(skills)}"]
+    details = [f"{k}={escape(str(v))}" for k, v in scope.summary().items()]
+    items = [f"{r.artifact_id}:{r.artifact_kind}:{r.status}:{int(r.scope_match)}:{r.row_count}"
+             for r in reversed(state.artifact_ledger)]
+    for part in [*items[:1], *details, *items[1:]]:
+        if len(xml().encode()) + 1 + len(part.encode()) <= 220:
+            parts.append(part)
+    return xml()

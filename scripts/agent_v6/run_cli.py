@@ -1,0 +1,140 @@
+"""V6 interactive chat and offline replay.
+
+Example: --backend s03 --source-dir /path/to/S03 --project-id ID --state-dir /tmp/v6
+--replay-file accepts a JSON array of strings or {text, scope?, required?, responses?}
+items, a newline-delimited text file, or an exported trace (read-only playback).
+"""
+import argparse
+from html import unescape
+import json
+import os
+from pathlib import Path
+
+from pavement_knowledge.agent_v6.artifact_store import state_path
+from pavement_knowledge.agent_v6.domain_adapter import DomainAdapter
+from pavement_knowledge.agent_v6.loop import AgentV6Runtime
+from pavement_knowledge.agent_v6.session_store import verify_trace
+from pavement_knowledge.agent_v6.transport import IntranetQwenTransport, OfflineMockTransport
+
+
+def _inputs(path):
+    text = path.read_text(encoding="utf-8-sig")
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = [json.loads(v) if v.startswith(("{", '"')) else v for line in text.splitlines()
+                if (v := line.strip())]
+    if isinstance(data, dict) and {"turns", "wire", "turns_sha256", "turn_wire_sha256"}.intersection(data):
+        return data
+    return {"turns": data if isinstance(data, list) else [data]}
+
+
+def _show(result):
+    print(f"[{result['delivery_status']}] {result['answer']}")
+    for receipt in result["receipts"]:
+        if receipt.get("artifact_id"):
+            print(f"  {receipt['artifact_id']}  {receipt['summary']}")
+        # The bounded local receipt is also sealed into an offline trace. Never
+        # reconstruct these details from model prose or add them to its history.
+        kind = receipt.get("artifact_kind")
+        for row in receipt.get("preview", [])[:15]:
+            if kind == "measured_query":
+                print("    " + json.dumps(row, ensure_ascii=False, separators=(",", ":"))[:2500])
+            elif kind == "cell_trace" and "verified" in row:
+                status = "原格核验通过" if row["verified"] else "原格待核"
+                print(f"    {status}  {_local(row.get('file'))}  {_local(row.get('sheet'))} "
+                      f"{_local(row.get('cell'))}  {_local(row.get('raw_value'))}")
+            elif kind == "normative_refs" and row.get("anchor_verified"):
+                excerpt = _local(row.get("excerpt") or row.get("text"))
+                print(f"    {_local(row.get('standard_code'))}  {_local(row.get('clause_number'))}  {excerpt[:160]}")
+            elif receipt.get("tool_name") == "inspect_artifact":
+                print("    " + json.dumps(row, ensure_ascii=False, separators=(",", ":"))[:2500])
+
+
+def _local(value):
+    text = "" if value is None else str(value)
+    if text.startswith("<untrusted_source "):
+        text = unescape(text.partition(">")[2].removesuffix("</untrusted_source>"))
+    return "".join(c if c.isprintable() else " " for c in text)
+
+
+def _interactive():
+    while True:
+        try:
+            text = input("道路养护 > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if text in {"/quit", "/exit"}:
+            break
+        if text:
+            yield text
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--backend", choices=("s03", "workspace"), required=True)
+    parser.add_argument("--project-id", required=True)
+    parser.add_argument("--data-version")
+    parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--source-dir", type=Path, help="S03 原目录或 V5 projects_root，缺省沿用各工具默认目录")
+    parser.add_argument("--session-id", default=None)
+    parser.add_argument("--mode", choices=("offline", "qwen"), default="offline")
+    parser.add_argument("--surge", action="store_true", help="明确允许本地 Surge 固定解析")
+    parser.add_argument("--max-calls", type=int, default=12, help="独立内网账本总额度")
+    parser.add_argument("--replay-file", type=Path)
+    parser.add_argument("--trace-file", "--export-trace", type=Path, help="在仓库外新建本地 JSON 记录")
+    args = parser.parse_args(argv)
+    if args.replay_file and args.mode != "offline":
+        parser.error("文件回放仅支持离线模式")
+    batch = _inputs(args.replay_file) if args.replay_file else None
+    if batch is not None and ({"wire", "turns_sha256", "turn_wire_sha256", "session_id"}.intersection(batch)
+                              or any(isinstance(t, dict) and "state" in t for t in batch["turns"])):
+        try:
+            verify_trace(batch)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if batch.get("backend") != args.backend:
+            parser.error("回放数据源不符")
+        if args.session_id is not None and args.session_id != batch["session_id"]:
+            parser.error("回放会话不符")
+        for item in batch["turns"]:
+            if (item["state"]["project_id"] != args.project_id
+                    or args.data_version and item["state"]["data_version"] != args.data_version):
+                parser.error("回放项目或版本不符")
+        for item in batch["turns"]:
+            _show(item)
+        return
+    session_id = "cli" if args.session_id is None else args.session_id
+    source = args.source_dir
+    if args.backend == "s03" and source is None:
+        source = Path.home() / "Library/Application Support/RoadAgent/S03"
+    adapter = DomainAdapter(args.backend, source, args.project_id, args.data_version)
+    adapter.check_output(args.state_dir)
+    if args.trace_file:
+        adapter.check_output(args.trace_file)
+        path = state_path(args.trace_file.parent, args.trace_file.name)
+        if path.exists():
+            parser.error("导出文件已存在，请选择新文件")
+    transport = (OfflineMockTransport() if args.mode == "offline" else
+                 IntranetQwenTransport(args.state_dir, session_id=session_id, max_calls=args.max_calls,
+                                       surge=args.surge))
+    runtime = AgentV6Runtime(adapter, args.state_dir, transport, session_id=session_id)
+    for entry in batch["turns"] if batch is not None else _interactive():
+        item = {"text": entry} if isinstance(entry, str) else entry
+        if batch is not None:
+            runtime.transport = OfflineMockTransport(item.get("responses"))
+        result = runtime.run_turn(item["text"], scope=item.get("scope"), required=item.get("required"),
+                                  requested_horizon=item.get("requested_horizon"))
+        _show(result.model_dump(mode="json"))
+    if args.trace_file:
+        with path.open("x", encoding="utf-8") as stream:
+            json.dump(runtime.sessions.trace(), stream,
+                      ensure_ascii=False, allow_nan=False, indent=2)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        main()
+    except (ValueError, OSError) as error:
+        raise SystemExit(f"无法执行，请核对项目绑定、输入和独立状态目录。{type(error).__name__}") from None
