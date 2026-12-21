@@ -194,3 +194,43 @@ def test_relative_year_uses_local_calendar_and_missing_year_never_falls_back(wor
     assert work.c.post(p, json={"question": "今年的 PCI 是多少？"}).status_code == 422
     assert work.c.post(p, json={"question": "今年原表在哪？"}).status_code in {409, 422}
     assert ok(work.c.post(p, json={"question": "前年的 PCI 是多少？"}))["mean"] == 0
+
+
+def test_one_character_direction_does_not_turn_history_into_a_new_read(work):
+    up = ROW.replace("上行", "上").replace(",88", ",80")
+    down = ROW.replace("上行", "下").replace(",88", ",60")
+    path = root(ok(work.confirm(work.ready(up, down))))
+    for raw, score in (("上", 80), ("下", 60)):
+        q = ok(work.c.post(path + "/query", json={"direction": raw}))
+        assert q["mean"] == score
+        for question in ("上次的 PCI 是多少？", "上一轮的 PCI 是多少？", f"上次{raw}行的 PCI 是多少？"):
+            saved = ok(work.c.post(path + "/query", json={"question": question}))
+            assert saved["mean"] == score and saved["run_id"] == q["run_id"]
+            assert saved["scope"] == q["scope"] and saved["actions"] == ["F1"]
+        direct = ok(work.c.post(path + "/query", json={"question": f"查{raw}行的 PCI", "direction": raw}))
+        assert direct["mean"] == score and direct["actions"] == ["B1"]
+    assert ok(work.c.get(path + "/history"))["total"] == 4
+    wrong = work.c.post(path + "/query", json={"question": "上次上行的 PCI 是多少？"})
+    assert wrong.status_code in {409, 422}
+    assert ok(work.c.get(path + "/history"))["total"] == 4
+
+
+def test_history_never_rewrites_intent_from_an_imported_direction_label(work):
+    rows = [ROW.replace("上行", "上次"), OTHER.replace("上行", "下行")]
+    path = root(ok(work.confirm(work.ready(*rows))))
+    q = ok(work.c.post(path + "/query", json={"direction": "上次"}))
+    replay = ok(work.c.post(path + "/query", json={"question": "上次的 PCI 是多少？"}))
+    assert replay["run_id"] == q["run_id"] and replay["actions"] == ["F1"]
+    assert replay["mean"] == 88 and ok(work.c.get(path + "/history"))["total"] == 1
+
+
+def test_up_and_down_direction_selectors_remain_distinct_for_history(work):
+    path = root(ok(work.confirm(work.ready(ROW, ROW.replace("上行", "下行").replace(",88", ",60")))))
+    for label, score in (("上行", 88), ("下行", 60)):
+        bound = {"direction": label, "question": f"查{label}的 PCI"}
+        q = ok(work.c.post(path + "/query", json=bound))
+        assert q["mean"] == score and q["actions"] == ["B1"]
+        replay = ok(work.c.post(path + "/query", json={"question": f"上次{label}的 PCI 是多少？"}))
+        assert replay["run_id"] == q["run_id"] and replay["mean"] == score
+        assert replay["actions"] == ["F1"]
+    assert ok(work.c.get(path + "/history"))["total"] == 2

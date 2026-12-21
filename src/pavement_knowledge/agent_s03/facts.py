@@ -56,11 +56,21 @@ def _station(metres):
     return f"K{km}+{m:03}"
 
 
-def _unit(f):
+def _direction_term(raw):
+    # A sheet may contain short codes or words from the query vocabulary.
+    # Only explicit direction expressions may participate in text matching.
+    if raw in {"上", "下"}:
+        return raw + "行"
+    if raw in {"上行", "下行"}:
+        return raw
+    return f"{raw}方向" if raw else "方向未分"
+
+
+def _unit(f, *, direction_bound):
     return dict(
         id=f["id"],
         station=_station(f["start_m"]) + "至" + _station(f["end_m"]),
-        direction=f["direction"] or "方向未分",
+        direction="已选方向" if direction_bound else _direction_term(f["direction"]),
         lane=f["lane"] or "",
     )
 
@@ -172,14 +182,15 @@ def _plan(question, project, version, available, prior, scope, model):
         raise Problem(422, "当前范围没有对应的标准 PCI 记录。")
     # S02 expects a station when a bare direction changes the unit. If the
     # direction is already fixed by a structured selector, validate it here.
-    directions = {"上行", "下行"} | {f["direction"] for f in available if f["direction"]}
-    explicit = [d for d in directions if d in text]
-    if any(not any(f["direction"] == d for f in candidates) for d in explicit):
+    directions = {"上行", "下行"} | {_direction_term(f["direction"]) for f in available}
+    explicit = {d for d in directions if d in text}
+    if explicit - {_direction_term(f["direction"]) for f in candidates}:
         raise Problem(422, "问题中的方向与已选范围不符，请核对路段。")
-    if bound.get("direction") in explicit:
-        text = text.replace(bound["direction"], "")
+    # A bound direction has already filtered the rows. Do not ask S02 to
+    # infer it again, and never alter the question using an imported label.
+    direction_bound = "direction" in bound
     context = dict(
-        units=[_unit(f) for f in candidates],
+        units=[_unit(f, direction_bound=direction_bound) for f in candidates],
         unit_id=bound.get("fact_id", "all"),
         has_fact=bool(prior),
         has_history=bool(prior),
@@ -189,7 +200,8 @@ def _plan(question, project, version, available, prior, scope, model):
         route=bound.get("route"),
         session_id=project + "/" + str(version),
     )
-    plan = planner.plan(text, context=context, allowed=("B1", "B4", "F1"), model=model)
+    allowed = ("B4", "F1") if historical else ("B1", "B4", "F1")
+    plan = planner.plan(text, context=context, allowed=allowed, model=model)
     if not plan["actions"] or plan["kind"] not in {"fact", "steps"}:
         raise Problem(422, plan["clarification"] or "请只查询 PCI、原格或已核验的工作步骤。")
     if plan["actions"][0] != "B1":
