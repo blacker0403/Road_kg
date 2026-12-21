@@ -33,12 +33,40 @@ function notify(message, retry) {
 function progress(text) {
   $("progress").textContent = text;
 }
+// Never leave an actionable form bound to a destination whose status is unknown.
+function uncertain() {
+  screen("等待重连", [], box("stack", title("请重读正式状态"),
+    muted("上次操作的结果尚未核实，重连后将读取本机记录。")), [],
+    [button("重读正式状态", reconnect, "primary")]);
+  notify("暂时无法确认本次操作结果。");
+}
+
+function restoreFocus(active, previousSheet) {
+  if ($("source").open) return;
+  if (active?.isConnected && active !== document.body) {
+    active.focus({preventScroll:true});
+    return;
+  }
+  const label = active?.getAttribute("aria-label");
+  if (previousSheet && previousSheet === selected && label) {
+    const field = [...$("body").querySelectorAll(".review :enabled[aria-label]")]
+      .find(node => node.tagName === active.tagName && node.getAttribute("aria-label") === label);
+    if (field) {
+      field.focus({preventScroll:true});
+      field.scrollIntoView({block:"nearest", inline:"nearest"});
+      return;
+    }
+  }
+  $("body").focus({preventScroll:true});
+}
+
 // A single outstanding action owns the view. A refresh only reads persisted state.
 async function run(message, action, recoverDraft = false) {
   if (busy) return;
   busy = true;
   closePanel();
-  const active = document.activeElement;
+  const active = document.activeElement, previousSheet = selected;
+  const priorReceipt = draft?.status === "published" ? draft.draft_id : null;
   const controls = document.querySelectorAll("#shell :is(button,input,select):enabled");
   controls.forEach(control => {control.disabled = true;});
   $("shell").inert = true;
@@ -51,22 +79,27 @@ async function run(message, action, recoverDraft = false) {
     if (recoverDraft && draft) {
       try {
         await reopen(draft.draft_id);
-        if (draft.status === "published") return;
+        if (draft.status === "published") {
+          if (draft.draft_id === priorReceipt) {
+            notify(cause + " 未能读取恢复草稿。当前显示原版本回执，请从导入页核对未完成的草稿。");
+          }
+          return;
+        }
         notify(cause + (draft.status === "active" ? " 草稿尚未入库，请修正后重新预检。" : ""));
         return;
       } catch {
-        $("actions").replaceChildren(button("重读正式状态", reconnect, "primary"));
-        notify("暂时无法确认本次操作结果。请重读正式状态。");
+        uncertain();
         return;
       }
     }
-    notify(cause, reconnect);
+    if (recoverDraft && !err.status) uncertain();
+    else notify(cause, reconnect);
   } finally {
     progress("");
     busy = false;
     $("shell").inert = false;
     controls.forEach(control => {if (control.isConnected) control.disabled = false;});
-    if (active?.isConnected && active !== document.body && !$("source").open) active.focus({preventScroll:true});
+    restoreFocus(active, previousSheet);
   }
 }
 
@@ -96,6 +129,7 @@ function screen(stage, nav, content, details, actions = []) {
   $("details").oninput = null;
   $("details").replaceChildren(...details.filter(Boolean));
   $("actions").replaceChildren(...actions.filter(Boolean));
+  if (!busy) $("body").focus({preventScroll:true});
   $("notice").replaceChildren();
 }
 function reset() {

@@ -21,7 +21,8 @@ export const field = (name, attrs = {}) => el("input", {"aria-label":name, ...at
 export const label = (name, control) => el("label", {}, name, control);
 export const fold = (name, ...children) => el("details", {}, el("summary", {}, name), ...children);
 export const format = time => new Date(time).toLocaleString("zh-CN", {hour12:false});
-export const show = value => value === null || value === undefined ? "未提供" : value === "" ? "空白" : String(value);
+// A physical Excel cell with no content is null. Suppressed cells are never sent here.
+export const show = value => value === undefined ? "未提供" : value === null || value === "" ? "空白" : String(value);
 export const station = m => "K" + Math.floor(m / 1000) + "+" + String(Math.floor(m % 1000)).padStart(3, "0")
   + (m % 1 ? String(Number((m % 1).toFixed(6))).slice(1) : "");
 export const extent = (a,b) => station(a) + " – " + station(b);

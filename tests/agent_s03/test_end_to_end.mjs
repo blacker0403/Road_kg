@@ -190,6 +190,11 @@ book.save(sys.argv[1])
   await click(p, "查询本版实测");
   await see(p, "92.00 分");
   await click(p, "查看版本 1");
+  await p.route("**/api/s03/drafts", route => route.abort("connectionreset"), {times:1});
+  await click(p, "恢复此版");
+  await p.getByRole("alert").filter({hasText:/恢复草稿/}).waitFor();
+  assert.equal((await catalog()).projects[0].head, 2);
+  assert.equal(await button(p, "确认恢复").count(), 0);
   await click(p, "恢复此版");
   await button(p, "确认恢复").waitFor();
   assert.equal((await catalog()).projects[0].head, 2);
@@ -247,4 +252,90 @@ test("同结构批用保留锁定表，过期后必须重检，失败的确认�
   await click(p, "确认入库");
   await see(p, "入库回执");
   assert.equal((await catalog()).projects[0].head, 1);
+});
+
+test("首次原件和重读均失败时，禁止在旧草稿上改选另一个项目", async t => {
+  const {page:p, dir, catalog} = await start(t);
+  const path = join(dir,"一段.csv");
+  await writeFile(path, [header,row].join("\n"));
+  await p.route("**/files?*", route => route.abort("connectionreset"), {times:1});
+  await p.route("**/bootstrap", route => route.abort("connectionreset"), {times:1});
+  await load(p, path);
+  await button(p, "重读正式状态").waitFor();
+  const stale = p.locator('select[aria-label="导入到"]:enabled, input[aria-label="选择原始检测表"]:enabled');
+  assert.equal(await stale.count(), 0);
+  const old = (await catalog()).drafts[0];
+  await click(p, "重读正式状态");
+  await see(p, "请添加原始检测表");
+  await click(p, "返回导入页");
+  await p.getByLabel("项目名称").fill("第二个项目");
+  const request = p.waitForRequest(r => r.url().includes("/files?"));
+  await load(p, path);
+  assert.ok(!(await request).url().includes(old.draft_id));
+  await click(p, "全量预检");
+  await click(p, "确认入库");
+  await see(p, "入库回执");
+  assert.deepEqual((await catalog()).projects.map(x => x.name), ["第二个项目"]);
+});
+
+test("单端表头单位允许补齐，不能选与已知端冲突的单位", async t => {
+  const {page:p, dir} = await start(t);
+  const path = join(dir, "单端单位.csv");
+  await writeFile(path, [header.replace("终点(m)", "终点"), row].join("\n"));
+  await load(p, path);
+  const unit = p.getByLabel("桩号单位", {exact:true});
+  await unit.waitFor();
+  assert.ok(await unit.isEnabled());
+  assert.equal(await unit.locator('option[value="km"]:not(:disabled)').count(), 0);
+  await unit.selectOption("m");
+  await click(p, "全量预检");
+  await see(p, "新增实测 1");
+  await see(p, "有效覆盖 0.1 km");
+});
+
+test("键盘改映射后保持原列焦点和可见位置", async t => {
+  const {page:p, dir} = await start(t,390);
+  const path = join(dir, "连续复核.csv");
+  await writeFile(path, [header.replace("标准PCI","破损评分"),row].join("\n"));
+  await load(p, path);
+  const target = p.getByLabel("破损评分的目标字段");
+  await target.focus();
+  await target.selectOption("pci_standard_t");
+  await see(p, "已人工核对映射");
+  assert.equal(await target.evaluate(node => document.activeElement === node), true);
+  await p.keyboard.press("Tab");
+  assert.ok(await p.getByLabel("排除原表行号").evaluate(node => document.activeElement === node));
+});
+
+test("Excel 的空白、未提供、未检测、实测零和非沥青隐藏值各自保留", async t => {
+  const {page:p, dir} = await start(t);
+  const path = join(dir, "缺测分类.xlsx");
+  execFileSync(python, ["-B","-c", `
+import sys
+from openpyxl import Workbook
+book=Workbook()
+sheet=book.active
+sheet.title="检测"
+sheet.append(sys.argv[2].split(","))
+for i,score in enumerate([None,"未提供","未检测",0,78.65]):
+    sheet.append(["G1","上行",1,12000+i*100,12100+i*100,2025,"水泥" if i==4 else "沥青",score])
+book.save(sys.argv[1])
+`, path,header]);
+  await load(p, path);
+  await click(p, "全量预检");
+  await see(p, "排除 1");
+  assert.doesNotMatch(await p.locator("body").innerText(), /78\.65|H6\s*(空白|未提供)/);
+  await click(p, "确认入库");
+  await click(p, "查询本版实测");
+  await see(p, "0.00 分");
+  for (const [cell, expected] of [["H2","空白"],["H3","未提供"],["H4","未检测"],["H5","0"]]) {
+    const link = p.getByRole("button", {name:new RegExp("缺测分类.*" + cell)});
+    assert.match(await link.innerText(), new RegExp(cell + "\\s+" + expected));
+    await link.click();
+    const modal = p.getByRole("dialog");
+    await modal.waitFor();
+    assert.match(await modal.locator(".answer").innerText(), new RegExp("标准PCI\\s+" + expected));
+    assert.equal(await modal.locator("tr").filter({hasText:"标准PCI"}).locator("td").last().innerText(), expected);
+    await p.keyboard.press("Escape");
+  }
 });

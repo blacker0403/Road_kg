@@ -21,8 +21,15 @@ export function inventory(draft, current, open) {
 
 function controls(sheet, edit) {
   const locked = sheet.locked;
-  const unit = picker("桩号单位", {"":sheet.unit_hint || "待指定", m:"米", km:"千米"}, sheet.stake_unit || "",
-    e => edit(sheet, {stake_unit:e.target.value || null}), locked || Object.values(sheet.units).some(Boolean));
+  const headers = Object.values(sheet.units);
+  const fixed = new Set(headers.filter(Boolean));
+  const complete = headers.length === 2 && headers.every(Boolean);
+  const options = {"":sheet.unit_hint || (complete ? "按原表" : "待指定")};
+  for (const [key,name] of Object.entries({m:"米", km:"千米"})) {
+    if (!fixed.size || fixed.has(key)) options[key] = name;
+  }
+  const unit = picker("桩号单位", options, sheet.stake_unit || "",
+    e => edit(sheet, {stake_unit:e.target.value || null}), locked || complete);
   const hasYear = Object.values(sheet.mapping).some(v => ["as_of_year","survey_date"].includes(v));
   const year = field("整表检测年", {type:"number", min:1900, max:2099, value:sheet.year ?? "", placeholder:"年份",
     disabled:locked, onchange:e => edit(sheet, {year:e.target.value ? Number(e.target.value) : null})});
@@ -82,7 +89,7 @@ export function reviewSheet(draft, sheet, fields, edit) {
     muted([sheet.sheet_name && sheet.name, sheet.selectable && years(sheet), rowCount(sheet),
       sheet.range_m?.length === 2 && extent(...sheet.range_m)].filter(Boolean).join("　")),
     sheet.selectable && controls(sheet, edit),
-    sheet.issues.length > 0 && (checked ? fold("盘点时的提示", sheet.issues.map(text => el("p", {}, text)))
+    sheet.issues.length > 0 && (checked || sheet.manual_unit ? fold("盘点时的提示", sheet.issues.map(text => el("p", {}, text)))
       : box("hint", sheet.issues.map(text => el("p", {}, text)))),
     analysis && box("advice", bold(analysisStatus[analysis.status]), analysis.role && "　" + analysis.role,
       analysis.review && "　" + analysis.review, draft.analysis.fallback && "　可手动核对"),
