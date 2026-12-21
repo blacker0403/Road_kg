@@ -230,12 +230,16 @@ class ToolReceipt(Strict):
     error: ToolError | None = None
 
 
+GateCode = Literal["invalid_delivery_json", "horizon_unsupported", "missing_artifact", "authority", "level_mismatch"]
+
+
 class TurnResult(Strict):
     answer: str
     delivery_status: Literal["complete", "partial", "incomplete"]
     state: SessionState
     receipts: list[ToolReceipt] = []
     gate_failures: list[str] = []
+    gate_codes: list[GateCode] = []
 
 
 class ToolSpec(Strict):

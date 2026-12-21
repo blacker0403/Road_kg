@@ -7,6 +7,7 @@ from html import unescape
 from http.client import HTTPException
 import json
 from pathlib import Path
+import re
 from time import monotonic
 from typing import Protocol
 from unicodedata import normalize
@@ -15,6 +16,7 @@ from ..agent_v5.orchestration_v5_4.privacy import PRIVATE_KEYS, _CREDENTIAL, _PA
 from ..agent_v5.orchestration_v5_5 import private_qwen as qwen
 from ..agent_v5.orchestration_v5_5.private_qwen import Endpoint, InferenceError, MODEL, PrivateQwen, database
 from .guardrails import continue_forecast, horizon_in, requested, view_only
+from .observability import CallUsage
 from .schemas import FieldSlice, ToolReceipt, real_request, split_handoff
 
 
@@ -35,10 +37,6 @@ _LOCAL = {"source_record_id", "source_locator", "source_file", "source_id", "sou
           "excerpt", "row_json", "fact_ids", "fact_id", "row_key", "detail_id", "derived_chunk"}
 _LOCAL |= {key + "s" for key in _LOCAL}
 _PRIVATE_FIELDS = PRIVATE_KEYS | _LOCAL
-_AGGREGATES = {"route", "section", "direction", "lane", "year", "segment_id", "state", "metric",
-               "score_version", "total", "count", "mean", "min", "max", "observed", "missing",
-               "missing_count", "state_counts", "quality_blocked_excluded", "raw_observed_count"}
-
 _ROAD_KEYS = {"route", "route_id", "section", "year", "evaluation_year", "as_of_year", "segment_id",
               "direction", "lane", "start_m", "end_m", "路线", "路线编码", "路段", "检测年", "年份", "车道"}
 _SCORES = {"pqi", "pci", "pci_standard", "标准pci", "rqi", "rdi", "sri", "pbi", "pwi", "pssi", "mqi"}
@@ -87,43 +85,124 @@ def _pasted_table(text):
     return False
 
 
-def _derived(value):
-    if isinstance(value, dict):
-        return {k: _derived(v) for k, v in value.items() if k.casefold() not in _LOCAL}
-    if isinstance(value, list):
-        return [_derived(v) for v in value]
-    return value
+# A leaf is scalar, a tuple denotes a list of leaves, and a mapping names its
+# only public descendants. Dynamic keys are reserved for per-version summaries.
+def _fields(names):
+    return dict.fromkeys(names.split())
+
+
+_COUNTS = _fields("observed observed_zero missing_not_tested not_provided blank conflict not_available_at_origin "
+                  "non_asphalt_excluded quality_blocked_excluded unavailable missing invalid")
+_STATS = _fields("count mean min max total observed missing missing_count raw_observed_count quality_blocked_excluded")
+_STATS["state_counts"] = _COUNTS
+_LOC = _fields("route section direction lane start_m end_m segment_id source_year")
+_GENERAL = _fields("as_of_year total_segments non_asphalt_excluded quality_blocked_excluded")
+_PLAN = _fields("algorithm available_sections budget_yuan decay_model demand_count effective_budget_yuan "
+                "forecast_backed horizon_years issue library_years metric model monitored_count plan_level "
+                "price_basis priority_rule requested_budget_yuan requested_horizon scheduled_sections selected_available "
+                "solver_status spend_yuan strategy total_yuan requested_metric requested_strategy weight_regime")
+_METRICS = {
+    "inventory": _GENERAL | _fields("data_version parameter_version project_non_asphalt_excluded raw_observed_count "
+        "record_count scoped_exclusions") | dict(state_counts=_COUNTS, years=(), versions=(), directions=(),
+                                                lanes=(), routes=(), sections=()),
+    "measured_query": _STATS | dict(record_count=None, group_by=(), by_score_version={"*": _STATS}),
+    "normative_refs": _fields("verified_anchors"),
+    "cell_trace": _fields("verified_count"),
+    "readiness": _GENERAL | _fields("adjacent_pairs baseline_segments") | dict(
+        levels=_fields("L1 L2 L3"), missing=(), parameter_status=_fields("budget_available width_m project_unit_prices")),
+    "forecast": _GENERAL | _fields("availability decay_model forecastable_segments horizon_years missing_baseline_segments "
+                                 "model valid_values"),
+    "plan": _GENERAL | _PLAN | dict(counts=_fields("储备 待核 拟安排"), support=_fields("projected_units score_units")),
+    "screening": _GENERAL | _fields("candidate_count treatment_id voi_budget_yuan voi_objective spent_yuan") | dict(
+        triage=_fields("rehab_review_queue preventive_candidate verify_baseline routine_monitoring")),
+    "comparison": _fields("scenario_count"),
+    None: _fields("skill_id reference"),
+}
+_PACKAGES = _fields("package package_id segment_id objective cost_yuan spent_yuan")
+_ITEMS = {
+    "forecast": _fields("year pci pci_min pci_max"),
+    "screening": _fields("treatment_id region Bel Pl") | dict(min_verification_set=()),
+    "plan": _fields("year method method_id treatment_id cost_yuan estimate_yuan category status benefit score"),
+}
+_DELTA = _GENERAL | _PLAN | _fields("valid_values forecastable_segments candidate_count spent_yuan voi_objective")
+_PREVIEW = {
+    "inventory": _fields("rows selected record_count total_segments") | dict(years=(), routes=(), state_counts=_COUNTS),
+    "measured_query": _STATS | _fields("route section direction lane year segment_id state metric score_version"),
+    "cell_trace": _fields("index verified status mismatch_reason count"),
+    "normative_refs": _fields("standard_code clause_id clause_number clause_title review_status anchor_verified valid_from kind")
+                      | dict(tags=()),
+    "readiness": _LOC | _fields("adjacent_pairs baseline_available reason"),
+    "forecast": _LOC | _fields("as_of_year knowledge_kind adjacent_pairs reason") | dict(yearly=(_ITEMS["forecast"],)),
+    "plan": _LOC | _fields("L2 L3 allocated_yuan area_m2 category comparable_count comparison_year condition_ranking "
+        "construction_section demand_year estimate_yuan level method method_id priority_rank status technical_count year")
+        | dict(options=(_ITEMS["plan"],), pending=(), orders=(_PACKAGES,), selected_packages=(_PACKAGES,)),
+    "screening": _LOC | _fields("L1 L2 L3 candidate_state") | dict(
+        indicator_sources=dict.fromkeys("PCI PQI RQI RDI SRI PBI PWI PSSI".split(), {"state": None}),
+        missing_indicators=(), conflicting_indicators=(), voi_ranking=(_PACKAGES,),
+        treatments=(_ITEMS["screening"],), selected_packages=(_PACKAGES,)),
+    "comparison": _fields("baseline alternative note parameter delta_parameter") | dict(
+        changed_constraints=(), delta=_DELTA, sensitivity=_DELTA),
+    None: _fields("text"),
+}
+for _kind, _items in _ITEMS.items():
+    _PREVIEW[_kind]["field_slice"] = dict(field=None, offset=None, total=None, items=(_items,))
+
+_ISSUES = set("lineage_unavailable quality_blocked_excluded missing_baseline ambiguous_baseline not_available_at_origin "
+              "no_model_support no_adjacent_pair original_unavailable annual_only metric_mismatch strategy_mismatch "
+              "projected_units_gap score_units_gap strategy_unavailable planning_gap no_eligible_sections".split())
+
+
+def receipt_fields(receipt):
+    kind = receipt.artifact_kind
+    preview = _PREVIEW.get(kind, {})
+    if (kind == "measured_query" and not receipt.metrics.get("group_by")) or (
+            kind is None and receipt.tool_name != "load_skill"):
+        preview = {}
+    return _METRICS.get(kind, {}), preview | _fields("artifact_row_index _omitted_fields")
+
+
+def _project(value, fields):
+    if isinstance(fields, tuple):
+        return [_project(v, fields[0] if fields else None) for v in value] if isinstance(value, list) else []
+    if isinstance(fields, dict):
+        if not isinstance(value, dict):
+            return {}
+        return {k: _project(v, fields.get(k, fields.get("*"))) for k, v in value.items()
+                if k in fields or "*" in fields and k.casefold() not in _PRIVATE_FIELDS}
+    return None if isinstance(value, (dict, list)) else value
 
 
 def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
-    """Idempotent projection. Full evidence and solver workorders stay in the artifact store."""
-    data = _derived(receipt.model_dump(mode="json"))
-    data["provenance"] = []
-    kind = receipt.artifact_kind
-    allowed = None
-    if kind == "measured_query":
-        allowed = _AGGREGATES if receipt.metrics.get("group_by") else set()
-    elif kind == "normative_refs":
-        allowed = {"standard_code", "clause_id", "clause_number", "clause_title", "review_status",
-                   "anchor_verified", "tags", "valid_from", "kind"}
-    elif kind == "inventory":
-        allowed = {"rows", "selected", "years", "routes", "state_counts", "record_count", "total_segments"}
-    elif kind == "cell_trace":
-        allowed = {"index", "verified", "status", "mismatch_reason", "count"}
-        offset = receipt.pagination.offset if receipt.pagination else 0
-        for index, row in enumerate(data["preview"], offset):
+    """Idempotent public view. The local artifact retains the original records and locators."""
+    metrics, preview = receipt_fields(receipt)
+    rows = [_project(row, preview) for row in receipt.preview]
+    for index, row in enumerate(rows, receipt.pagination.offset if receipt.pagination else 0):
+        if receipt.artifact_kind == "cell_trace":
             row.setdefault("index", index)
-    if allowed is not None:
-        allowed = allowed | {"artifact_row_index"}
-        data["preview"] = [{k: v for k, v in row.items() if k in allowed} for row in data["preview"]]
-    for row in data["preview"]:
         if "field_slice" in row:
             part = FieldSlice.model_validate(row["field_slice"])
-            if (part.field != {"screening": "treatments", "plan": "options", "forecast": "yearly"}.get(kind)
-                    or kind != "forecast" and _measurement_table(part.items)):
+            if part.field != {"screening": "treatments", "plan": "options", "forecast": "yearly"}.get(receipt.artifact_kind):
                 raise ValueError("明细分片与成果类型不匹配")
-    data["preview"] = [row for row in data["preview"] if row]
+    data = receipt.model_dump(mode="json")
+    data.update(metrics=_project(receipt.metrics, metrics), preview=[r for r in rows if r], provenance=[],
+                issues=[dict(code=i.code, message=i.code) for i in receipt.issues if i.code in _ISSUES])
     return ToolReceipt.model_validate(data)
+
+
+# Host identifiers only. User request bodies never go through this mask.
+_HOST_ID = re.compile(r"(?<![A-Za-z0-9_])(?:art_[a-f0-9]{16}|call_[A-Za-z0-9_-]{16,64}|"
+                      r"[a-f0-9]{24}|[a-f0-9]{32}|[a-f0-9]{64})(?![A-Za-z0-9_])")
+
+
+def _host_private(value):
+    if isinstance(value, dict):
+        return any(not isinstance(k, str) or normalize("NFKC", k).casefold() in PRIVATE_KEYS
+                   or _host_private(k) or _host_private(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_host_private(v) for v in value)
+    if isinstance(value, str):
+        return private_payload(_HOST_ID.sub("HOST_ID", value))
+    return private_payload(value)
 
 
 def _private_assistant(value, secret):
@@ -138,7 +217,8 @@ def _private_assistant(value, secret):
     if not isinstance(value, str):
         return False
     text = normalize("NFKC", value)
-    if (secret and secret in value) or any(p.search(text) for p in (_CREDENTIAL, _PII, _PATH, _RAW)):
+    if ((secret and secret in value) or _PII.search(_HOST_ID.sub("ID", text))
+            or any(p.search(text) for p in (_CREDENTIAL, _PATH, _RAW))):
         return True
     if value.lstrip().startswith(("{", "[")):
         try:
@@ -160,9 +240,9 @@ def _check_egress(messages, secret=None):
             try:
                 card, request = split_handoff(content)
                 body, _, status = request.partition("</user_request>")
-                value = [unescape(body.removeprefix("<user_request>")), unescape(status)]
+                value = [unescape(body.removeprefix("<user_request>")), _HOST_ID.sub("ID", unescape(status))]
                 decisions = card.pop("decisions", [])
-                if _pasted_table(value[0]) or _private_assistant(decisions, secret) or private_payload(card):
+                if _pasted_table(value[0]) or _private_assistant(decisions, secret) or _host_private(card):
                     raise InferenceError("privacy")
             except (ValueError, RecursionError):
                 raise InferenceError("privacy") from None
@@ -171,9 +251,9 @@ def _check_egress(messages, secret=None):
         elif msg["role"] == "tool":
             try:
                 value, end = json.JSONDecoder(object_pairs_hook=qwen._unique).raw_decode(content)
-                if not isinstance(value, dict) or private_payload(content[end:]):
+                if not isinstance(value, dict) or _host_private(content[end:]):
                     raise InferenceError("privacy")
-                if "artifact_kind" in value:
+                if value != {"ok": True}:
                     receipt = ToolReceipt.model_validate(value)
                     if sanitize_receipt_for_egress(receipt) != receipt:
                         raise InferenceError("privacy")
@@ -188,7 +268,8 @@ def _check_egress(messages, secret=None):
             continue
         else:
             continue
-        if private_payload(value) or secret and secret.encode() in wire_bytes(value):
+        if (private_payload(value) if msg["role"] == "user" else _host_private(value)) or (
+                secret and secret.encode() in wire_bytes(value)):
             raise InferenceError("privacy")
 
 
@@ -216,23 +297,27 @@ def _assistant(choice):
 class IntranetQwenTransport(PrivateQwen):
     """One atomic reservation per physical request, including timeouts and invalid replies."""
 
-    def __init__(self, state_dir, *, session_id="cli", max_calls=12, surge=False, thinking=True, endpoint=None):
+    def __init__(self, state_dir, *, session_id="cli", max_calls=12, surge=False, thinking=True, endpoint=None,
+                 flags=None, ledger_scope="agent-v6-stage1"):
         super().__init__(Path(state_dir) / "v6_qwen.sqlite3", endpoint or Endpoint.load(surge=surge),
-                         max_calls=max_calls, scope="agent-v6-stage1")
+                         max_calls=max_calls, scope=ledger_scope)
         self.session_hash = sha256(session_id.encode()).hexdigest()
-        self.thinking = thinking
+        self.thinking = flags.enable_thinking if flags else thinking
+        self.parallel_tool_calls = flags.enable_parallel_tool_calls if flags else True
+        self.last_usage = CallUsage(model=MODEL)
         self.turn_index = None
 
     def check_egress(self, messages):
         _check_egress(messages, self.endpoint.secret)
 
     def complete(self, messages, tools):
+        self.last_usage = CallUsage(model=MODEL)
         self.check_egress(messages)
         body = wire_bytes(dict(model=MODEL, stream=False, temperature=0, max_tokens=4096,
                                thinking={"type": "enabled" if self.thinking else "disabled"},
                                reasoning_effort="medium" if self.thinking else "none",
                                chat_template_kwargs={"preserve_reasoning": True},
-                               tools=tools, tool_choice="auto", parallel_tool_calls=True, messages=messages))
+                               tools=tools, tool_choice="auto", parallel_tool_calls=self.parallel_tool_calls, messages=messages))
         if self.endpoint.secret.encode() in body:
             raise InferenceError("privacy")
         turn = self.turn_index or sum(m["role"] == "user" and not (m.get("content") or "").startswith("<delivery_check>")
@@ -269,6 +354,7 @@ class IntranetQwenTransport(PrivateQwen):
             outcome = "transport" if isinstance(exc, (OSError, HTTPException)) else "invalid"
             raise InferenceError(outcome) from None
         finally:
+            self.last_usage = CallUsage.from_native(usage, MODEL, finish or outcome, (monotonic()-started)*1000)
             counts = [v if type(v := usage.get(k)) is int and 0 <= v <= 10_000_000 else None
                       for k in ("prompt_tokens", "completion_tokens", "total_tokens")]
             with database(self.path) as db:
@@ -300,20 +386,37 @@ class DeepSeekTransport:
 class OfflineMockTransport:
     """Replay scripted assistant messages or run a deterministic local S01 demonstration."""
 
-    def __init__(self, script=None):
+    def __init__(self, script=None, *, private=False, flags=None):
         self.script = _demo if script is None else script if callable(script) else iter(script)
         self.requests: list[dict] = []
+        self.private = private
+        self.thinking = flags.enable_thinking if flags else True
+        self.parallel_tool_calls = flags.enable_parallel_tool_calls if flags else True
+        self.last_usage = CallUsage(model="offline", estimated=True)
 
     def check_egress(self, messages):
-        pass
+        if self.private:
+            _check_egress(messages)
 
     def complete(self, messages, tools):
-        self.requests.append(deepcopy(dict(messages=messages, tools=tools)))
+        start = monotonic()
+        self.check_egress(messages)
+        self.requests.append(deepcopy(dict(messages=messages, tools=tools, thinking=self.thinking,
+                                           parallel_tool_calls=self.parallel_tool_calls)))
+        prompt = (len(wire_bytes([tools, messages])) + 1) // 2
+        self.last_usage = CallUsage(model="offline", estimated=True, prompt_tokens=prompt, total_tokens=prompt)
         try:
             reply = self.script(messages, tools) if callable(self.script) else next(self.script)
         except StopIteration:
             raise InferenceError("offline_exhausted") from None
-        return {"role": "assistant", **deepcopy(reply)}
+        message = {"role": "assistant", **deepcopy(reply)}
+        if not self.thinking:
+            message.pop("reasoning_content", None)
+        completion = (len(wire_bytes(message)) + 1) // 2
+        self.last_usage = CallUsage(model="offline", estimated=True, prompt_tokens=prompt,
+            completion_tokens=completion, total_tokens=prompt+completion, latency_ms=(monotonic()-start)*1000,
+            finish_reason="tool_calls" if message.get("tool_calls") else "stop")
+        return message
 
 
 def _demo(messages, tools):

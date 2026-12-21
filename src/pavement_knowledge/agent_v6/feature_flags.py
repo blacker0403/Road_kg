@@ -1,0 +1,71 @@
+"""Immutable experimental conditions. The normal prefix is byte-compatible with Stage 1."""
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from pathlib import Path
+from typing import Literal
+
+from pydantic import ConfigDict
+
+from .schemas import Strict, canonical
+from .skills import CONFIG_DIR
+
+
+class FeatureFlags(Strict):
+    model_config = ConfigDict(frozen=True)
+    enable_skills: bool = True
+    enable_status_bar: bool = True
+    enable_compaction: bool = True
+    enable_completion_gate: bool = True
+    enable_parallel_tool_calls: bool = True
+    enable_thinking: bool = True
+    enable_langsmith: bool = False
+    prompt_variant: Literal["default", "compact"] = "default"
+
+    @property
+    def flags_sha256(self):
+        return sha256(canonical(self.model_dump()).encode()).hexdigest()
+
+    @classmethod
+    def parse(cls, value=None, *, langsmith=False):
+        if value is None:
+            flags = cls()
+        else:
+            text = value if value.lstrip().startswith("{") else Path(value).read_text(encoding="utf-8")
+            flags = cls.model_validate_json(text)
+        return flags.model_copy(update={"enable_langsmith": True}) if langsmith else flags
+
+    def ablate(self, key):
+        if key == "prompt_variant":
+            return self.model_copy(update={key: "compact" if self.prompt_variant == "default" else "default"})
+        if key not in type(self).model_fields or not getattr(self, key):
+            raise ValueError("消融须指定已启用的特性")
+        return self.model_copy(update={key: False})
+
+
+@dataclass(frozen=True)
+class PromptSnapshot:
+    system_prompt: str
+    prefix_bytes: bytes
+    prompt_sha256: str
+    prefix_sha256: str
+    flags_sha256: str
+
+    @property
+    def tools(self):
+        return json.loads(self.prefix_bytes)[1]
+
+
+def render_prompt_snapshot(flags: FeatureFlags, skills, tools) -> PromptSnapshot:
+    from .transport import wire_bytes
+    path = "system_prompt.md" if flags.prompt_variant == "default" else "prompts/compact.md"
+    prompt = (CONFIG_DIR / path).read_text(encoding="utf-8").rstrip()
+    if flags.enable_skills:
+        catalog = sorted(skills.catalog(), key=lambda s: s["skill_id"])
+        prompt += "\n<skill_catalog>" + canonical(catalog) + "</skill_catalog>"
+    else:
+        tools = [t for t in tools if t.get("function", t).get("name") != "load_skill"]
+        prompt = prompt.replace("，按需 load_skill", "")
+    prefix = wire_bytes([{"role": "system", "content": prompt}, tools])
+    return PromptSnapshot(prompt, prefix, sha256(prompt.encode()).hexdigest(),
+                          sha256(prefix).hexdigest(), flags.flags_sha256)

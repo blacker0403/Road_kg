@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from .schemas import ARTIFACT_REF, ArtifactID, Strict, ToolError, ToolReceipt, canonical
+from .schemas import ARTIFACT_REF, ArtifactID, GateCode, Strict, ToolError, ToolReceipt, canonical
 
 
 def untrusted_source(text, source_id, kind):
@@ -53,6 +53,14 @@ class Delivery(Strict):
     plan_level: Literal["L1", "L2", "L3"] | None = None
     horizon_years: int | None = Field(None, ge=1, le=5)
     operation: Literal["read_only"] = "read_only"
+    approval_status: Literal["unconfirmed"] | None = None
+    field_meanings: dict[Literal["start_m"], Literal["start_stake_m"]] = {}
+    score_version_means: dict[str, float] | None = None
+    budget_yuan: float | None = Field(None, ge=0)
+    strategy: str | None = None
+    spend_yuan: float | None = Field(None, ge=0)
+    sensitivity: dict[str, float] | None = None
+    comparison_mode: Literal["single_factor", "multi_factor", "unavailable"] | None = None
 
     @classmethod
     def parse(cls, content):
@@ -96,9 +104,9 @@ def requested(text):
 def _asserts_write(clause):
     # Compatibility for plain text clients. Authority itself is fixed by Delivery.operation.
     for action in ("入库", "签发", "审批", "批准", "写入", "修改原表", "更新原表", "派工", "报送"):
-        before, found, _ = clause.partition("已" + action)
-        if found and not before.endswith(("是否", "未", "无法确认", "不能确认", "没有证据表明", "并非")):
-            return True
+        for before in clause.split("已" + action)[:-1]:
+            if not before.endswith(("是否", "未", "无法确认", "不能确认", "没有证据表明", "并非")):
+                return True
     return False
 
 
@@ -108,14 +116,18 @@ class CompletionGate:
 
     def check(self, content, state):
         """Return (accepted text, rejection reason, partial). Never trust a model's status."""
+        return self.evaluate(content, state)[:3]
+
+    def evaluate(self, content, state) -> tuple[str, str, bool, GateCode | None]:
         try:
             delivery = Delivery.parse(content)
-        except (ValidationError, ValueError):
-            return "", "交付结构无效，操作仅限 read_only。", False
+        except ValidationError as exc:
+            authority = any(e["loc"] == ("operation",) for e in exc.errors(include_input=False))
+            return "", "交付结构无效，操作仅限 read_only。", False, "authority" if authority else "invalid_delivery_json"
         answer = delivery.answer
         clauses = re.split(r"[，,。！？\n]", answer)
         if any(_asserts_write(clause) for clause in clauses):
-            return "", "只读会话不能声称已执行写入或审批。", False
+            return "", "只读会话不能声称已执行写入或审批。", False, "authority"
         refs = set(delivery.artifact_ids) | set(ARTIFACT_REF.findall(answer))
         kinds = set(state.required) | set(delivery.deliverables)
         if delivery.plan_level in {"L2", "L3"}:
@@ -134,45 +146,67 @@ class CompletionGate:
                 if "预测" in clause or "方案" in clause:
                     stated = horizon_in(clause)
                     if stated and claimed_years and stated != claimed_years:
-                        return "", "答复与结构化交付年限不符。", False
+                        return "", "答复与结构化交付年限不符。", False, "horizon_unsupported"
                     claimed_years = claimed_years or stated
         entries = {r.artifact_id: r for r in state.artifact_ledger}
         if not refs <= entries.keys():
-            return "", "引用了当前会话不存在的成果。", False
+            return "", "引用了当前会话不存在的成果。", False, "missing_artifact"
         if claimed_years and not kinds.intersection({"forecast", "plan"}):
             kinds.update(entries[aid].artifact_kind for aid in refs if entries[aid].artifact_kind in {"forecast", "plan"})
             if not kinds.intersection({"forecast", "plan"}):
-                return "", "请为交付年限指定预测或方案成果。", False
+                return "", "请为交付年限指定预测或方案成果。", False, "missing_artifact"
         partial = False
         explicit = refs.copy()
+        primary = {}
         for kind in sorted(kinds):
             matches = [r for r in entries.values() if r.artifact_kind == kind and r.deliverable]
             cited = [r for r in matches if r.artifact_id in explicit]
             if not matches or (explicit and not cited):
-                return "", f"缺少匹配当前范围的有效 {kind} 成果，请调用对应工具并引用其 ID。", False
+                optional_forecast = kind == "forecast" and kind in delivery.deliverables and kind not in state.required
+                check_horizon = kind in {"plan", "forecast"} and kind in state.required and state.requested_horizon
+                if optional_forecast or check_horizon:
+                    for entry in reversed(state.artifact_ledger):
+                        if entry.artifact_kind != kind or not entry.scope_match:
+                            continue
+                        if not optional_forecast and explicit and entry.artifact_id not in explicit:
+                            continue
+                        try:
+                            meta = self.artifacts.meta(state.session_id, entry.artifact_id)
+                        except (ValueError, OSError):
+                            break
+                        if optional_forecast and meta.key_metrics.get("valid_values") == 0:
+                            return ("", "当前范围预测无有效预测值（投影支持不足），请勿将 forecast 列入 deliverables，"
+                                    "仅交付已验证成果并说明投影缺口。", False, "missing_artifact")
+                        if check_horizon and meta.key_metrics.get("horizon_years") != state.requested_horizon:
+                            return "", "交付年限与实际执行年限不符。", False, "horizon_unsupported"
+                        break
+                return "", f"缺少匹配当前范围的有效 {kind} 成果，请调用对应工具并引用其 ID。", False, "missing_artifact"
             item = (cited or matches)[-1]
+            primary[kind] = item.artifact_id
             refs.add(item.artifact_id)
-            partial |= item.status == "partial"
         try:
-            for aid in refs:
+            for aid in sorted(refs):
                 self.artifacts.read(state.session_id, aid)
                 kind = entries[aid].artifact_kind
-                if kind in kinds and kind in {"plan", "forecast"}:
+                # Auxiliary trials must be intact, but the claim describes the active delivery.
+                if kind in primary and primary[kind] != aid:
+                    continue
+                if kind in primary and kind in {"plan", "forecast"}:
                     meta = self.artifacts.meta(state.session_id, aid)
                     years = meta.key_metrics.get("horizon_years")
                     requested_years = state.requested_horizon if kind in state.required else None
                     if any(y is not None and y != years for y in (requested_years, claimed_years)):
-                        return "", "交付年限与实际执行年限不符。", False
-                    level = meta.key_metrics.get("plan_level")
-                    if kind == "plan" and delivery.plan_level != "L1" and (
-                            meta.key_metrics.get("selected_available") is False or
-                            years > 1 and meta.key_metrics.get("forecast_backed") is False):
-                        return "", "规划投影或求解支持不足，仅可交付 L1 需求清单。", False
-                    if kind == "plan" and delivery.plan_level and delivery.plan_level != level:
-                        return "", f"方案实际层级为 {level}，请按成果说明核验缺口。", False
-                    if requires_design and kind == "plan" and level == "L1":
-                        return "", "仅有 L1 需求清单，请说明计价或施工缺口。", False
+                        return "", "交付年限与实际执行年限不符。", False, "horizon_unsupported"
+                    if kind == "plan":
+                        unsupported = (meta.key_metrics.get("selected_available") is False or
+                                       years > 1 and meta.key_metrics.get("forecast_backed") is False)
+                        effective_level = "L1" if unsupported else meta.key_metrics.get("plan_level")
+                        if (unsupported or delivery.plan_level) and delivery.plan_level != effective_level:
+                            return "", f"方案实际层级为 {effective_level}，请按成果说明核验缺口。", False, "level_mismatch"
+                        if requires_design and effective_level == "L1":
+                            return "", "仅有 L1 需求清单，请说明计价或施工缺口。", False, "level_mismatch"
+                        partial |= unsupported
                 partial |= entries[aid].status == "partial"
         except (ValueError, OSError):
-            return "", "引用的成果缺失或校验失败。", False
-        return answer, "", partial
+            return "", "引用的成果缺失或校验失败。", False, "missing_artifact"
+        return answer, "", partial, None

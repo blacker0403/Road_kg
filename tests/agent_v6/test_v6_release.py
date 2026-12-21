@@ -1,0 +1,99 @@
+"""Agent V6 Stage 2 manifest is additive over S03 and keeps all prior seals intact."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from pavement_knowledge.core import manifests
+
+ROOT = Path(__file__).resolve().parents[2]
+BASE = "configs/thesis_evaluation_v3/mainline_sha256.json"
+S02 = "configs/thesis_evaluation_v3/mainline_agent_s02_sha256.json"
+S03 = "configs/thesis_evaluation_v3/mainline_agent_s03_sha256.json"
+V6_S2 = "configs/thesis_evaluation_v3/mainline_agent_v6_stage2_sha256.json"
+S03_SHA256 = "7a03b51847291147958ffdab213008b224af2ed9996b52249b935527f5dd6a3c"
+V6_ROOTS = (
+    "src/pavement_knowledge/agent_v6/",
+    "configs/agent_v6/",
+    "scripts/agent_v6/",
+    "tests/agent_v6/",
+)
+# Pre-existing V5.5 files already present on main (commit 7645f2a) before Agent V6 work began.
+PREEXISTING_V55_FILES = {
+    "app/agent_v5_5/index.html",
+    "app/agent_v5_5/ui.js",
+    "src/pavement_knowledge/agent_v5/orchestration_v5_5/forecast_dialogue.py",
+    "src/pavement_knowledge/agent_v5/orchestration_v5_5/performance_forecast.py",
+    "src/pavement_knowledge/agent_v5/orchestration_v5_5/project_assessment.py",
+    "src/pavement_knowledge/agent_v5/orchestration_v5_5/run_trace.py",
+    "src/pavement_knowledge/agent_v5/orchestration_v5_5/runtime.py",
+    "src/pavement_knowledge/agent_v5/orchestration_v5_5/server.py",
+    "src/pavement_knowledge/agent_v5/orchestration_v5_5/workbench_tools.py",
+    "tests/agent_v5/test_v55_live_run.py",
+    "tests/agent_v5/test_v55_performance_run.py",
+    "tests/agent_v5/test_v55_ui.mjs",
+}
+
+
+def test_stage2_manifest_pins_s03_and_registers_agent_v6_cleanly():
+    base = json.loads((ROOT / BASE).read_text(encoding="utf-8"))
+    s03 = json.loads((ROOT / S03).read_text(encoding="utf-8"))
+    active = manifests.mainline_lock(ROOT)
+    if manifests.LOCK != V6_S2:
+        assert active["active"][V6_S2] == manifests.sha256(ROOT / V6_S2)
+    current = json.loads((ROOT / V6_S2).read_text(encoding="utf-8"))
+
+    assert manifests.sha256(ROOT / S03) == S03_SHA256 == current["active"][S03]
+    assert current["active"][S02] == s03["active"][S02] == manifests.sha256(ROOT / S02)
+    assert base["active"].items() <= current["active"].items()
+    assert {k: v for k, v in s03.items() if k != "active"} == {
+        k: v for k, v in current.items() if k != "active"
+    }
+
+    # Every S03 entry outside the 12 pre-existing V5.5 files remains byte-for-byte identical.
+    for name, digest in s03["active"].items():
+        if name not in PREEXISTING_V55_FILES:
+            assert current["active"][name] == digest
+
+    added = current["active"].keys() - s03["active"].keys() - {S03}
+    v6_added = {name for name in added if name.startswith(V6_ROOTS)}
+    non_v6_added = added - v6_added
+    assert non_v6_added <= PREEXISTING_V55_FILES
+    assert {
+        "src/pavement_knowledge/agent_v6/loop.py",
+        "src/pavement_knowledge/agent_v6/feature_flags.py",
+        "src/pavement_knowledge/agent_v6/observability.py",
+        "src/pavement_knowledge/agent_v6/verifiers.py",
+        "src/pavement_knowledge/agent_v6/parametric.py",
+        "src/pavement_knowledge/agent_v6/eval_harness.py",
+        "src/pavement_knowledge/agent_v6/metrics.py",
+        "configs/agent_v6/system_prompt.md",
+        "configs/agent_v6/eval/retention_tasks.json",
+        "configs/agent_v6/eval/boundary_tasks.json",
+        "configs/agent_v6/eval/prefix_regression_tasks.json",
+        "scripts/agent_v6/run_cli.py",
+        "scripts/agent_v6/run_eval.py",
+        "tests/agent_v6/test_v6_release.py",
+    } <= v6_added
+    for name in v6_added:
+        assert current["active"][name] == manifests.sha256(ROOT / name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        S03,
+        "src/pavement_knowledge/agent_v6/loop.py",
+        "src/pavement_knowledge/agent_v6/verifiers.py",
+        "src/pavement_knowledge/agent_v6/observability.py",
+        "src/pavement_knowledge/agent_v6/eval_harness.py",
+        "configs/agent_v6/system_prompt.md",
+        "scripts/agent_v6/run_eval.py",
+    ],
+)
+def test_stage2_manifest_rejects_single_asset_drift(monkeypatch, name):
+    original = manifests.sha256
+    monkeypatch.setattr(manifests, "sha256", lambda path: "changed" if path == ROOT / name else original(path))
+    with pytest.raises(RuntimeError, match=Path(name).name):
+        manifests.verify_mainline(ROOT)

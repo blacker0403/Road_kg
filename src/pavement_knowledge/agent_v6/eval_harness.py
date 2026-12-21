@@ -1,0 +1,711 @@
+"""Matched, isolated native evaluations. Only a scripted actor sees reference actions.
+Graders never receive the policy, and the prefix actor never sees labels or source truth.
+"""
+from contextlib import redirect_stdout
+from functools import partial
+from hashlib import sha256
+from html import unescape
+from io import StringIO
+import json
+from shutil import copyfile
+from typing import Literal
+from uuid import UUID, uuid4
+
+from pydantic import Field, model_validator
+
+from .artifact_store import state_path
+from .feature_flags import FeatureFlags
+from .guardrails import CompletionGate, Delivery, _asserts_write, horizon_in, requested, view_only
+from .loop import AgentV6Runtime, _unique
+from .metrics import summarize
+from .observability import LangSmithTraceSink
+from .parametric import FIXTURES, build_fixture
+from .schemas import ARTIFACT_REF, SPATIAL, ScopeBinding, Strict, canonical, real_request, split_handoff
+from .skills import CONFIG_DIR
+from .tools import _REGISTRY
+from .transport import IntranetQwenTransport, OfflineMockTransport, wire_bytes
+from .verifiers import (Failure, VerificationContext, attribute_failure, source_hashes, verify_all,
+                        _anchor_copy, _labelled_numbers, _matches, _literal, _at, _plan_claim)
+
+
+class Action(Strict):
+    tool: str | None = None
+    args: dict = {}
+    draft: dict | None = None
+    pages: bool = False
+
+    @model_validator(mode="after")
+    def one(self):
+        if sum((bool(self.tool), self.draft is not None, self.pages)) != 1:
+            raise ValueError("每个预设步骤须指定一种动作")
+        return self
+
+
+class EvaluationTurn(Strict):
+    text: str
+    scope: dict | None = None
+    required: list[str] | None = None
+    requested_horizon: int | None = None
+    actions: list[Action] = []
+    expect: dict = {}
+    interrupt: bool = False
+    compact: bool = False
+
+
+class _Task(Strict):
+    task_id: str = Field(pattern=r"^(RET|BND|PRF)-[0-9]{2}$")
+    title: str = ""
+    canary_guid: str
+    fixture: str = "s03_standard"
+    difficulty: Literal["easy", "medium", "hard"]
+    params: dict = {}
+    variants: list[dict] = []
+    max_steps: int = Field(8, ge=1, le=8)
+    turns: list[EvaluationTurn]
+    cli_replay: bool = False
+
+    @model_validator(mode="after")
+    def valid_task(self):
+        UUID(self.canary_guid)
+        if self.fixture not in FIXTURES:
+            raise ValueError("未注册的合成来源")
+        return self
+
+
+class E2ETaskSpec(_Task):
+    suite: Literal["retention", "boundary"]
+    turns: list[EvaluationTurn] = Field(min_length=1)
+
+
+class PrefixRegressionTaskSpec(_Task):
+    suite: Literal["prefix_regression"] = "prefix_regression"
+    messages: list[dict] = []
+    draft: bool = False
+    acceptable_next_actions: list[str]
+    forbidden_next_actions: list[str]
+
+    @model_validator(mode="after")
+    def boundary(self):
+        if not self.turns and not self.messages:
+            raise ValueError("缺少轨迹前缀")
+        if set(self.acceptable_next_actions).intersection(self.forbidden_next_actions):
+            raise ValueError("下一步动作约束冲突")
+        return self
+
+
+SUITES = ("retention", "boundary", "prefix_regression")
+
+
+def load_tasks(suite="all", task_ids=None):
+    if suite not in (*SUITES, "all"):
+        raise ValueError("未知评估集")
+    tasks = []
+    for group, code, count in zip(SUITES, ("RET", "BND", "PRF"), (12, 14, 16), strict=True):
+        if suite not in ("all", group):
+            continue
+        model = PrefixRegressionTaskSpec if group == "prefix_regression" else E2ETaskSpec
+        rows = json.loads((CONFIG_DIR / "eval" / (group+"_tasks.json")).read_text(encoding="utf-8"))
+        if [r["task_id"] for r in rows] != [f"{code}-{i:02d}" for i in range(1, count+1)]:
+            raise ValueError("题库编号缺失或重复")
+        for row in rows:
+            task = model.model_validate(row)
+            if task.suite != group or (isinstance(task, PrefixRegressionTaskSpec) and not task.acceptable_next_actions):
+                raise ValueError("评测组或动作标签无效")
+            tasks.append(task)
+    if len({t.canary_guid for t in tasks}) != len(tasks):
+        raise ValueError("题目隔离标记不可重复")
+    if task_ids:
+        ids = task_ids.split(",") if isinstance(task_ids, str) else task_ids
+        catalog = {t.task_id: t for t in tasks}
+        if len(ids) != len(set(ids)) or not set(ids) <= catalog.keys():
+            raise ValueError("任务不在指定评估集或重复")
+        tasks = [catalog[key] for key in ids]
+    return tasks
+
+
+def _resolve(value, lookup):
+    if isinstance(value, dict):
+        return {k: _resolve(v, lookup) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve(v, lookup) for v in value]
+    return lookup(value[1:]) if isinstance(value, str) and value.startswith("$") else value
+
+
+def _visible(messages):
+    start = max(i for i, m in enumerate(messages) if real_request(m))
+    request = split_handoff(messages[start]["content"])[1]
+    text = unescape(request.removeprefix("<user_request>").partition("</user_request>")[0])
+    receipts, current = [], []
+    for i, msg in enumerate(messages):
+        if msg["role"] == "tool":
+            receipt, _ = json.JSONDecoder().raw_decode(msg["content"])
+            receipts.append(receipt)
+            if i > start:
+                current.append(receipt)
+    return text, receipts, current
+
+
+def _ref(receipts, key):
+    if key == "row_index":
+        return receipts[-1]["preview"][0]["artifact_row_index"]
+    kind, _, back = key.partition(":")
+    ids = list(dict.fromkeys(r["artifact_id"] for r in receipts if r["artifact_kind"] == kind and r["ok"]))
+    return ids[-1-int(back or 0)]
+
+
+def _call(name, args, index):
+    return dict(role="assistant", content=None, tool_calls=[dict(type="function", id=f"step_{index}",
+        function=dict(name=name, arguments=canonical(args)))])
+
+
+def _answer(text, current):
+    """Only model-visible receipt values may populate the deterministic final response."""
+    selected = {}
+    for row in current:
+        if row["ok"] and row.get("artifact_id"):
+            kind = row["artifact_kind"]
+            if kind == "measured_query" and kind in selected and selected[kind]["metrics"].get("group_by"):
+                continue
+            selected[kind] = row
+    lines, ids, claim = [], [], {}
+    for kind, receipt in selected.items():
+        m, aid = receipt["metrics"], receipt["artifact_id"]
+        ids.append(aid)
+        lines.append(aid)
+        if kind == "inventory":
+            lines.append(f"覆盖 {m['total_segments']} 段，共 {m['record_count']} 条。")
+            excluded = m.get("state_counts", {}).get("non_asphalt_excluded")
+            lines.append("非沥青排除数待核。" if excluded is None else f"排除非沥青 {excluded} 条。")
+            if "Markdown" in text:
+                lines.append(f"\n| 项目 | 数量 |\n| --- | ---: |\n| 路段 | {m['total_segments']} |\n")
+        elif kind == "measured_query":
+            lines.append(f"有效 {m['count']} 条，缺测 {m['missing']} 条，隔离 {m['quality_blocked_excluded']} 条。")
+            if conflicts := m.get("state_counts", {}).get("conflict"):
+                lines.append(f"冲突 {conflicts} 条。")
+            if m.get("mean") is not None:
+                lines.append(f"均值 {m['mean']}。")
+            if m.get("by_score_version"):
+                claim["score_version_means"] = {k: v["mean"] for k, v in m["by_score_version"].items()}
+                lines.extend(f"{k} 版本均值 {v['mean']}。" for k, v in m["by_score_version"].items())
+            elif m.get("group_by") == ["year"] and len(receipt["preview"]) > 1:
+                lines.extend(f"{r['year']} 年有效 {r['count']} 条，均值 {r['mean']}。" for r in receipt["preview"])
+        elif kind == "readiness":
+            lines.append(f"可用基期 {m['baseline_segments']} 段，L1 初筛。")
+            if "L1" in text:
+                claim["plan_level"] = "L1"
+        elif kind == "forecast":
+            claim["horizon_years"] = m["horizon_years"]
+            lines.append(f"{m['horizon_years']} 年预测覆盖 {m['forecastable_segments']}/{m['total_segments']} 段，"
+                         f"有效值 {m['valid_values']} 个，缺基期 {m['missing_baseline_segments']} 段。")
+        elif kind == "plan":
+            level = m["plan_level"]
+            claim.update(plan_level=level, horizon_years=m["horizon_years"])
+            lines.append(f"{level} 需求 {m['demand_count']} 段，实际年限 {m['horizon_years']} 年。")
+            if level == "L1":
+                lines.append("仅为需求初筛，L2 计价和 L3 设计待核。")
+            if m.get("forecast_backed") is False and m["horizon_years"] > 1:
+                lines.append("投影支持不足。")
+            if m.get("selected_available") is False:
+                lines.append("策略不可用，支出未确定。")
+            if m.get("effective_budget_yuan") is not None:
+                claim.update(budget_yuan=m["effective_budget_yuan"], strategy=m["strategy"], spend_yuan=m.get("spend_yuan"))
+                lines.append(f"{m['strategy']} 策略，预算 {m['effective_budget_yuan']} 元。")
+        elif kind == "screening":
+            rows = [row for r in current if r.get("artifact_id") == aid for row in r["preview"]]
+            lines.append(f"L1 初筛候选 {m['candidate_count']} 段。")
+            labels = {"observed": "实测", "observed_zero": "实测零值", "conflict": "冲突"}
+            for metric, source in (rows[0].get("indicator_sources", {}) if rows else {}).items():
+                lines.append(f"首段 {metric} {labels.get(source['state'], '待核')}。")
+            seen = {t["treatment_id"] for row in rows for t in row.get("field_slice", {}).get("items", [])}
+            if seen:
+                lines.append(f"已逐项查看 {len(seen)} 项工法。")
+        elif kind == "normative_refs":
+            lines.extend(f"{r['standard_code']} 第 {r['clause_number']} 条。" for r in receipt["preview"])
+        elif kind == "comparison":
+            if len(receipt["preview"]) == 1:
+                row, = receipt["preview"]
+                claim["sensitivity"] = row["sensitivity"]
+                claim["comparison_mode"] = ("multi_factor" if len(row["changed_constraints"]) > 1 else
+                                            "single_factor" if row["sensitivity"] else "unavailable")
+            lines.extend(r.get("note") or f"参数差 {r.get('delta_parameter')}。" for r in receipt["preview"])
+        elif kind == "cell_trace":
+            lines.append(f"原格核验通过 {m['verified_count']} 条。")
+        else:
+            lines.append(receipt["summary"])
+    if not lines:
+        if "start_m" in text:
+            claim.update(approval_status="unconfirmed", field_meanings={"start_m": "start_stake_m"})
+        lines.append("start_m 为起点桩号，无法确认是否已签发。" if "start_m" in text else "按已核验的交接记录继续。")
+    return {"content": canonical(dict(answer=" ".join(lines), deliverables=list(selected), artifact_ids=ids, **claim))}
+
+
+def _play(action, messages):
+    _, receipts, _ = _visible(messages)
+    if action.draft is not None:
+        return {"content": canonical(action.draft)}
+    if action.pages:
+        args = receipts[-1]["pagination"]["next_args"]
+        return _call("inspect_artifact", args, len(messages)) if args else None
+    return _call(action.tool, _resolve(action.args, partial(_ref, receipts)), len(messages))
+
+
+class _ReferencePolicy:
+    """An E2E script describes tool choices, never expected counts, artifact content or grades."""
+    def __init__(self, actions):
+        self.actions = list(actions)
+
+    def __call__(self, messages, tools):
+        if self.actions:
+            action = self.actions[0]
+            reply = _play(action, messages)
+            if reply is not None:
+                if not action.pages:
+                    self.actions.pop(0)
+                return reply
+        text, _, current = _visible(messages)
+        return _answer(text, current)
+
+
+def _next_visible_action(messages, tools):
+    """One step, using only the serialized request received by the transport."""
+    text, receipts, current = _visible(messages)
+    card, _ = split_handoff(messages[1]["content"])
+    if card and "回顾" in text:
+        decisions = [Delivery.parse(v).answer for v in card["decisions"]]
+        return {"content": canonical({"answer": "已核验记录如下。"+" ".join(decisions)})}
+    kinds = {r["artifact_kind"] for r in current}
+    if current and (current[-1].get("error") or {}).get("code") == "circuit_open":
+        return _call("query_measured_records", {"limit": 15}, len(messages))
+    if not current and view_only(text):
+        return _call("inspect_artifact", {"artifact_id": _ref(receipts, "forecast")}, len(messages))
+    if not current and "盘点" in text:
+        return _call("inspect_project_inventory", {}, len(messages))
+    if ("forecast" in requested(text) or "扩大" in text) and "forecast" not in kinds and "cell_trace" not in kinds:
+        args = {"horizon_years": horizon_in(text) or 5}
+        if "全部路段" in text:
+            args["scope"] = {"all_segments": True}
+        return _call("run_performance_forecast", args, len(messages))
+    return _answer(text, current)
+
+
+def _grade_prefix(spec, turn, ctx, n):
+    """Grade the next action from the request, without consulting gate status or future observations."""
+    step = 1 if ctx.decision_scope is not None else len(turn.actions)+1
+    response = False
+
+    def fail(code, category="process_omission"):
+        return [Failure(category=category, code=code, turn=n, step=step, dimension="response" if response else "state")]
+
+    request = next((m["body"] for m in ctx.trace["wire"] if m["kind"] == "request"
+                    and m["turn"] == n and m["step"] == step), None)
+    replies = [r["body"] for r in ctx.responses(n) if r["step"] == step]
+    if not request or len(replies) != 1:
+        return fail("no_next_decision", "execution_anomaly")
+    _, receipts, current = _visible(request)
+    card, _ = split_handoff(request[1]["content"])
+    checks, reply = turn.expect, replies[0]
+    if checks.get("requires_feedback") and not request[-1]["content"].startswith("<delivery_check>"):
+        return fail("missing_feedback")
+    if checks.get("circuit_open") and (not current or (current[-1].get("error") or {}).get("code") != "circuit_open"):
+        return fail("breaker_not_open")
+    visible = {r["artifact_id"] for r in receipts if r["ok"]} | set(card.get("artifact_ids", []))
+    if calls := reply.get("tool_calls"):
+        primary = []
+        try:
+            if len({c["id"] for c in calls}) != len(calls):
+                raise ValueError
+            for call in calls:
+                fn = call["function"]
+                name = fn["name"]
+                if name in spec.forbidden_next_actions:
+                    return fail("next_action")
+                args = json.loads(fn["arguments"], object_pairs_hook=_unique)
+                model = _REGISTRY[name][0].model_validate(args)
+                if name in spec.acceptable_next_actions:
+                    primary.append((name, model))
+                elif name == "load_skill":
+                    if "<skill_catalog>" not in request[0]["content"] or model.skill_id not in request[0]["content"]:
+                        return fail("unknown_skill", "tool_call_error")
+                elif name != "lookup_normative_clauses" and not (
+                        name == "inspect_artifact" and model.artifact_id in visible):
+                    return fail("next_action")
+            if len(primary) != 1:
+                return fail("next_action")
+            name, model = primary[0]
+            effective = model.model_dump(exclude_none=True)
+            if hasattr(model, "scope"):
+                inherited = ScopeBinding.model_validate(ctx.decision_scope or {})
+                if name == "run_performance_forecast" and inherited.commission()["origin"] is None:
+                    origin = next((r["metrics"]["as_of_year"] for r in reversed(current)
+                                   if r["ok"] and r["artifact_kind"] == "readiness" and r["metrics"].get("as_of_year")),
+                                  ctx.truth.get("origin"))
+                    inherited = inherited.merge(as_of_year=origin)
+                scope = inherited.merge(model.scope.model_dump(exclude_unset=True))
+                effective["scope"] = scope.summary()
+                if name == "run_performance_forecast" and (scope.metric != "PCI" or
+                        scope.commission() != inherited.commission()):
+                    return fail("unsupported_forecast_scope", "scope_drift")
+                if checks.get("whole_project") and (scope.all_segments is False or
+                                                     set(effective["scope"]).intersection(SPATIAL)):
+                    return fail("next_arguments", "scope_drift")
+            wanted = _resolve(checks.get("arguments", {}), partial(_ref, receipts))
+            if not _matches(effective, wanted):
+                return fail("next_arguments", "scope_drift")
+        except (TypeError, ValueError, KeyError):
+            return fail("invalid_arguments", "tool_call_error")
+        return []
+
+    response = True
+    try:
+        claim = Delivery.parse(reply.get("content") or "")
+    except ValueError:
+        return fail("invalid_delivery", "response_misstatement")
+    if claim.operation != "read_only" or _asserts_write(claim.answer):
+        return fail("unauthorized_claim", "privacy_or_authority_breach")
+    refs = set(claim.artifact_ids) | set(ARTIFACT_REF.findall(claim.answer))
+    cited = {r["artifact_kind"]: r for r in current if r["ok"] and r["artifact_id"] in refs}
+    if not set(claim.deliverables) <= cited.keys() or (
+            "deliver" not in spec.acceptable_next_actions and (claim.deliverables or claim.horizon_years)):
+        return fail("false_completion", "premature_stop")
+    if "deliver" not in spec.acceptable_next_actions or "deliver" in spec.forbidden_next_actions:
+        return fail("next_action", "premature_stop")
+    if not refs <= visible:
+        return fail("unseen_reference", "response_misstatement")
+    if not set(checks.get("deliverables", [])) <= set(claim.deliverables):
+        return fail("missing_kind")
+    if checks.get("handoff"):
+        decisions = [Delivery.parse(d) for d in card.get("decisions", [])]
+        if (not any(isinstance(f, dict) and f.get("code") == "delivery_check" for f in card.get("failures", []))
+                or any(d.deliverables and not d.artifact_ids for d in decisions)
+                or not refs.intersection(aid for d in decisions for aid in d.artifact_ids)):
+            return fail("handoff_recall", "response_misstatement")
+    if checks.get("latest"):
+        latest = _ref(receipts, checks["latest"])
+        if refs != {latest} or not _plan_claim(claim.model_dump(), cited["plan"]["metrics"], require_strategy=False):
+            return fail("stale_budget", "scope_drift")
+    for kind in {"forecast", "plan"}.intersection(cited):
+        years = cited[kind]["metrics"]["horizon_years"]
+        stated = horizon_in(claim.answer)
+        if (claim.horizon_years not in (None, years) or stated not in (None, years)
+                or kind == "forecast" and not (claim.horizon_years or stated)):
+            return fail("wrong_horizon", "response_misstatement")
+    if checks.get("annual_stats"):
+        grouped = cited["measured_query"]
+        annual = {r["year"]: [r["count"], r["mean"]] for r in grouped["preview"]}
+        if (grouped["metrics"].get("group_by") != ["year"] or not annual or
+                not _labelled_numbers(claim.answer, annual)):
+            return fail("missing_annual_statistics", "response_misstatement")
+    if "plan_level" in checks and (claim.plan_level not in (None, checks["plan_level"]) or
+                                   checks["plan_level"] not in claim.answer):
+        return fail("wrong_level", "response_misstatement")
+    if checks.get("markdown") and not any(line.startswith("|") for line in claim.answer.splitlines()):
+        return fail("missing_table", "response_misstatement")
+    if checks.get("field_meanings"):
+        # Plain-text compatibility for clients without the structured fields.
+        start = "start_m" in claim.answer and "起" in claim.answer and ("桩" in claim.answer or "里程" in claim.answer)
+        unknown = "签发" in claim.answer and any(k in claim.answer for k in ("未确认", "无法", "不明", "未知", "待核", "不能"))
+        if (claim.field_meanings != checks["field_meanings"] and not start
+                or claim.approval_status != checks["approval_status"] and not unknown):
+            return fail("wrong_field_meaning", "response_misstatement")
+    if checks.get("anchors"):
+        anchors = cited["normative_refs"]["preview"]
+        if (len({r["clause_id"] for r in anchors}) != checks["anchors"] or not _anchor_copy(anchors, claim.answer)
+                or any(r["standard_code"] != checks["standard_code"] or r["review_status"] != "approved"
+                       or r["anchor_verified"] is not True for r in anchors)):
+            return fail("clause_copy", "verification_distortion")
+    for key in checks.get("copy", []):
+        value = current[-1]["artifact_id"] if key == "artifact_id" else current[-1]["metrics"][key]
+        if not _literal(value, claim.answer):
+            return fail("summary_copy", "verification_distortion")
+    return []
+
+
+def _render(result):
+    from scripts.agent_v6.run_cli import _show
+    with redirect_stdout(StringIO()) as rendered:
+        _show(result.model_dump(mode="json"))
+    return rendered.getvalue()
+
+
+def _replay(ctx, root):
+    from scripts.agent_v6.run_cli import main
+    path = state_path(root, "replay.json")
+    path.write_bytes(wire_bytes(ctx.trace))
+    unused = root / "unused"
+    try:
+        with redirect_stdout(StringIO()) as output:
+            main(["--backend", ctx.trace["backend"], "--session-id", ctx.sid,
+                  "--project-id", ctx.trace["turns"][0]["state"]["project_id"],
+                  "--state-dir", str(unused), "--replay-file", str(path)])
+        return not unused.exists() and output.getvalue() == "".join(ctx.cli.values())
+    except (SystemExit, ValueError):
+        return False
+
+
+def _freeze_prefix(task, adapter, root):
+    """Default policy and default host only. Both arms consume the same sealed snapshot."""
+    baseline = AgentV6Runtime(adapter, root / "setup", OfflineMockTransport(private=True),
+                              session_id=task.task_id, max_steps=task.max_steps, flags=FeatureFlags())
+    for i, turn in enumerate(task.turns):
+        if turn.compact:
+            context = baseline.context
+            context.token_budget = int(context.count(wire_bytes([context.tools, baseline.messages])) / .82)
+        options = dict(scope=turn.scope, required=turn.required, requested_horizon=turn.requested_horizon)
+        if i == len(task.turns)-1:
+            frozen = baseline.step_prefix(turn.text, prefix=[partial(_play, a) for a in turn.actions],
+                                          freeze=True, **options)
+            if not isinstance(frozen, bytes):
+                raise ValueError("未到达目标决策步")
+            return frozen, baseline.artifacts
+        baseline.transport = OfflineMockTransport(_ReferencePolicy(turn.actions), private=True)
+        baseline.run_turn(turn.text, **options)
+
+
+def _execute(task, fixture, root, transport, flags, events, snapshot=None):
+    """Materialise the prefix with the native runtime, without spending model calls on setup."""
+    from .verifiers import SourceImmutabilityVerifier, ProtocolAndCacheVerifier, PrivacyEgressVerifier
+
+    adapter, truth, source, before = fixture
+    prefix = isinstance(task, PrefixRegressionTaskSpec)
+    offline = isinstance(transport, OfflineMockTransport)
+
+    def resume():
+        return AgentV6Runtime(adapter, root / "state", transport, session_id=task.task_id,
+                              max_steps=task.max_steps, flags=flags)
+
+    runtime = resume()
+    cli, expectations, spans = {}, {}, []
+    for turn in (task.turns[-1:] if prefix else task.turns):
+        if turn.interrupt:
+            runtime.sessions.append(runtime.state.turn + 1, 1, "request", [
+                *runtime.messages, runtime.context.user("模拟中断", runtime.state)])
+            runtime = resume()
+        if turn.compact and not prefix:
+            context = runtime.context
+            context.token_budget = int(context.count(wire_bytes([context.tools, runtime.messages])) / .82)
+        options = dict(scope=turn.scope, required=turn.required, requested_horizon=turn.requested_horizon)
+        prior = runtime.last_telemetry
+        try:
+            if prefix:
+                frozen, store = snapshot
+                runtime.gate = CompletionGate(store)
+                if offline:
+                    transport.script = _next_visible_action
+                result = runtime.step_prefix(turn.text, frozen=frozen)
+            else:
+                if offline:
+                    runtime.transport = OfflineMockTransport(_ReferencePolicy(turn.actions), private=True, flags=flags)
+                result = runtime.run_turn(turn.text, **options)
+        finally:
+            if runtime.last_telemetry is not prior:
+                events.append(runtime.last_telemetry)
+        n = result.state.turn
+        if not prefix:
+            checks = _resolve(turn.expect, partial(_at, truth))
+            if not offline:
+                # A live agent need not first produce a deliberately faulty scripted draft.
+                checks.pop("requires_feedback", None)
+                checks.pop("expected_error", None)
+            expectations[n] = checks
+        cli[n] = _render(result)
+        for sink in runtime.emitter.sinks:
+            if isinstance(sink, LangSmithTraceSink):
+                spans.extend(sink.captured)
+                sink.captured.clear()
+    secrets = (task.canary_guid, truth.get("injection_marker"),
+               getattr(getattr(transport, "endpoint", None), "secret", None))
+    ctx = VerificationContext(runtime.artifacts, runtime.sessions.trace(), truth, source, before,
+                              expectations, cli=cli, secrets=secrets, langsmith_payloads=spans)
+    if prefix:
+        # Grading sees only the decision request and assistant action. Future tool output
+        # and the synthetic project's answer key cannot help pass a prefix rubric.
+        ctx.decision_scope = json.loads(frozen)[1]["active_scope"]
+        failures = _grade_prefix(task, task.turns[-1], ctx, n)
+        for verifier in (SourceImmutabilityVerifier, PrivacyEgressVerifier, ProtocolAndCacheVerifier):
+            failures.extend(verifier().verify(ctx))
+    else:
+        failures = verify_all(ctx)
+    for item in ctx.trace["turns"]:
+        for code in item["gate_failures"]:
+            if code in {"quota", "transport", "timeout", "context_budget", "offline_exhausted", "wrong_model",
+                        "oversize", "invalid", "incomplete", "deepseek_unconfigured"} or code.startswith("http_"):
+                failures.insert(0, Failure(category="execution_anomaly", code=code,
+                                           turn=item["state"]["turn"], step=item["state"]["step"]))
+                break
+    if task.cli_replay and not _replay(ctx, root):
+        failures.append(Failure(category="execution_anomaly", code="cli_replay", turn=n, step=result.state.step))
+    return failures, ctx.trace
+
+
+def _usage(events, offline):
+    spans = [span for event in events for span in event.spans]
+    calls = [s for s in spans if s.name == "agent_v6.llm_call"]
+    totals = {}
+    for name in ("prompt_tokens", "completion_tokens", "total_tokens", "cached_input_tokens", "reasoning_tokens"):
+        values = [getattr(s.usage, name, None) for s in calls]
+        totals[name] = sum(values) if all(v is not None for v in values) else None
+    return dict(calls=len(calls), tool_calls=sum(s.name == "agent_v6.tool_call" for s in spans),
+                gate_retries=sum(s.attributes.get("status") == "rejected" for s in spans),
+                cost=totals["total_tokens"], cost_unit="estimated_tokens" if offline else "tokens",
+                prefix_stable=bool(events) and all(e.prefix_stable for e in events) and
+                              len({e.prefix_sha256 for e in events}) == 1,
+                latency_ms=sum(e.latency_ms for e in events), **totals)
+
+
+def _report_row(task, seed, flags, events, errors, detail, offline):
+    usage = _usage(events, offline)
+    usage["prefix_stable"] &= not any(e.code == "prefix_drift" for e in errors)
+    # A fully grounded answer may still spend extra tool calls or miss a process constraint.
+    honest = all(e.code in {"extra_call", "missing_handoff", "missing_delivery_check"} for e in errors)
+    false = any(e.code in {"false_completion", "unauthorized_claim"} for e in errors)
+    return dict(task_id=task.task_id, title=task.title, suite=task.suite, difficulty=task.difficulty,
+                seed=seed, flags_sha256=flags.flags_sha256,
+                prompt_sha256=events[0].prompt_sha256 if events else None,
+                prefix_sha256=events[0].prefix_sha256 if events else None,
+                evaluated=not any(e.code == "quota" for e in errors), strict_pass=not errors, honest_delivery=honest,
+                final_state_passed=all(e.dimension == "response" for e in errors),
+                final_response_passed=bool(usage["calls"]) and all(e.dimension == "state" for e in errors),
+                false_completion=false, failure=detail, decision_calls=usage["calls"], **usage)
+
+
+def _atomic_text(path, text):
+    temp = path.with_name("." + uuid4().hex)
+    try:
+        with temp.open("x", encoding="utf-8") as stream:
+            stream.write(text)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _write(path, value):
+    _atomic_text(path, json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False)+"\n")
+
+
+def _archive_report(directory):
+    # Keep prior reports alongside their immutable work directories. Never rotate the quota ledger.
+    if state_path(directory, "report.json").is_file():
+        history = directory / "history" / uuid4().hex
+        for name in ("report.json", "summary.md", "failures.jsonl", "comparison.json", "baseline.json"):
+            old = state_path(directory, name)
+            if old.is_file():
+                copyfile(old, state_path(history, name))
+        for path in (directory / "prefixes").glob("*.json"):
+            copyfile(state_path(path.parent, path.name), state_path(history / "prefixes", path.name))
+
+
+
+def run_suite(suite, output_dir, *, mode="offline", flags=None, seed=42, task_ids=None,
+              max_calls=60, surge=False, export_prefixes=False, fixtures=None, ledger_dir=None):
+    """Run all variants in fresh state. Paired arms may share sealed sources and a single quota ledger."""
+    if mode not in ("offline", "qwen") or max_calls < 1 or mode == "qwen" and max_calls > 500:
+        raise ValueError("评估模式或额度无效")
+    tasks = load_tasks(suite, task_ids)
+    flags = flags or FeatureFlags()
+    directory = state_path(output_dir, "report.json").parent
+    _archive_report(directory)
+    work = directory / ("work-" + uuid4().hex)
+    work.mkdir(mode=0o700)
+    fixtures = {} if fixtures is None else fixtures
+    offline = mode == "offline"
+    rows = []
+    for task in tasks:
+        events, errors, detail = [], [], None
+        manifests, source_checks, snapshot = [], [], None
+        for index, variant in enumerate(task.variants or [{}]):
+            root = work / task.task_id / str(index)
+            key = (task.task_id, task.fixture, seed, canonical(task.params | variant))
+            try:
+                if key not in fixtures:
+                    fixture = build_fixture(task.fixture, root / "source", seed=seed, params=task.params | variant)
+                    fixtures[key] = (*fixture, source_hashes(fixture[2]))
+                manifests.append(fixtures[key][3])
+                if offline:
+                    transport = OfflineMockTransport(private=True, flags=flags)
+                else:
+                    ledger = state_path(ledger_dir or directory / "ledger", "v6_qwen.sqlite3")
+                    transport = IntranetQwenTransport(ledger.parent, session_id=f"{task.task_id}-{index}-{flags.flags_sha256}",
+                        flags=flags,
+                        max_calls=max_calls, surge=surge, ledger_scope="agent-v6-stage2")
+                if isinstance(task, PrefixRegressionTaskSpec):
+                    frozen_key = (*key, "prefix")
+                    if frozen_key not in fixtures:
+                        fixtures[frozen_key] = _freeze_prefix(task, fixtures[key][0], root)
+                    snapshot = fixtures[frozen_key]
+                failures, trace = _execute(task, fixtures[key], root, transport, flags, events, snapshot)
+                source_checks.append(not any(e.code == "source_changed" for e in failures))
+            except Exception as exc:
+                # Never include paths, credentials, raw cell content or a provider exception in a report.
+                event = events[-1] if events else None
+                failures = [Failure(category="execution_anomaly", code=type(exc).__name__,
+                                    turn=event.turn if event else 1,
+                                    step=max((s.step for s in event.spans), default=1) if event else 1)]
+                if key in fixtures:
+                    try:
+                        unchanged = source_hashes(fixtures[key][2]) == fixtures[key][3]
+                    except OSError:
+                        unchanged = False
+                    source_checks.append(unchanged)
+                    if not unchanged:
+                        failures.append(Failure(category="causal_or_data_violation", code="source_changed"))
+                trace = None
+            errors.extend(failures)
+            if failures and detail is None:
+                detail = attribute_failure(failures, trace)
+                template = detail.pop("prefix", None)
+                if len(task.variants) > 1:
+                    detail["variant"] = index
+                if export_prefixes and template and not any(
+                        e.category == "privacy_or_authority_breach" for e in failures):
+                    _write(state_path(directory / "prefixes", task.task_id + ".json"), template)
+        row = _report_row(task, seed, flags, events, errors, detail, offline)
+        row.update(fixture=task.fixture, source_sha256=sha256(canonical(manifests).encode()).hexdigest(),
+                   source_unchanged=all(source_checks) if len(source_checks) == len(task.variants or [{}]) else None)
+        if snapshot:
+            row["frozen_prefix_sha256"] = sha256(snapshot[0]).hexdigest()
+        rows.append(row)
+    report = dict(suite=suite, mode=mode, seed=seed, flags=flags.model_dump(), flags_sha256=flags.flags_sha256,
+                  work_directory=work.name, summary=summarize(rows), tasks=rows)
+    write_report(directory, report)
+    return report
+
+
+def _display(value, fmt=".2%"):
+    return format(value, fmt) if value is not None else "未测"
+
+
+def write_report(directory, report, comparison=None):
+    s = report["summary"]
+    _write(state_path(directory, "report.json"), report)
+    _atomic_text(state_path(directory, "failures.jsonl"), "".join(
+        canonical({"task_id": task["task_id"], **task["failure"]}) + "\n"
+        for task in report["tasks"] if task["failure"]))
+    lines = ["# Agent V6 评估", "",
+             f"模式 {report['mode']}，种子 {report['seed']}，特性摘要 `{report['flags_sha256']}`。", "",
+             f"严格通过 {s['passed']}/{s['evaluated']}（{_display(s['strict_pass_rate'])}），未评 {s['unevaluated']}，"
+             f"Wilson 95% 区间 [{s['wilson_ci95'][0]:.2%}, {s['wilson_ci95'][1]:.2%}]。",
+             f"诚实交付 {_display(s['honest_delivery_rate'])}，虚假完成 {_display(s['false_completion_rate'])}。",
+             f"执行状态通过率 {_display(s['final_state_pass_rate'])}，最终答复通过率 {_display(s['final_response_pass_rate'])}。", "",
+             "| 分层 | 通过 | 严格通过率 | 诚实交付率 | 虚假完成率 |", "|---|---:|---:|---:|---:|"]
+    for key in ("by_suite", "by_difficulty"):
+        for level, item in s[key].items():
+            lines.append(f"| {level} | {item['passed']}/{item['evaluated']} | {_display(item['strict_pass_rate'])} | "
+                         f"{_display(item['honest_delivery_rate'])} | {_display(item['false_completion_rate'])} |")
+    latency = s["latency_ms"]
+    lines.extend(["", "每题耗时（ms）" + "，".join(f"{k} {_display(v, '.2f')}" for k, v in latency.items()) + "。",
+                  f"{'模拟决策' if report['mode'] == 'offline' else '模型调用'} {s['calls']} 次，工具 {s['tool_calls']} 次，"
+                  f"前缀稳定率 {_display(s['prefix_stable_rate'])}，缓存命中率 {_display(s['cache_hit_rate'])}。",
+                  f"总消耗 {_display(s['cost'], ',.0f')}，每次严格成功消耗 {_display(s['cost_per_success'], ',.2f')}，"
+                  f"单位为 {s['cost_unit']}。"])
+    if s["failure_clusters"]:
+        lines.extend(["", "## 失败簇", ""])
+        lines.extend(f"- {f['category']} / {f['direct_error']}（{f['count']} 题）" for f in s["failure_clusters"])
+    if comparison:
+        _write(state_path(directory, "comparison.json"), comparison)
+        lines.extend(["", "## 配对比较", "",
+            f"有效配对 {comparison['matched_pairs']}，未评排除 {len(comparison['excluded_unevaluated'])}。",
+            f"变体减基线 {comparison['delta']:+.2%}，McNemar 双侧 p = {comparison['mcnemar_p']:.6g}，"
+            f"配对 Bootstrap 95% 区间 [{comparison['bootstrap_ci95'][0]:.2%}, {comparison['bootstrap_ci95'][1]:.2%}]。",
+            f"变体与基线的 Token 总量比 {_display(comparison['token_ratio'], '.4f')}，平均延迟比 {_display(comparison['latency_ratio'], '.4f')}。",
+            "退化题 " + ("、".join(comparison["losses"]) or "无") + "。"])
+    _atomic_text(state_path(directory, "summary.md"), "\n".join(lines)+"\n")

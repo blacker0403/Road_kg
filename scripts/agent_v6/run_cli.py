@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pavement_knowledge.agent_v6.artifact_store import state_path
 from pavement_knowledge.agent_v6.domain_adapter import DomainAdapter
+from pavement_knowledge.agent_v6.feature_flags import FeatureFlags
 from pavement_knowledge.agent_v6.loop import AgentV6Runtime
 from pavement_knowledge.agent_v6.session_store import verify_trace
 from pavement_knowledge.agent_v6.transport import IntranetQwenTransport, OfflineMockTransport
@@ -79,6 +80,8 @@ def main(argv=None):
     parser.add_argument("--source-dir", type=Path, help="S03 原目录或 V5 projects_root，缺省沿用各工具默认目录")
     parser.add_argument("--session-id", default=None)
     parser.add_argument("--mode", choices=("offline", "qwen"), default="offline")
+    parser.add_argument("--flags-json", help="会话特性 JSON 对象或文件路径")
+    parser.add_argument("--langsmith", action="store_true", help="仅在线模式按环境配置发送脱敏追踪")
     parser.add_argument("--surge", action="store_true", help="明确允许本地 Surge 固定解析")
     parser.add_argument("--max-calls", type=int, default=12, help="独立内网账本总额度")
     parser.add_argument("--replay-file", type=Path)
@@ -115,10 +118,11 @@ def main(argv=None):
         path = state_path(args.trace_file.parent, args.trace_file.name)
         if path.exists():
             parser.error("导出文件已存在，请选择新文件")
-    transport = (OfflineMockTransport() if args.mode == "offline" else
+    flags = FeatureFlags.parse(args.flags_json, langsmith=args.langsmith)
+    transport = (OfflineMockTransport(flags=flags) if args.mode == "offline" else
                  IntranetQwenTransport(args.state_dir, session_id=session_id, max_calls=args.max_calls,
-                                       surge=args.surge))
-    runtime = AgentV6Runtime(adapter, args.state_dir, transport, session_id=session_id)
+                                       surge=args.surge, flags=flags))
+    runtime = AgentV6Runtime(adapter, args.state_dir, transport, session_id=session_id, flags=flags)
     for entry in batch["turns"] if batch is not None else _interactive():
         item = {"text": entry} if isinstance(entry, str) else entry
         if batch is not None:

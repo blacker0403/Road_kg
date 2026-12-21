@@ -181,10 +181,18 @@ def _excluded_rows(db, project, version):
     return count
 
 
-def _mounted_frame(metric):
+@dataclass(frozen=True)
+class RoadMount:
+    """Isolated inspection/envelope publication without a production portfolio ledger."""
+    database: Path
+    h1: Path
+    envelope: Path
+
+
+def _mounted_frame(metric, database=None):
     # Read at the original inspection grain. Never assign a direction-level MQI to each lane.
     field = "pci_standard" if metric == "PCI" else metric.lower()
-    with duckdb.connect(str(mounted_database()), read_only=True) as db:
+    with duckdb.connect(str(database or mounted_database()), read_only=True) as db:
         return db.execute(f"""
             SELECT i.route_id,r.project_name AS management_unit,i.direction_code,i.lane_code,
                    i.start_stake_m AS start_m,i.end_stake_m AS end_m,i.pavement_type,
@@ -233,7 +241,8 @@ def _series(rows, origin):
 
 
 class DomainAdapter:
-    def __init__(self, backend, source, project_id: str, data_version: str | None = None):
+    def __init__(self, backend, source, project_id: str, data_version: str | None = None, *, mount: RoadMount | None = None):
+        self.mount = mount
         self.backend, self.project_id = backend, project_id
         self.meta = self.manager = self.store = None
         if backend == "s03":
@@ -263,7 +272,7 @@ class DomainAdapter:
             self.parameter_version = self.meta.parameter_version or "not_provided"
             self.latest_year = max(self.meta.years)
             if project_id == ROAD:
-                with Path(MOUNT["h1"]).open(encoding="utf-8") as stream:
+                with Path(mount.h1 if mount else MOUNT["h1"]).open(encoding="utf-8") as stream:
                     self.blocked = {(r["inspection_id"], int(r["evaluation_year"])) for r in map(json.loads, stream)
                                     if r["status"] == "quality_blocked"}
         else:
@@ -286,7 +295,7 @@ class DomainAdapter:
             candidates = _target_details(self.data["facts"], metric, scope.get("as_of_year"))
             return [row for row in candidates if _matches(row, scope)]
         if self.project_id == ROAD:
-            frame = _mounted_frame(metric)
+            frame = _mounted_frame(metric, self.mount.database) if self.mount else _mounted_frame(metric)
         else:
             frame = self.manager.units(self.project_id, history=True)
         frame = select_rows(frame, [scope["route"]] if scope.get("route") else None,
@@ -384,7 +393,7 @@ class DomainAdapter:
             else:
                 counts["non_asphalt_excluded"] = excluded
         elif self.project_id == ROAD:
-            with duckdb.connect(str(mounted_database()), read_only=True) as db:
+            with duckdb.connect(str(self.mount.database if self.mount else mounted_database()), read_only=True) as db:
                 sheets = records(db.execute("""SELECT relative_path AS file, sheet_name AS sheet,
                      file_sha256 AS sha256,count(*) AS rows FROM source_records
                      GROUP BY ALL ORDER BY file,sheet""").df())
@@ -409,7 +418,7 @@ class DomainAdapter:
 
     def _readiness(self, series, args, origin):
         params = {}
-        if self.meta and self.meta.parameters:
+        if self.meta and self.meta.parameters and not self.mount:
             from ..agent_v5.agentic_v5_3.tools import read_project_parameters
             params = read_project_parameters(self.project_id, projects_root=self.manager.projects_root).result
         missing = []
@@ -475,7 +484,7 @@ class DomainAdapter:
         if self.project_id == ROAD:
             if args.get("decay_model"):
                 raise ValueError("内置路网使用已封存的情景包络，不适用地区衰减模型")
-            paths = pd.read_parquet(MOUNT["envelope"], filters=[("as_of_year", "=", origin),
+            paths = pd.read_parquet(self.mount.envelope if self.mount else MOUNT["envelope"], filters=[("as_of_year", "=", origin),
                                     ("scenario", "=", "medium"), ("horizon", "<=", horizon)])
             _validate(paths)
             kind = "mounted_ipcw_envelope"
@@ -558,10 +567,11 @@ class DomainAdapter:
 
     def _workspace_cell(self, row):
         if self.project_id == ROAD:
-            with duckdb.connect(str(mounted_database()), read_only=True) as db:
+            with duckdb.connect(str(self.mount.database if self.mount else mounted_database()), read_only=True) as db:
                 name, sheet, digest = db.execute("""SELECT relative_path,sheet_name,file_sha256
                     FROM source_records WHERE source_record_id=?""", [row["source_id"]]).fetchone()
-            folder, path = ROOT / "data/raw", ROOT / name
+            folder, path = ((self.mount.database.parent, self.mount.database.parent / name)
+                            if self.mount else (ROOT / "data/raw", ROOT / name))
             header = row["metric"]
         else:
             folder = self.manager.project_dir(self.project_id)
@@ -646,11 +656,11 @@ class DomainAdapter:
             observations = by_site
         else:
             from ..agent_v5.tools_knowledge import mounted_observations, read_matrix
-            if origin == self.latest_year and series:
+            if origin == self.latest_year and series and not self.mount:
                 frame = mounted_observations(read_matrix(segment_ids=[r["segment_id"] for r, _, _ in series]))
                 observations = {r["segment_id"]: r for r in records(frame)}
             # Join on the actual survey, never on segment alone across years.
-            with duckdb.connect(str(mounted_database()), read_only=True) as db:
+            with duckdb.connect(str(self.mount.database if self.mount else mounted_database()), read_only=True) as db:
                 surveyed = {r["inspection_id"]: r for r in records(db.execute("""
                     SELECT inspection_id,pavement_type,rqi,rdi,sri,pbi FROM inspections
                     WHERE evaluation_year=? AND source_table_type='PQI'
@@ -805,7 +815,7 @@ class DomainAdapter:
                 return finish(rows, "L2" if scheduled else "L1", years, data.get("metric", defaults.metric),
                               data.get("strategy") or policy.get("strategy", defaults.strategy),
                               partial=data["counts"].get("待核") or not scheduled, issues=issues)
-        elif self.project_id == ROAD and self.manager and current and origin == self.latest_year and budget:
+        elif self.project_id == ROAD and self.manager and current and origin == self.latest_year and budget and not self.mount:
             from ..agent_v5.plan_ledgers import read_ledger
             from ..agent_v5.tools_decision import solve_sectional_portfolio
             from ..decision_v3.lcca_catalog import SCORE

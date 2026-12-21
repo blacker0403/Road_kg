@@ -2702,3 +2702,46 @@ git diff --name-only -- src configs scripts tests app
 - **主线清单登记待授权**：受控活动清单 `configs/thesis_evaluation_v3/mainline_agent_s03_sha256.json` 与 `src/pavement_knowledge/core/manifests.py` 保持未修改。当前只读运行 `verify_mainline()` 报告 51 项差异，准确由开工前已存在的 **12 项 V5.5 在研文件**（与 `HEAD 7645f2a` 一致）与本次新增的 **39 项未登记 `agent_v6` 文件**组成。待负责人决定是否新建版本化清单（如 `mainline_agent_v6_stage1_sha256.json`）登记阶段 1 增量并提交推送。
 - **已知边界**：阶段 1 仅交付 CLI 与离线确定性回放，不启动独立 Web 服务；真实工程资料未接入内网模型，所有联调均基于合成项目。
 - **下一阶段依赖**：待负责人验收阶段 1 并明确授权后，按 6 阶段总路线图启动 **阶段 2（第 7 章前半：可观测性 Trace、确定性外部 Verifier、轨迹前缀回归、Boundary/Retention 测试集与特性开关）**。
+
+<a id="agent-v6-stage2"></a>
+
+## 2026-12-21　Agent V6 阶段 2（第 7 章前半：确定性外部 Verifier、前缀回归评测、双轨观测与主线封存）
+
+**阶段结论**　在负责人批准精简方案（Option A，聚焦《AI Agents in Depth》v3.0 第 7 章 5 大高价值支柱，避免教科书式过度工程化）后，完成 `agent_v6` 阶段 2 评测与可观测体系研发、`review-astra`（`persistent`）独立审计修复、离线全量/消融验收、两轮内网 `qwen4-35b-a3b` 受控基线对照，以及阶段 1+2 增量主线封存。[阶段 2 详细设计](superpowers/specs/2026-12-21-agent-v6-stage2-design.md)。所有受控原始资料、规范、数据库、历史盲评包、环境锁及 `mainline_agent_s03_sha256.json` 原件均零改动。阶段 3 尚未启动，待负责人明确授权。
+
+### 产物清单
+
+- **新增核心模块（6 个，[src/pavement_knowledge/agent_v6/](../src/pavement_knowledge/agent_v6/)）**：
+  - `feature_flags.py`：不可变运行时 `FeatureFlags`（技能、状态栏、压缩、交付门禁、并行工具、思考模式、LangSmith 开关与提示词变体）及确定性提示词快照 `prompt_sha256` / `flags_sha256`。
+  - `observability.py`：本地结构化 `LocalTraceSink`（写 `state_dir/telemetry.jsonl`，异常隔离不中断主循环）+ 可选脱敏 `LangSmithTraceSink`（直连已安装 `langsmith.Client`/`RunTree`，强制 `tracing_context(enabled=False)` 阻断自动抓取，`replicas=[]`，严格过滤原格/路径/密钥并避免 11 位十六进制随机串误判手机号）。
+  - `verifiers.py`：8 项零 LLM 外部确定性校验器（`SourceImmutability`、`ArtifactEvidence`、`DeliveryGate`、`CausalBoundary`、`PrivacyEgress`、`ProtocolAndCache`、`ExactCopyChain`、`ProcessConstraint`），按 `state`/`response`/`infra` 分维输出 `final_state_passed` 与 `final_response_passed`，结合 9 类首错归因与 `failure_clusters`。
+  - `parametric.py`：种子驱动合成项目与测试源生成器（覆盖 S03 SQLite 与 Workspace 双后端，带 `canary_guid`、冲突/缺测/隔离/版本分离与边界夹具）。
+  - `eval_harness.py` & `metrics.py`：端到端与冻结轨迹前缀回归执行器（双臂共享同一默认 `FeatureFlags()` 冻结前缀快照，支持原子防覆写报告落盘与失败前缀模板导出）、Wilson 95% 区间、双侧精确 McNemar 检验、配对 Bootstrap 95% 区间、显式 `gains`/`losses`、配对 `token_ratio`/`latency_ratio` 及预留 `pass_power_k`。
+- **评测题库、提示词与脚本**：
+  - [configs/agent_v6/eval/](../configs/agent_v6/eval/)：`retention_tasks.json`（12 题）、`boundary_tasks.json`（14 题）、`prefix_regression_tasks.json`（16 题），合计 **42 题**（均含唯一 `canary_guid`）。
+  - [configs/agent_v6/prompts/compact.md](../configs/agent_v6/prompts/compact.md)（L4 压缩模板外置）与 [scripts/agent_v6/run_eval.py](../scripts/agent_v6/run_eval.py)（支持 `--suite`、`--mode offline|qwen`、`--seed`、`--ablate`、`--compare`、`--langsmith`、`--export-prefixes`）。
+- **回归与发布测试（5 个新增测试文件，[tests/agent_v6/](../tests/agent_v6/)）**：`test_feature_flags_and_ablation.py`、`test_observability_and_langsmith.py`、`test_verifiers_and_attribution.py`、`test_eval_harness_and_stats.py`、`test_v6_release.py`。
+- **主线增量封存清单**：[configs/thesis_evaluation_v3/mainline_agent_v6_stage2_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_stage2_sha256.json)（SHA-256 `fc3a869bda98ef69382bef6520c2816d935864882742a6113782b75ec4066061`，595 项活跃文件；`mainline_agent_s03_sha256.json` 保持 `7a03b51847291147958ffdab213008b224af2ed9996b52249b935527f5dd6a3c` 原封不动并登记入新清单；同步固定开工前 `HEAD 7645f2a` 已存在的 12 项未修改 V5.5 在研文件与全部 55 项 `agent_v6` 阶段 1+2 文件）。
+
+### 实际命令与验收结果
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v6 tests/agent_s03/test_release.py tests/agent_v5/test_v55_release.py tests/thesis_evaluation_v3/test_release_integrity.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_s02/test_release.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B scripts/agent_v6/run_eval.py --suite all --mode offline --seed 42 --output-dir /private/tmp/roadkg-v6-s2-final-offline42
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+```
+
+| 检查项 | 实测结果 |
+|---|---|
+| 离线 pytest 回归（`tests/agent_v6` + 全部发布完整性测试） | `tests/agent_v6` **236 passed, 0 failed**（含 Stage 1 原 100 项 + Stage 2 新增 128 项 + 发布清单测试 8 项）；联合 `test_release.py`（S03/S02/V5.5/Phase E）全部通过（`-W error::FutureWarning`） |
+| 独立代码审查与首轮实测修复 | `review-astra`（`persistent`）检出并全量修复 **22 项**（含 P1-00 随机十六进制 ID 触发手机号隐私正则误报、LangSmith 假值客户端回退、递归回执白名单投影、全轨迹 `as_of_year` 因果截断、原格重算、分组统计重算、单成果复制绑定、冻结基线前缀快照等）；内网 Qwen 首轮再暴露并修复 **4 项**真实缺陷（`RET-04` L1/L2 门禁乒乓死锁、`BND-02` 可选空预测循环死锁、`RET-02/03` 结构化 `artifact_ids` 与多回执复制校验、`PRF-01/08` 显式起报年归一化） |
+| 42 题离线基准与消融对照 | `seed=42` 与 `seed=71` 均 **42/42（100.00%）**，`false_completion=0.00%`，`prefix_stable=100.00%`；关闭 `enable_completion_gate` 消融：`boundary` 由 14/14 降至 **10/14**（`losses: BND-01..04`，`token_ratio=0.9371`，`latency_ratio=0.7942`）；`prefix_regression` 保持 16/16（`delta=0.0`，验证共享冻结前缀无偏差） |
+| 内网 `qwen4-35b-a3b` 受控基线（Run #1 → Run #2） | 28 题固定顺序（`PRF-01..16` + `RET-02/03/04/08/12` + `BND-01/02/04/05/07/08/10`）、独立临时目录与账本、`--surge`、`max_calls=60`、0 次 LangSmith 外发。<br>Run #1：9/23（39.13%，5 题额度截断，`p95=18,799.55 ms`，`tokens=586,062`）。<br>Run #2：**16/24（66.67%，Wilson 95% CI `[46.71%, 82.03%]`；`boundary` 3/3、`retention` 4/5、`prefix_regression` 9/16；4 题额度截断；`final_state_pass=75.00%`、`final_response_pass=87.50%`、`false_completion=0.00%`、`prefix_stable=100.00%`、`cache_hit_rate=92.39%`、`p50=1,035.75 ms`、`p95=5,614.32 ms`、`tokens=528,747`，源库 100% 未变更）**。<br>配对检验（23 匹配题）：**`delta=+26.09 pp`（6 胜 0 负，`gains=[BND-02, PRF-01, PRF-08, RET-02, RET-03, RET-04]`，`losses=[]`）**，精确双侧 McNemar `p=0.03125`，Bootstrap 95% CI `[+8.70 pp, +43.48 pp]`，`latency_ratio=0.5321`，`token_ratio=0.8016` |
+| 主线与历史封存完整性 | `run_thesis_evaluation_v3.py --verify-only` 主线 595 项、诊断 170 项、Agent V4 28 项、客户端 751 项、Phase E 376 项、9 份 F0 清单 830 项及未暴露资产 74 项全部 **`drift=[]`** |
+
+### 实测能力边界与下一阶段依赖
+
+- **真实 Qwen 基线诊断（诚实保留，不放松 Verifier）**：Run #2 余下 8 题失败集中为两类模型行为——① 动作阈值偏保守（`PRF-09/10/12/15/16` 共 5 题在已有完整 `metrics`+`preview` 的冻结前缀上仍追加只读核查调用而非直接交付）；② 单轮答复遗漏明细/表结构（`PRF-05` 缺逐年统计、`PRF-11` 缺 Markdown 汇总表）及 `RET-12` 同时混传 `row_char_offset` 与 `field_offset` 导致翻页受阻并调用禁用工具。上述失败已归类入 `failure_clusters`，作为阶段 3–6 优化的真实对照基线。
+- **已知边界**：LangSmith 上报路径已完成脱敏、防回退与模拟客户端离线闭环验收，本轮未向 LangSmith 云端外发数据；所有内网 Qwen 评测均基于合成项目，未接入真实工程表。
+- **下一阶段依赖**：待负责人确认后启动 **阶段 3（第 3 章：Agentic RAG 规范/历史工程检索与 Project-as-Code 持久项目记忆）**。

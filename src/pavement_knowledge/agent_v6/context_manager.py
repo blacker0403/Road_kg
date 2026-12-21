@@ -1,10 +1,11 @@
 """Bound incoming receipts once. Compaction builds a new view, never rewriting sent bytes."""
-from hashlib import sha256
+from functools import partial
 from html import escape, unescape
 import json
 
 from .schemas import ARTIFACT_REF, FieldSlice, PaginationInfo, ToolReceipt, canonical, real_request, split_handoff
-from .skills import CONFIG_DIR, SkillLoader
+from .feature_flags import FeatureFlags, render_prompt_snapshot
+from .skills import SkillLoader
 from .status_bar import render_status
 from .transport import sanitize_receipt_for_egress, wire_bytes
 
@@ -23,7 +24,9 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
     fragment = None
     field = {"screening": "treatments", "plan": "options", "forecast": "yearly"}.get(data.artifact_kind)
     if field and data.preview and data.preview[0].get(field):
-        data = sanitize_receipt_for_egress(data)
+        # Preserve the local baseline. Project before slicing or sending a private observation.
+        if field_offset is not None:
+            data = sanitize_receipt_for_egress(data)
         if row_char_offset is not None:
             raise ValueError("派生明细请使用 field_offset")
     else:
@@ -163,33 +166,37 @@ def _trim_preview(message):
 
 
 class ContextManager:
-    def __init__(self, tools=None, *, token_budget=65536, skills=None, token_counter=None):
+    def __init__(self, tools=None, *, token_budget=65536, skills=None, token_counter=None, flags=None):
         if tools is None:
             from .tools import export_openai_tools
             tools = export_openai_tools()
-        catalog = (skills or SkillLoader()).catalog()
-        prompt = (CONFIG_DIR / "system_prompt.md").read_text(encoding="utf-8")
-        system = prompt.rstrip() + "\n<skill_catalog>" + canonical(catalog) + "</skill_catalog>"
-        self.system = {"role": "system", "content": system}
-        self.tools = tools
-        self.prefix_bytes = wire_bytes([self.system, self.tools])
-        self.prefix_sha256 = sha256(self.prefix_bytes).hexdigest()
+        self.flags = flags or FeatureFlags()
+        self.prompt_snapshot = snapshot = render_prompt_snapshot(self.flags, skills or SkillLoader(), tools)
+        self.system = {"role": "system", "content": snapshot.system_prompt}
+        self.tools = snapshot.tools
+        self.prefix_bytes = snapshot.prefix_bytes
+        self.prefix_sha256 = snapshot.prefix_sha256
+        if not self.flags.enable_status_bar:
+            self.user = partial(self.user, status=False)
+            self.observations = partial(self.observations, status=False)
         self.token_budget = token_budget
         # Local, deterministic estimate when a backend tokenizer is unavailable.
         self.count = token_counter or (lambda raw: (len(raw) + 1) // 2)
 
     @staticmethod
-    def user(text, state):
-        return {"role": "user", "content": f"<user_request>{escape(text)}</user_request>\n{render_status(state)}"}
+    def user(text, state, *, status=True):
+        suffix = "\n" + render_status(state) if status else ""
+        return {"role": "user", "content": f"<user_request>{escape(text)}</user_request>" + suffix}
 
     @staticmethod
-    def observations(pairs, state, *, private=False):
+    def observations(pairs, state, *, private=False, status=True):
         messages = []
         for cid, receipt in pairs:
             if private:
                 receipt = sanitize_receipt_for_egress(receipt)
             messages.append(dict(role="tool", tool_call_id=cid, content=receipt.model_dump_json()))
-        messages[-1]["content"] += "\n" + render_status(state)
+        if status:
+            messages[-1]["content"] += "\n" + render_status(state)
         return messages
 
     @staticmethod
@@ -232,6 +239,10 @@ class ContextManager:
             return [self.system, dict(tail[0], content=prefix + request), *tail[1:]]
 
         initial = size(messages)
+        if not self.flags.enable_compaction:
+            if initial > self.token_budget:
+                raise ContextBudgetError("关闭压缩时已超出上下文预算")
+            return messages
         if initial <= self.token_budget * .75:
             return messages
         turns = [i for i, m in enumerate(messages) if real_request(m)]
