@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from datetime import date
 from itertools import accumulate
 import json
+import re
 from statistics import fmean
 
 from ..agent_s02 import planner
@@ -62,15 +63,23 @@ def _direction_term(raw):
     label = planner._compact(raw)
     if label in {"上", "下"}:
         return label + "行"
-    return label if len(label) > 1 else label + "方向"
+    return label if len(label) > 1 or label.isdecimal() else label + "方向"
+
+
+_DIRECTION_CODE = re.compile(r"[A-Z]*\d[A-Z\d]*")
+# Without a direction marker these are scalars, stations or route identifiers.
+_MARKER_REQUIRED = re.compile(r"[KGS]?\d+")
 
 
 def _directions(text, available):
     """Match project labels left to right, keeping the longest label at each mention."""
     terms = {"上行", "下行"} | {_direction_term(f["direction"]) for f in available}
     terms.discard(None)
-    # History words are syntax even when a file happens to use one as a label.
+    # Keep offsets into the original text. Selectors and history words already
+    # have a grammatical role, even if a project uses the same string as a label.
     labels = text
+    for pattern in (planner._SPAN, planner._YEAR, planner._LANE):
+        labels = pattern.sub(lambda match: "\0" * len(match[0]), labels)
     for word in planner._HISTORY:
         labels = labels.replace(word, "\0" * len(word))
     by_start = defaultdict(list)
@@ -85,16 +94,29 @@ def _directions(text, available):
         if matched is None:
             pos += 1
             continue
+        start = pos
         pos += len(matched)
-        mentions.append((matched, pos))
+        if _DIRECTION_CODE.fullmatch(matched):
+            # Compacting removes spaces before K. Use the masked copy to
+            # distinguish an adjacent station from a longer code such as A10.
+            adjacent = labels[max(0, start - 1) : start] + labels[pos : pos + 1]
+            if any(c.isdecimal() or "A" <= c <= "Z" for c in adjacent):
+                continue
+            if labels.startswith("方向", pos):
+                pos += 2
+            elif labels[:start].endswith("方向"):
+                start -= 2
+            elif _MARKER_REQUIRED.fullmatch(matched):
+                continue
+        mentions.append((matched, start, pos))
     return mentions
 
 
-def _unit(f, *, direction_bound):
+def _unit(f, *, direction):
     return dict(
         id=f["id"],
         station=_station(f["start_m"]) + "至" + _station(f["end_m"]),
-        direction="已选方向" if direction_bound else _direction_term(f["direction"]),
+        direction=direction,
         lane=f["lane"] or "",
     )
 
@@ -177,6 +199,9 @@ def _step(seq, target, action):
 
 def _plan(question, project, version, available, prior, scope, model):
     """Bind time and explicit selectors before S02 checks whether a station is unique."""
+    # Screen the original input before projecting any local direction code.
+    if planner.private_payload(question):
+        raise Problem(422, "请只描述查询目标，不要粘贴原表、个人资料或凭据。")
     text = planner._compact(question)
     today = date.today().year
     years = sorted({f["year"] for f in available})
@@ -207,21 +232,26 @@ def _plan(question, project, version, available, prior, scope, model):
     # S02 expects a station when a bare direction changes the unit. If the
     # direction is already fixed by a structured selector, validate it here.
     mentions = _directions(text, available)
-    explicit = {term for term, _ in mentions}
+    explicit = {term for term, _, _ in mentions}
     if explicit:
         candidates = [f for f in candidates if _direction_term(f["direction"]) in explicit]
         if len(explicit) > 1 or not candidates:
             raise Problem(422, "问题中的方向与已选范围不符，请核对路段。")
-    # Scope is already enforced by the structured selector. S02 need not
-    # reinterpret it as another station selection. Only consume a grammatical
-    # direction suffix at a verified mention, never the imported label itself.
+    # Explicit mentions have been checked against the candidates. S02 treats any
+    # residual digits as an unsupported scalar. Project only verified codes
+    # onto its direction token, leaving the original intent and selectors intact.
     direction_bound = "direction" in bound or not explicit
-    if direction_bound:
-        for term, end in reversed(mentions):
-            if text.startswith("方向", end):
-                text = text[:end] + text[end + 2 :]
+    direction = "已选方向" if direction_bound else next(iter(explicit))
+    scope_text = text
+    for term, start, end in reversed(mentions):
+        if _DIRECTION_CODE.fullmatch(term):
+            direction = "编码方向"
+            marker = "已选" if direction_bound else direction
+            scope_text = scope_text[:start] + marker + scope_text[end:]
+        elif direction_bound and text.startswith("方向", end):
+            scope_text = scope_text[:end] + scope_text[end + 2 :]
     context = dict(
-        units=[_unit(f, direction_bound=direction_bound) for f in candidates],
+        units=[_unit(f, direction=direction) for f in candidates],
         unit_id=bound.get("fact_id", "all"),
         has_fact=bool(prior),
         has_history=bool(prior),
@@ -232,7 +262,7 @@ def _plan(question, project, version, available, prior, scope, model):
         session_id=project + "/" + str(version),
     )
     allowed = ("B4", "F1") if historical else ("B1", "B4", "F1")
-    plan = planner.plan(text, context=context, allowed=allowed, model=model)
+    plan = planner.plan(scope_text, context=context, allowed=allowed, model=model)
     if not plan["actions"] or plan["kind"] not in {"fact", "steps"}:
         raise Problem(422, plan["clarification"] or "请只查询 PCI、原格或已核验的工作步骤。")
     if plan["actions"][0] != "B1":

@@ -1,5 +1,7 @@
 from contextlib import closing
 
+import pytest
+
 from .support import API, HEADER, OTHER, ROW, Work, ok
 
 
@@ -276,3 +278,70 @@ def test_longest_direction_at_each_mention_wins_without_hiding_another_mention(w
     for question in ("上次内环的 PCI 是多少？", "上次北内环原表在哪？", "上次北内环快线和内环的原表在哪？"):
         assert work.c.post(path + "/query", json={"question": question}).status_code in {409, 422}
     assert ok(work.c.get(path + "/history"))["total"] == 2
+
+
+@pytest.mark.parametrize(
+    "labels,selector",
+    [
+        (("01", "02"), ""),
+        (("K12", "K13"), ""),
+        (("20", "21"), "2025年"),
+        (("25", "33"), "第25车道"),
+    ],
+)
+def test_station_year_and_lane_do_not_choose_a_direction_code(work, labels, selector):
+    row = ROW.replace("12000,12100", "12010,12110").replace(",1,", ",25,")
+    pair = [row.replace("上行", labels[0]), row.replace("上行", labels[1]).replace(",88", ",52")]
+    path = root(ok(work.confirm(work.ready(*pair))))
+    question = f"查{selector} K12+010 至 K12+110 的 PCI"
+    assert work.c.post(path + "/query", json={"question": question}).status_code == 422
+    for label, score in zip(labels, (88, 52)):
+        result = ok(work.c.post(path + "/query", json={"question": question, "direction": label}))
+        assert result["mean"] == score and result["rows"][0]["direction"] == label
+        replay = ok(work.c.post(path + "/query", json={"question": "上一轮 2025 年的 PCI 是多少？"}))
+        assert replay["run_id"] == result["run_id"] and replay["actions"] == ["F1"]
+    assert ok(work.c.get(path + "/history"))["total"] == 2
+
+
+def test_numeric_direction_needs_an_explicit_marker_and_preserves_source_scope(work):
+    pair = [ROW.replace("上行", "01"), ROW.replace("上行", "02").replace(",88", ",52")]
+    path = root(ok(work.confirm(work.ready(*pair))))
+    target = "K12+000 至 K12+100 的 PCI"
+    for code in ("02方向", "方向02"):
+        result = ok(work.c.post(path + "/query", json={"question": f"查{code} {target}"}))
+        assert result["mean"] == 52 and result["rows"][0]["direction"] == "02"
+        replay = ok(work.c.post(path + "/query", json={"question": f"上一轮{code}的原表在哪？"}))
+        assert replay["run_id"] == result["run_id"] and replay["actions"] == ["B4"]
+    for question in ("上次01方向的原表在哪？", f"查 02 {target}", f"查01方向和02方向 {target}"):
+        assert work.c.post(path + "/query", json={"question": question}).status_code in {409, 422}
+    assert ok(work.c.get(path + "/history"))["total"] == 2
+
+
+def test_alphanumeric_direction_is_a_complete_code_outside_the_station(work):
+    rows = [
+        ROW.replace("上行", label).replace(",88", f",{score}")
+        for label, score in (("A1", 70), ("A10", 61), ("10", 82))
+    ]
+    path = root(ok(work.confirm(work.ready(*rows))))
+    target = "K12+000 至 K12+100 的 PCI"
+    for label, score in (("A1", 70), ("A10", 61)):
+        result = ok(work.c.post(path + "/query", json={"question": f"查{label} {target}"}))
+        assert result["mean"] == score and result["rows"][0]["direction"] == label
+    for label in ("A100", "BA10", "A10和A1"):
+        assert work.c.post(path + "/query", json={"question": f"查{label} {target}"}).status_code == 422
+
+
+@pytest.mark.parametrize("label", ["K12", "G2", "S14"])
+def test_route_or_incomplete_station_cannot_be_consumed_as_a_direction_code(work, label):
+    path = root(ok(work.confirm(work.ready(ROW.replace("上行", label)))))
+    request = {"question": f"查 {label} 的 PCI", "direction": label, "route": "G1"}
+    assert work.c.post(path + "/query", json=request).status_code == 422
+    assert ok(work.c.get(path + "/history"))["total"] == 0
+
+
+def test_code_binding_does_not_hide_restricted_input_from_the_read_planner(work):
+    label = "13800000000"
+    path = root(ok(work.confirm(work.ready(ROW.replace("上行", label)))))
+    request = {"question": f"查{label}方向的 PCI", "direction": label}
+    assert work.c.post(path + "/query", json=request).status_code == 422
+    assert ok(work.c.get(path + "/history"))["total"] == 0
