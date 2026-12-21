@@ -57,13 +57,37 @@ def _station(metres):
 
 
 def _direction_term(raw):
-    # A sheet may contain short codes or words from the query vocabulary.
-    # Only explicit direction expressions may participate in text matching.
-    if raw in {"上", "下"}:
-        return raw + "行"
-    if raw in {"上行", "下行"}:
-        return raw
-    return f"{raw}方向" if raw else "方向未分"
+    if not raw:
+        return None
+    label = planner._compact(raw)
+    if label in {"上", "下"}:
+        return label + "行"
+    return label if len(label) > 1 else label + "方向"
+
+
+def _directions(text, available):
+    """Match project labels left to right, keeping the longest label at each mention."""
+    terms = {"上行", "下行"} | {_direction_term(f["direction"]) for f in available}
+    terms.discard(None)
+    # History words are syntax even when a file happens to use one as a label.
+    labels = text
+    for word in planner._HISTORY:
+        labels = labels.replace(word, "\0" * len(word))
+    by_start = defaultdict(list)
+    for term in terms:
+        if term and term in labels:
+            by_start[term[0]].append(term)
+    mentions = []
+    pos = 0
+    while pos < len(labels):
+        matches = (t for t in by_start.get(labels[pos], ()) if labels.startswith(t, pos))
+        matched = max(matches, key=len, default=None)
+        if matched is None:
+            pos += 1
+            continue
+        pos += len(matched)
+        mentions.append((matched, pos))
+    return mentions
 
 
 def _unit(f, *, direction_bound):
@@ -182,13 +206,20 @@ def _plan(question, project, version, available, prior, scope, model):
         raise Problem(422, "当前范围没有对应的标准 PCI 记录。")
     # S02 expects a station when a bare direction changes the unit. If the
     # direction is already fixed by a structured selector, validate it here.
-    directions = {"上行", "下行"} | {_direction_term(f["direction"]) for f in available}
-    explicit = {d for d in directions if d in text}
-    if explicit - {_direction_term(f["direction"]) for f in candidates}:
-        raise Problem(422, "问题中的方向与已选范围不符，请核对路段。")
-    # A bound direction has already filtered the rows. Do not ask S02 to
-    # infer it again, and never alter the question using an imported label.
-    direction_bound = "direction" in bound
+    mentions = _directions(text, available)
+    explicit = {term for term, _ in mentions}
+    if explicit:
+        candidates = [f for f in candidates if _direction_term(f["direction"]) in explicit]
+        if len(explicit) > 1 or not candidates:
+            raise Problem(422, "问题中的方向与已选范围不符，请核对路段。")
+    # Scope is already enforced by the structured selector. S02 need not
+    # reinterpret it as another station selection. Only consume a grammatical
+    # direction suffix at a verified mention, never the imported label itself.
+    direction_bound = "direction" in bound or not explicit
+    if direction_bound:
+        for term, end in reversed(mentions):
+            if text.startswith("方向", end):
+                text = text[:end] + text[end + 2 :]
     context = dict(
         units=[_unit(f, direction_bound=direction_bound) for f in candidates],
         unit_id=bound.get("fact_id", "all"),

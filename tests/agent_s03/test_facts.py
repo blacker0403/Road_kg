@@ -234,3 +234,45 @@ def test_up_and_down_direction_selectors_remain_distinct_for_history(work):
         assert replay["run_id"] == q["run_id"] and replay["mean"] == score
         assert replay["actions"] == ["F1"]
     assert ok(work.c.get(path + "/history"))["total"] == 2
+
+
+def test_ring_labels_reject_another_direction_on_read_history_and_source(work):
+    inner = ROW.replace("上行", "内环")
+    outer = ROW.replace("上行", "外环").replace(",88", ",52")
+    path = root(ok(work.confirm(work.ready(inner, outer))))
+    for label, opposite, value in (("内环", "外环", 88), ("外环", "内环", 52)):
+        q = ok(work.c.post(path + "/query", json={"direction": label, "question": f"查{label}的 PCI"}))
+        assert q["mean"] == value
+        for question in (
+            f"上次{opposite}的 PCI 是多少？",
+            f"{opposite}的原表在哪？",
+            f"上次{opposite}的原表在哪？",
+        ):
+            assert work.c.post(path + "/query", json={"question": question}).status_code in {409, 422}
+        wrong = {"direction": label, "question": f"查{opposite}的 PCI"}
+        assert work.c.post(path + "/query", json=wrong).status_code == 422
+        source = ok(work.c.post(path + "/query", json={"question": f"上次{label}的原表在哪？"}))
+        assert source["run_id"] == q["run_id"] and source["actions"] == ["B4"]
+        assert source["scope"]["direction"] == label and source["mean"] == value
+        explicit = ok(work.c.post(path + "/query", json={"question": f"上次{label}方向的原表在哪？"}))
+        assert explicit["run_id"] == q["run_id"]
+    assert ok(work.c.get(path + "/history"))["total"] == 2
+
+
+def test_longest_direction_at_each_mention_wins_without_hiding_another_mention(work):
+    rows = [
+        ROW.replace("上行", label).replace(",88", f",{score}")
+        for label, score in (("内环", 41), ("北内环", 57), ("北内环快线", 75), ("上次", 90))
+    ]
+    path = root(ok(work.confirm(work.ready(*rows))))
+    question = "查北内环快线 K12+000 至 K12+100 的 PCI"
+    result = ok(work.c.post(path + "/query", json={"question": question}))
+    assert result["count"] == 1 and result["mean"] == 75
+    held = ok(
+        work.c.post(path + "/query", json={"direction": "北内环快线", "question": "查北内环快线的 PCI"})
+    )
+    saved = ok(work.c.post(path + "/query", json={"question": "上次北内环快线的 PCI 是多少？"}))
+    assert saved["run_id"] == held["run_id"] and saved["mean"] == 75
+    for question in ("上次内环的 PCI 是多少？", "上次北内环原表在哪？", "上次北内环快线和内环的原表在哪？"):
+        assert work.c.post(path + "/query", json={"question": question}).status_code in {409, 422}
+    assert ok(work.c.get(path + "/history"))["total"] == 2
