@@ -1,13 +1,13 @@
 """Convert one physical row at a time. Keep source cells separate from human decisions."""
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import datetime
 import math
 
 from openpyxl.utils import get_column_letter
 
 from ..agent_v5.import_fields import INDICATORS, YEAR, normalized
-from .fields import distance, identity, text
+from .fields import ASPHALT_LABELS, _raw, distance, identity, text
 from .inventory import _ROLES, records, row_unit
 
 _TIMES = ("survey_date", "annotation_year", "construction_date", "document_year", "available_at")
@@ -24,18 +24,6 @@ _MESSAGES = {
     "location": "请核对路线、起终桩、方向和桩号单位。", "period": "请核对检测日期与检测年份。",
     "mapping": "请核对字段映射，不能将多列绑定到同一字段。",
 }
-
-
-def _raw(value):
-    if isinstance(value, datetime) and value.time() == time.min:
-        return value.date().isoformat()
-    if isinstance(value, (datetime, date)):
-        return value.isoformat()
-    if value is not None and not isinstance(value, (str, float, int)):
-        return str(value)
-    if isinstance(value, float) and not math.isfinite(value):
-        return str(value)
-    return value
 
 
 def _metric(value, key):
@@ -75,25 +63,29 @@ def _material(raw, evidence):
         raise ValueError("只能对缺失或未知的材质补充沥青依据。")
     if any(k in label for k in ("水泥", "非沥青", "混合材质", "砂石", "砖石", "非铺装", "cement")):
         return "non_asphalt"
-    if label in {"沥青", "沥青路面", "沥青混凝土", "沥青混凝土路面", "沥青砼", "沥青砼路面", "asphalt", "ac"}:
+    if label in ASPHALT_LABELS:
         return None
     return "unknown"
 
 
 def _basis(row):
+    """Return eligibility and the unique original score version, if supplied."""
+    version = None
     for col, value in row.items():
         name = normalized(col)
         if name in {"记录状态", "检测状态", "pci状态", "knowledgekind", "数据性质", "记录类型", "数据类型", "数据来源类型"}:
             if text(value).casefold() not in {"", "observed", "measurement", "正常", "已检测", "实测", "原始实测", "实测值"}:
-                return False
-        if name in {"评分版本", "pci评分版本"} and (
-            text(value).startswith("=") or any(token in normalized(text(value)) for token in _ROLES["prediction"])
-        ):
-            return False
+                return False, None
+        if name in {"评分版本", "pci评分版本"} and (label := text(value)):
+            if (version is not None and version != label) or label.startswith("=") or any(
+                token in normalized(label) for token in _ROLES["prediction"]
+            ):
+                return False, None
+            version = label
         if name in {"口径", "pci口径", "指标口径", "评分口径", "pci类型"}:
             if normalized(text(value)) not in {"标准", "原始", "标准pci", "规范", "规范pci", "实测", "标准值"}:
-                return False
-    return True
+                return False, None
+    return True, version
 
 
 def issue(code, source, **extra):
@@ -133,7 +125,8 @@ def _observation(sheet, n, row, columns, excluded):
     for col, status in row.items():
         if normalized(col) in {"记录状态", "检测状态", "pci状态"} and text(status) in _STATES and text(status):
             return None, issue(_STATES[text(status)], source)
-    if not _basis(row):
+    eligible, score_version = _basis(row)
+    if not eligible:
         return None, issue("basis", source)
     period = _period(raw, sheet["year"])
     if not period:
@@ -176,7 +169,7 @@ def _observation(sheet, n, row, columns, excluded):
                     lane=lane, granularity="lane" if lane else "direction" if direction else "route", **bounds)
     key = dict(**location, year=year, survey_date=survey_date,
                batch=keys["raw_batch"] or None, indicator=field,
-               score_version=text(row.get("评分版本")) or None)
+               score_version=score_version)
     fact = dict(**key, id=identity(key), pci=value if field == "pci_standard_t" else None, state=state,
                 primary_source_id=source["id"], sources=[source])
     return fact, None if state == "observed" else issue(state, source, fact_id=fact["id"])

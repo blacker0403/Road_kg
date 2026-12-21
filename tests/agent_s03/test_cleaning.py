@@ -549,3 +549,70 @@ def test_equal_punctuated_aliases_propagate_to_existing_project_checks(tmp_path)
     path, sheet = inventory(tmp_path, [ROW + ",P1,P1"], HEADER + ",项目（ID）,project.id")
     fact, = preview({"f1": path}, [sheet])["facts"]
     assert fact["sources"][0]["project_identity"] == "P1"
+
+
+@pytest.mark.parametrize("name", ["PCI评分版本", "PCI 评分版本", "评分_版本"])
+def test_score_version_alias_keeps_distinct_facts(tmp_path, name):
+    from pavement_knowledge.agent_s03 import preview
+    path, sheet = inventory(tmp_path, [ROW + ",甲", ROW.replace("88", "87") + ",乙"], HEADER + "," + name)
+    view = preview({"f1": path}, [sheet])
+    assert {(f["score_version"], f["pci"]) for f in view["facts"]} == {("甲", 88), ("乙", 87)}
+    assert not view["issues"]
+
+
+def test_score_version_aliases_must_agree_and_preserve_basis_guards(tmp_path):
+    from pavement_knowledge.agent_s03 import preview
+    rows = [ROW + suffix for suffix in [",甲,乙", ",甲,甲", ",,乙", ",预测,", ",,修补后", ",甲,=A1"]]
+    path, sheet = inventory(tmp_path, rows, HEADER + ",评分_版本,PCI 评分版本")
+    view = preview({"f1": path}, [sheet])
+    assert [(f["score_version"], len(f["sources"])) for f in view["facts"]] == [("甲", 1), ("乙", 1)]
+    assert [(i["row"], i["code"]) for i in view["issues"]] == [
+        (2, "basis"), (5, "basis"), (6, "basis"), (7, "basis")]
+
+
+def test_local_profiles_count_all_rows_but_sample_only_original_asphalt(tmp_path):
+    from pavement_knowledge.agent_s03 import apply_edits, dictionary_for
+    header = HEADER + ",破损评分,联系人电话,私有备注,机密代号,管理段"
+    rows = [
+        ROW.replace("沥青", "水泥").replace("G1", "C7") + ",98,13900000001,私人记录,123456,原水泥段",
+        ROW.replace("沥青", "未知").replace("G1", "C8") + ",97,13900000002,保密备注,123457,未核路段",
+        "", ROW.replace("88", " ") + ",,13900000003,内部备注,123458," + "长文本" * 100,
+        ROW.replace("88", "0") + ",82.25,13900000004,私人记录,123459,甲段",
+    ] + [ROW + ",,13900000005,,,"] * 16
+    _, sheet = inventory(tmp_path, rows, header)
+    profiles = sheet["profiles"]
+    assert profiles["标准PCI"] == {"nonempty": 19, "example": {"cell": "H6", "raw_value": "0"}}
+    assert profiles["破损评分"] == {"nonempty": 3, "example": {"cell": "I6", "raw_value": "82.25"}}
+    assert profiles["管理段"]["example"] == {"cell": "M6", "raw_value": "甲段"}
+    assert profiles["路线"]["example"]["raw_value"] == "G1"
+    assert all("example" not in profiles[k] for k in ("联系人电话", "私有备注", "机密代号"))
+    assert not any(token in str(profiles) for token in ("长文本", "原水泥段", "未核路段", "139000000"))
+    edited = apply_edits([sheet], sheet["id"], {"mapping": {"标准PCI": "", "破损评分": "pci_standard_t"}})
+    assert "82.25" not in str(dictionary_for(edited))
+
+
+def test_xlsx_profiles_preserve_coordinates_zero_and_hide_non_survey_tabs(tmp_path):
+    header = HEADER.split(",") + ["检测日期"]
+    _, sheets = workbook(tmp_path, "样表.xlsx", [["年度检测明细"], header], [
+        [], ["G1", "上行", 1, 12000, 12100, 2025, "沥青混凝土", 0, date(2025, 2, 1)],
+    ], extras=True)
+    assert sheets[0]["profiles"]["标准PCI"] == {"nonempty": 1, "example": {"cell": "H4", "raw_value": 0}}
+    assert sheets[0]["profiles"]["检测日期"]["example"]["raw_value"] == "2025-02-01"
+    assert all(not sheet.get("profiles") for sheet in sheets[1:])
+    json.dumps(sheets, allow_nan=False)
+
+
+def test_profiles_require_unambiguous_surface_and_bounded_safe_cells(tmp_path):
+    _, missing = inventory(tmp_path, [ROW.replace(",沥青", "")], HEADER.replace(",路面类型", ""))
+    assert all("example" not in entry for entry in missing["profiles"].values())
+    _, ambiguous = inventory(tmp_path, [ROW + ",水泥"], HEADER + ",面层")
+    assert all("example" not in entry for entry in ambiguous["profiles"].values())
+    _, sheet = inventory(tmp_path, [ROW.replace("G1", "13900000001").replace("88", "=20+1")])
+    assert sheet["profiles"]["标准PCI"] == {"nonempty": 1}
+    assert sheet["profiles"]["路线"] == {"nonempty": 1}
+
+
+def test_numeric_personal_identifiers_are_not_survey_examples(tmp_path):
+    _, sheet = inventory(tmp_path, [ROW + ",112233,1990,66554"], HEADER + ",检测人编号,出生年份,检测员编号")
+    for column in ("检测人编号", "出生年份", "检测员编号"):
+        assert sheet["profiles"][column] == {"nonempty": 1}

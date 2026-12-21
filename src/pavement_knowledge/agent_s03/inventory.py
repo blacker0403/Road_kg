@@ -9,10 +9,14 @@ from itertools import chain, islice
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 
 from ..agent_v5.import_fields import INDICATORS, YEAR, normalized
-from ..agent_v5.orchestration_v5_5 import import_checks, sheet_import, sources
-from .fields import ALIASES, FIELDS, _STATION, _apply, distance, header_unit, identity, text
+from ..agent_v5.orchestration_v5_4.privacy import private_payload
+from ..agent_v5.orchestration_v5_5 import import_advice, import_checks, sheet_import, sources
+from .fields import (
+    ALIASES, ASPHALT_LABELS, FIELDS, _STATION, _apply, _raw, distance, header_unit, identity, text,
+)
 
 _ROLES = {
     "prediction": ("预测", "模型输出", "重算", "修补后", "折减", "prediction", "recomputed"),
@@ -109,12 +113,59 @@ def row_unit(sheet, row, col):
     return header or sheet["stake_unit"]
 
 
+_DISPLAY_FIELDS = INDICATORS | {
+    "route_id", "raw_section", "direction_code", "lane_code", "start_m", "end_m", "as_of_year",
+    "pavement_type", "survey_date", "rut_depth_mm", "iri_m_per_km", "dr_pct",
+}
+_CANDIDATE_TERMS = (
+    "桩号", "里程", "起点", "终点", "调查年", "评定年", "检测年", "测量年", "评分", "分值", "指数", "得分",
+)
+
+
+def _example_columns(sheet):
+    """Allow only original survey fields and type-checked numeric survey candidates."""
+    allowed = {}
+    for index, column in enumerate(sheet["columns"], 1):
+        if sheet["original_mapping"].get(column) in _DISPLAY_FIELDS:
+            allowed[column] = (get_column_letter(index), None)
+        elif (kind := sheet["candidates"].get(column)) in {"数值", "年份", "桩号"} and any(
+            term in normalized(column) for term in _CANDIDATE_TERMS
+        ):
+            allowed[column] = (get_column_letter(index), kind)
+    return allowed
+
+
+def _profile_row(profiles, examples, surface, number, row):
+    asphalt = text(row.get(surface)).casefold() in ASPHALT_LABELS
+    for col, value in row.items():
+        label = text(value)
+        if not label:
+            continue
+        entry = profiles[col]
+        entry["nonempty"] += 1
+        if not asphalt or col not in examples or "example" in entry:
+            continue
+        letter, kind = examples[col]
+        if len(str(value)) > 64 or label.startswith("=") or private_payload(label):
+            continue
+        if kind and import_advice.candidate_type(col, [value]) != kind:
+            continue
+        entry["example"] = dict(cell=letter + str(number), raw_value=_raw(value))
+
+
 def _profile(path, sheet):
     fields = {field: col for col, field in sheet["mapping"].items()}
     years = set()
     bounds = [None, None]
     observed_units = set()
+    if sheet["selectable"]:
+        sheet["profiles"] = {col: {"nonempty": 0} for col in sheet["columns"]}
+        examples = _example_columns(sheet)
+        surfaces = [c for c, field in sheet["original_mapping"].items() if field == "pavement_type"]
+        surface = surfaces[0] if len(surfaces) == 1 else None
     for n, row in records(path, sheet):
+        if sheet["selectable"]:
+            _profile_row(sheet["profiles"], examples, surface, n, row)
         sheet["rows"] += 1
         sheet["last_row"] = n
         year = text(row.get(fields.get("as_of_year")))

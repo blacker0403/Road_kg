@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from copy import deepcopy
+from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
@@ -26,6 +27,7 @@ ALIASES = {
     "施工时间": "construction_date", "资料所属年份": "document_year", "资料可用时间": "available_at",
     **{normalized(label): key for key, label in FIELDS.items()},
 }
+ASPHALT_LABELS = {"沥青", "沥青路面", "沥青混凝土", "沥青混凝土路面", "沥青砼", "沥青砼路面", "asphalt", "ac"}
 _STATION = re.compile(r"[Kk]?(\d+)\+(\d{1,3}(?:\.\d+)?)")
 _KEYS = {"mapping", "stake_unit", "selected", "locked", "year", "exclude_rows", "materials", "resolutions"}
 
@@ -36,6 +38,18 @@ def identity(*parts):
 
 def text(value):
     return "" if value is None else str(value).strip()
+
+
+def _raw(value):
+    if isinstance(value, datetime) and value.time() == time.min:
+        return value.date().isoformat()
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if value is not None and not isinstance(value, (str, float, int)):
+        return str(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    return value
 
 
 def distance(raw, unit):
