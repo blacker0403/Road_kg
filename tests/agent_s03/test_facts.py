@@ -1,0 +1,119 @@
+from contextlib import closing
+
+from .support import API, HEADER, OTHER, ROW, Work, ok
+
+
+def root(r):
+    return API + f"/projects/{r['project_id']}/versions/{r['version']}"
+
+
+def test_measured_pci_only_no_double_count_all_sources_and_read_history(tmp_path):
+    with closing(Work(tmp_path)) as w:
+        d = w.upload(
+            w.create(),
+            ROW,
+            ROW,
+            OTHER,
+            ROW.replace(",1,", ",,").replace(",88", ",70"),
+            OTHER.replace("12100,12200", "12200,12300")[:-1],
+        )
+        d = w.upload(d, ROW.replace(",88", ",22"), header=HEADER.replace("标准PCI", "RQI"))
+        r = ok(w.confirm(ok(w.post(d))))
+        path = root(r)
+        q = ok(w.c.post(path + "/query", json={"question": "这段 PCI 是多少，原表在哪？"}))
+        assert q["count"] == 2 and q["mean"] == 44
+        assert q["actions"] == ["B1", "B4"] and q["steps"]
+        measured = next(a for a in q["rows"] if a["pci"] == 88)
+        assert len(measured["sources"]) == 2
+        source = measured["sources"][1]
+        cell = ok(w.c.get(path + "/sources/" + source["id"]))
+        assert cell["verified"] and cell["source"]["cell"] == "H3"
+        assert cell["source"]["raw_value"] == "88" and cell["row"]["标准PCI"] == "88"
+        assert w.c.post(path + "/query", json={"question": "预测明年 PCI"}).status_code == 422
+        assert w.c.post(path + "/query", json={"verified": True}).status_code == 422
+    with closing(Work(tmp_path)) as w:
+        history = ok(w.c.get(path + "/history"))
+        assert history["runs"][0]["run_id"] == q["run_id"]
+        assert "rows" not in history["runs"][0]
+        replay = ok(w.c.get(path + "/history/" + q["run_id"], params={"size": 1, "page": 2}))
+        assert replay["mean"] == 44 and len(replay["rows"]) == 1
+        steps = ok(w.c.post(path + "/query", json={"question": "刚才做过哪些操作？"}))
+        assert steps["actions"] == ["F1"] and steps["steps"] == q["steps"]
+
+
+def test_same_name_different_projects_versions_and_tamper(work, tmp_path):
+    w = work
+    first = ok(w.confirm(w.ready(ROW)))
+    p = root(first)
+    q = ok(w.c.post(p + "/query", json={}))
+    source = "/sources/" + q["rows"][0]["sources"][0]["id"]
+    other = root(ok(w.confirm(w.ready(OTHER))))
+    newer = root(ok(w.confirm(w.ready(OTHER, project_id=first["project_id"]))))
+    assert not ok(w.c.get(newer + "/history"))["runs"]
+    assert w.c.get(other + source).status_code == 404
+    assert w.c.get(other + "/history/" + q["run_id"]).status_code == 404
+    assert w.c.get(newer + "/history/" + q["run_id"]).status_code == 404
+    assert ok(w.c.post(newer + "/query", json={}))["mean"] == 44
+    assert ok(w.c.post(p + "/query", json={}))["mean"] == 88
+    path = next(f for f in tmp_path.rglob("*.csv") if "88" in f.read_text())
+    path.chmod(0o600)
+    path.write_text("篡改")
+    assert w.c.post(p + "/query", json={}).status_code == 409
+    assert w.c.get(p + source).status_code == 409
+    assert w.c.get(p + "/history/" + q["run_id"]).status_code == 409
+    assert ok(w.c.post(other + "/query", json={}))["mean"] == 0
+
+
+def test_latest_year_scope_and_readback_must_match(work):
+    w = work
+    p = root(ok(w.confirm(w.ready(ROW, OTHER.replace("2025", "2024")))))
+    q = ok(w.c.post(p + "/query", json={"year": 2024}))
+    assert q["count"] == 1 and q["mean"] == 0
+    assert ok(w.c.post(p + "/query", json={"question": "原表在哪？"}))["run_id"] == q["run_id"]
+    assert w.c.post(p + "/query", json={"year": 2025, "question": "原表在哪？"}).status_code == 409
+    assert ok(w.c.post(p + "/query", json={}))["mean"] == 88
+    assert w.c.post(p + "/query", json={"route": "G2"}).status_code == 422
+
+
+def test_six_units_three_measurements_exposes_denominator_and_missing_only_period(work):
+    scores = ["0", "86.2", "92.8", "", "未检测", "未提供"]
+    rows = [
+        ROW.replace("12000,12100", f"{i * 100},{i * 100 + 100}").replace(",88", "," + score)
+        for i, score in enumerate(scores)
+    ]
+    p = root(ok(work.confirm(work.ready(*rows, rows[3].replace("2025", "2024")))))
+    q = ok(work.c.post(p + "/query", json={}))
+    assert (q["count"], q["total"], q["mean"]) == (3, 6, 59.666667)
+    assert q["state_counts"] == {"observed": 3, "blank": 1, "not_tested": 1, "not_provided": 1}
+    assert len(q["rows"]) == 6 and all(f["sources"] for f in q["rows"])
+    missing = ok(work.c.post(p + "/query", json={"year": 2024}))
+    assert missing["total"] == 1 and missing["count"] == 0 and missing["mean"] is None
+    assert missing["rows"][0]["state"] == "blank"
+
+
+def test_summary_deduplication_respects_survey_dates_batches_and_score_basis(work):
+    header = HEADER + ",检测日期,检测批次,评分版本"
+    detail = ROW + ",2025-02-02,A,V1"
+    summary = ROW.replace(",1,", ",,").replace(",88", ",70")
+    rows = [
+        summary + "," + suffix
+        for suffix in ("2025-02-02,A,V1", "2025-02-03,A,V1", "2025-02-02,B,V1", "2025-02-02,A,V2")
+    ]
+    draft = work.upload(work.create(), detail, *rows, header=header)
+    p = root(ok(work.confirm(ok(work.post(draft)))))
+    result = ok(work.c.post(p + "/query", json={}))
+    assert result["count"] == 4 and result["summary_excluded"] == 1
+    assert result["mean"] is None
+    assert {g["score_version"]: g["mean"] for g in result["means"]} == {"V1": 76, "V2": 70}
+
+
+def test_question_cannot_ignore_unselected_direction_or_override_a_bound_fact(work):
+    down = ROW.replace("上行", "下行").replace(",88", ",61")
+    path = root(ok(work.confirm(work.ready(ROW, down))))
+    result = ok(work.c.post(path + "/query", json={"question": "查下行 K12+000 至 K12+100 的 PCI"}))
+    assert result["count"] == 1 and result["mean"] == 61
+    down_id = result["rows"][0]["id"]
+    assert (
+        work.c.post(path + "/query", json={"question": "查上行的 PCI", "fact_id": down_id}).status_code == 422
+    )
+    assert work.c.post(path + "/query", json={"question": "查下行的 PCI"}).status_code == 422
