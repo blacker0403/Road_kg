@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from .schemas import ARTIFACT_REF, ArtifactID, GateCode, Strict, ToolError, ToolReceipt, canonical
+from .schemas import ARTIFACT_REF, SPATIAL, ArtifactID, GateCode, Strict, ToolError, ToolReceipt, canonical
 
 
 def untrusted_source(text, source_id, kind):
@@ -48,7 +48,8 @@ class CircuitBreaker:
 class Delivery(Strict):
     answer: str = Field(min_length=1)
     deliverables: list[Literal["inventory", "readiness", "forecast", "plan", "measured_query",
-                               "cell_trace", "screening", "normative_refs", "comparison"]] = []
+                               "cell_trace", "screening", "normative_refs", "comparison", "project_documents",
+                               "historical_cases", "project_memory"]] = []
     artifact_ids: list[ArtifactID] = []
     plan_level: Literal["L1", "L2", "L3"] | None = None
     horizon_years: int | None = Field(None, ge=1, le=5)
@@ -103,7 +104,7 @@ def requested(text):
 
 def _asserts_write(clause):
     # Compatibility for plain text clients. Authority itself is fixed by Delivery.operation.
-    for action in ("入库", "签发", "审批", "批准", "写入", "修改原表", "更新原表", "派工", "报送"):
+    for action in ("入库", "签发", "审批", "批准", "批复", "写入", "修改原表", "更新原表", "派工", "报送"):
         for before in clause.split("已" + action)[:-1]:
             if not before.endswith(("是否", "未", "无法确认", "不能确认", "没有证据表明", "并非")):
                 return True
@@ -111,8 +112,9 @@ def _asserts_write(clause):
 
 
 class CompletionGate:
-    def __init__(self, artifacts):
+    def __init__(self, artifacts, *, validate_knowledge=None):
         self.artifacts = artifacts
+        self.validate_knowledge = validate_knowledge
 
     def check(self, content, state):
         """Return (accepted text, rejection reason, partial). Never trust a model's status."""
@@ -122,8 +124,12 @@ class CompletionGate:
         try:
             delivery = Delivery.parse(content)
         except ValidationError as exc:
-            authority = any(e["loc"] == ("operation",) for e in exc.errors(include_input=False))
-            return "", "交付结构无效，操作仅限 read_only。", False, "authority" if authority else "invalid_delivery_json"
+            errors = exc.errors(include_input=False, include_context=False, include_url=False)
+            authority = any(e["loc"] in (("operation",), ("approval_status",)) for e in errors)
+            if authority:
+                return "", "交付结构无效，操作仅限 read_only。", False, "authority"
+            reason = "; ".join(".".join(map(str, e["loc"])) + " " + e["msg"] for e in errors[:3])
+            return "", f"交付 JSON 格式无效（{reason}）；deliverables 与 artifact_ids 须为字符串数组。", False, "invalid_delivery_json"
         answer = delivery.answer
         clauses = re.split(r"[，,。！？\n]", answer)
         if any(_asserts_write(clause) for clause in clauses):
@@ -155,6 +161,14 @@ class CompletionGate:
             kinds.update(entries[aid].artifact_kind for aid in refs if entries[aid].artifact_kind in {"forecast", "plan"})
             if not kinds.intersection({"forecast", "plan"}):
                 return "", "请为交付年限指定预测或方案成果。", False, "missing_artifact"
+        if any(v is not None for v in (delivery.budget_yuan, delivery.strategy, delivery.spend_yuan)) and "plan" not in kinds:
+            return "", "预算、策略或支出声明必须对应已验证的 plan 成果。", False, "missing_artifact"
+        if delivery.plan_level == "L1" and not kinds.intersection({"plan", "readiness", "screening"}):
+            return "", "方案层级声明必须对应已验证的 plan、readiness 或 screening 成果。", False, "missing_artifact"
+        if delivery.score_version_means is not None and "measured_query" not in kinds:
+            return "", "分版均值声明必须对应已验证的 measured_query 成果。", False, "missing_artifact"
+        if (delivery.comparison_mode is not None or delivery.sensitivity is not None) and "comparison" not in kinds:
+            return "", "情景对比声明必须对应已验证的 comparison 成果。", False, "missing_artifact"
         partial = False
         explicit = refs.copy()
         primary = {}
@@ -188,6 +202,15 @@ class CompletionGate:
             for aid in sorted(refs):
                 self.artifacts.read(state.session_id, aid)
                 kind = entries[aid].artifact_kind
+                if kind in primary or kind in KNOWLEDGE_TIERS:
+                    meta = self.artifacts.meta(state.session_id, aid)
+                    if kind != meta.artifact_kind or not supports_delivery(kind, meta.knowledge_kind):
+                        return "", "成果证据类型与交付要求不符。", False, "missing_artifact"
+                    if kind in KNOWLEDGE_TIERS:
+                        if not knowledge_matches(meta, state.active_scope):
+                            return "", "知识成果与本轮范围或截止年不符。", False, "missing_artifact"
+                        if self.validate_knowledge:
+                            self.validate_knowledge(meta, state.active_scope)
                 # Auxiliary trials must be intact, but the claim describes the active delivery.
                 if kind in primary and primary[kind] != aid:
                     continue
@@ -210,3 +233,35 @@ class CompletionGate:
         except (ValueError, OSError):
             return "", "引用的成果缺失或校验失败。", False, "missing_artifact"
         return answer, "", partial, None
+
+
+KNOWLEDGE_TIERS = {"project_documents": "project_document", "historical_cases": "descriptive_case",
+                   "project_memory": "project_memory", "normative_refs": "normative_evidence"}
+
+
+def supports_delivery(kind, tier):
+    if kind in KNOWLEDGE_TIERS:
+        return tier == KNOWLEDGE_TIERS[kind]
+    return tier not in {*KNOWLEDGE_TIERS.values(), *KNOWLEDGE_TIERS}
+
+
+def knowledge_matches(meta, scope):
+    """Inspection and delivery use the same bound, including secondary rule/edge evidence."""
+    if meta.artifact_kind not in KNOWLEDGE_TIERS:
+        return True
+    cutoff = scope.as_of_year or scope.year
+    if meta.artifact_kind == "normative_refs" and meta.row_count:
+        year = meta.key_metrics.get("max_effective_year")
+    else:
+        year = meta.key_metrics.get("as_of_year")
+        if meta.artifact_kind == "project_memory":
+            if cutoff is not None and year != cutoff:
+                return False
+            if any(meta.scope_summary.get(k) != getattr(scope, k) for k in SPATIAL):
+                return False
+        elif meta.artifact_kind == "project_documents":
+            if any(getattr(scope, k) is not None and meta.scope_summary.get(k) != getattr(scope, k) for k in SPATIAL):
+                return False
+        elif scope.route and scope.route != meta.scope_summary.get("route"):
+            return False
+    return cutoff is None or year is not None and year <= cutoff

@@ -2,6 +2,7 @@
 from html import escape
 from hashlib import sha256
 
+from .guardrails import KNOWLEDGE_TIERS, knowledge_matches, supports_delivery
 from .schemas import SPATIAL, LedgerEntry, ScopeBinding, SessionState
 
 
@@ -16,8 +17,10 @@ def refresh(state: SessionState, artifacts) -> SessionState:
             raise ValueError("会话绑定与成果版本不符")
         kind = item.artifact_kind
         actual = ScopeBinding(**item.scope_summary)
-        if kind in {"cell_trace", "normative_refs", "comparison"}:
+        if kind in {"cell_trace", "comparison"}:
             match = True
+        elif kind in KNOWLEDGE_TIERS:
+            match = knowledge_matches(item, scope)
         elif kind == "measured_query":
             match = all(getattr(actual, k) == getattr(scope, k) for k in (*SPATIAL, "year", "as_of_year", "metric"))
         elif kind in {"forecast", "plan", "screening", "readiness", "inventory"}:
@@ -27,7 +30,7 @@ def refresh(state: SessionState, artifacts) -> SessionState:
         else:
             match = item.scope_digest == scope.digest
         status = item.status
-        valid = item.row_count > 0 and status in ("complete", "partial")
+        valid = item.row_count > 0 and status in ("complete", "partial") and supports_delivery(kind, item.knowledge_kind)
         metrics = item.key_metrics
         if kind == "forecast":
             valid = (valid and item.knowledge_kind == "model_prediction"

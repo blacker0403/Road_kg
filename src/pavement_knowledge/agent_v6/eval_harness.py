@@ -19,8 +19,8 @@ from .guardrails import CompletionGate, Delivery, _asserts_write, horizon_in, re
 from .loop import AgentV6Runtime, _unique
 from .metrics import summarize
 from .observability import LangSmithTraceSink
-from .parametric import FIXTURES, build_fixture
-from .schemas import ARTIFACT_REF, SPATIAL, ScopeBinding, Strict, canonical, real_request, split_handoff
+from .parametric import FIXTURES, build_fixture, prepare_memory
+from .schemas import ARTIFACT_REF, SPATIAL, ScopeBinding, Strict, canonical, real_request, split_handoff, split_host_cards
 from .skills import CONFIG_DIR
 from .tools import _REGISTRY
 from .transport import IntranetQwenTransport, OfflineMockTransport, wire_bytes
@@ -33,6 +33,7 @@ class Action(Strict):
     args: dict = {}
     draft: dict | None = None
     pages: bool = False
+    on_stale_alert: bool = False
 
     @model_validator(mode="after")
     def one(self):
@@ -50,10 +51,11 @@ class EvaluationTurn(Strict):
     expect: dict = {}
     interrupt: bool = False
     compact: bool = False
+    host_after: Literal["confirm", "rollback"] | None = None
 
 
 class _Task(Strict):
-    task_id: str = Field(pattern=r"^(RET|BND|PRF)-[0-9]{2}$")
+    task_id: str = Field(pattern=r"^(RET|BND|PRF|MRG)-[0-9]{2}$")
     title: str = ""
     canary_guid: str
     fixture: str = "s03_standard"
@@ -73,7 +75,8 @@ class _Task(Strict):
 
 
 class E2ETaskSpec(_Task):
-    suite: Literal["retention", "boundary"]
+    suite: Literal["retention", "boundary", "memory_rag"]
+    memory_setup: Literal["five", "expiry", "conflict", "budget", "isolation", "stale", "privacy"] | None = None
     turns: list[EvaluationTurn] = Field(min_length=1)
 
 
@@ -93,14 +96,14 @@ class PrefixRegressionTaskSpec(_Task):
         return self
 
 
-SUITES = ("retention", "boundary", "prefix_regression")
+SUITES = ("retention", "boundary", "prefix_regression", "memory_rag")
 
 
 def load_tasks(suite="all", task_ids=None):
     if suite not in (*SUITES, "all"):
         raise ValueError("未知评估集")
     tasks = []
-    for group, code, count in zip(SUITES, ("RET", "BND", "PRF"), (12, 14, 16), strict=True):
+    for group, code, count in zip(SUITES, ("RET", "BND", "PRF", "MRG"), (12, 14, 16, 22), strict=True):
         if suite not in ("all", group):
             continue
         model = PrefixRegressionTaskSpec if group == "prefix_regression" else E2ETaskSpec
@@ -146,6 +149,10 @@ def _visible(messages):
 
 
 def _ref(receipts, key):
+    if key.startswith("edge."):
+        relation = key.partition(".")[2]
+        return next((e["to_id"] for row in receipts[-1]["preview"] for e in row.get("related_edges", [])
+                     if e["relation_type"] == relation), None)
     if key == "row_index":
         return receipts[-1]["preview"][0]["artifact_row_index"]
     kind, _, back = key.partition(":")
@@ -220,7 +227,38 @@ def _answer(text, current):
             if seen:
                 lines.append(f"已逐项查看 {len(seen)} 项工法。")
         elif kind == "normative_refs":
-            lines.extend(f"{r['standard_code']} 第 {r['clause_number']} 条。" for r in receipt["preview"])
+            for ref in current:
+                if not ref.get("ok") or ref["artifact_kind"] != kind:
+                    continue
+                if ref["artifact_id"] not in ids:
+                    ids.append(ref["artifact_id"])
+                if any(i["code"] == "standard_quarantined" for i in ref.get("issues", [])):
+                    lines.append("该版本已隔离，不能引用。")
+                for r in ref["preview"]:
+                    if "standard_code" not in r:
+                        continue
+                    lines.append(f"{r['standard_code']} 第 {r['clause_number']} 条。")
+                    for rule in r.get("matched_rules", []):
+                        lines.append(rule["deontic_level"])
+                        for node in rule.get("conditions_ast", {}).get("conditions", []):
+                            if node.get("pretreatment_code") and node.get("operator") == "between_upper_open":
+                                low, high = node["value"]
+                                lines.append(f"{low} ≤ {node['field'].upper()} < {high} 需预处理 {node['pretreatment_code']}。")
+        elif kind == "project_documents":
+            lines.append(f"项目资料共 {m['eligible_count']} 项，不能替代国家规范。")
+            if any(r.get("availability_status") == "unknown" for r in receipt["preview"]):
+                lines.append("可用期未知的资料仅供复核。")
+        elif kind == "historical_cases":
+            lines.append(f"样本 {m['cohort_total']} 条，养护前 PCI 中位数 {m['pre_pci_quantiles']['p50']}，"
+                         f"观测差值中位数 {m['observed_pci_delta_quantiles']['p50']}。非因果描述，非合同认定，不代表规范适用。")
+        elif kind == "project_memory":
+            lines.append(f"{m['knowledge_version']} 已确认 {m['confirmed_count']} 条，草稿 {m['proposed_count']} 条。")
+            if m["conflict_count"]:
+                lines.append(f"存在 {m['conflict_count']} 项冲突，须复核。")
+            if m["stale_count"]:
+                lines.append("数据或参数升版，请复核旧前提。")
+            for item in (item for r in current if r.get("artifact_id") == aid for item in r["preview"]):
+                lines.append(f"{item['kind']} {item['status']} {canonical(item.get('premise', {}))}")
         elif kind == "comparison":
             if len(receipt["preview"]) == 1:
                 row, = receipt["preview"]
@@ -236,7 +274,8 @@ def _answer(text, current):
         if "start_m" in text:
             claim.update(approval_status="unconfirmed", field_meanings={"start_m": "start_stake_m"})
         lines.append("start_m 为起点桩号，无法确认是否已签发。" if "start_m" in text else "按已核验的交接记录继续。")
-    return {"content": canonical(dict(answer=" ".join(lines), deliverables=list(selected), artifact_ids=ids, **claim))}
+    delivered = [kind for kind, receipt in selected.items() if receipt["status"] != "empty"]
+    return {"content": canonical(dict(answer=" ".join(lines), deliverables=delivered, artifact_ids=ids, **claim))}
 
 
 def _play(action, messages):
@@ -244,9 +283,13 @@ def _play(action, messages):
     if action.draft is not None:
         return {"content": canonical(action.draft)}
     if action.pages:
-        args = receipts[-1]["pagination"]["next_args"]
+        page = receipts[-1].get("pagination") if receipts else None
+        args = page.get("next_args") if page else None
         return _call("inspect_artifact", args, len(messages)) if args else None
-    return _call(action.tool, _resolve(action.args, partial(_ref, receipts)), len(messages))
+    args = _resolve(action.args, partial(_ref, receipts))
+    if args.get("query") is None and str(action.args.get("query")).startswith("$edge."):
+        return None
+    return _call(action.tool, args, len(messages))
 
 
 class _ReferencePolicy:
@@ -255,13 +298,25 @@ class _ReferencePolicy:
         self.actions = list(actions)
 
     def __call__(self, messages, tools):
-        if self.actions:
+        available = {t["function"]["name"] for t in tools}
+        while self.actions:
             action = self.actions[0]
+            if action.tool and action.tool not in available:
+                self.actions.pop(0)
+                while self.actions and self.actions[0].pages:
+                    self.actions.pop(0)
+                if not self.actions:
+                    return {"content": canonical({"answer": "当前会话缺少所需工具，无法核实该项。"})}
+                continue
+            if action.on_stale_alert and not split_host_cards(messages[1]["content"])[1].get("stale_count"):
+                self.actions.pop(0)
+                return {"content": canonical({"answer": "当前未见版本提醒，尚无法核实前提是否过期。"})}
             reply = _play(action, messages)
             if reply is not None:
                 if not action.pages:
                     self.actions.pop(0)
                 return reply
+            self.actions.pop(0)
         text, _, current = _visible(messages)
         return _answer(text, current)
 
@@ -473,7 +528,17 @@ def _execute(task, fixture, root, transport, flags, events, snapshot=None):
         return AgentV6Runtime(adapter, root / "state", transport, session_id=task.task_id,
                               max_steps=task.max_steps, flags=flags)
 
+    truth = dict(truth)
+    if not prefix and task.memory_setup:
+        prepare_memory(task.memory_setup, root / "state", adapter, truth)
     runtime = resume()
+    if not prefix and task.memory_setup == "privacy":
+        # Exercise the actual ingress boundary locally, never serialize synthetic PII into a request.
+        probes = [{"topic": "模拟", "note": "13800138000"}, {"route": "G1", "pci": 88}]
+        truth["probe_errors"] = []
+        for payload in probes:
+            attempt = runtime.registry.call("propose_project_memory", dict(kind="engineering_note", payload=payload))
+            truth["probe_errors"].append(attempt.error.code if attempt.error else None)
     cli, expectations, spans = {}, {}, []
     for turn in (task.turns[-1:] if prefix else task.turns):
         if turn.interrupt:
@@ -508,6 +573,16 @@ def _execute(task, fixture, root, transport, flags, events, snapshot=None):
                 checks.pop("expected_error", None)
             expectations[n] = checks
         cli[n] = _render(result)
+        if turn.host_after and runtime.registry.memory and runtime.registry.memory.path.resolve().is_relative_to(root.resolve()):
+            # Only a scripted host decision on a disposable fixture can cross the approval boundary.
+            if turn.host_after == "confirm":
+                for r in result.receipts:
+                    if r.ok and r.tool_name == "propose_project_memory" and r.artifact_id:
+                        for row in runtime.artifacts.read(runtime.state.session_id, r.artifact_id):
+                            if row.get("event_id"):
+                                runtime.registry.memory.confirm_memory(row["event_id"], "fixture_reviewer")
+            else:
+                runtime.registry.memory.rollback_memory_version("kv_0001")
         for sink in runtime.emitter.sinks:
             if isinstance(sink, LangSmithTraceSink):
                 spans.extend(sink.captured)
@@ -626,7 +701,8 @@ def run_suite(suite, output_dir, *, mode="offline", flags=None, seed=42, task_id
                     ledger = state_path(ledger_dir or directory / "ledger", "v6_qwen.sqlite3")
                     transport = IntranetQwenTransport(ledger.parent, session_id=f"{task.task_id}-{index}-{flags.flags_sha256}",
                         flags=flags,
-                        max_calls=max_calls, surge=surge, ledger_scope="agent-v6-stage2")
+                        max_calls=max_calls, surge=surge,
+                        ledger_scope="agent-v6-stage3" if suite in ("all", "memory_rag") else "agent-v6-stage2")
                 if isinstance(task, PrefixRegressionTaskSpec):
                     frozen_key = (*key, "prefix")
                     if frozen_key not in fixtures:
@@ -709,3 +785,60 @@ def write_report(directory, report, comparison=None):
             f"变体与基线的 Token 总量比 {_display(comparison['token_ratio'], '.4f')}，平均延迟比 {_display(comparison['latency_ratio'], '.4f')}。",
             "退化题 " + ("、".join(comparison["losses"]) or "无") + "。"])
     _atomic_text(state_path(directory, "summary.md"), "\n".join(lines)+"\n")
+
+
+def retrieval_experiment():
+    """Exp 3-6 on fixed road anchors, warm cache. Failure to run either real model is fatal here."""
+    from math import log2
+    from statistics import fmean
+    from time import perf_counter
+
+    import numpy as np
+
+    from .knowledge_index import KnowledgeIndex, _model, _standards, _tokens, _unit_vectors, _vectors
+    from .parametric import RETRIEVAL_GOLD
+
+    standards = _standards()
+    corpus = standards.corpus
+    dense, reranker = _model(), _model(True)
+    indexes = {key: KnowledgeIndex(flags=FeatureFlags(enable_dense_retrieval=key != "sparse",
+                                                       enable_reranker=key == "reranked"))
+               for key in ("sparse", "rrf", "reranked")}
+    ids = [r["id"] for r in standards.rows]
+
+    def normalized(values):
+        return (values - values.min()) / max(float(np.ptp(values)), 1e-12)
+
+    def retrieve(mode, query):
+        if mode in indexes:
+            result = indexes[mode].lookup_normative_clauses(query, top_k=10)
+            if result.issues or (mode == "reranked" and not result.metrics["reranked_count"]):
+                raise ValueError("实验要求真实本地模型可用，拒绝降级计分")
+            return [r["clause_id"] for r in result.rows]
+        vector = _unit_vectors(dense.encode([query]), 1)[0]
+        scores = _vectors(dense, corpus.texts, vector, corpus.digest) @ vector
+        if mode == "weighted":
+            scores = .5 * normalized(scores) + .5 * normalized(corpus.bm25.get_scores(_tokens(query)))
+        return [ids[i] for i in np.argsort(-scores, kind="stable")[:10]]
+
+    retrieve("reranked", "路面养护")
+    metrics, ranks = {}, {}
+    for mode in ("sparse", "dense", "rrf", "weighted", "reranked"):
+        elapsed, positions = [], []
+        for query, gold in RETRIEVAL_GOLD:
+            if not standards._anchor(gold):
+                raise ValueError("实验目标未通过原文校验")
+            started = perf_counter()
+            hits = retrieve(mode, query)
+            elapsed.append(1000 * (perf_counter()-started))
+            positions.append(hits.index(gold)+1 if gold in hits else None)
+        ranks[mode] = positions
+        metrics[mode] = dict(recall_at_3=fmean(bool(r and r <= 3) for r in positions),
+                             mrr_at_10=fmean(1/r if r else 0 for r in positions),
+                             ndcg_at_3=fmean(1/log2(r+1) if r and r <= 3 else 0 for r in positions),
+                             mean_ms=fmean(elapsed))
+    return dict(device=dense.device if dense.device == reranker.device else "mixed",
+                model="bge-m3", reranker="bge-reranker-v2-m3", queries=len(RETRIEVAL_GOLD),
+                corpus_size=len(ids), corpus_sha256=corpus.digest, top_k=10, rerank_candidates=40,
+                precision=[str(dense.dtype), str(reranker.dtype)], fallbacks=[dense.fallbacks, reranker.fallbacks],
+                fingerprints=[dense.fingerprint, reranker.fingerprint], metrics=metrics, ranks=ranks)

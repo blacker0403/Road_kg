@@ -337,7 +337,9 @@ def test_clause_numbers_have_full_boundaries_in_response_and_cli(tmp_path, monke
     ctx = _case(tmp_path, monkeypatch, "RET-03")
     turn, = ctx.trace["turns"]
     answer, cli = turn["answer"], ctx.cli[1]
-    for number in ("7.1.3", "1", "1.0.1"):
+    anchors = ctx.store.read(ctx.sid, turn["receipts"][0]["artifact_id"])
+    assert len(anchors) == 3
+    for number in [r["clause_number"] for r in anchors]:
         before, after = f"第 {number} 条", f"第 {number}0 条"
         assert before in answer
         turn["answer"] = answer.replace(before, after)

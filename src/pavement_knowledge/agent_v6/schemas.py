@@ -13,13 +13,41 @@ def canonical(value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
-def split_handoff(content):
-    """Only the host can put a raw handoff before the escaped user request."""
+def split_project_memory(content):
+    """Only the host's canonical, numeric summary is accepted before a real request."""
+    if not content.startswith("<project_memory>"):
+        return {}, content
+    raw, sep, request = content.partition("</project_memory>\n")
+    if not sep or not request.startswith("<user_request>") or len(raw.encode()) + len("</project_memory>") > 320:
+        raise ValueError("无效的项目记忆卡")
+    body = raw.removeprefix("<project_memory>")
+    card = json.loads(body)
+    counts = ("confirmed_count", "proposed_count", "conflict_count", "stale_count")
+    if (not isinstance(card, dict) or set(card) != {"knowledge_version", *counts} or canonical(card) != body
+            or not isinstance(card["knowledge_version"], str) or not re.fullmatch(r"kv_[0-9]{4,}", card["knowledge_version"])
+            or any(type(card[key]) is not int or card[key] < 0 for key in counts)):
+        raise ValueError("无效的项目记忆卡")
+    return card, request
+
+
+def split_host_cards(content):
+    """Compaction may prepend a handoff to a retained first-turn card."""
+    handoff = {}
     if content.startswith("<handoff>"):
         card, end = json.JSONDecoder().raw_decode(content, len("<handoff>"))
-        if isinstance(card, dict) and content.startswith("</handoff>\n<user_request>", end):
-            return card, content[end + len("</handoff>\n"):]
-    return {}, content
+        if not isinstance(card, dict) or not content.startswith("</handoff>\n", end):
+            raise ValueError("无效的交接卡")
+        handoff = card
+        content = content[end + len("</handoff>\n"):]
+    memory, request = split_project_memory(content)
+    if "<project_memory>" in request or "</project_memory>" in request:
+        raise ValueError("记忆卡只能由宿主在首轮请求前提供")
+    return handoff, memory, request
+
+
+def split_handoff(content):
+    handoff, _, request = split_host_cards(content)
+    return handoff, request
 
 
 def real_request(message):
@@ -161,6 +189,7 @@ class ProvenanceRef(Strict):
 
 class ArtifactMeta(Strict):
     artifact_id: str
+    backend: Literal["workspace", "s03"] | None = None
     session_id: str
     created_turn: int
     tool_name: str

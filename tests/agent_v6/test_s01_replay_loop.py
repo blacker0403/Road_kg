@@ -117,7 +117,8 @@ def test_s01_replay_resume_and_cell_trace(tmp_path, monkeypatch):
         "audit", "cell"
     ]
     users = [m["content"] for m in final.messages if m["role"] == "user"]
-    assert sum(t.startswith("<user_request>") for t in users) == 5
+    assert users[0].startswith("<project_memory>") and users[0].count("<user_request>") == 1
+    assert sum(t.startswith("<user_request>") for t in users[1:]) == 4
     assert len(users) == 6 and users[2].startswith("<delivery_check>")
     saved = fingerprint(state_dir)
     assert final.replay() == [first, second, third, fourth, fifth]

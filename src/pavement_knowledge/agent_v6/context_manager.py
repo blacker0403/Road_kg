@@ -3,8 +3,10 @@ from functools import partial
 from html import escape, unescape
 import json
 
-from .schemas import ARTIFACT_REF, FieldSlice, PaginationInfo, ToolReceipt, canonical, real_request, split_handoff
+from .schemas import (ARTIFACT_REF, FieldSlice, PaginationInfo, ToolReceipt, canonical, real_request,
+                      split_handoff, split_host_cards)
 from .feature_flags import FeatureFlags, render_prompt_snapshot
+from .guardrails import KNOWLEDGE_TIERS
 from .skills import SkillLoader
 from .status_bar import render_status
 from .transport import sanitize_receipt_for_egress, wire_bytes
@@ -14,11 +16,47 @@ class ContextBudgetError(ValueError):
     """Even the frozen prefix and indispensable active messages cannot fit."""
 
 
+def _normative_preview(row):
+    """Keep citations and usable jumps ahead of prose. The complete L2 row remains in ArtifactStore."""
+    keys = ("artifact_row_index", "standard_code", "clause_id", "clause_number", "clause_title", "review_status",
+            "effective_year", "anchor_verified", "retrieval_channels", "table_headers", "parent_clause_id",
+            "prev_clause_id", "next_clause_id", "excerpt", "table_footnotes")
+    view = {k: row[k] for k in keys if row.get(k) not in (None, [], "")}
+    if row.get("related_edges"):
+        view["related_edges"] = [{k: e[k] for k in ("relation_type", "to_id")} for e in row["related_edges"]]
+    if row.get("matched_rules"):
+        view["matched_rules"] = []
+        for rule in row["matched_rules"]:
+            compact = {k: rule[k] for k in ("rule_id", "treatment_id", "deontic_level", "rule_modality")}
+            ast = rule["conditions_ast"]
+            compact["conditions_ast"] = dict(logic=ast["logic"], conditions=[
+                {k: v for k, v in leaf.items() if k not in {"unit", "resolved_by", "l2_core_required"}
+                 and not (k == "deontic_level" and v == rule["deontic_level"])}
+                for leaf in ast["conditions"]])
+            view["matched_rules"].append(compact)
+    return view
+
+
 def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=None, row_char_offset=None,
                     field_offset=None):
     """L1. Move the cursor by rows actually shown, not by the requested page size."""
     data = receipt.model_copy(deep=True)
     data.preview = data.preview[:15]
+    normative = data.artifact_kind == "normative_refs" and row_char_offset is None
+    rule_offset = 0
+    if normative:
+        data.preview = [_normative_preview(row) for row in data.preview]
+        if field_offset is not None:
+            if not data.preview or field_offset >= len(data.preview[0].get("matched_rules", [])):
+                raise ValueError("规则分页位置越界")
+            rule_offset, field_offset = field_offset, None
+            data.preview = data.preview[:1]
+            data.preview[0]["matched_rules"] = data.preview[0]["matched_rules"][rule_offset:]
+        if len(data.preview) > 1 and len(data.model_dump_json()) > 2320:
+            for row in data.preview:
+                if not row.get("matched_rules") and not row.get("related_edges"):
+                    for key in ("parent_clause_id", "prev_clause_id", "next_clause_id"):
+                        row.pop(key, None)
     page = PaginationInfo(offset=offset, limit=limit, total_rows=total, truncated=False)
     clipped = False
     fragment = None
@@ -65,20 +103,40 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
                           if cursor < total else None)
         if fragment is not None:
             page.next_args = dict(artifact_id=data.artifact_id, offset=offset, limit=1, **(options or {}))
-            page.next_args["field_offset" if field else "row_char_offset"] = fragment
+            page.next_args["field_offset" if field or normative else "row_char_offset"] = fragment
         if len(data.model_dump_json()) <= 2500:
             return data
         clipped = True
         if len(data.preview) > 1:
             data.preview.pop()
+        elif normative and data.preview and data.preview[0].get("matched_rules"):
+            # Keep every condition and its qualifiers together. The next field offset
+            # always points at a complete rule, never into a private JSON substring.
+            row = data.preview[0]
+            rules = row["matched_rules"]
+            if len(rules) > 1:
+                rules.pop()
+                fragment = rule_offset + len(rules)
+            else:
+                for key in ("excerpt", "table_footnotes", "prev_clause_id", "next_clause_id", "parent_clause_id",
+                            "table_headers", "clause_title"):
+                    if key in row:
+                        del row[key]
+                        break
+                else:
+                    raise ValueError("单条规则超过回执预算，请按工法检索")
         elif data.preview and field_offset is None and row_char_offset is None and "_omitted_fields" not in data.preview[0]:
             row = data.preview[0]
+            # L2 prose is available locally from the sealed artifact. A character
+            # cursor into that prose cannot cross the wire or reach the next hit.
+            knowledge = data.artifact_kind in KNOWLEDGE_TIERS
+            fields = sanitize_receipt_for_egress(data).preview if knowledge else data.preview
             reduced = {"artifact_row_index": row["artifact_row_index"]} if "artifact_row_index" in row else {}
-            for k, v in row.items():
+            for k, v in (fields[0] if fields else {}).items():
                 if k != field and len(canonical(reduced | {k: v})) <= 900:
                     reduced[k] = v
             data.preview = [reduced | {"_omitted_fields": len(row) - len(reduced)}]
-            fragment = 0
+            fragment = None if knowledge else 0
         elif len(canonical(data.metrics)) > 650:
             data.metrics = {k: v for k, v in data.metrics.items() if len(canonical(v)) < 100}
             while len(canonical(data.metrics)) > 650:
@@ -184,9 +242,10 @@ class ContextManager:
         self.count = token_counter or (lambda raw: (len(raw) + 1) // 2)
 
     @staticmethod
-    def user(text, state, *, status=True):
+    def user(text, state, *, status=True, memory_card=""):
         suffix = "\n" + render_status(state) if status else ""
-        return {"role": "user", "content": f"<user_request>{escape(text)}</user_request>" + suffix}
+        prefix = memory_card + "\n" if state.turn == 1 and memory_card else ""
+        return {"role": "user", "content": prefix + f"<user_request>{escape(text)}</user_request>" + suffix}
 
     @staticmethod
     def observations(pairs, state, *, private=False, status=True):
@@ -234,8 +293,10 @@ class ContextManager:
             return self.count(wire_bytes([self.tools, view]))
 
         def assemble(card, tail):
-            _, request = split_handoff(tail[0]["content"])
+            _, memory, request = split_host_cards(tail[0]["content"])
             prefix = "<handoff>" + canonical(card) + "</handoff>\n" if card else ""
+            if memory:
+                prefix += "<project_memory>" + canonical(memory) + "</project_memory>\n"
             return [self.system, dict(tail[0], content=prefix + request), *tail[1:]]
 
         initial = size(messages)

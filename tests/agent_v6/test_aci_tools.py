@@ -73,7 +73,8 @@ TOOL_NAMES = [
     "inspect_project_inventory", "query_measured_records", "trace_source_cells",
     "assess_planning_readiness", "screen_treatments_and_voi", "lookup_normative_clauses",
     "run_performance_forecast", "generate_maintenance_plan", "compare_scenarios_and_sensitivity",
-    "inspect_artifact", "load_skill",
+    "inspect_artifact", "load_skill", "search_project_documents", "search_historical_cases",
+    "search_project_memory", "propose_project_memory",
 ]
 
 
@@ -81,8 +82,9 @@ def test_mcp_native_schema_parity():
     mcp, native = export_mcp_tools(), export_openai_tools()
     assert [spec["name"] for spec in mcp] == TOOL_NAMES
     for spec, openai in zip(mcp, native, strict=True):
-        assert spec["annotations"]["readOnlyHint"]
-        assert spec["annotations"]["idempotentHint"]
+        read_only = spec["name"] != "propose_project_memory"
+        assert spec["annotations"] == dict(readOnlyHint=read_only, idempotentHint=read_only,
+                                            destructiveHint=False, openWorldHint=False)
         assert spec["inputSchema"]["additionalProperties"] is False
         assert {"ok", "tool_name", "status", "preview"} <= spec["outputSchema"]["properties"].keys()
         assert {"project_id", "data_version", "session_id"}.isdisjoint(spec["inputSchema"]["properties"])

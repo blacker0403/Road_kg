@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import lru_cache
 from hashlib import sha256
 from html import unescape
 from http.client import HTTPException
@@ -15,9 +16,9 @@ from unicodedata import normalize
 from ..agent_v5.orchestration_v5_4.privacy import PRIVATE_KEYS, _CREDENTIAL, _PATH, _PII, _RAW, private_payload
 from ..agent_v5.orchestration_v5_5 import private_qwen as qwen
 from ..agent_v5.orchestration_v5_5.private_qwen import Endpoint, InferenceError, MODEL, PrivateQwen, database
-from .guardrails import continue_forecast, horizon_in, requested, view_only
+from .guardrails import KNOWLEDGE_TIERS, continue_forecast, horizon_in, requested, view_only
 from .observability import CallUsage
-from .schemas import FieldSlice, ToolReceipt, real_request, split_handoff
+from .schemas import FieldSlice, ToolReceipt, real_request, split_handoff, split_host_cards
 
 
 def wire_bytes(value) -> bytes:
@@ -37,8 +38,9 @@ _LOCAL = {"source_record_id", "source_locator", "source_file", "source_id", "sou
           "excerpt", "row_json", "fact_ids", "fact_id", "row_key", "detail_id", "derived_chunk"}
 _LOCAL |= {key + "s" for key in _LOCAL}
 _PRIVATE_FIELDS = PRIVATE_KEYS | _LOCAL
-_ROAD_KEYS = {"route", "route_id", "section", "year", "evaluation_year", "as_of_year", "segment_id",
-              "direction", "lane", "start_m", "end_m", "路线", "路线编码", "路段", "检测年", "年份", "车道"}
+_ROAD_KEYS = {"route", "route_id", "route_display_name", "section", "year", "evaluation_year", "as_of_year",
+              "segment_id", "direction", "lane", "start_m", "end_m", "start_stake_m", "end_stake_m",
+              "路线", "路线编码", "路段", "检测年", "年份", "车道", "桩号", "起讫桩号", "起点桩号", "终点桩号"}
 _SCORES = {"pqi", "pci", "pci_standard", "标准pci", "rqi", "rdi", "sri", "pbi", "pwi", "pssi", "mqi"}
 
 
@@ -82,6 +84,17 @@ def _pasted_table(text):
                     return True
                 continue
         i += 1
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) >= 2:
+        for idx, line in enumerate(lines[:-1]):
+            header = [tok for tok in re.split(r"[\s,|;\t]+", line.strip("| ")) if tok]
+            if len(header) >= 2 and _measurement_keys(header):
+                for row_line in lines[idx + 1:]:
+                    if re.fullmatch(r"[:\-\s|]+", row_line):
+                        continue
+                    cells = [tok for tok in re.split(r"[\s,|;\t]+", row_line.strip("| ")) if tok]
+                    if len(cells) >= 2 and any(re.fullmatch(r"-?\d+(?:\.\d+)?|K\d+\+\d+(?:\.\d+)?", c, re.I) for c in cells):
+                        return True
     return False
 
 
@@ -101,12 +114,20 @@ _PLAN = _fields("algorithm available_sections budget_yuan decay_model demand_cou
                 "forecast_backed horizon_years issue library_years metric model monitored_count plan_level "
                 "price_basis priority_rule requested_budget_yuan requested_horizon scheduled_sections selected_available "
                 "solver_status spend_yuan strategy total_yuan requested_metric requested_strategy weight_regime")
+_QUANTILES = _fields("p25 p50 p75")
 _METRICS = {
+    "project_memory": _fields("knowledge_version confirmed_count proposed_count conflict_count stale_count as_of_year"),
+    "historical_cases": _fields("cohort_total parent_corridor_count unit_subcase_count delta_available_count "
+        "right_censored_ratio as_of_year excluded_route_count excluded_block_count is_causal_effect_claimed "
+        "is_confirmed_contract_assumed historical_adoption_not_normative_applicability")
+        | dict(grade_counts=_fields("A B C D"), pre_pci_quantiles=_QUANTILES,
+               observed_pci_delta_quantiles=_QUANTILES, observed_pqi_delta_quantiles=_QUANTILES),
     "inventory": _GENERAL | _fields("data_version parameter_version project_non_asphalt_excluded raw_observed_count "
         "record_count scoped_exclusions") | dict(state_counts=_COUNTS, years=(), versions=(), directions=(),
                                                 lanes=(), routes=(), sections=()),
     "measured_query": _STATS | dict(record_count=None, group_by=(), by_score_version={"*": _STATS}),
-    "normative_refs": _fields("verified_anchors"),
+    "normative_refs": _fields("verified_anchors as_of_year reranked_count"),
+    "project_documents": _fields("eligible_count as_of_year list_only availability_unknown_excluded reranked_count"),
     "cell_trace": _fields("verified_count"),
     "readiness": _GENERAL | _fields("adjacent_pairs baseline_segments") | dict(
         levels=_fields("L1 L2 L3"), missing=(), parameter_status=_fields("budget_available width_m project_unit_prices")),
@@ -125,12 +146,30 @@ _ITEMS = {
     "plan": _fields("year method method_id treatment_id cost_yuan estimate_yuan category status benefit score"),
 }
 _DELTA = _GENERAL | _PLAN | _fields("valid_values forecastable_segments candidate_count spent_yuan voi_objective")
+_GRADE_VALUE = object()  # A numeric threshold or an enumerated list of eligible systems.
+_CONDITION = _fields("field operator unit deontic_level pretreatment_code resolved_by threshold l2_core_required") | dict(
+    value=(), value_from=_fields("field offset"), supersedes_codes=(),
+    grade_values=dict.fromkeys("expressway class_1 class_2 class_3 class_4".split(), _GRADE_VALUE),
+    when=_fields("highway_grade treatment_application_mode"))
+_RULE = _fields("rule_id source_clause_id treatment_id deontic_level rule_modality effective_year") | dict(
+    referenced_indicators=(), conditions_ast=dict(logic=None, conditions=(_CONDITION,)))
+_EDGE = _fields("edge_id from_clause_id relation_type to_id")
 _PREVIEW = {
+    "project_memory": _fields("event_id status kind knowledge_kind knowledge_version valid_from_year "
+        "valid_until_year stale conflict") | dict(premise=_fields(
+            "treatment_id unit_price_yuan_m2 budget_yuan horizon_years fiscal_year metric min_score "
+            "highway_grade canonical_meaning unit score_version reason_code")),
+    "project_documents": _fields("doc_id kind source_year available_year availability_status locator ocr "
+        "scope_match topic_guidance knowledge_kind") | dict(matched_terms=(), retrieval_channels=()),
+    "historical_cases": _fields("case_id case_level treatment_id decision_cutoff_year after_eval_year "
+        "pre_structure_category pre_pci_band observed_pci_delta case_quality_grade truncation_status"),
     "inventory": _fields("rows selected record_count total_segments") | dict(years=(), routes=(), state_counts=_COUNTS),
     "measured_query": _STATS | _fields("route section direction lane year segment_id state metric score_version"),
     "cell_trace": _fields("index verified status mismatch_reason count"),
-    "normative_refs": _fields("standard_code clause_id clause_number clause_title review_status anchor_verified valid_from kind")
-                      | dict(tags=()),
+    "normative_refs": _fields("standard_code clause_id clause_number clause_title review_status anchor_verified valid_from kind "
+        "effective_year parent_clause_id prev_clause_id next_clause_id")
+        | dict(tags=(), table_headers=(), related_edges=(_EDGE,), matched_rules=(_RULE,), retrieval_channels=(),
+               neighbors=(_fields("clause_id clause_number anchor_verified"),)),
     "readiness": _LOC | _fields("adjacent_pairs baseline_available reason"),
     "forecast": _LOC | _fields("as_of_year knowledge_kind adjacent_pairs reason") | dict(yearly=(_ITEMS["forecast"],)),
     "plan": _LOC | _fields("L2 L3 allocated_yuan area_m2 category comparable_count comparison_year condition_ranking "
@@ -147,7 +186,9 @@ _PREVIEW = {
 for _kind, _items in _ITEMS.items():
     _PREVIEW[_kind]["field_slice"] = dict(field=None, offset=None, total=None, items=(_items,))
 
-_ISSUES = set("lineage_unavailable quality_blocked_excluded missing_baseline ambiguous_baseline not_available_at_origin "
+_ISSUES = set("memory_conflict stale_project_memory budget_exceeded rejected_treatment "
+              "dense_model_unavailable reranker_unavailable availability_unknown_excluded standard_quarantined "
+              "small_sample_cohort lineage_unavailable quality_blocked_excluded missing_baseline ambiguous_baseline not_available_at_origin "
               "no_model_support no_adjacent_pair original_unavailable annual_only metric_mismatch strategy_mismatch "
               "projected_units_gap score_units_gap strategy_unavailable planning_gap no_eligible_sections".split())
 
@@ -162,6 +203,10 @@ def receipt_fields(receipt):
 
 
 def _project(value, fields):
+    if fields is _GRADE_VALUE:
+        if isinstance(value, list):
+            return [v for v in value if isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,48}", v)]
+        return value if type(value) in (float, int) else None
     if isinstance(fields, tuple):
         return [_project(v, fields[0] if fields else None) for v in value] if isinstance(value, list) else []
     if isinstance(fields, dict):
@@ -170,6 +215,81 @@ def _project(value, fields):
         return {k: _project(v, fields.get(k, fields.get("*"))) for k, v in value.items()
                 if k in fields or "*" in fields and k.casefold() not in _PRIVATE_FIELDS}
     return None if isinstance(value, (dict, list)) else value
+
+
+@lru_cache(maxsize=1)
+def _published_labels():
+    """An approved column label or heading is metadata. Arbitrary input strings are not."""
+    from ..agent_v5.domain_search import _rows
+    labels = set()
+    for row in _rows("clauses"):
+        if row["review_status"] == "approved":
+            labels.add(row["section_title"])
+            labels.update(h for h in row["table_headers"] if len(h) <= 36 and "\n" not in h)
+    return labels
+
+
+# String-valued leaves are opt-in. Numeric slots cannot carry prose disguised as a value.
+_KNOWLEDGE_CODES = {
+    "doc_id": r"[a-f0-9]{64}", "case_id": r"case_[a-f0-9]{16}", "event_id": r"mem_[a-f0-9]{32}",
+    "knowledge_version": r"kv_[0-9]{4,}", "treatment_id": r"TRT_[A-Z0-9_]{1,80}",
+    "standard_code": r"(?:JTG|GB|DB[0-9]*)(?:/T)? ?[A-Z0-9.-]{3,24}|SYNTH",
+    "clause_number": r"[附录表图条第章节A-Za-z0-9.()（） -]{1,40}", "valid_from": r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
+    "review_status": "approved", "relation_type": "CONFLICTS_WITH|EXCLUDES|REQUIRES|DEFINES|REFERENCES",
+    "retrieval_channels": "exact|bm25|fts5|dense", "knowledge_kind": "project_document|project_memory",
+    "scope_match": "route|project", "availability_status": "known|unknown", "case_quality_grade": "[A-D]",
+    "case_level": "parent_corridor_case|unit_subcase", "pre_pci_band": r"\[[0-9]{1,3},[0-9]{1,3}[)\]]",
+    "pre_structure_category": "bridge|tunnel|subgrade|unknown", "truncation_status": r"[a-z][a-z_]{0,63}",
+    "status": "proposed|confirmed|rejected|archived|superseded", "metric": "PCI|PQI|RQI|RDI|SRI",
+    "canonical_meaning": "start_m|end_m|route_id|section|direction|lane|segment_id|year|as_of_year|"
+                         "pci_standard_t|pci|pqi|rqi|rdi|sri|pbi|pwi|pssi",
+    "score_version": r"[vV]?[0-9]{1,4}(?:[.][0-9]{1,3}){0,2}|[A-Z]", "reason_code": r"[a-z][a-z_]{0,39}",
+    "unit": r"m|km|cm|mm|%|pct|0[.]1mm|index_0_100", "operator": ">=|<=|=|<|>|between_upper_open|in",
+    "logic": "all|any", "kind": "climate|traffic|maintenance|inspection|standard|planning|other|"
+        "normative_clause|custom_unit_price|annual_budget_cap|performance_target|confirmed_field_definition|"
+        "rejected_treatment|engineering_note",
+}
+for _key in ("clause_id", "source_clause_id", "from_clause_id", "to_id", "parent_clause_id", "prev_clause_id",
+             "next_clause_id"):
+    _KNOWLEDGE_CODES[_key] = r"CLS_[A-Za-z0-9_]{1,100}"
+for _key in ("rule_id", "edge_id", "deontic_level", "rule_modality", "referenced_indicators", "field",
+             "pretreatment_code", "resolved_by", "highway_grade", "treatment_application_mode", "supersedes_codes",
+             "tags", "threshold", "value", "expressway", "class_1", "class_2", "class_3", "class_4"):
+    _KNOWLEDGE_CODES[_key] = r"[A-Za-z][A-Za-z0-9_]{0,100}"
+
+
+def public_knowledge_value(key, value):
+    if not isinstance(value, str):
+        return value is None or type(value) in (bool, float, int)
+    if key in {"clause_title", "table_headers"}:
+        return value in _published_labels()
+    if key == "topic_guidance":
+        from ..agent_v5.regional_materials import TOPICS
+        return any(v[-1] == value for v in TOPICS.values())
+    if key in {"locator", "matched_terms"}:
+        from .knowledge_index import _LOCATOR, _DOMAIN_WORDS
+        return value in _DOMAIN_WORDS if key == "matched_terms" else value == "目录" or bool(_LOCATOR.fullmatch(value))
+    return key in _KNOWLEDGE_CODES and bool(re.fullmatch(_KNOWLEDGE_CODES[key], value))
+
+
+def _knowledge_values(value, key=""):
+    if isinstance(value, dict):
+        return {k: _knowledge_values(v, k) for k, v in value.items()
+                if isinstance(v, (dict, list)) or public_knowledge_value(k, v)}
+    if isinstance(value, list):
+        return [_knowledge_values(v, key) for v in value if isinstance(v, dict) or public_knowledge_value(key, v)]
+    return value
+
+
+def knowledge_cursor(args):
+    # Filters, arbitrary sort keys and character offsets can refer to local-only
+    # text. Never forward them as part of a model-visible cursor.
+    if (not args or not isinstance(args.get("artifact_id"), str)
+            or not re.fullmatch(r"art_[a-f0-9]{16}", args["artifact_id"])
+            or not set(args) <= {"artifact_id", "offset", "limit", "field_offset"}
+            or any(type(v) is not int or v < 0 for k, v in args.items() if k != "artifact_id")):
+        return None
+    return args
 
 
 def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
@@ -186,11 +306,17 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
     data = receipt.model_dump(mode="json")
     data.update(metrics=_project(receipt.metrics, metrics), preview=[r for r in rows if r], provenance=[],
                 issues=[dict(code=i.code, message=i.code) for i in receipt.issues if i.code in _ISSUES])
+    if receipt.artifact_kind in KNOWLEDGE_TIERS:
+        data["preview"] = [r for r in _knowledge_values(data["preview"]) if r]
+        data["metrics"] = _knowledge_values(data["metrics"])
+        data["summary"] = f"{receipt.artifact_kind} · {receipt.status}"
+        if page := data["pagination"]:
+            page["next_args"] = knowledge_cursor(page["next_args"])
     return ToolReceipt.model_validate(data)
 
 
 # Host identifiers only. User request bodies never go through this mask.
-_HOST_ID = re.compile(r"(?<![A-Za-z0-9_])(?:art_[a-f0-9]{16}|call_[A-Za-z0-9_-]{16,64}|"
+_HOST_ID = re.compile(r"(?<![A-Za-z0-9_])(?:art_[a-f0-9]{16}|mem_[a-f0-9]{32}|case_[a-f0-9]{16}|call_[A-Za-z0-9_-]{16,64}|"
                       r"[a-f0-9]{24}|[a-f0-9]{32}|[a-f0-9]{64})(?![A-Za-z0-9_])")
 
 
@@ -234,11 +360,13 @@ def _check_egress(messages, secret=None):
     """Apply the same projection at the wire boundary, including restored conversations."""
     if secret and secret.encode() in wire_bytes(messages):
         raise InferenceError("privacy")
-    for msg in messages:
+    for position, msg in enumerate(messages):
         content = msg.get("content") or ""
         if msg["role"] == "user":
             try:
-                card, request = split_handoff(content)
+                card, memory, request = split_host_cards(content)
+                if memory and (position > int(messages[0]["role"] == "system") or _host_private(memory)):
+                    raise InferenceError("privacy")
                 body, _, status = request.partition("</user_request>")
                 value = [unescape(body.removeprefix("<user_request>")), _HOST_ID.sub("ID", unescape(status))]
                 decisions = card.pop("decisions", [])

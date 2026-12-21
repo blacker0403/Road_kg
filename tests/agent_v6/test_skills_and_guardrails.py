@@ -33,7 +33,7 @@ def test_progressive_skills_and_untrusted_source():
     loader = SkillLoader()
     catalog = loader.catalog()
     assert [row["skill_id"] for row in catalog] == sorted(row["skill_id"] for row in catalog)
-    assert len(catalog) == 5
+    assert len(catalog) == 6 and "normative_and_case_synthesis" in {r["skill_id"] for r in catalog}
     for row in catalog:
         assert set(row) == {"skill_id", "description"} and row["description"]
         body = loader.load(row["skill_id"])

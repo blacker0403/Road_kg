@@ -12,7 +12,7 @@ from .context_manager import ContextBudgetError, ContextManager, strip_noise
 from .feature_flags import FeatureFlags
 from .guardrails import CircuitBreaker, CompletionGate, Delivery, continue_forecast, failure, horizon_in, requested
 from .observability import LangSmithTraceSink, LocalTraceSink, TraceEmitter, TurnRecorder
-from .schemas import SPATIAL, ScopeBinding, SessionState, TurnResult, canonical
+from .schemas import SPATIAL, ScopeBinding, SessionState, TurnResult, canonical, split_host_cards
 from .session_store import SessionStore
 from .status_bar import refresh, render_status
 from .tools import ToolRegistry
@@ -35,10 +35,10 @@ class AgentV6Runtime:
         adapter.check_output(state_dir)
         self.transport = transport
         self.artifacts = ArtifactStore(state_dir)
-        self.registry = ToolRegistry(adapter, self.artifacts, session_id)
-        self.gate = CompletionGate(self.artifacts)
         self.flags = flags or FeatureFlags(enable_thinking=getattr(transport, "thinking", True),
                                          enable_parallel_tool_calls=getattr(transport, "parallel_tool_calls", True))
+        self.registry = ToolRegistry(adapter, self.artifacts, session_id, flags=self.flags)
+        self.gate = CompletionGate(self.artifacts, validate_knowledge=self.registry.validate_knowledge)
         self.context = ContextManager(token_budget=token_budget, skills=self.registry.skills, flags=self.flags)
         offline = isinstance(transport, OfflineMockTransport)
         binding = self.registry.binding | {"backend": adapter.backend, "offline": offline}
@@ -91,7 +91,9 @@ class AgentV6Runtime:
                 error_code=receipt.error.code if receipt.error else None)
             return receipt
 
-        if self.flags.enable_parallel_tool_calls and len(calls) > 1:
+        # A draft followed by a read must have the same order on every replay.
+        writes = any(c["function"]["name"] == "propose_project_memory" for c in calls)
+        if self.flags.enable_parallel_tool_calls and len(calls) > 1 and not writes:
             with ThreadPoolExecutor(max_workers=min(8, len(calls))) as pool:
                 results = list(pool.map(one, enumerate(calls)))
         else:
@@ -203,6 +205,11 @@ class AgentV6Runtime:
             # This fork logs one decision. The replayed observations never consume its quota.
             self.state = state = state.model_copy(update={"turn": 1})
             pending = [self.context.system, *messages[1:]]
+            if not (self.flags.enable_project_memory and self.flags.enable_memory_summary_card):
+                handoff, memory, body = split_host_cards(pending[1]["content"])
+                if memory:
+                    head = "<handoff>" + canonical(handoff) + "</handoff>\n" if handoff else ""
+                    pending[1] = dict(pending[1], content=head + body)
             if not self.flags.enable_status_bar:
                 pending = [dict(m, content=m["content"].partition("\n<agent_status>")[0])
                            if m["role"] in {"tool", "user"} else m for m in pending]
@@ -223,7 +230,11 @@ class AgentV6Runtime:
                 required=needs, requested_horizon=requested_horizon,
                 max_steps=self.max_steps, max_tool_calls_per_turn=self.max_calls)
             self._refresh()
-            pending = [*clean, self.context.user(text, state)]
+            memory_card = ""
+            if state.turn == 1 and self.flags.enable_project_memory and self.flags.enable_memory_summary_card:
+                memory_card = self.registry.memory.state().render_l0_card(
+                    scope=active.summary(), as_of_year=active.as_of_year or active.year)
+            pending = [*clean, self.context.user(text, state, memory_card=memory_card)]
         self.recorder = TurnRecorder(state, self.registry.adapter.backend, self.context.prompt_snapshot)
         if isinstance(self.transport, IntranetQwenTransport):
             self.transport.turn_index = state.turn

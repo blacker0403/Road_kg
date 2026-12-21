@@ -20,7 +20,21 @@ class FeatureFlags(Strict):
     enable_parallel_tool_calls: bool = True
     enable_thinking: bool = True
     enable_langsmith: bool = False
+    enable_contextual_normative: bool = True
+    enable_dense_retrieval: bool = True
+    enable_reranker: bool = True
+    enable_project_documents: bool = True
+    enable_historical_cases: bool = True
+    enable_project_memory: bool = True
+    enable_memory_summary_card: bool = True
     prompt_variant: Literal["default", "compact"] = "default"
+
+    def tool_enabled(self, name):
+        return {"load_skill": self.enable_skills,
+                "search_project_documents": self.enable_project_documents,
+                "search_historical_cases": self.enable_historical_cases,
+                "search_project_memory": self.enable_project_memory,
+                "propose_project_memory": self.enable_project_memory}.get(name, True)
 
     @property
     def flags_sha256(self):
@@ -60,11 +74,11 @@ def render_prompt_snapshot(flags: FeatureFlags, skills, tools) -> PromptSnapshot
     from .transport import wire_bytes
     path = "system_prompt.md" if flags.prompt_variant == "default" else "prompts/compact.md"
     prompt = (CONFIG_DIR / path).read_text(encoding="utf-8").rstrip()
+    tools = [t for t in tools if flags.tool_enabled(t.get("function", t).get("name"))]
     if flags.enable_skills:
         catalog = sorted(skills.catalog(), key=lambda s: s["skill_id"])
         prompt += "\n<skill_catalog>" + canonical(catalog) + "</skill_catalog>"
     else:
-        tools = [t for t in tools if t.get("function", t).get("name") != "load_skill"]
         prompt = prompt.replace("，按需 load_skill", "")
     prefix = wire_bytes([{"role": "system", "content": prompt}, tools])
     return PromptSnapshot(prompt, prefix, sha256(prompt.encode()).hexdigest(),

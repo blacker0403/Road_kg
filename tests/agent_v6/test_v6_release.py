@@ -1,4 +1,4 @@
-"""Agent V6 Stage 2 manifest is additive over S03 and keeps all prior seals intact."""
+"""Agent V6 Stage 2 & Stage 3 manifests are additive over S03 and keep all prior seals intact."""
 
 import json
 from pathlib import Path
@@ -12,7 +12,9 @@ BASE = "configs/thesis_evaluation_v3/mainline_sha256.json"
 S02 = "configs/thesis_evaluation_v3/mainline_agent_s02_sha256.json"
 S03 = "configs/thesis_evaluation_v3/mainline_agent_s03_sha256.json"
 V6_S2 = "configs/thesis_evaluation_v3/mainline_agent_v6_stage2_sha256.json"
+V6_S3 = "configs/thesis_evaluation_v3/mainline_agent_v6_stage3_sha256.json"
 S03_SHA256 = "7a03b51847291147958ffdab213008b224af2ed9996b52249b935527f5dd6a3c"
+V6_S2_SHA256 = "fc3a869bda98ef69382bef6520c2816d935864882742a6113782b75ec4066061"
 V6_ROOTS = (
     "src/pavement_knowledge/agent_v6/",
     "configs/agent_v6/",
@@ -40,8 +42,9 @@ def test_stage2_manifest_pins_s03_and_registers_agent_v6_cleanly():
     base = json.loads((ROOT / BASE).read_text(encoding="utf-8"))
     s03 = json.loads((ROOT / S03).read_text(encoding="utf-8"))
     active = manifests.mainline_lock(ROOT)
+    assert manifests.sha256(ROOT / V6_S2) == V6_S2_SHA256
     if manifests.LOCK != V6_S2:
-        assert active["active"][V6_S2] == manifests.sha256(ROOT / V6_S2)
+        assert active["active"][V6_S2] == V6_S2_SHA256
     current = json.loads((ROOT / V6_S2).read_text(encoding="utf-8"))
 
     assert manifests.sha256(ROOT / S03) == S03_SHA256 == current["active"][S03]
@@ -76,23 +79,75 @@ def test_stage2_manifest_pins_s03_and_registers_agent_v6_cleanly():
         "scripts/agent_v6/run_eval.py",
         "tests/agent_v6/test_v6_release.py",
     } <= v6_added
-    for name in v6_added:
-        assert current["active"][name] == manifests.sha256(ROOT / name)
+    if manifests.LOCK == V6_S2:
+        for name in v6_added:
+            assert current["active"][name] == manifests.sha256(ROOT / name)
+
+
+def test_stage3_manifest_pins_stage2_and_registers_stage3_cleanly():
+    base = json.loads((ROOT / BASE).read_text(encoding="utf-8"))
+    s03 = json.loads((ROOT / S03).read_text(encoding="utf-8"))
+    s2 = json.loads((ROOT / V6_S2).read_text(encoding="utf-8"))
+    active = manifests.mainline_lock(ROOT)
+    if manifests.LOCK != V6_S3:
+        assert active["active"][V6_S3] == manifests.sha256(ROOT / V6_S3)
+    current = json.loads((ROOT / V6_S3).read_text(encoding="utf-8"))
+
+    assert manifests.sha256(ROOT / V6_S2) == V6_S2_SHA256 == current["active"][V6_S2]
+    assert manifests.sha256(ROOT / S03) == S03_SHA256 == current["active"][S03]
+    assert current["active"][S02] == s03["active"][S02] == manifests.sha256(ROOT / S02)
+    assert base["active"].items() <= current["active"].items()
+    assert {k: v for k, v in s2.items() if k != "active"} == {
+        k: v for k, v in current.items() if k != "active"
+    }
+
+    # Every file outside V6_ROOTS remains byte-for-byte identical to Stage 2.
+    for name, digest in s2["active"].items():
+        if not name.startswith(V6_ROOTS):
+            assert current["active"][name] == digest
+
+    added = current["active"].keys() - s2["active"].keys() - {V6_S2}
+    changed = {
+        name for name in current["active"].keys() & s2["active"].keys()
+        if current["active"][name] != s2["active"][name]
+    }
+    assert all(name.startswith(V6_ROOTS) for name in added | changed)
+    assert {
+        "src/pavement_knowledge/agent_v6/knowledge_index.py",
+        "src/pavement_knowledge/agent_v6/case_prototypes.py",
+        "src/pavement_knowledge/agent_v6/project_memory.py",
+        "configs/agent_v6/skills/normative_and_case_synthesis/SKILL.md",
+        "configs/agent_v6/skills/normative_and_case_synthesis/references/checks.md",
+        "configs/agent_v6/eval/memory_rag_tasks.json",
+        "tests/agent_v6/test_knowledge_index.py",
+        "tests/agent_v6/test_case_prototypes.py",
+        "tests/agent_v6/test_project_memory.py",
+        "tests/agent_v6/test_stage3_eval_and_ablation.py",
+        "tests/agent_v6/test_stage3_audit_fixes.py",
+    } <= added
+    if manifests.LOCK == V6_S3:
+        for name in added | changed:
+            assert current["active"][name] == manifests.sha256(ROOT / name)
 
 
 @pytest.mark.parametrize(
     "name",
     [
         S03,
+        V6_S2,
         "src/pavement_knowledge/agent_v6/loop.py",
         "src/pavement_knowledge/agent_v6/verifiers.py",
         "src/pavement_knowledge/agent_v6/observability.py",
         "src/pavement_knowledge/agent_v6/eval_harness.py",
+        "src/pavement_knowledge/agent_v6/knowledge_index.py",
+        "src/pavement_knowledge/agent_v6/case_prototypes.py",
+        "src/pavement_knowledge/agent_v6/project_memory.py",
         "configs/agent_v6/system_prompt.md",
+        "configs/agent_v6/eval/memory_rag_tasks.json",
         "scripts/agent_v6/run_eval.py",
     ],
 )
-def test_stage2_manifest_rejects_single_asset_drift(monkeypatch, name):
+def test_stage3_manifest_rejects_single_asset_drift(monkeypatch, name):
     original = manifests.sha256
     monkeypatch.setattr(manifests, "sha256", lambda path: "changed" if path == ROOT / name else original(path))
     with pytest.raises(RuntimeError, match=Path(name).name):

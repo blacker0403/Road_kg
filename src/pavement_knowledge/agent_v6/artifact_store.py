@@ -42,14 +42,14 @@ class ArtifactStore:
                 PRIMARY KEY(session,id))""")
 
     def put(self, session_id, *, turn, tool_name, artifact_kind, status, knowledge_kind,
-            project_id, data_version, parameter_version, scope: ScopeBinding, rows, metrics, position=0):
+            project_id, data_version, parameter_version, scope: ScopeBinding, rows, metrics, position=0, backend=None):
         folder = self.path.parent / "artifacts" / session_key(session_id)
         if folder.is_symlink() or folder.parent.is_symlink():
             raise ValueError("禁止重定向成果目录")
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         blob = canonical(rows).encode()
         digest = sha256(blob).hexdigest()
-        seed = canonical([session_id, project_id, data_version, parameter_version, turn, position,
+        seed = canonical([session_id, backend, project_id, data_version, parameter_version, turn, position,
                           tool_name, scope.digest, metrics, digest])
         with connect(self.path) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -61,7 +61,7 @@ class ArtifactStore:
                                                         (session_id, aid)).fetchone():
                     break
                 attempt += 1
-            meta = ArtifactMeta(artifact_id=aid, session_id=session_id, created_turn=turn,
+            meta = ArtifactMeta(artifact_id=aid, backend=backend, session_id=session_id, created_turn=turn,
                                 tool_name=tool_name, artifact_kind=artifact_kind, status=status,
                                 knowledge_kind=knowledge_kind, project_id=project_id,
                                 data_version=data_version, parameter_version=parameter_version,

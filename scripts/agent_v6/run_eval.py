@@ -23,11 +23,20 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--export-prefixes", action="store_true", help="仅在本地导出已通过隐私检查的首错前缀")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--exp-3-6", action="store_true", help="离线运行固定规范锚点的本地 BGE 检索对照")
     group.add_argument("--ablate", choices=tuple(FeatureFlags.model_fields))
     group.add_argument("--compare", type=Path, nargs=2, metavar=("A", "B"))
     args = parser.parse_args(argv)
     output = args.output_dir
     comparison = None
+    if args.exp_3_6:
+        if args.mode != "offline":
+            parser.error("检索实验仅限本地模式")
+        from pavement_knowledge.agent_v6.eval_harness import retrieval_experiment
+        experiment = retrieval_experiment()
+        _write(state_path(output, "exp_3_6.json"), experiment)
+        print(json.dumps(experiment, ensure_ascii=False))
+        return
     if args.compare:
         a, b = (json.loads(p.read_text(encoding="utf-8")) for p in args.compare)
         comparison = compare_reports(a, b, seed=args.seed)
@@ -39,6 +48,11 @@ def main(argv=None):
                        task_ids=ids, fixtures={}, ledger_dir=output / "ledger", export_prefixes=args.export_prefixes)
         if args.ablate:
             variant = flags.ablate(args.ablate)
+            if args.mode == "offline" and args.suite in {"memory_rag", "all"} and not ids:
+                # Pay model loading, index construction and MPS initialization once
+                # outside both timed arms, using only approved local standards.
+                from pavement_knowledge.agent_v6.knowledge_index import KnowledgeIndex
+                KnowledgeIndex(flags=flags).lookup_normative_clauses("路面养护")
             baseline = run_suite(args.suite, output / "baseline", flags=flags, **options)
             flags = variant
         report = run_suite(args.suite, output, flags=flags, **options)

@@ -241,8 +241,13 @@ def _series(rows, origin):
 
 
 class DomainAdapter:
-    def __init__(self, backend, source, project_id: str, data_version: str | None = None, *, mount: RoadMount | None = None):
+    def __init__(self, backend, source, project_id: str, data_version: str | None = None, *, mount: RoadMount | None = None,
+                 duckdb_path=None, dense_provider=None, reranker_provider=None, standards=None, exclude_route_id=None,
+                 exclude_spatial_block_id=None):
         self.mount = mount
+        self.duckdb_path, self.standards = duckdb_path, standards
+        self.dense_provider, self.reranker_provider = dense_provider, reranker_provider
+        self.exclude_route_id, self.exclude_spatial_block_id = exclude_route_id, exclude_spatial_block_id
         self.backend, self.project_id = backend, project_id
         self.meta = self.manager = self.store = None
         if backend == "s03":
@@ -337,10 +342,40 @@ class DomainAdapter:
                 result.append(row)
         return result
 
-    def execute(self, tool_name: str, args: dict, scope: dict) -> DomainResult:
+    def materials_project_dir(self):
+        if self.manager:
+            return self.manager.project_dir(self.project_id)
+        if not re.fullmatch(r"[\w-][\w.-]{0,95}", self.project_id):
+            raise ValueError("项目资料绑定无效")
+        # S03's SQLite is shared. Never read a materials/ folder on its unscoped root.
+        project = self.store.root / "projects" / self.project_id
+        return project if project.exists() else self.store.root / self.project_id
+
+    def execute(self, tool_name: str, args: dict, scope: dict, *, flags=None) -> DomainResult:
         self._check_binding()
-        if tool_name == "lookup_normative_clauses":
-            return _normative(args)
+        if tool_name in {"lookup_normative_clauses", "search_project_documents", "search_historical_cases"}:
+            from .case_prototypes import search_historical_cases
+            from .knowledge_index import KnowledgeIndex
+            index = KnowledgeIndex(flags=flags, standards=self.standards, dense_provider=self.dense_provider,
+                                   reranker_provider=self.reranker_provider)
+            params = dict(args)
+            cutoff = scope.get("as_of_year") or scope.get("year")
+            if cutoff:
+                params["as_of_year"] = min(params.get("as_of_year") or cutoff, cutoff)
+            if tool_name == "lookup_normative_clauses":
+                return index.lookup_normative_clauses(**params)
+            if tool_name == "search_project_documents":
+                if scope.get("route") and params.get("route", scope["route"]) != scope["route"]:
+                    raise ValueError("项目资料不能替换宿主绑定的路线")
+                params.setdefault("route", scope.get("route"))
+                return index.search_project_documents(self.materials_project_dir(), **params)
+            for key, bound in (("exclude_route_id", self.exclude_route_id or scope.get("route")),
+                               ("exclude_spatial_block_id", self.exclude_spatial_block_id)):
+                if bound is not None:
+                    if params.get(key, bound) != bound:
+                        raise ValueError("不得替换宿主绑定的案例排除范围")
+                    params[key] = bound
+            return search_historical_cases(duckdb_path=self.duckdb_path, **params)
         if tool_name == "trace_source_cells":
             result = self._trace(args, scope)
         elif tool_name in {"inspect_project_inventory", "query_measured_records"}:
@@ -901,39 +936,3 @@ def _query(rows, args):
                            fact_ids=list(dict.fromkeys(fid for r in items for fid in r.get("fact_ids", [r["fact_id"]])))))
         return DomainResult(grouped, metrics, "partial" if issues else "complete", issues=issues)
     return DomainResult(rows, metrics, "partial" if issues else "complete", "measured_record", issues)
-
-
-def _normative(args):
-    from ..agent_v5 import domain_search
-    from ..agent_v5.evidence_selector import _STANDARD, _clause, _clauses, _clean, _codes, search
-
-    query, limit = args["query"], args.get("top_k", 5)
-    codes, numbers = _codes(query), _clauses(query)
-    subject = _STANDARD.sub("", _clean(query)).strip()
-    if re.fullmatch(r"\d+(?:\.\d+)*", subject):
-        numbers.add(subject)
-    def candidates():
-        if subject:
-            yield from search(query, max(limit * 5, 25), 6000, include_cases=False)["cards"]
-        if codes or numbers:
-            yield from domain_search._index(False)[0].values()
-
-    selected = {}
-    for c in candidates():
-        if (c["id"] in selected or c.get("review_status") != "approved"
-                or not c.get("standard") or not c.get("source_locator")
-                or codes and codes.isdisjoint(_codes(c["standard"]))
-                or numbers and _clause(c) not in numbers
-                or not domain_search.check_span(c["source_locator"], c["text"])):
-            continue
-        selected[c["id"]] = dict(c, standard_code=c["standard"], clause_id=c["id"], anchor_verified=True,
-                                 excerpt=untrusted_source(c["text"][:160], c["id"], "excerpt"),
-                                 text=untrusted_source(c["text"], c["id"], "verbatim_clause"))
-        if len(selected) == limit:
-            break
-    # Section names and index tags are published metadata, not generated summaries.
-    if selected:
-        for row in domain_search._rows("clauses"):
-            if row["id"] in selected:
-                selected[row["id"]].update(clause_title=row.get("section_title"), tags=row.get("referenced_indicators", []))
-    return DomainResult(list(selected.values()), dict(verified_anchors=len(selected)), knowledge_kind="normative_evidence")

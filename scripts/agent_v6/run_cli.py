@@ -14,6 +14,7 @@ from pavement_knowledge.agent_v6.artifact_store import state_path
 from pavement_knowledge.agent_v6.domain_adapter import DomainAdapter
 from pavement_knowledge.agent_v6.feature_flags import FeatureFlags
 from pavement_knowledge.agent_v6.loop import AgentV6Runtime
+from pavement_knowledge.agent_v6.project_memory import ProjectMemoryStore
 from pavement_knowledge.agent_v6.session_store import verify_trace
 from pavement_knowledge.agent_v6.transport import IntranetQwenTransport, OfflineMockTransport
 
@@ -30,15 +31,22 @@ def _inputs(path):
     return {"turns": data if isinstance(data, list) else [data]}
 
 
-def _show(result):
+def _show(result, *, artifacts=None):
     print(f"[{result['delivery_status']}] {result['answer']}")
     for receipt in result["receipts"]:
         if receipt.get("artifact_id"):
             print(f"  {receipt['artifact_id']}  {receipt['summary']}")
-        # The bounded local receipt is also sealed into an offline trace. Never
-        # reconstruct these details from model prose or add them to its history.
+        # Live display can open the sealed L2 row locally. Standalone trace
+        # playback needs no source directory and uses the saved bounded view.
         kind = receipt.get("artifact_kind")
-        for row in receipt.get("preview", [])[:15]:
+        if kind in {"historical_cases", "project_memory", "project_documents"}:
+            print("    " + json.dumps(receipt["metrics"], ensure_ascii=False))
+        preview = receipt.get("preview", [])[:15]
+        if artifacts and preview and kind in {"normative_refs", "historical_cases", "project_documents", "project_memory"}:
+            saved = artifacts.read(result["state"]["session_id"], receipt["artifact_id"])
+            first = (receipt.get("pagination") or {}).get("offset", 0)
+            preview = [saved[r.get("artifact_row_index", first + i)] for i, r in enumerate(preview)]
+        for row in preview:
             if kind == "measured_query":
                 print("    " + json.dumps(row, ensure_ascii=False, separators=(",", ":"))[:2500])
             elif kind == "cell_trace" and "verified" in row:
@@ -46,8 +54,21 @@ def _show(result):
                 print(f"    {status}  {_local(row.get('file'))}  {_local(row.get('sheet'))} "
                       f"{_local(row.get('cell'))}  {_local(row.get('raw_value'))}")
             elif kind == "normative_refs" and row.get("anchor_verified"):
-                excerpt = _local(row.get("excerpt") or row.get("text"))
-                print(f"    {_local(row.get('standard_code'))}  {_local(row.get('clause_number'))}  {excerpt[:160]}")
+                excerpt = _local(row.get("text") or row.get("excerpt") or row.get("clause_title"))
+                print(f"    {_local(row.get('standard_code'))}  {_local(row.get('clause_number'))}  "
+                      f"{_local(row.get('source_locator'))}  {excerpt}")
+                for i, note in enumerate(row.get("table_footnotes", [])):
+                    locators = row.get("footnote_locators", [])
+                    print("    " + (_local(locators[i]) + "  " if i < len(locators) else "") + _local(note))
+                for neighbor in row.get("neighbors", []):
+                    print(f"    {_local(neighbor.get('source_locator'))}  {_local(neighbor.get('text'))}")
+            elif kind == "project_documents":
+                print(f"    {_local(row.get('filename'))}  {_local(row.get('local_locator') or row.get('locator'))}"
+                      f"  {_local(row.get('text'))}")
+            elif kind == "historical_cases":
+                print("    " + json.dumps(row, ensure_ascii=False))
+            elif kind == "project_memory":
+                print(f"    {_local(row.get('event_id'))}  {_local(row.get('status'))}  {_local(row.get('text'))}")
             elif receipt.get("tool_name") == "inspect_artifact":
                 print("    " + json.dumps(row, ensure_ascii=False, separators=(",", ":"))[:2500])
 
@@ -86,7 +107,20 @@ def main(argv=None):
     parser.add_argument("--max-calls", type=int, default=12, help="独立内网账本总额度")
     parser.add_argument("--replay-file", type=Path)
     parser.add_argument("--trace-file", "--export-trace", type=Path, help="在仓库外新建本地 JSON 记录")
+    governance = parser.add_mutually_exclusive_group()
+    governance.add_argument("--memory-list", action="store_true", help="列出本项目各提案及当前状态")
+    governance.add_argument("--memory-confirm", metavar="EVENT_ID")
+    governance.add_argument("--memory-reject", metavar="EVENT_ID")
+    governance.add_argument("--memory-supersede", nargs=2, metavar=("OLD_ID", "NEW_ID"))
+    governance.add_argument("--memory-rollback", metavar="VERSION")
+    governance.add_argument("--memory-consolidate", action="store_true")
+    governance.add_argument("--memory-export-md", type=Path, metavar="PATH")
+    parser.add_argument("--reviewer", default="local_host")
+    parser.add_argument("--reason", default="宿主驳回")
     args = parser.parse_args(argv)
+    manage = any(v for k, v in vars(args).items() if k.startswith("memory_"))
+    if manage and (args.replay_file or args.trace_file):
+        parser.error("项目记忆治理不能同时进行轨迹回放或导出")
     if args.replay_file and args.mode != "offline":
         parser.error("文件回放仅支持离线模式")
     batch = _inputs(args.replay_file) if args.replay_file else None
@@ -113,6 +147,30 @@ def main(argv=None):
         source = Path.home() / "Library/Application Support/RoadAgent/S03"
     adapter = DomainAdapter(args.backend, source, args.project_id, args.data_version)
     adapter.check_output(args.state_dir)
+    if manage:
+        memory = ProjectMemoryStore(args.state_dir, backend=adapter.backend, project_id=adapter.project_id,
+                                    data_version=adapter.data_version, parameter_version=adapter.parameter_version)
+        if args.memory_confirm:
+            memory.confirm_memory(args.memory_confirm, args.reviewer)
+        elif args.memory_reject:
+            memory.reject_memory(args.memory_reject, args.reason)
+        elif args.memory_supersede:
+            memory.supersede_memory(*args.memory_supersede)
+        elif args.memory_rollback:
+            memory.rollback_memory_version(args.memory_rollback)
+        elif args.memory_consolidate:
+            memory.consolidate_memory()
+        elif args.memory_export_md:
+            adapter.check_output(args.memory_export_md)
+            if args.memory_export_md.exists():
+                parser.error("导出路径已存在，请选择新文件")
+            memory.state().export_markdown(args.memory_export_md)
+        snapshot = memory.state()
+        print(snapshot.knowledge_version)
+        if args.memory_list:
+            for event in snapshot.records:
+                print(event.model_dump_json())
+        return
     if args.trace_file:
         adapter.check_output(args.trace_file)
         path = state_path(args.trace_file.parent, args.trace_file.name)
@@ -129,7 +187,7 @@ def main(argv=None):
             runtime.transport = OfflineMockTransport(item.get("responses"))
         result = runtime.run_turn(item["text"], scope=item.get("scope"), required=item.get("required"),
                                   requested_horizon=item.get("requested_horizon"))
-        _show(result.model_dump(mode="json"))
+        _show(result.model_dump(mode="json"), artifacts=runtime.artifacts)
     if args.trace_file:
         with path.open("x", encoding="utf-8") as stream:
             json.dump(runtime.sessions.trace(), stream,

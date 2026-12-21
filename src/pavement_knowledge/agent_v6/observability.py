@@ -89,11 +89,12 @@ _ENUMS = {
     "delivery_status": {"complete", "partial", "incomplete"},
     "status": {"ok", "complete", "partial", "empty", "error", "blocked", "accepted", "rejected", "disabled"},
     "error_code": {"invalid_arguments", "unknown_tool", "invalid_json", "circuit_open", "tool_error",
-                   "privacy", "context_budget", "transport", "quota", "other", "disabled"},
+                   "privacy", "privacy_rejected", "context_budget", "transport", "quota", "other", "disabled"},
     "rejection_code": {"delivery_check", "budget", "authority", "missing_artifact", "other",
                        "invalid_delivery_json", "horizon_unsupported", "level_mismatch"},
     "artifact_kind": {"forecast", "plan", "readiness", "screening", "comparison", "measured_query",
-                      "inventory", "cell_trace", "normative_refs"},
+                      "inventory", "cell_trace", "normative_refs", "project_memory", "project_documents",
+                      "historical_cases"},
 }
 
 

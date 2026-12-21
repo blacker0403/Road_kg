@@ -6,7 +6,7 @@ import json
 from pavement_knowledge.agent_v6.context_manager import ContextManager, bounded_receipt, strip_noise
 from pavement_knowledge.agent_v6.domain_adapter import DomainAdapter
 from pavement_knowledge.agent_v6.loop import AgentV6Runtime
-from pavement_knowledge.agent_v6.schemas import LedgerEntry, ScopeBinding, SessionState, ToolReceipt
+from pavement_knowledge.agent_v6.schemas import split_handoff, LedgerEntry, ScopeBinding, SessionState, ToolReceipt
 from pavement_knowledge.agent_v6.transport import OfflineMockTransport, wire_bytes
 from test_aci_tools import TOOL_NAMES, make_s03
 from test_s01_replay_loop import calls, finish
@@ -44,7 +44,8 @@ def test_frozen_prefix_and_exact_append_only_wire_across_five_turns(tmp_path):
         assert last["content"].endswith("</agent_status>")
         if step == 0:
             assert last["role"] == "user"
-            assert last["content"].startswith(f"<user_request>第 {turn + 1} 次核对 &lt;PCI&gt;。</user_request>")
+            assert last["content"].startswith("<project_memory>") is (turn == 0)
+            assert split_handoff(last["content"])[1].startswith(f"<user_request>第 {turn + 1} 次核对 &lt;PCI&gt;。</user_request>")
         else:
             assert last["role"] == "tool" and last["tool_call_id"] == f"{turn}-{'a' if step == 1 else 'b'}"
             assistant = messages[-2]
