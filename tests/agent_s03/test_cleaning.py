@@ -616,3 +616,24 @@ def test_numeric_personal_identifiers_are_not_survey_examples(tmp_path):
     _, sheet = inventory(tmp_path, [ROW + ",112233,1990,66554"], HEADER + ",检测人编号,出生年份,检测员编号")
     for column in ("检测人编号", "出生年份", "检测员编号"):
         assert sheet["profiles"][column] == {"nonempty": 1}
+
+
+@pytest.mark.parametrize("column", [
+    "员工绩效评分", "个人信用评分", "检测员考核得分", "自定义分值", "满意度指数",
+    "员工破损评分", "损坏状况指数备注", "个人检测年份", "个人里程",
+])
+def test_unverified_candidate_headers_show_counts_only(tmp_path, column):
+    _, sheet = inventory(tmp_path, [ROW + ",81", ROW + ",", ROW + ",0"], HEADER + "," + column)
+    assert sheet["profiles"][column] == {"nonempty": 2}
+
+
+def test_candidate_examples_require_exact_normalized_road_header_and_matching_type(tmp_path):
+    header = HEADER + ",破损_评分,损坏 状况指数,路面破损评分,路况调查年份,起始里程,路面检测年份"
+    _, sheet = inventory(tmp_path, [ROW + ",0,83.1,2025,95,K12+010,2024"], header)
+    profiles = sheet["profiles"]
+    assert profiles["破损_评分"] == {"nonempty": 1, "example": {"cell": "I2", "raw_value": "0"}}
+    assert profiles["损坏 状况指数"] == {"nonempty": 1, "example": {"cell": "J2", "raw_value": "83.1"}}
+    assert profiles["路面破损评分"] == {"nonempty": 1}
+    assert profiles["路况调查年份"] == {"nonempty": 1}
+    assert profiles["起始里程"] == {"nonempty": 1, "example": {"cell": "M2", "raw_value": "K12+010"}}
+    assert profiles["路面检测年份"] == {"nonempty": 1, "example": {"cell": "N2", "raw_value": "2024"}}

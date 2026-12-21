@@ -117,20 +117,24 @@ _DISPLAY_FIELDS = INDICATORS | {
     "route_id", "raw_section", "direction_code", "lane_code", "start_m", "end_m", "as_of_year",
     "pavement_type", "survey_date", "rut_depth_mm", "iri_m_per_km", "dr_pct",
 }
-_CANDIDATE_TERMS = (
-    "桩号", "里程", "起点", "终点", "调查年", "评定年", "检测年", "测量年", "评分", "分值", "指数", "得分",
-)
+# Unmapped columns need an exact survey header and a compatible sample type.
+# A numeric value or a generic word like “评分” alone cannot establish its purpose.
+_STAKE_HEADERS = {"起始里程", "结束里程", "起始桩号", "结束桩号", "检测起点桩号", "检测终点桩号"}
+_EXAMPLE_HEADERS = {
+    "数值": _STAKE_HEADERS | {"破损评分", "路面破损评分", "损坏状况指数", "破损状况指数"},
+    "桩号": _STAKE_HEADERS,
+    "年份": {"路况调查年份", "路况评定年份", "路面检测年份", "道路检测年份"},
+}
 
 
 def _example_columns(sheet):
     """Allow only original survey fields and type-checked numeric survey candidates."""
     allowed = {}
     for index, column in enumerate(sheet["columns"], 1):
+        kind = sheet["candidates"].get(column)
         if sheet["original_mapping"].get(column) in _DISPLAY_FIELDS:
             allowed[column] = (get_column_letter(index), None)
-        elif (kind := sheet["candidates"].get(column)) in {"数值", "年份", "桩号"} and any(
-            term in normalized(column) for term in _CANDIDATE_TERMS
-        ):
+        elif normalized(column) in _EXAMPLE_HEADERS.get(kind, ()):
             allowed[column] = (get_column_letter(index), kind)
     return allowed
 
