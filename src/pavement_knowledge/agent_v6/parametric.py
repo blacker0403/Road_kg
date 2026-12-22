@@ -99,10 +99,13 @@ def _s03(kind, root, params, rng):
     else:
         def release(y):
             return [f"标准PCI\nG1,上行,1,0,100,{y},沥青,{base}\nG1,上行,1,100,200,{y},水泥,70"]
-        pid = _publish(store, release(year-1))
-        _publish(store, release(year), pid)
-        _publish(store, [], pid, restore=1)
         version = p.version or (2 if p.broken else 3)
+        # Materialize the release being tested. A later restore would supersede the append.
+        pid = _publish(store, release(year-1))
+        if version >= 2:
+            _publish(store, release(year), pid)
+        if version >= 3:
+            _publish(store, [], pid, restore=1)
         if p.broken:
             # Damage only the synthetic lineage descriptor, before taking the source fingerprint.
             with store.transaction(write=True) as db:

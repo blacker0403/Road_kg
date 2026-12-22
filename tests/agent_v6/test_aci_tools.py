@@ -75,7 +75,7 @@ TOOL_NAMES = [
     "run_performance_forecast", "generate_maintenance_plan", "compare_scenarios_and_sensitivity",
     "inspect_artifact", "load_skill", "search_project_documents", "search_historical_cases",
     "search_project_memory", "propose_project_memory",
-    "submit_background_job", "manage_background_job", "request_human_confirmation",
+    "submit_background_job", "manage_background_job", "request_human_confirmation", "delegate_subagent",
 ]
 
 
@@ -90,6 +90,11 @@ def _assert_native_schema(mcp, native):
         if len(branches) == 2 and {"type": "null"} in branches:
             del expected["anyOf"]
             expected.update(next(b for b in branches if b != {"type": "null"}))
+        elif branches and all(b == {"type": "null"} or b.get("type") == "string" and
+                              ("enum" in b or "const" in b) for b in branches):
+            del expected["anyOf"]
+            values = [v for b in branches if b["type"] == "string" for v in b.get("enum", [b.get("const")])]
+            expected.update(type="string", enum=list(dict.fromkeys(values)))
         if expected.get("default") is None:
             expected.pop("default", None)
         assert native.keys() == expected.keys()
@@ -124,17 +129,18 @@ def test_native_confirmation_exposes_string_enums_without_changing_runtime():
     from pavement_knowledge.agent_v6.tools import Confirmation
 
     mcp, native = export_mcp_tools(), export_openai_tools()
-    assert len(native) == len(mcp) == 18
+    assert len(native) == len(mcp) == 19
     for spec, tool in zip(mcp, native, strict=True):
         assert tool["function"]["parameters"].get("required") == spec["inputSchema"].get("required")
-    assert native[-1]["function"]["name"] == "request_human_confirmation"
+    inputs = {t["name"]: t["inputSchema"] for t in mcp}
+    params = {t["function"]["name"]: t["function"]["parameters"] for t in native}
     for field, values in (("kind", HitlKind), ("fallback_policy", Fallback)):
-        source = mcp[-1]["inputSchema"]["properties"][field]
-        prop = native[-1]["function"]["parameters"]["properties"][field]
+        source = inputs["request_human_confirmation"]["properties"][field]
+        prop = params["request_human_confirmation"]["properties"][field]
         assert {"type": "null"} in source["anyOf"] and source["default"] is None
         assert prop["type"] == "string" and prop["enum"] == list(get_args(values))
         assert "anyOf" not in prop and "default" not in prop
-    nested = native[-3]["function"]["parameters"]["$defs"]["Filters"]["properties"]
+    nested = params["submit_background_job"]["$defs"]["Filters"]["properties"]
     assert nested["metric"]["type"] == "string" and "PCI" in nested["metric"]["enum"]
     assert nested["year"]["minimum"] == 1900 and nested["year"]["maximum"] == 2200
     args = dict(question="请补充资料", idempotency_key="key")
@@ -316,7 +322,7 @@ def test_wide_row_continuation_and_strict_planning_years(project):
     row = {"section": "A", "values": list(range(1800))}
     saved = store.put("test", turn=1, tool_name="query_measured_records", artifact_kind="measured_query",
                       status="complete", knowledge_kind="measured_record", scope=ScopeBinding(),
-                      rows=[row], metrics={}, **registry.binding)
+                      rows=[row], metrics={}, backend=registry.backend, **registry.binding)
     receipt = checked(registry, "inspect_artifact", artifact_id=saved.artifact_id)
     assert receipt.pagination.next_args["row_char_offset"] == 0
     pieces = []

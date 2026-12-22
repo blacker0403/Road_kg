@@ -4,6 +4,7 @@ from hashlib import sha256
 from math import isfinite
 import os
 import re
+from threading import Lock
 from time import perf_counter
 from typing import Literal
 
@@ -78,6 +79,8 @@ class TurnTelemetry(Strict):
     latency_ms: float = 0.
     spans: list[SpanRecord] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    coordinator_peak_prompt_tokens: int = 0
+    role_usage: dict[str, dict[str, int | float]] = Field(default_factory=dict)
 
 
 _HASHES = {"session_hash", "project_hash", "prefix_sha256", "flags_sha256", "prompt_sha256"}
@@ -94,7 +97,9 @@ _ENUMS = {
                        "invalid_delivery_json", "horizon_unsupported", "level_mismatch"},
     "artifact_kind": {"forecast", "plan", "readiness", "screening", "comparison", "measured_query",
                       "inventory", "cell_trace", "normative_refs", "project_memory", "project_documents",
-                      "historical_cases", "background_job", "hitl_request", "scenario_plan", "preflight_audit"},
+                      "historical_cases", "background_job", "hitl_request", "scenario_plan", "preflight_audit",
+                      "subagent_report", "review_report"},
+    "role": {"evidence_auditor", "normative_case_analyst", "delivery_reviewer"},
 }
 
 
@@ -239,6 +244,8 @@ class TraceEmitter:
 class TurnRecorder:
     """One recorder per turn, keeping only bounded protocol dimensions."""
     def __init__(self, state, backend, snapshot):
+        self._lock = Lock()
+        self._closed = False
         self.start = perf_counter()
         self.event = TurnTelemetry(
             session_hash=sha256(state.session_id.encode()).hexdigest(),
@@ -247,6 +254,11 @@ class TurnRecorder:
             prompt_sha256=snapshot.prompt_sha256, flags_sha256=snapshot.flags_sha256)
 
     def span(self, name, step, start, *, usage=None, **attrs):
+        with self._lock:
+            if not self._closed:
+                self._record(name, step, start, usage, attrs)
+
+    def _record(self, name, step, start, usage, attrs):
         full = "agent_v6." + name
         attributes = langsmith_safe_payload(attrs)
         if not attributes:
@@ -254,8 +266,23 @@ class TurnRecorder:
         self.event.spans.append(SpanRecord(name=full, run_type=_SPANS[full], step=step,
             offset_ms=max(0., (start-self.start)*1000), latency_ms=(perf_counter()-start)*1000,
             attributes=attributes, usage=usage, exportable=bool(attributes)))
+        role = attrs.get("role")
+        if not role and usage and usage.prompt_tokens is not None:
+            self.event.coordinator_peak_prompt_tokens = max(self.event.coordinator_peak_prompt_tokens,
+                                                            usage.prompt_tokens)
+        if role:
+            stats = self.event.role_usage.setdefault(role, {"calls": 0, "tool_calls": 0, "prompt_tokens": 0,
+                "completion_tokens": 0, "cached_input_tokens": 0, "latency_ms": 0.0})
+            stats["calls"] += int(name == "llm_call")
+            stats["tool_calls"] += int(name == "tool_call")
+            stats["latency_ms"] += (perf_counter()-start)*1000
+            if usage:
+                for key in ("prompt_tokens", "completion_tokens", "cached_input_tokens"):
+                    stats[key] += getattr(usage, key) or 0
 
     def finish(self, result):
+        with self._lock:
+            self._closed = True
         event = self.event
         event.latency_ms = (perf_counter()-self.start)*1000
         if result is None:

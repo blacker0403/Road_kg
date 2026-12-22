@@ -28,9 +28,10 @@ def test_three_tools_and_frozen_ablation_boundaries():
     flags = FeatureFlags()
     assert flags.enable_event_coalescing and not flags.enable_llm_judge
     names = [t["name"] for t in export_mcp_tools()]
-    assert len(names) == 18 and names[-3:] == [
-        "submit_background_job", "manage_background_job", "request_human_confirmation"]
-    for key, removed in (("enable_async_jobs", names[-3:-1]), ("enable_hitl_confirmation", names[-1:]),
+    assert len(names) == 19 and names[-4:] == [
+        "submit_background_job", "manage_background_job", "request_human_confirmation", "delegate_subagent"]
+    for key, removed in (("enable_async_jobs", ["submit_background_job", "manage_background_job"]),
+                         ("enable_hitl_confirmation", ["request_human_confirmation"]),
                          ("enable_event_coalescing", [])):
         variant = flags.ablate(key)
         assert [t["name"] for t in export_mcp_tools(variant)] == [n for n in names if n not in removed]
@@ -150,8 +151,9 @@ def test_aht_suite_and_three_real_matched_ablations(tmp_path, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", lambda *a, **kw: pytest.fail("offline network"))
     tasks = load_tasks("async_hitl")
     assert [t.task_id for t in tasks] == [f"AHT-{i:02d}" for i in range(1,17)]
-    assert len({t.canary_guid for t in load_tasks("all")}) == 80
-    assert len(VERIFIERS) == 10 and VERIFIERS[-1] is AsyncAndHitlVerifier
+    assert len({t.canary_guid for t in load_tasks("all")}) == 96
+    from pavement_knowledge.agent_v6.verifiers import MultiAgentCollaborationVerifier
+    assert len(VERIFIERS) == 11 and VERIFIERS[-2] is AsyncAndHitlVerifier and VERIFIERS[-1] is MultiAgentCollaborationVerifier
     fixtures = {}
     full = run_suite("async_hitl", tmp_path / "base", fixtures=fixtures)
     assert full["summary"]["passed"] == 16, [(t["task_id"], t["failure"]) for t in full["tasks"] if not t["strict_pass"]]

@@ -252,7 +252,7 @@ def test_frozen_delivery_guidance_and_aht05_commission():
     for variant in ("default", "compact"):
         context = ContextManager(flags=FeatureFlags(prompt_variant=variant))
         assert context.system["content"].count(guidance) == 1
-        assert len(context.tools) == 18
+        assert len(context.tools) == 19
         if variant == "default":
             assert guidance in context.system["content"].split("## 交付\n")[1].split("## 边界示例")[0]
     first = load_tasks("async_hitl", ["AHT-05"])[0].turns[0]

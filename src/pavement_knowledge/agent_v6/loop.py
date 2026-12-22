@@ -11,8 +11,10 @@ from .artifact_store import ArtifactStore
 from .context_manager import ContextBudgetError, ContextManager, strip_noise
 from .feature_flags import FeatureFlags
 from .guardrails import (CircuitBreaker, CompletionGate, Delivery, continue_forecast, failure, has_host_delivery,
-                         horizon_in, job_notices, requested)
+                         horizon_in, job_notices, render_host_delivery, requested)
 from .observability import LangSmithTraceSink, LocalTraceSink, TraceEmitter, TurnRecorder
+from .reviewer_loop import candidate_key
+from .subagents import SubagentBudget
 from .schemas import Commission, SPATIAL, ScopeBinding, SessionState, TurnResult, canonical, split_host_cards
 from .session_store import SessionStore
 from .status_bar import refresh, render_status
@@ -30,7 +32,8 @@ def _unique(items):
 class AgentV6Runtime:
     def __init__(self, adapter, state_dir, transport: ModelTransport, *, session_id="test",
                  max_steps=8, max_tool_calls_per_turn=12, token_budget=65536, max_concurrent_jobs=2,
-                 flags: FeatureFlags | None = None, emitter: TraceEmitter | None = None):
+                 flags: FeatureFlags | None = None, emitter: TraceEmitter | None = None,
+                 reviewer_transport=None, subagent_transport_factory=None, canary_guid=None, subagent_budget=None):
         if min(max_steps, max_tool_calls_per_turn) <= 0:
             raise ValueError("预算必须为正")
         adapter.check_output(state_dir)
@@ -42,7 +45,15 @@ class AgentV6Runtime:
                                      max_concurrent_jobs=max_concurrent_jobs)
         self.gate = CompletionGate(self.artifacts, validate_knowledge=self.registry.validate_knowledge,
                                    hitl=self.registry.hitl, jobs=self.registry.jobs)
+        self.reviewer_loop = self.registry.reviewer_loop
+        self.reviewer_loop.reviewer_transport = reviewer_transport
         self.context = ContextManager(token_budget=token_budget, skills=self.registry.skills, flags=self.flags)
+        self.subagent_budget = subagent_budget
+        if manager := self.registry.subagents:
+            manager.parent_prefix_sha256 = self.context.prefix_sha256
+            manager.parent_transport = transport
+            manager.transport_factory = subagent_transport_factory
+            manager.canary_guid = canary_guid or manager.canary_guid
         offline = isinstance(transport, OfflineMockTransport)
         binding = self.registry.binding | {"backend": adapter.backend, "offline": offline}
         self.sessions = SessionStore(state_dir, session_id, binding, self.context.prefix_bytes, flags=self.flags)
@@ -58,7 +69,71 @@ class AgentV6Runtime:
         self.state = latest.state if latest else SessionState(session_id=session_id, **self.registry.binding)
         self.max_steps, self.max_calls = max_steps, max_tool_calls_per_turn
 
+    def cancel_tree(self):
+        if self.registry.subagents:
+            return self.registry.subagents.cancel_tree()
+        return {}
+
+    def _review(self, delivery, receipts, text):
+        state = self.state
+        loop = self.reviewer_loop
+        # Explicit reviews remain authoritative about unresolved risk even when
+        # automatic dispatch is disabled for an ablation.
+        if loop.stop_reason == "escalate_hitl" or not self.flags.enable_reviewer_loop:
+            state.review_risk = loop.stop_reason
+            return None
+        ids = state.validated_artifact_ids
+        domains = {}
+        for aid in ids:
+            meta = self.registry._meta(aid)
+            if meta.artifact_kind == "subagent_report":
+                packet, = self.artifacts.read(state.session_id, aid)
+                for source in {fact["artifact_id"] for fact in packet["verified_facts"]}:
+                    domains[source] = self.registry._meta(source)
+            else:
+                domains[aid] = meta
+        kinds = {m.artifact_kind for m in domains.values()}
+        conflicts = any(r.metrics.get("conflict_count") or r.metrics.get("memory_conflict_count") or
+                        any(i.code in {"memory_conflict", "budget_exceeded", "rejected_treatment",
+                                       "normative_conflict", "standard_conflict"} for i in r.issues) or
+                        any(edge.get("relation_type") == "CONFLICTS_WITH" for row in r.preview
+                            for edge in row.get("related_edges", [])) for r in receipts)
+        conflicts |= any(m.key_metrics.get("conflict_count") or m.key_metrics.get("memory_conflict_count")
+                         or m.artifact_kind == "normative_refs" and any(
+                             edge.get("relation_type") == "CONFLICTS_WITH"
+                             for row in self.artifacts.read(state.session_id, m.artifact_id)
+                             for edge in row.get("related_edges", [])) for m in domains.values())
+        key = candidate_key(delivery, ids)
+        if not loop.should_review(key, deliverables=delivery.deliverables, artifact_kinds=kinds,
+                                  unresolved_conflicts=conflicts):
+            if key in loop.passed:
+                self.registry.validate_knowledge(self.registry._meta(loop.passed[key]), state.active_scope)
+            return None
+        if not loop.can_start(key):
+            state.review_risk = loop.stop_reason
+            return None
+        targets = []
+        if "L2" in text or "L3" in text:
+            targets.append("levels")
+        if "逐项" in text:
+            targets.append("itemized")
+        if conflicts:
+            targets.append("conflict")
+        state.active_review_round = len(loop.history) + 1
+        receipt = self.registry.review(delivery, ids, state.active_scope, state.turn, targets,
+                                       domain_scopes=state.active_scopes)
+        if not receipt.ok or not loop.history:
+            state.review_risk = "unverified"
+        elif loop.stop_reason:
+            state.review_risk = loop.stop_reason
+        elif loop.history[-1].verdict == "revise":
+            if state.step < self.max_steps:
+                return loop.feedback()
+            state.review_risk = "unverified"
+        return None
+
     def close(self):
+        self.cancel_tree()
         if self.registry.jobs:
             self.registry.jobs.close()
 
@@ -66,6 +141,8 @@ class AgentV6Runtime:
         return self.sessions.replay()
 
     def _refresh(self):
+        if self.registry.subagents:
+            self.state.active_subagents = len(self.registry.subagents.list(active_only=True))
         if self.registry.jobs:
             jobs = self.registry.jobs.list()
             self.state.max_concurrent_jobs = self.registry.jobs.limit
@@ -113,7 +190,7 @@ class AgentV6Runtime:
             return receipt
 
         # A draft followed by a read must have the same order on every replay.
-        writes = any(c["function"]["name"] in {"propose_project_memory", "submit_background_job",
+        writes = any(c["function"]["name"] in {"delegate_subagent", "propose_project_memory", "submit_background_job",
                      "manage_background_job", "request_human_confirmation"} for c in calls)
         if self.flags.enable_parallel_tool_calls and len(calls) > 1 and not writes:
             with ThreadPoolExecutor(max_workers=min(8, len(calls))) as pool:
@@ -237,6 +314,9 @@ class AgentV6Runtime:
                 result = self._run_turn(text, **kwargs)
                 return result
             finally:
+                if self.registry.subagents:
+                    self.registry.subagents.scope_provider = None
+                    self.registry.subagents.on_active = None
                 if self.recorder and not kwargs.get("freeze"):
                     self.last_telemetry = self.recorder.finish(result)
                     self.emitter.emit(self.last_telemetry, offline=isinstance(self.transport, OfflineMockTransport),
@@ -312,6 +392,14 @@ class AgentV6Runtime:
                     state.review_request_ids = list(dict.fromkeys(existing + state.review_request_ids + notified))
             pending = [*clean, self.context.user(text, state, memory_card=memory_card, event_batch=event_batch)]
         self.recorder = TurnRecorder(state, self.registry.adapter.backend, self.context.prompt_snapshot)
+        self.reviewer_loop.begin_turn()
+        manager = self.registry.subagents
+        if manager:
+            recorder = self.recorder
+            manager.scope_provider = lambda: state.active_scope
+            manager.on_active = lambda count: setattr(state, "active_subagents", count)
+            manager.begin_turn(state.turn, budget=self.subagent_budget or SubagentBudget(),
+                parent_transport=self.transport, span=lambda name, start, **kw: recorder.span(name, state.step, start, **kw))
         if isinstance(self.transport, IntranetQwenTransport):
             self.transport.turn_index = state.turn
         receipts, rejections, codes = [], [], []
@@ -344,7 +432,9 @@ class AgentV6Runtime:
                     item = prefix[state.step - 1]
                     reply = strip_noise({"role": "assistant", **(item(candidate) if callable(item) else item)})
                 else:
-                    reply = strip_noise(self.transport.complete(candidate, self.context.tools))
+                    raw = (manager.budget.complete(self.transport, candidate, self.context.tools) if manager
+                           else self.transport.complete(candidate, self.context.tools))
+                    reply = strip_noise(raw)
                 if not self.flags.enable_thinking:
                     reply.pop("reasoning_content", None)
             except InferenceError as exc:
@@ -409,6 +499,28 @@ class AgentV6Runtime:
             self.recorder.span("delivery_gate", state.step, started,
                 status="disabled" if not self.flags.enable_completion_gate else "rejected" if rejection else "accepted",
                 rejection_code=code)
+            if not rejection and manager and self.flags.enable_completion_gate and prefix is None:
+                delivery = Delivery.parse(content)
+                try:
+                    feedback = self._review(delivery, receipts, text)
+                except (ValueError, OSError, InferenceError):
+                    feedback = None
+                    state.review_risk = "unverified"
+                if feedback:
+                    suffix = "\n" + render_status(state) if self.flags.enable_status_bar else ""
+                    pending = [*candidate, reply, {"role": "user", "content": feedback + suffix}]
+                    continue
+                if state.active_review_round:
+                    # A host decision or version may change while the reviewer
+                    # is in flight. Only a fresh gate may render authoritative lines.
+                    state.active_review_round = 0
+                    answer, rejection, partial, code = self.gate.evaluate(
+                        content, state, batch=event_batch, receipts=receipts)
+                    if rejection:
+                        state.review_risk = None
+                if not rejection and state.review_risk:
+                    partial = True
+                    answer = render_host_delivery(state, self.artifacts, answer=delivery.answer, receipts=receipts)
             if not rejection:
                 # The raw response is already in the audit log. This is the first encoding
                 # of the accepted answer for a future request. Never edit previously sent bytes.
@@ -435,6 +547,10 @@ class AgentV6Runtime:
             answer = f"本轮未完成交付。{reason}" + (f" 仍缺 {missing}。" if missing else "")
             answer = "\n".join([answer, *job_notices(state, receipts)])
             self.messages = [*pending, {"role": "assistant", "content": answer}]
+        state.active_review_round = 0
+        state.coordinator_peak_prompt_tokens = self.recorder.event.coordinator_peak_prompt_tokens
+        state.subagent_telemetry = {role: {k: v for k, v in values.items() if k != "latency_ms"}
+                                    for role, values in self.recorder.event.role_usage.items()}
         result = TurnResult(answer=answer, delivery_status=status, state=state,
                             receipts=receipts, gate_failures=rejections, gate_codes=codes)
         self.sessions.checkpoint(result, self.messages, batch=event_batch if status != "incomplete" else None)

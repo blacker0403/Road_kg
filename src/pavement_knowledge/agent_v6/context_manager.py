@@ -165,9 +165,11 @@ def _record(messages):
         elif msg["role"] == "assistant":
             following = messages[i + 1] if i + 1 < len(messages) else {}
             feedback = following.get("content") or ""
-            if following.get("role") == "user" and feedback.startswith("<delivery_check>"):
-                reason = feedback.removeprefix("<delivery_check>").partition("</delivery_check>")[0]
-                failures.append({"code": "delivery_check", "message": unescape(reason)})
+            tag = next((name for name in ("delivery_check", "review_feedback")
+                        if feedback.startswith(f"<{name}>")), None)
+            if following.get("role") == "user" and tag:
+                reason = feedback.removeprefix(f"<{tag}>").partition(f"</{tag}>")[0]
+                failures.append({"code": tag, "message": unescape(reason)})
                 continue
             for call in msg.get("tool_calls", []):
                 constraints.append(call["function"])
@@ -227,7 +229,7 @@ class ContextManager:
     def __init__(self, tools=None, *, token_budget=65536, skills=None, token_counter=None, flags=None):
         if tools is None:
             from .tools import export_openai_tools
-            tools = export_openai_tools()
+            tools = export_openai_tools(flags)
         self.flags = flags or FeatureFlags()
         self.prompt_snapshot = snapshot = render_prompt_snapshot(self.flags, skills or SkillLoader(), tools)
         self.system = {"role": "system", "content": snapshot.system_prompt}

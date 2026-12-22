@@ -61,7 +61,7 @@ def test_sensitivity_requires_one_effective_constraint_to_change(regional):
     def store(budget, *, strategy="quality", metric="PQI", years=5, decay="markov", route="G1"):
         scope = ScopeBinding(route=route, horizon_years=years, metric=metric)
         return regional.store.put("regional", turn=1, tool_name="generate_maintenance_plan", artifact_kind="plan",
-            status="complete", knowledge_kind="decision_analysis", scope=scope, **regional.binding,
+            status="complete", knowledge_kind="decision_analysis", scope=scope, backend=regional.backend, **regional.binding,
             rows=[{"cost": budget / 2}], metrics=dict(budget_yuan=budget, spend_yuan=budget / 2,
             horizon_years=years, decay_model=decay, strategy=strategy, metric=metric)).artifact_id
 

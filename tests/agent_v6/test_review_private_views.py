@@ -75,7 +75,7 @@ def test_private_wide_screening_pages_cover_all_treatments_without_raw_fragments
                for i in range(15)]
     meta = project.store.put("audit", turn=1, tool_name="screen_treatments_and_voi", artifact_kind="screening",
         status="partial", knowledge_kind="rule_inference", scope=ScopeBinding(),
-        rows=[{"segment_id": "S", "treatments": methods}], metrics={}, **project.binding)
+        rows=[{"segment_id": "S", "treatments": methods}], metrics={}, backend=project.backend, **project.binding)
     args = {"artifact_id": meta.artifact_id}
     found = []
     for _ in range(18):

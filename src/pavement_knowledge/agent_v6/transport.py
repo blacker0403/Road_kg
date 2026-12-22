@@ -123,20 +123,46 @@ def _private_ingress(value):
     return False
 
 
+_MEASURE_NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?", re.I)
+_ROAD_CODE = re.compile(r"(?:[A-Z]+\d+|K\d+\+\d+(?:\.\d+)?)", re.I)
+
+
 def _pasted_table(text, *, scan_json=True):
     if scan_json and any(_measurement_table(value) for value in _fragments(text)):
         return True
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if len(lines) >= 2:
-        for idx, line in enumerate(lines[:-1]):
-            header = [tok for tok in re.split(r"[\s,|;\t]+", line.strip("| ")) if tok]
-            if len(header) >= 2 and _measurement_keys(header):
-                for row_line in lines[idx + 1:]:
-                    if re.fullmatch(r"[:\-\s|]+", row_line):
-                        continue
-                    cells = [tok for tok in re.split(r"[\s,|;\t]+", row_line.strip("| ")) if tok]
-                    if len(cells) >= 2 and any(re.fullmatch(r"-?\d+(?:\.\d+)?|K\d+\+\d+(?:\.\d+)?", c, re.I) for c in cells):
-                        return True
+    lines = text.splitlines()
+    if len(lines) < 2:
+        return False
+    header, previous = None, None
+    for line in lines:
+        line = normalize("NFKC", line).strip()
+        if not line or re.fullmatch(r"[:\-\s|]+", line):
+            continue
+        explicit = bool(re.search(r"[,|;\t]", line))
+        cells = [s.strip(" \"'") for s in re.split(r"[,|;\t]" if explicit else r"\s+", line.strip("| "))]
+        if len(cells) < 2:
+            header, previous = None, None
+            continue
+        # Headerless rows must consist entirely of repeated numeric/code columns.
+        shape = tuple("n" if _MEASURE_NUMBER.fullmatch(c) else "id" if _ROAD_CODE.fullmatch(c) else None
+                      for c in cells)
+        if all(shape) and "n" in shape and shape == previous:
+            return True
+        previous = shape
+        if header:
+            width, scores, delimited = header
+            if delimited and explicit and "n" in shape:
+                return True
+            # A space-separated sentence with two indicator names is not a header.
+            if len(cells) == width and any(shape) and all(
+                    shape[i] == "n" or cells[i].casefold() in {"", "-", "--", "na", "n/a", "null"}
+                    for i in scores):
+                return True
+        names = [c.casefold().removesuffix("_t") for c in cells]
+        short = all(re.fullmatch(r"[\w.%()/+-]{1,32}", h) for h in names)
+        if (_measurement_keys(names) and (explicit or short)
+                or explicit and short and _SCORES.intersection(names)):
+            header = len(names), {i for i, h in enumerate(names) if h in _SCORES or h == "value"}, explicit
     return False
 
 
@@ -189,6 +215,7 @@ _METRICS = {
     "screening": _GENERAL | _fields("candidate_count treatment_id voi_budget_yuan voi_objective spent_yuan") | dict(
         triage=_fields("rehab_review_queue preventive_candidate verify_baseline routine_monitoring")),
     "comparison": _fields("scenario_count"),
+
     None: _fields("skill_id reference"),
 }
 _PACKAGES = _fields("package package_id segment_id objective cost_yuan spent_yuan")
@@ -238,10 +265,17 @@ _PREVIEW = {
         changed_constraints=(), delta=_DELTA, sensitivity=_DELTA),
     None: _fields("text"),
 }
+for _report in ("subagent_report", "review_report"):
+    _METRICS[_report] = _fields("subagent_id role status outcome verdict same_family_warning") | dict(qualifiers=())
+    _PREVIEW[_report] = _fields("subagent_id role status outcome report_artifact_id") | dict(
+        missing_evidence=(), verified_facts=(_fields("artifact_id knowledge_kind qualifier row_count"),),
+        review_verdict=_fields("verdict same_family_warning") | dict(checked_artifact_ids=(),
+            findings=(_fields("finding_id severity category evidence_ref fix_condition"),)))
+
 for _kind, _items in _ITEMS.items():
     _PREVIEW[_kind]["field_slice"] = dict(field=None, offset=None, total=None, items=(_items,))
 
-_ISSUES = set("stale_job_result job_not_deliverable cancelled_job_result memory_conflict stale_project_memory budget_exceeded rejected_treatment "
+_ISSUES = set("branch_incomplete stale_job_result job_not_deliverable cancelled_job_result memory_conflict stale_project_memory budget_exceeded rejected_treatment "
               "dense_model_unavailable reranker_unavailable availability_unknown_excluded standard_quarantined "
               "small_sample_cohort lineage_unavailable quality_blocked_excluded missing_baseline ambiguous_baseline not_available_at_origin "
               "no_model_support no_adjacent_pair original_unavailable annual_only metric_mismatch strategy_mismatch "
@@ -412,7 +446,8 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
 
 
 # Host identifiers only. User request bodies never go through this mask.
-_HOST_ID = re.compile(r"(?<![A-Za-z0-9_])(?:art_[a-f0-9]{16}|(?:mem|evt|job|hitl)_[a-f0-9]{32}|case_[a-f0-9]{16}|call_[A-Za-z0-9_-]{16,64}|"
+_HOST_ID = re.compile(r"(?<![A-Za-z0-9_])(?:(?:art|grp|case|sub_(?:evidence|normative|review))_[a-f0-9]{16}|"
+                      r"(?:mem|evt|job|hitl)_[a-f0-9]{32}|call_[A-Za-z0-9_-]{16,64}|"
                       r"[a-f0-9]{24}|[a-f0-9]{32}|[a-f0-9]{64})(?![A-Za-z0-9_])")
 
 
@@ -429,37 +464,78 @@ def _host_private(value):
     return private_payload(value)
 
 
-def _private_assistant(value, secret):
+def _private_assistant(value, secret, *, strict=False):
     """Model summaries may use tables and citations. Secrets and source fields stay local."""
     if isinstance(value, dict):
         return any(not isinstance(k, str) or normalize("NFKC", k).casefold() in _PRIVATE_FIELDS
-                   or _private_assistant(k, secret) or _private_assistant(v, secret) for k, v in value.items())
+                   or strict and k == "missing_evidence" and _private_ingress(v)
+                   or _private_assistant(k, secret, strict=strict)
+                   or _private_assistant(v, secret, strict=strict) for k, v in value.items())
     if isinstance(value, (list, tuple)):
-        return any(_private_assistant(item, secret) for item in value)
+        return any(_private_assistant(item, secret, strict=strict) for item in value)
     if type(value) is int:
         return bool(_PII.search(str(value)))
     if not isinstance(value, str):
         return False
-    text = normalize("NFKC", value)
-    if ((secret and secret in value) or _PII.search(_HOST_ID.sub("ID", text))
+    text = normalize("NFKC", unescape(value) if strict else value)
+    if ((secret and (secret in value or secret in text)) or _PII.search(_HOST_ID.sub("ID", text))
             or "<pending_events" in text.casefold() or "</pending_events" in text.casefold()
             or any(p.search(text) for p in (_CREDENTIAL, _PATH, _RAW))):
         return True
-    return bool(_LOCAL_PATH.search(text) or any(_private_assistant(obj, secret) for obj in _fragments(value)))
+    if strict:
+        fields = re.findall(r"""(?<![a-z0-9_])([a-z][a-z0-9_]*)['"]?\s*[:=]""", text.casefold())
+        if _PRIVATE_FIELDS.intersection(fields) or _pasted_table(text, scan_json=False):
+            return True
+    scan = _private_assistant_strict if strict else _private_assistant
+    return bool(_LOCAL_PATH.search(text) or any(scan(obj, secret) for obj in _fragments(value)))
 
 
-def private_tool_arguments(reply):
+def _private_assistant_strict(value, secret):
+    """Model prose may cite clauses. Check actual source fields and tables at every JSON boundary."""
+    return _measurement_table(value) or _private_assistant(value, secret, strict=True)
+
+
+def _private_delegation(value, secret=None):
+    """Only an independent reviewer's candidate answer originated as assistant prose."""
+    try:
+        if isinstance(value, str):
+            try:
+                value = json.loads(value, object_pairs_hook=qwen._unique)
+            except json.JSONDecodeError:
+                # Malformed arguments still face the full untrusted-input boundary.
+                return _private_ingress(value) or _private_assistant_strict(value, secret)
+        if not isinstance(value, dict):
+            return _private_ingress(value)
+        args = deepcopy(value)
+        branches = args.get("branches") or [args]
+        for branch in branches if isinstance(branches, list) else ():
+            if not isinstance(branch, dict) or branch.get("role") != "delivery_reviewer":
+                continue
+            candidate = branch.get("candidate_delivery")
+            if isinstance(candidate, dict) and isinstance(candidate.get("answer"), str):
+                if _private_assistant_strict(candidate.pop("answer"), secret):
+                    return True
+        return _private_ingress(args)
+    except (RecursionError, ValueError):
+        return True
+
+
+def private_tool_arguments(reply, secret=None):
     """Screen the decoded write payload before any copy enters the durable assistant log."""
     calls = reply.get("tool_calls")
     for call in calls if isinstance(calls, list) else ():
         fn = call.get("function") if isinstance(call, dict) else None
-        if isinstance(fn, dict) and fn.get("name") in {"propose_project_memory", "request_human_confirmation"}:
+        if isinstance(fn, dict) and fn.get("name") in {"propose_project_memory", "request_human_confirmation", "delegate_subagent"}:
             try:
-                if _private_ingress(fn.get("arguments")):
+                args = fn.get("arguments")
+                if (_private_delegation(args, secret) if fn["name"] == "delegate_subagent" else _private_ingress(args)):
                     return True
             except (RecursionError, ValueError):
                 return True
     return False
+
+
+SPECIALIST_INTRO = "你是道路养护只读专家 {role}。"
 
 
 def _check_egress(messages, secret=None):
@@ -476,7 +552,11 @@ def _check_egress(messages, secret=None):
                 body, _, status = request.partition("</user_request>")
                 value = [unescape(body.removeprefix("<user_request>")), _HOST_ID.sub("ID", unescape(status))]
                 decisions = card.pop("decisions", [])
-                if (_private_ingress(value[0]) or _host_private(value[1])
+                reviewer = (position == 1 and messages[0]["role"] == "system"
+                            and messages[0]["content"].startswith(SPECIALIST_INTRO.format(role="delivery_reviewer"))
+                            and content.startswith("<user_request>") and content.endswith("</user_request>"))
+                private = _private_delegation(value[0], secret) if reviewer else _private_ingress(value[0])
+                if (private or _host_private(value[1])
                         or _private_assistant(decisions, secret) or _host_private(card)):
                     raise InferenceError("privacy")
             except (ValueError, RecursionError):
@@ -496,7 +576,7 @@ def _check_egress(messages, secret=None):
                 raise InferenceError("privacy") from None
         elif msg["role"] == "assistant":
             try:
-                if _private_assistant(msg, secret) or private_tool_arguments(msg):
+                if _private_assistant(msg, secret) or private_tool_arguments(msg, secret):
                     raise InferenceError("privacy")
             except RecursionError:
                 raise InferenceError("privacy") from None

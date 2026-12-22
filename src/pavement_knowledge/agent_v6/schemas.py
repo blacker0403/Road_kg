@@ -147,6 +147,21 @@ class ScopeBinding(Filters):
     def digest(self) -> str:
         return sha256(canonical(self.summary()).encode()).hexdigest()
 
+    def refine(self, changes: dict) -> ScopeBinding:
+        """Apply child filters without the coordinator's implicit resets on a change of task."""
+        bound = self.summary()
+        if (not isinstance(changes, dict) or "inherited_from_turn" in changes
+                or any(k in bound and bound[k] != v for k, v in changes.items())):
+            raise ValueError("subagent_scope_forbidden")
+        patch = dict(changes)
+        if self.year is not None and self.as_of_year is None and patch.get("as_of_year") == self.year:
+            # Repeating the same cutoff must not change an exact-year query to cumulative history.
+            del patch["as_of_year"]
+        try:
+            return ScopeBinding.model_validate(bound | patch)
+        except ValueError:
+            raise ValueError("subagent_scope_forbidden") from None
+
     def merge(self, changes: dict | None = None, **kwargs) -> ScopeBinding:
         data = self.model_dump(exclude_none=True)
         patch = PlanFilters.model_validate(changes or {}).model_dump(exclude_unset=True) | kwargs
@@ -305,6 +320,12 @@ class SessionState(Strict):
     max_concurrent_jobs: int = Field(2, ge=1)
     max_steps: int = 8
     max_tool_calls_per_turn: int = 12
+    validated_artifact_ids: list[ArtifactID] = []
+    review_risk: Literal["stagnated", "limit_reached", "escalate_hitl", "unverified"] | None = None
+    active_subagents: int = Field(0, ge=0, le=3)
+    active_review_round: int = Field(0, ge=0, le=2)
+    coordinator_peak_prompt_tokens: int = Field(0, ge=0)
+    subagent_telemetry: dict[str, dict[str, int | float]] = {}
 
     def scope_for(self, kind):
         previous = self.active_scopes.get(kind)

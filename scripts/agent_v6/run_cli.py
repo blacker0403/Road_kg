@@ -19,6 +19,7 @@ from pavement_knowledge.agent_v6.loop import AgentV6Runtime
 from pavement_knowledge.agent_v6.project_memory import ProjectMemoryStore
 from pavement_knowledge.agent_v6.session_store import verify_trace
 from pavement_knowledge.agent_v6.transport import IntranetQwenTransport, OfflineMockTransport
+from pavement_knowledge.agent_v6.subagents import SubagentManager
 
 
 def _inputs(path):
@@ -124,12 +125,14 @@ def main(argv=None):
         governance.add_argument("--hitl-" + option, metavar="REQUEST_ID")
     governance.add_argument("--jobs-list", action="store_true")
     governance.add_argument("--job-cancel", metavar="JOB_ID")
+    governance.add_argument("--subagents-list", action="store_true")
+    governance.add_argument("--subagent-cancel", metavar="SUBAGENT_ID")
     parser.add_argument("--option", help="所选项或补充输入")
     parser.add_argument("--idempotency-key", help="重复提交相同决定时复用")
     parser.add_argument("--reviewer", default="local_host")
     parser.add_argument("--reason", default="")
     args = parser.parse_args(argv)
-    manage = any(v for k, v in vars(args).items() if k.startswith(("memory_", "hitl_", "job_", "jobs_")))
+    manage = any(v for k, v in vars(args).items() if k.startswith(("memory_", "hitl_", "job_", "jobs_", "subagent_", "subagents_")))
     if manage and (args.replay_file or args.trace_file):
         parser.error("宿主管理不能同时进行轨迹回放或导出")
     if args.replay_file and args.mode != "offline":
@@ -162,6 +165,12 @@ def main(argv=None):
         with AsyncJobManager(args.state_dir, adapter, session_id=session_id) as jobs:
             rows = jobs.list() if args.jobs_list else jobs.cancel(args.job_cancel)
             print(json.dumps(rows, ensure_ascii=False))
+        return
+    if args.subagents_list or args.subagent_cancel:
+        manager = SubagentManager(args.state_dir, backend=adapter.backend, project_id=adapter.project_id,
+                                  session_id=session_id)
+        rows = manager.list() if args.subagents_list else manager.cancel(args.subagent_cancel)
+        print(json.dumps(rows, ensure_ascii=False))
         return
     if manage:
         memory = ProjectMemoryStore(args.state_dir, backend=adapter.backend, project_id=adapter.project_id,

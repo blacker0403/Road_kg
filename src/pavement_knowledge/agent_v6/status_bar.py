@@ -84,6 +84,10 @@ def render_status(state: SessionState) -> str:
         counts.append(f"jobs={state.active_jobs}r/{state.completed_jobs}d")
     if state.pending_hitl:
         counts.append(f"hitl={state.pending_hitl}p")
+    if getattr(state, "active_subagents", 0):
+        counts.append(f"sub={state.active_subagents}")
+    if getattr(state, "active_review_round", 0):
+        counts.append(f"rev={state.active_review_round}")
     parts.extend(counts)
     def xml():
         return "<agent_status>" + " ".join(parts) + "</agent_status>"

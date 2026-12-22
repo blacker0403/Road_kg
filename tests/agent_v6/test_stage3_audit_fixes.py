@@ -39,6 +39,7 @@ def test_p1_01_inspect_artifact_blocks_private_field_filter_and_sort_oracle():
                 tool_name="search_historical_cases",
                 status="complete",
                 backend="s03",
+                project_id="p", data_version="v1", parameter_version="p1",
                 scope_summary={},
                 key_metrics={"cohort_total": 2},
                 row_count=2,
@@ -46,7 +47,8 @@ def test_p1_01_inspect_artifact_blocks_private_field_filter_and_sort_oracle():
 
     registry = ToolRegistry.__new__(ToolRegistry)
     registry.store = FakeStore()
-    registry.binding = {}
+    registry.binding = dict(project_id="p", data_version="v1", parameter_version="p1")
+    registry.adapter = S(backend="s03", project_id="p", current_versions=lambda: ("v1", "p1"))
     registry.backend = "s03"
     registry.session_id = "s"
     registry.flags = FeatureFlags()

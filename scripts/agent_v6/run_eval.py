@@ -96,6 +96,9 @@ def main(argv=None):
               f"false_completion={_display(s['false_completion_rate'])}  prefix_stable={_display(s['prefix_stable_rate'])}")
         print(f"calls={s['calls']}  tool_calls={s['tool_calls']}  {s['cost_unit']}={s['cost']}  "
               f"p50_ms={_display(s['latency_ms']['p50'], '.2f')}  p95_ms={_display(s['latency_ms']['p95'], '.2f')}")
+        if args.suite in {"multi_agent", "all"} or s.get("role_usage"):
+            print(f"coordinator_peak_prompt_tokens={s['coordinator_peak_prompt_tokens']}  "
+                  f"role_usage={json.dumps(s['role_usage'], sort_keys=True)}")
     if comparison:
         print(json.dumps(comparison, ensure_ascii=False, sort_keys=True))
 

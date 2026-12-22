@@ -41,10 +41,19 @@ def _quality(rows):
                 false_completion_rate=sum(r["false_completion"] for r in rows)/n if n else None)
 
 
+def _collaboration_cost(rows):
+    roles = defaultdict(Counter)
+    for row in rows:
+        for role, usage in row.get("role_usage", {}).items():
+            roles[role].update(usage)
+    return dict(coordinator_peak_prompt_tokens=max((r.get("coordinator_peak_prompt_tokens", 0) for r in rows), default=0),
+                role_usage={role: dict(usage) for role, usage in sorted(roles.items())})
+
+
 def summarize(rows):
     if not rows:
         raise ValueError("评估任务为空")
-    data = _quality(rows)
+    data = _quality(rows) | _collaboration_cost(rows)
     clusters = Counter((f["category"], f["direct_error"]) for r in rows
                        if r.get("evaluated", True) and not r["strict_pass"] and (f := r.get("failure")))
     data["failure_clusters"] = [dict(category=c, direct_error=e, count=n)
@@ -109,6 +118,9 @@ def compare_reports(report_a, report_b, *, seed=42, n_boot=2000):
     return dict(seed=seed, n_boot=n_boot, total=len(keys), matched_pairs=len(keys),
                 excluded_unevaluated=excluded, both_pass=sum(a[k] and b[k] for k in keys),
                 token_ratio=ratio("total_tokens", sum) if len(units) <= 1 else None, latency_ratio=ratio("latency_ms", fmean),
+                coordinator_peak_ratio=ratio("coordinator_peak_prompt_tokens", fmean) if len(units) <= 1 else None,
+                paired_usage={arm: _collaboration_cost([values[k] for k in keys])
+                              for arm, values in (("a", left), ("b", right))},
                 only_a=len(losses), only_b=len(gains), both_fail=sum(not a[k] and not b[k] for k in keys),
                 gains=[k[0] for k in gains], losses=[k[0] for k in losses], delta=fmean(delta), mcnemar_p=p,
                 bootstrap_ci95=[_quantile(boot, q) for q in (.025, .975)])
@@ -170,6 +182,7 @@ def summarize_multi_run(run_reports, k_values=(1, 2, 3)):
     if len(units) != 1:
         raise ValueError("不能混合不同成本单位")
     out["cost_unit"] = units.pop()
+    out.update(_collaboration_cost(attempts))
     # Runtime cost includes all physical model calls, including gate retries. Separate
     # charges are additive only when reported as incremental (e.g. a remote job charge).
     costs = [r.get("cost") for r in attempts] + [r.get(k, 0) for r in attempts

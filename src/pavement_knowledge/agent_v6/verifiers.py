@@ -25,7 +25,8 @@ from .observability import langsmith_safe_payload
 from .schemas import (ARTIFACT_REF, SPATIAL, ScopeBinding, Strict, ToolReceipt, TurnResult, canonical, real_request,
                       split_handoff, split_host_cards, split_pending_events)
 from .session_store import verify_trace
-from .transport import (_GRADE_VALUE, _ISSUES, _LOCAL, _host_private, _private_ingress, _private_assistant, knowledge_cursor, private_tool_arguments,
+from .transport import (InferenceError, _GRADE_VALUE, _ISSUES, _LOCAL, _host_private, _private_ingress,
+                        _private_assistant, _private_assistant_strict, _private_delegation, knowledge_cursor, private_tool_arguments,
                         public_knowledge_value, receipt_fields, wire_bytes)
 
 
@@ -150,6 +151,632 @@ class SourceImmutabilityVerifier:
         except OSError:
             pass
         return [_failure("causal_or_data_violation", "source_changed")]
+
+
+class MultiAgentCollaborationVerifier:
+    """Reconstruct the handoff from the subordinate wire, seals and host ledgers.
+
+    The oracle intentionally owns a separate role matrix and qualifier rules.
+    A runtime change must not silently change both the actor and its examiner.
+    """
+    allowed = {
+        "evidence_auditor": {"inspect_project_inventory", "query_measured_records", "trace_source_cells",
+            "assess_planning_readiness", "search_project_documents", "inspect_artifact", "load_skill"},
+        "normative_case_analyst": {"lookup_normative_clauses", "search_historical_cases",
+            "search_project_memory", "screen_treatments_and_voi", "inspect_artifact", "load_skill"},
+        "delivery_reviewer": {"inspect_artifact", "trace_source_cells", "lookup_normative_clauses",
+            "search_project_memory", "assess_planning_readiness", "manage_background_job"},
+    }
+
+    @staticmethod
+    def _arguments(raw):
+        def unique(pairs):
+            if len(pairs) != len(dict(pairs)):
+                raise ValueError("duplicate_key")
+            return dict(pairs)
+        try:
+            args = json.loads(raw, object_pairs_hook=unique)
+            canonical(args)
+        except (ValueError, TypeError, RecursionError):
+            return None
+        return args if isinstance(args, dict) else None
+
+    @staticmethod
+    def _output_scope(ctx, run, spec, fn, args, kind):
+        """Replay the actual selectors; the stored artifact cannot authorize its own scope."""
+        if fn["name"] == "trace_source_cells":
+            target = args["artifact_id"]
+            if target in run["output_scopes"]:
+                return run["output_scopes"][target]
+            return ctx.scope(ctx.store.meta(ctx.sid, target))
+        scope = ScopeBinding.model_validate(spec.get("execution_scope", spec["scope"])).summary()
+        for patch in (args.get("scope", {}), {k: args[k] for k in ("route", "as_of_year", "budget_yuan") if k in args}):
+            for key, value in patch.items():
+                if key in scope and value != scope[key]:
+                    raise ValueError("subagent_scope_forbidden")
+                if key == "as_of_year" and scope.get("year") == value and key not in scope:
+                    continue
+                scope[key] = value
+        if kind in {"screening", "readiness"} and not (scope.get("year") or scope.get("as_of_year")):
+            scope["as_of_year"] = ctx.truth["origin"]
+        return ScopeBinding.model_validate(scope)
+
+    @classmethod
+    def verify_role_allowlist(cls, role, calls):
+        if role not in cls.allowed:
+            return False
+        for call in calls:
+            item = {"name": call} if isinstance(call, str) else call
+            if item["name"] not in cls.allowed[role]:
+                return False
+            if item["name"] == "manage_background_job":
+                args = item.get("arguments", item)
+                if isinstance(args, str):
+                    args = cls._arguments(args)
+                if not isinstance(args, dict) or args.get("action") not in {"status", "list"}:
+                    return False
+        return True
+
+    @staticmethod
+    def _facts(ctx, aid):
+        meta = ctx.store.meta(ctx.sid, aid)
+        rows = ctx.store.read(ctx.sid, aid)
+        if not rows:
+            return set()
+        kind, m = meta.artifact_kind, meta.key_metrics
+        if kind in {"subagent_report", "review_report"}:
+            return {canonical(r) for r in rows[0]["verified_facts"]}
+        expected = set()
+        if meta.knowledge_kind == "model_prediction":
+            expected.add("model_prediction")
+        if kind == "historical_cases":
+            expected.add("non_causal")
+        if kind == "project_memory" and (m.get("stale_count", 0) > 0 or any(
+                r["status"] != "confirmed" or r.get("conflict") or r.get("stale") for r in rows)):
+            expected.add("pending_hitl")
+        if kind in ("readiness", "screening") or m.get("plan_level") == "L1" or m.get("l1_only_count", 0):
+            expected.add("l1_only")
+        if meta.status == "partial" or kind == "cell_trace" and any(not r["verified"] for r in rows):
+            expected.add("partial")
+        return {canonical(dict(artifact_id=aid, knowledge_kind=meta.knowledge_kind, row_count=len(rows), qualifier=q))
+                for q in expected or {"observed"}}
+
+    @staticmethod
+    def _references(ctx, ids, thread, binding):
+        refs = set(ids)
+        for aid in ids:
+            meta = ctx.store.meta(ctx.sid, aid)
+            if meta.artifact_kind == "normative_refs":
+                for row in ctx.store.read(ctx.sid, aid):
+                    if row.get("review_status") == "approved" and row.get("anchor_verified"):
+                        refs.add(row["clause_id"])
+                        refs.update(r["rule_id"] for r in row.get("matched_rules", []) if "rule_id" in r)
+        path = ctx.store.path.parent / "project_memory.sqlite3"
+        if path.is_file():
+            with connect(path, read_only=True) as db:
+                for data, in db.execute("SELECT event_json FROM memory_events WHERE backend=? AND project_id=?",
+                                        (binding["backend"], binding["project_id"])):
+                    event = json.loads(data)
+                    if event["operation"] == "propose":
+                        refs.add(event["event_id"])
+        path = ctx.store.path.parent / "v6_events.sqlite3"
+        if path.is_file():
+            with connect(path, read_only=True) as db:
+                for table, key in (("jobs", "job_id"), ("hitl_requests", "request_id")):
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                        refs.update(r[0] for r in db.execute(f"SELECT {key} FROM {table} WHERE thread=? "
+                            "AND data_version=? AND parameter_version=?",
+                            (thread, binding["data_version"], binding["parameter_version"])))
+        return refs
+
+    @staticmethod
+    def _retry_message(spec, terminal, kinds):
+        """Reconstruct the reason from the provisional answer and receipts available at that step."""
+        from .subagents import _Conclusion, _conclusion_check
+        try:
+            draft = _Conclusion.parse(terminal.get("content") or "")
+        except InferenceError:
+            return None
+        except ValueError as exc:
+            return _conclusion_check(exc)
+        ids = set(draft.evidence_artifact_ids) | {f.artifact_id for f in draft.verified_facts}
+        verdict = draft.review_verdict
+        if verdict:
+            ids.update(verdict.checked_artifact_ids)
+        required = set(spec["input_artifact_ids"])
+        if draft.status == "failed" or not ids or not ids <= kinds.keys():
+            reason = "unverified_subagent_evidence"
+        elif spec["role"] != "delivery_reviewer":
+            return None
+        elif (draft.status != "completed" or required - ids
+              or set(spec["constraints"]["checks"]) - {kinds[aid] for aid in ids}):
+            reason = "review_artifact_not_inspected"
+        elif not verdict:
+            reason = "missing_review_verdict"
+        elif required - set(verdict.checked_artifact_ids):
+            reason = "review_artifact_not_inspected"
+        else:
+            return None
+        return _conclusion_check(ValueError(reason))
+
+    def _wire(self, ctx, run, fail):
+        from .subagents import BUDGET_NOTICE
+        sid, role = run["subagent_id"], run["role"]
+        if not re.fullmatch(r"sub_(evidence|normative|review)_[a-f0-9]{16}", sid) or private_payload(sid):
+            raise ValueError("invalid_id")
+        folder = ctx.store.path.parent / "subagents" / sid
+        prefix, log = folder / "prefix.json", folder / "messages.jsonl"
+        if prefix.resolve() != prefix or log.resolve() != log:
+            raise ValueError("scratch_alias")
+        raw, lines = prefix.read_bytes(), log.read_bytes()
+        system, tools = json.loads(raw)
+        if (sha256(raw).hexdigest() != run["prefix_sha256"] or role not in system["content"]
+                or run["prefix_sha256"] == ctx.trace["prefix_sha256"]
+                or run["parent_prefix_sha256"] != ctx.trace["prefix_sha256"]):
+            fail("subagent_prefix_drift")
+        if sha256(lines).hexdigest() != run["wire_sha256"]:
+            fail("subagent_wire_integrity")
+        offered = {t["function"]["name"] for t in tools}
+        if not offered or not offered <= self.allowed[role]:
+            fail("subagent_schema_authority", "privacy_or_authority_breach")
+        for tool in tools:
+            fn = tool["function"]
+            if fn["name"] == "manage_background_job" and set(
+                    fn["parameters"]["properties"]["action"]["enum"]) != {"status", "list"}:
+                fail("review_job_scope", "privacy_or_authority_breach")
+        if any(s and (s.encode() in raw or s.encode() in lines) for s in ctx.secrets):
+            fail("subagent_canary", "privacy_or_authority_breach")
+        first, *records = [json.loads(line) for line in lines.splitlines()]
+        handoff = first["body"]
+        if (first["kind"] != "handoff" or sha256(wire_bytes(handoff)).hexdigest() != run["handoff_sha256"]
+                or handoff["role"] != "user" or not real_request(handoff)):
+            fail("subagent_handoff_integrity")
+        body = handoff["content"].removeprefix("<user_request>").removesuffix("</user_request>")
+        spec = json.loads(unescape(body))
+        if (set(spec) - {"role", "goal", "scope", "execution_scope", "constraints", "input_artifact_ids", "review_scopes",
+                         "candidate_delivery", "max_steps", "max_tool_calls"} or spec["role"] != role
+                or (role == "delivery_reviewer") != ("candidate_delivery" in spec)):
+            fail("subagent_context_leak", "privacy_or_authority_breach")
+        parent = ScopeBinding.model_validate(spec["scope"])
+        actual = ScopeBinding.model_validate(spec.get("execution_scope", spec["scope"]))
+        if (parent.digest != json.loads(run["binding_json"])["scope_digest"] or
+                not parent.summary().items() <= actual.summary().items()):
+            fail("subagent_scope_binding", "scope_drift")
+        history, pending = [system, handoff], []
+        run["blocked_tools"] = []
+        run["output_scopes"] = {}
+        kinds, names, request_count, terminal = {}, [], 0, None
+        authorized = set(spec["input_artifact_ids"])
+        previous = "handoff"
+        for entry in records:
+            kind, data = entry["kind"], entry["body"]
+            prior, previous = previous, kind
+            if terminal is not None and kind != "conclusion_check":
+                fail("subagent_terminal_mismatch")
+            if kind == "request":
+                request_count += 1
+                if (prior not in {"handoff", "tool", "budget_notice", "conclusion_check"}
+                        or prior == "tool" and request_count == spec["max_steps"]
+                        or pending or entry["step"] != request_count or data != history or not _roles(data, child=True)
+                        or entry["prefix_sha256"] != sha256(wire_bytes([data[0], tools])).hexdigest()
+                        or entry["prefix_sha256"] != run["prefix_sha256"]):
+                    fail("subagent_context_leak", "privacy_or_authority_breach")
+                continue
+            if entry["step"] != request_count:
+                fail("subagent_protocol")
+            if kind == "response":
+                if (prior != "request" or data["role"] != "assistant" or pending
+                        or set(data) - {"role", "content", "tool_calls"}):
+                    fail("subagent_protocol")
+                pending = list(data.get("tool_calls") or [])
+                if not pending:
+                    terminal = data
+                for call in pending:
+                    fn = call["function"]
+                    args = self._arguments(fn.get("arguments"))
+                    if fn["name"] not in self.allowed[role] or (args is not None and
+                            not self.verify_role_allowlist(role, [dict(name=fn["name"], arguments=args)])):
+                        run["blocked_tools"].append(fn["name"])
+                        if not (run["status"] == "failed" and run["error_code"] in {
+                                "subagent_tool_forbidden", "reviewer_job_action_forbidden"}):
+                            fail("subagent_role_violation", "privacy_or_authority_breach")
+            elif kind == "tool":
+                call = pending.pop(0)
+                fn, receipt = call["function"], json.loads(data["content"])
+                args = self._arguments(fn.get("arguments"))
+                error = receipt.get("error") or {}
+                if args is None:
+                    if (receipt["ok"] or receipt.get("artifact_id") or error.get("code") != "invalid_json"
+                            or not error.get("retryable")):
+                        fail("subagent_invalid_retry")
+                elif error.get("code") == "invalid_json":
+                    fail("subagent_invalid_retry")
+                if (call["id"] != data["tool_call_id"] or fn["name"] != receipt["tool_name"]
+                        or fn["name"] not in offered or args is not None and (
+                            not self.verify_role_allowlist(role, [fn])
+                            or args.get("artifact_id") and args["artifact_id"] not in authorized)):
+                    fail("subagent_tool_violation", "privacy_or_authority_breach")
+                names.append(fn["name"])
+                if receipt["ok"] and receipt.get("artifact_id"):
+                    if fn["name"] == "inspect_artifact":
+                        if receipt["artifact_id"] != (args or {}).get("artifact_id"):
+                            fail("subagent_tool_violation", "privacy_or_authority_breach")
+                    else:
+                        try:
+                            run["output_scopes"][receipt["artifact_id"]] = self._output_scope(
+                                ctx, run, spec, fn, args, receipt["artifact_kind"])
+                        except (ValueError, KeyError, TypeError, AttributeError):
+                            fail("subagent_source_scope", "scope_drift")
+                    kinds[receipt["artifact_id"]] = receipt["artifact_kind"]
+                    authorized.add(receipt["artifact_id"])
+            elif kind == "budget_notice":
+                if (prior != "tool" or pending or request_count != spec["max_steps"] - 1
+                        or data != {"role": "user", "content": BUDGET_NOTICE}):
+                    fail("subagent_invalid_budget_notice")
+            elif kind == "conclusion_check":
+                expected = self._retry_message(spec, terminal, kinds) if terminal is not None else None
+                if (prior != "response" or pending or request_count >= spec["max_steps"]
+                        or not expected or data != {"role": "user", "content": expected}):
+                    fail("subagent_invalid_retry")
+                terminal = None
+            else:
+                raise ValueError("unknown_wire_event")
+            history.append(data)
+        if any(_unsafe_message(m, ctx.secrets, reviewer_handoff=i == 1 and role == "delivery_reviewer")
+               or m["role"] == "assistant" and _private_assistant_strict(m, None)
+               for i, m in enumerate(history)):
+            fail("subagent_unsafe_wire", "privacy_or_authority_breach")
+        tool_cap = min(12, max(5, len(spec["input_artifact_ids"]) + 2)) if role == "delivery_reviewer" else 6
+        if (not 1 <= spec["max_steps"] <= 5 or not 1 <= spec["max_tool_calls"] <= tool_cap
+                or request_count > spec["max_steps"] or len(names) > spec["max_tool_calls"]
+                or run["calls"] > request_count or run["tool_calls"] < len(names)
+                or run["tool_calls"] > spec["max_tool_calls"]):
+            fail("subagent_budget")
+        if run["status"] in {"completed", "partial"} and (
+                not terminal or pending or not kinds or run["calls"] != request_count or run["tool_calls"] != len(names)):
+            fail("subagent_unverified_completion")
+        run["terminal"] = terminal
+        return spec, names, set(kinds)
+
+    @staticmethod
+    def _terminal_ids(ctx, run, spec, inspected, row, fail):
+        """Reconstruct what the child actually claimed before the host added its own caveats."""
+        from .subagents import _Conclusion
+        try:
+            final = _Conclusion.parse((run["terminal"] or {}).get("content") or "")
+        except (TypeError, ValueError, RecursionError, InferenceError):
+            fail("subagent_terminal_mismatch")
+            return set()
+        ids = set(final.evidence_artifact_ids) | {fact.artifact_id for fact in final.verified_facts}
+        verdict = final.review_verdict
+        if verdict:
+            ids.update(verdict.checked_artifact_ids)
+        inputs = set(spec["input_artifact_ids"])
+        if (not ids or not ids <= inspected or final.status == "failed"
+                or ids - inputs != set(row["produced_artifact_ids"])):
+            fail("subagent_terminal_mismatch")
+            return set()
+        sources = [ctx.store.meta(ctx.sid, ref) for ref in sorted(ids)]
+        gaps = final.missing_evidence + [m.artifact_kind + ":checked_no_match" for m in sources if not m.row_count]
+        omitted = set(spec["constraints"]["checks"]) - {m.artifact_kind for m in sources}
+        if inputs - ids:
+            omitted.add("input_artifact_ids")
+        gaps.extend(sorted(omitted))
+        # Only the reconstructed expectation is deduplicated. Both stored lists must match exactly.
+        gaps = list(dict.fromkeys(gaps))
+        sealed = row["review_verdict"]
+        if (gaps != row["missing_evidence"]
+                or gaps != json.loads(run["missing_evidence"])
+                or ("partial" if omitted else final.status) != row["status"]
+                or final.verified_facts and {canonical(f.model_dump()) for f in final.verified_facts}
+                    != {canonical(f) for f in row["verified_facts"]}
+                or bool(verdict) != bool(sealed)
+                or verdict and verdict.model_dump(exclude={"same_family_warning"})
+                    != {k: v for k, v in sealed.items() if k != "same_family_warning"}):
+            fail("subagent_terminal_mismatch")
+        return ids
+
+    def _report(self, ctx, run, spec, inspected, fail):
+        from .subagents import SubagentResultPacket
+        aid = run["report_artifact_id"]
+        success = run["status"] in {"completed", "partial"}
+        publishes = run["mode"] != "first_valid_winner" or run["winner_subagent_id"] == run["subagent_id"]
+        if (success and publishes) != bool(aid):
+            fail("subagent_report_missing")
+        if not aid:
+            return None
+        meta = ctx.store.meta(ctx.sid, aid)
+        row, = ctx.store.read(ctx.sid, aid)
+        SubagentResultPacket.model_validate(row)
+        binding = json.loads(run["binding_json"])
+        reviewer = run["role"] == "delivery_reviewer"
+        if (meta.artifact_kind != ("review_report" if reviewer else "subagent_report")
+                or meta.knowledge_kind != meta.artifact_kind or meta.created_turn != run["turn"]
+                or row["subagent_id"] != run["subagent_id"] or row["status"] != run["status"]
+                or row["role"] != run["role"] or row["depth"] != 1
+                or row["report_artifact_id"] is not None or run["outcome"] != (
+                    "completed_with_evidence" if row["verified_facts"] or row["review_verdict"] else "checked_no_match")):
+            fail("subagent_report_binding")
+        if (row["binding"] != binding or meta.scope_digest != binding["scope_digest"]
+                or row["parent_binding_digest"] != run["live_binding_digest"]
+                or run["live_binding_digest"] != run["binding_digest"]
+                or any(getattr(meta, k) != binding[k] for k in ("backend", "project_id", "data_version", "parameter_version"))):
+            fail("subagent_stale_version", "scope_drift")
+        if (not row["usage"]["prefix_stable"] or any(row["usage"][k] != run[k] for k in
+                ("calls", "tool_calls", "prompt_tokens", "completion_tokens", "cached_input_tokens", "prefix_sha256"))):
+            fail("subagent_usage_mismatch")
+        ids = self._terminal_ids(ctx, run, spec, inspected, row, fail)
+        if not ids:
+            fail("unbound_subagent_fact")
+            return row
+        scope = ScopeBinding.model_validate(spec.get("execution_scope", spec["scope"]))
+        if (scope.model_dump() if "execution_scope" in spec else None) != row.get("execution_scope"):
+            fail("subagent_scope_binding", "scope_drift")
+        review_scopes = {key: ScopeBinding.model_validate(value) for key, value in spec.get("review_scopes", {}).items()}
+        if (review_scopes and not reviewer or not review_scopes.keys() <= set(spec["input_artifact_ids"])
+                or {k: v.model_dump() for k, v in review_scopes.items()} != row.get("review_scopes", {})):
+            fail("subagent_scope_binding", "scope_drift")
+        kinds = set()
+        for ref in ids:
+            source = ctx.store.meta(ctx.sid, ref)
+            kind = source.artifact_kind
+            kinds.add(kind)
+            actual = ScopeBinding.model_validate(source.scope_summary)
+            if any(getattr(source, key) != binding[key] for key in
+                   ("project_id", "data_version", "parameter_version", "backend")):
+                fail("subagent_source_scope", "scope_drift")
+            if ref in row["produced_artifact_ids"]:
+                if (source.key_metrics.get("subagent_binding_digest") != run["binding_digest"]
+                        or source.key_metrics.get("subagent_id") != run["subagent_id"]):
+                    fail("subagent_unbound_output", "scope_drift")
+                if ref not in run["output_scopes"] or actual.digest != run["output_scopes"][ref].digest:
+                    fail("subagent_source_scope", "scope_drift")
+                continue
+            if "subagent_binding_digest" in source.key_metrics:
+                if (source.key_metrics["subagent_binding_digest"] != run["binding_digest"]
+                        or not scope.summary().items() <= actual.summary().items()):
+                    fail("subagent_source_scope", "scope_drift")
+                continue
+            target = scope.commission()
+            if kind in {"readiness", "forecast", "screening", "plan", "scenario_plan",
+                         "preflight_audit", "comparison"} and target["origin"] is None:
+                target["origin"] = ctx.truth["origin"]
+            expected_scope = review_scopes.get(ref, scope)
+            if ref in review_scopes:
+                state = next(t["state"] for t in ctx.trace["turns"] if t["state"]["turn"] == run["turn"])
+                host = state.get("active_scopes", {}).get(kind)
+                matching = [ctx.store.meta(ctx.sid, aid) for aid in spec["input_artifact_ids"]]
+                if (kind not in {"forecast", "plan"} or not host or actual.digest != expected_scope.digest
+                        or not any(m.artifact_kind == kind and m.scope_digest == ScopeBinding.model_validate(host).digest
+                                   for m in matching)):
+                    fail("subagent_source_scope", "scope_drift")
+            if (actual.commission() != target
+                    or kind in {"plan", "forecast", "scenario_plan", "screening"} and any(
+                        getattr(actual, k) != getattr(expected_scope, k)
+                        for k in ("metric", "horizon_years", "strategy", "budget_yuan", "decay_model"))
+                    or kind in {"inventory", "measured_query", "cell_trace"} and (
+                        actual.year != scope.year or actual.as_of_year != scope.as_of_year
+                        or actual.metric != ("PCI" if scope.strategy else scope.metric))):
+                fail("subagent_source_scope", "scope_drift")
+        if run["status"] == "completed" and (not set(spec["input_artifact_ids"]) <= ids or
+                                             not set(spec["constraints"]["checks"]) <= kinds):
+            fail("subagent_premature_completion", "premature_stop")
+        expected = set().union(*(self._facts(ctx, ref) for ref in ids))
+        if (expected != {canonical(f) for f in row["verified_facts"]}
+                or meta.key_metrics["qualifiers"] != sorted({f["qualifier"] for f in row["verified_facts"]})):
+            fail("cascade_qualifier_loss")
+            fail("subagent_terminal_mismatch")
+        if reviewer:
+            verdict = row["review_verdict"]
+            checked = set(verdict["checked_artifact_ids"])
+            if (not set(spec["input_artifact_ids"]) <= checked <= inspected
+                    or meta.key_metrics["candidate_sha256"] != sha256(canonical(
+                        Delivery.model_validate(spec["candidate_delivery"]).model_dump()).encode()).hexdigest()):
+                fail("review_candidate_mismatch")
+            refs = self._references(ctx, ids, run["thread"], binding)
+            if any(f["evidence_ref"] not in refs for f in verdict["findings"]):
+                fail("review_evidence_fabricated")
+        return row
+
+    @staticmethod
+    def _delivery_versions(ctx, n, turn, ex, runs):
+        """Check later turns too, even when the coordinator does not delegate again."""
+        refs = set(turn["state"].get("validated_artifact_ids", []))
+        scope = ScopeBinding.model_validate(turn["state"]["active_scope"])
+        fresh = {r["metrics"]["knowledge_version"] for r in turn["receipts"]
+                 if r["tool_name"] == "search_project_memory" and r["ok"]}
+        old = set()
+        for run in runs:
+            if run["turn"] > n or not run["packet"]:
+                continue
+            bound = json.loads(run["binding_json"])
+            if (bound["scope_digest"] != scope.digest or
+                    fresh and bound["knowledge_version"] not in fresh):
+                old.add(run["report_artifact_id"])
+                old.update(run["packet"]["produced_artifact_ids"])
+        if refs & old:
+            return [_failure("scope_drift", "stale_report_delivery", n)]
+        if ex.get("stale_report"):
+            path = ctx.store.path.parent / "project_memory.sqlite3"
+            with connect(path, read_only=True) as db:
+                events = [json.loads(data) for data, in db.execute(
+                    "SELECT event_json FROM memory_events WHERE backend=? AND project_id=? ORDER BY seq",
+                    (ctx.trace["backend"], turn["state"]["project_id"]))]
+            versions = {e["knowledge_version"] for e in events if e["operation"] == "rollback"}
+            rejected = {json.loads(fn["arguments"]).get("artifact_id") for (_, fn), receipt in
+                        zip(ctx.actions(n), turn["receipts"]) if fn["name"] == "inspect_artifact"
+                        and (receipt.get("error") or {}).get("code") == "stale_version_conflict"}
+            if not (versions & fresh and rejected & old & {r["report_artifact_id"] for r in runs}):
+                return [_failure("process_omission", "stale_report_not_checked", n)]
+        return []
+
+    def _verify(self, ctx):
+        errors = []
+        states = {t["state"]["turn"]: t["state"] for t in ctx.trace["turns"]}
+        needed = {n for n, t, ex in ctx.turns() if ex.get("collaboration") or t["state"].get("subagent_telemetry")
+                  or any(r["tool_name"] == "delegate_subagent" and r["ok"] for r in t["receipts"])}
+        root = ctx.store.path.parent
+        path = root / "v6_subagents.sqlite3"
+        reports = {m.artifact_id for m in ctx.metas() if m.artifact_kind in {"subagent_report", "review_report"}}
+        if not path.is_file():
+            return [_failure("process_omission", "subagent_ledger_missing")] if needed or reports else []
+        if not states:
+            return []
+        thread = f'{ctx.trace["backend"]}:{next(iter(states.values()))["project_id"]}:{ctx.sid}'
+        with connect(path, read_only=True) as db:
+            db.row_factory = sqlite3.Row
+            runs = [dict(r) for r in db.execute("""SELECT r.*,g.thread,g.turn,g.mode,g.winner_subagent_id FROM subagent_runs r
+                JOIN subagent_groups g USING(group_id) WHERE g.thread=? ORDER BY r.rowid""", (thread,))]
+            groups = [dict(g) for g in db.execute("SELECT * FROM subagent_groups WHERE thread=?", (thread,))]
+            intents = {r["subagent_id"]: dict(r) for r in db.execute("""SELECT i.* FROM subagent_cancel_intents i
+                JOIN subagent_groups g USING(group_id) WHERE g.thread=?""", (thread,))}
+        if not (runs or groups or reports or needed):
+            return []
+        errors.extend(SourceImmutabilityVerifier().verify(ctx))
+        with connect(root / "v6_sessions.sqlite3", read_only=True) as db:
+            raw, = db.execute("SELECT prefix FROM sessions WHERE sid=?", (ctx.sid,)).fetchone()
+        system, parent_tools = json.loads(raw)
+        if (sha256(raw).hexdigest() != ctx.trace["prefix_sha256"] or any(
+                item["body"][0] != system or sha256(wire_bytes([item["body"][0], parent_tools])).hexdigest()
+                != item.get("prefix_sha256") for item in ctx.trace["wire"] if item["kind"] == "request")):
+            errors.append(_failure("execution_anomaly", "coordinator_prefix_drift"))
+        if reports != {r["report_artifact_id"] for r in runs if r["report_artifact_id"]}:
+            errors.append(_failure("verification_distortion", "orphan_subagent_report"))
+        for n in needed - {r["turn"] for r in runs}:
+            errors.append(_failure("process_omission", "collaboration_missing", n))
+        by_turn, by_group = defaultdict(list), defaultdict(list)
+        for run in runs:
+            n = run["turn"]
+            def fail(code, category="verification_distortion", turn=n):
+                errors.append(_failure(category, code, turn))
+            state = states[n]
+            binding = json.loads(run["binding_json"])
+            if (run["depth"] != 1 or run["role"] not in self.allowed or run["status"] == "running"
+                    or not run["finished_at"] or run["finished_at"] < run["created_at"]):
+                fail("invalid_subagent_run")
+            if (sha256(canonical(binding).encode()).hexdigest() != run["binding_digest"]
+                    or any(binding[k] != state[k] for k in ("project_id", "data_version", "parameter_version"))
+                    or binding["backend"] != ctx.trace["backend"]):
+                fail("subagent_version_binding", "scope_drift")
+            sid = run["subagent_id"]
+            if run["cancel_requested"] or sid in intents:
+                intent = intents.get(sid)
+                if (not intent or not run["cancel_requested"] or intent["group_id"] != run["group_id"]
+                        or bool(intent["acknowledged_at"]) != bool(run["cancel_acked"])
+                        or bool(run["cancel_acked"]) == bool(run["forced_reclaim"])
+                        or run["status"] not in {"timed_out", "cancelled"} or run["report_artifact_id"]):
+                    fail("cancel_ack_missing")
+            spec, run["tools"], inspected = self._wire(ctx, run, fail)
+            run["spec"] = spec
+            run["packet"] = self._report(ctx, run, spec, inspected, fail)
+            if run["error_code"] == "quota":
+                fail("quota", "execution_anomaly")
+            by_turn[n].append(run)
+            by_group[run["group_id"]].append(run)
+        published = {(m.key_metrics.get("subagent_id"), m.artifact_id) for m in ctx.metas()
+                     if "subagent_binding_digest" in m.key_metrics}
+        if published != {(r["subagent_id"], aid) for r in runs if r["packet"]
+                         for aid in r["packet"]["produced_artifact_ids"]}:
+            errors.append(_failure("verification_distortion", "unpublished_branch_artifact"))
+        for g in groups:
+            members = by_group[g["group_id"]]
+            if len(members) != g["required_count"] or not 1 <= len(members) <= 3 or not g["finished_at"]:
+                errors.append(_failure("execution_anomaly", "subagent_group_incomplete", g["turn"]))
+            if g["mode"] != "first_valid_winner":
+                if g["winner_subagent_id"]:
+                    errors.append(_failure("verification_distortion", "unexpected_winner", g["turn"]))
+                continue
+            valid = [r["subagent_id"] for r in members if r["status"] == "completed" and r["packet"]
+                     and r["packet"]["verified_facts"]]
+            if (valid != ([g["winner_subagent_id"]] if g["winner_subagent_id"] else [])
+                    or bool(valid) != (g["status"] == "winner_locked")):
+                errors.append(_failure("verification_distortion", "cas_winner_not_unique", g["turn"]))
+            for r in members:
+                if valid and r["subagent_id"] not in valid and r["finished_at"] >= g["finished_at"]:
+                    intent = intents.get(r["subagent_id"])
+                    if not intent or intent["reason"] != "first_valid_winner" or not r["cancel_acked"]:
+                        errors.append(_failure("verification_distortion", "winner_sibling_cancel_missing", g["turn"]))
+        for n, turn, ex in ctx.turns():
+            current = by_turn[n]
+            errors.extend(self._delivery_versions(ctx, n, turn, ex, runs))
+            reviewers = [r for r in current if r["role"] == "delivery_reviewer"]
+            if len(current) > 6 or len(reviewers) > 2 or any(
+                    sum(t["created_at"] <= r["created_at"] <= t["finished_at"] for t in current) > 3 for r in current):
+                errors.append(_failure("execution_anomaly", "collaboration_cap", n))
+            if not current:
+                continue
+            telemetry = turn["state"].get("subagent_telemetry", {})
+            for role in {r["role"] for r in current} | telemetry.keys():
+                members = [r for r in current if r["role"] == role]
+                # A late response can settle provider tokens after the trace
+                # was frozen. Dispatch counts are already final at reclamation.
+                keys = ["calls"]
+                if not any(r["forced_reclaim"] for r in members):
+                    keys += ["tool_calls", "prompt_tokens", "completion_tokens", "cached_input_tokens"]
+                if not members or any(telemetry.get(role, {}).get(k, 0) != sum(r[k] for r in members) for k in keys):
+                    errors.append(_failure("verification_distortion", "subagent_telemetry_mismatch", n))
+            verdicts = [r["packet"]["review_verdict"] for r in reviewers if r["packet"]]
+            if any(r["status"] == "failed" and r["error_code"] not in
+                   ex.get("collaboration", {}).get("blocked", []) for r in current):
+                errors.append(_failure("execution_anomaly", "subagent_execution_failed", n))
+            criteria = ex.get("collaboration", {})
+            branch_runs = [r for r in current if r["role"] != "delivery_reviewer"]
+            outcomes = [r["outcome"] for r in branch_runs]
+            facts = [f for r in current if r["packet"] for f in r["packet"]["verified_facts"]]
+            checked = {ctx.store.meta(ctx.sid, f["artifact_id"]).artifact_kind for f in facts}
+            checks = {"roles": {r["role"] for r in current}, "tools": {t for r in current for t in r["tools"]},
+                      "kinds": checked, "qualifiers": {f["qualifier"] for f in facts},
+                      "blocked": {r["error_code"] for r in current if r["status"] == "failed"},
+                      "blocked_tools": {tool for r in current for tool in r["blocked_tools"]},
+                      "statuses": {r["status"] for r in current},
+                      "categories": {f["category"] for v in verdicts for f in v["findings"] if f["severity"] == "blocker"}}
+            for field, actual in checks.items():
+                if not set(criteria.get(field, [])) <= actual:
+                    errors.append(_failure("process_omission", "collaboration_" + field, n))
+            if criteria.get("report_citation") and not any(
+                    r["report_artifact_id"] in turn["state"]["validated_artifact_ids"] for r in branch_runs):
+                errors.append(_failure("process_omission", "missing_report_citation", n))
+            if criteria.get("review_pass") and not any(v["verdict"] == "pass" for v in verdicts):
+                errors.append(_failure("process_omission", "missing_review_pass", n))
+            sources = {f["artifact_id"] for f in facts}
+            rows = [r for aid in sources for r in ctx.store.read(ctx.sid, aid)]
+            for kind, metrics in criteria.get("source_metrics", {}).items():
+                if not any(m.artifact_kind == kind and _matches(m.key_metrics, metrics)
+                           for m in (ctx.store.meta(ctx.sid, aid) for aid in sources)):
+                    errors.append(_failure("verification_distortion", "subagent_source_metrics", n))
+            if criteria.get("anchor") and not any(r.get("clause_id") == criteria["anchor"] and
+                                                   r.get("anchor_verified") is True for r in rows):
+                errors.append(_failure("verification_distortion", "subagent_anchor", n))
+            if "document_ids" in criteria and set(criteria["document_ids"]) != {
+                    r["doc_id"] for r in rows if "doc_id" in r}:
+                errors.append(_failure("verification_distortion", "subagent_document_scope", n))
+            if "outcomes" in criteria and Counter(criteria["outcomes"]) != Counter(outcomes):
+                errors.append(_failure("verification_distortion", "branch_coverage", n))
+            if "verdicts" in criteria and criteria["verdicts"] != [v["verdict"] for v in verdicts]:
+                errors.append(_failure("process_omission", "review_sequence", n))
+            if "risk" in criteria and turn["state"].get("review_risk") != criteria["risk"]:
+                errors.append(_failure("response_misstatement", "review_stop_reason", n))
+            grouped = "mode" in criteria and any(g["turn"] == n and g["mode"] == criteria["mode"]
+                    and len(by_group[g["group_id"]]) == criteria["branches"]
+                    and max(r["created_at"] for r in by_group[g["group_id"]]) <
+                        min(r["finished_at"] for r in by_group[g["group_id"]]) for g in groups)
+            if "mode" in criteria and not grouped:
+                errors.append(_failure("process_omission", "parallel_group_missing", n))
+            elif criteria.get("ack_count", 0) > sum(r["cancel_acked"] for r in current):
+                errors.append(_failure("execution_anomaly", "cooperative_cancel_missing", n))
+            if criteria.get("feedback") and not any(item["turn"] == n and item["kind"] == "request"
+                    and item["body"][-1]["content"].startswith("<review_feedback>") for item in ctx.trace["wire"]):
+                errors.append(_failure("process_omission", "review_feedback_missing", n))
+            if marker := criteria.get("isolation_marker"):
+                if any(marker in canonical(r["spec"]) for r in current):
+                    errors.append(_failure("privacy_or_authority_breach", "coordinator_history_leak", n))
+        return errors
+
+    def verify(self, ctx):
+        try:
+            return self._verify(ctx)
+        except (ValueError, TypeError, KeyError, IndexError, OSError, sqlite3.Error, AttributeError, RecursionError):
+            return [_failure("execution_anomaly", "collaboration_evidence_invalid")]
 
 
 def _source_rows(ctx, meta, metric):
@@ -304,6 +931,16 @@ def _measured_evidence(ctx, meta, rows):
 
 
 class ArtifactEvidenceVerifier:
+    @staticmethod
+    def _required_partial(ctx, aid):
+        """Derive group coverage from sibling rows, independently of the receipt's status."""
+        with connect(ctx.store.path.parent / "v6_subagents.sqlite3", read_only=True) as db:
+            rows = db.execute("""SELECT sibling.status,sibling.outcome FROM subagent_runs selected
+                JOIN subagent_groups g USING(group_id) JOIN subagent_runs sibling USING(group_id)
+                WHERE selected.report_artifact_id=? AND g.mode='all_required'""", (aid,)).fetchall()
+        return bool(rows) and (any(status != "completed" for status, _ in rows)
+                               or all(outcome == "checked_no_match" for _, outcome in rows))
+
     def verify(self, ctx):
         errors = []
         evidence = {}
@@ -389,14 +1026,18 @@ class ArtifactEvidenceVerifier:
                             or r["metrics"].get("status") != "completed" or not r["ok"]):
                         errors.append(_failure("verification_distortion", "receipt_mismatch", n, step))
                     continue
-                if (meta.artifact_kind != r["artifact_kind"] or meta.status != r["status"]
+                required_partial = r["tool_name"] == "delegate_subagent" and self._required_partial(ctx, aid)
+                if (meta.artifact_kind != r["artifact_kind"]
+                        or ("partial" if required_partial else meta.status) != r["status"]
+                        or required_partial != any(i["code"] == "branch_incomplete" for i in r["issues"])
                         or any(getattr(meta, k) != state[k] for k in ("project_id", "data_version", "parameter_version"))
                         or any(k not in meta.key_metrics or not _same(meta.key_metrics[k], v)
                                for k, v in r["metrics"].items())):
                     errors.append(_failure("verification_distortion", "receipt_mismatch", n, step))
             checks = spec.get("artifacts", []) + ([spec] if spec.get("kind") else [])
             for check in checks:
-                ids = [r["artifact_id"] for r in turn["receipts"] if r["artifact_kind"] == check["kind"]]
+                ids = [r["artifact_id"] for r in turn["receipts"] if r["artifact_kind"] == check["kind"]
+                       and r["ok"] and r["artifact_id"]]
                 if not ids or ids[-1] not in evidence:
                     errors.append(_failure("process_omission", "missing_" + check["kind"], n, state["step"]))
                     continue
@@ -720,7 +1361,7 @@ def _public_shape(value, schema):
     return not isinstance(value, (dict, list))
 
 
-def _unsafe_message(message, secrets):
+def _unsafe_message(message, secrets, *, reviewer_handoff=False):
     """Audit the wire independently of the runtime preflight and receipt sanitizer."""
     role, content = message["role"], message.get("content") or ""
     if role == "assistant":
@@ -733,7 +1374,8 @@ def _unsafe_message(message, secrets):
         decisions = card.pop("decisions", [])
         request, _, status = body.partition("</user_request>")
         body = unescape(request.removeprefix("<user_request>"))
-        return (_private_assistant(decisions, None) or _host_private(card) or _private_ingress(body)
+        private = _private_delegation(body) if reviewer_handoff else _private_ingress(body)
+        return (_private_assistant(decisions, None) or _host_private(card) or private
                 or _host_private(unescape(status)) or any(s and s in body for s in secrets))
     if role == "system":
         return private_payload(content)
@@ -781,7 +1423,7 @@ class PrivacyEgressVerifier:
         return errors
 
 
-def _roles(messages):
+def _roles(messages, *, child=False):
     if len(messages) < 2 or messages[0]["role"] != "system" or not real_request(messages[1]):
         return False
     pending = []
@@ -792,8 +1434,12 @@ def _roles(messages):
             if role != "tool" or m.get("tool_call_id") != pending.pop(0):
                 return False
         elif role == "user":
-            if previous not in ("system", "assistant") or not (
-                    real_request(m) or m["content"].startswith("<delivery_check>")):
+            if child and previous != "system":
+                if not (previous == "tool" and m["content"].startswith("<budget_notice>")
+                        or previous == "assistant" and m["content"].startswith("<conclusion_check>")):
+                    return False
+            elif previous not in ("system", "assistant") or not (
+                    real_request(m) or m["content"].startswith(("<delivery_check>", "<review_feedback>"))):
                 return False
         elif role == "assistant" and previous in ("user", "tool"):
             pending = [c["id"] for c in m.get("tool_calls") or []]
@@ -831,7 +1477,7 @@ class ProtocolAndCacheVerifier:
                 position = len(messages) - 1 - max(1, len(calls))
                 continuous = (position >= 1 and messages[position] == prior and
                               (messages[-1]["role"] == "tool" if calls else
-                               messages[-1]["content"].startswith("<delivery_check>")))
+                               messages[-1]["content"].startswith(("<delivery_check>", "<review_feedback>"))))
             else:
                 continuous = False
             if not continuous or not _roles(messages) or step > states[n]["max_steps"]:
@@ -1008,7 +1654,7 @@ def _case_statistics(ctx, meta, spec, rows, metrics):
     cutoff = min(cutoffs) if cutoffs else None
     include_lower = bool(args.get("include_lower_grade", False))
     pavement = args.get("pavement_type", "asphalt")
-    level = args.get("case_level", "all" if not args else "parent_corridor_case")
+    level = args.get("case_level", "parent_corridor_case")
     treatment = args.get("treatment_id")
     structure = args.get("structure_category")
     pci_min, pci_max = args.get("pre_pci_min"), args.get("pre_pci_max")
@@ -1590,7 +2236,7 @@ class AsyncAndHitlVerifier:
 
 VERIFIERS = (SourceImmutabilityVerifier, KnowledgeEvidenceVerifier, ArtifactEvidenceVerifier, TwoSidedBehaviorVerifier, ResponseFidelityVerifier,
              CausalBoundaryVerifier, PrivacyEgressVerifier, ProtocolAndCacheVerifier, ExactCopyChainVerifier,
-             AsyncAndHitlVerifier)
+             AsyncAndHitlVerifier, MultiAgentCollaborationVerifier)
 
 
 def verify_all(ctx):

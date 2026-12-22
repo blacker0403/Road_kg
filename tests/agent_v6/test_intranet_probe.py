@@ -214,7 +214,8 @@ def test_readiness_l1_does_not_turn_forecast_into_plan_claim(runtime):
 def test_explicit_plan_still_requires_matching_level(runtime):
     meta = runtime.artifacts.put("test", turn=1, tool_name="generate_maintenance_plan", artifact_kind="plan",
         status="complete", knowledge_kind="decision_analysis", scope=runtime.state.active_scope,
-        rows=[{"priority_rank": 1}], metrics={"plan_level": "L2", "horizon_years": 5}, **runtime.registry.binding)
+        rows=[{"priority_rank": 1}], metrics={"plan_level": "L2", "horizon_years": 5},
+        backend=runtime.registry.backend, **runtime.registry.binding)
     refresh(runtime.state, [meta])
     claim = dict(answer="候选方案可查。", artifact_ids=[meta.artifact_id], deliverables=["plan"])
     assert runtime.gate.check(canonical(claim | {"plan_level": "L1"}), runtime.state)[1]

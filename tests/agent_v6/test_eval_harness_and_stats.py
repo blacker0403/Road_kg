@@ -9,10 +9,10 @@ from pavement_knowledge.agent_v6.metrics import compare_reports, pass_power_k, s
 from scripts.agent_v6.run_eval import main
 
 
-def test_catalog_has_80_distinct_canaries_and_visible_prefix_rubrics():
+def test_catalog_has_96_distinct_canaries_and_visible_prefix_rubrics():
     tasks = load_tasks("all")
-    assert len(tasks) == len({t.canary_guid for t in tasks}) == 80
-    for prefix, size in (("RET", 12), ("BND", 14), ("PRF", 16), ("MRG", 22), ("AHT", 16)):
+    assert len(tasks) == len({t.canary_guid for t in tasks}) == 96
+    for prefix, size in (("RET", 12), ("BND", 14), ("PRF", 16), ("MRG", 22), ("AHT", 16), ("MAC", 16)):
         assert [t.task_id for t in tasks if t.task_id.startswith(prefix)] == [
             f"{prefix}-{i:02d}" for i in range(1, size + 1)]
     for t in load_tasks("prefix_regression"):
@@ -89,7 +89,7 @@ def test_paired_ratios_include_failures_and_preserve_unknown_costs():
     assert zero["token_ratio"] is zero["latency_ratio"] is None
 
 
-def test_all_80_tasks_offline_no_network_and_no_canaries(tmp_path, monkeypatch):
+def test_all_96_tasks_offline_no_network_and_no_canaries(tmp_path, monkeypatch):
     import socket
     def network(*a, **kw):
         pytest.fail("offline suite attempted a network connection")
@@ -99,8 +99,8 @@ def test_all_80_tasks_offline_no_network_and_no_canaries(tmp_path, monkeypatch):
     report = run_suite("all", tmp_path / "all", flags=FeatureFlags(enable_langsmith=True))
     failed = [(r["task_id"], r["failure"]) for r in report["tasks"] if not r["strict_pass"]]
     assert not failed, failed
-    assert sum(r["strict_pass"] for r in report["tasks"] if r["suite"] != "async_hitl") == 64
-    assert report["summary"]["passed"] == 80 and report["summary"]["false_completion_rate"] == 0
+    assert sum(r["strict_pass"] for r in report["tasks"] if r["suite"] != "async_hitl") == 80
+    assert report["summary"]["passed"] == 96 and report["summary"]["false_completion_rate"] == 0
     assert all(t["prefix_stable"] for t in report["tasks"])
     assert all(t["decision_calls"] == 1 for t in report["tasks"] if t["suite"] == "prefix_regression")
     for task in load_tasks("all"):

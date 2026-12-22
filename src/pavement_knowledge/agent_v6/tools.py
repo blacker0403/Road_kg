@@ -10,13 +10,16 @@ from .context_manager import bounded_receipt
 from .domain_adapter import DomainResult
 from .event_bus import EventBus, thread_key
 from .feature_flags import FeatureFlags
-from .guardrails import KNOWLEDGE_TIERS, failure, knowledge_matches, schema_error
+from .guardrails import Delivery, KNOWLEDGE_TIERS, failure, knowledge_matches, schema_error
 from .hitl_queue import Fallback, HitlKind, HitlQueue
 from .project_memory import MemoryProposal, MemoryQuery, ProjectMemoryStore, Year, check_ingress
-from .schemas import (SPATIAL, ArtifactID, Filters, PlanFilters, ScopeBinding, Strict, Text, ToolReceipt, ToolSpec,
+from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, Filters, PlanFilters as BasePlanFilters, ScopeBinding, Strict, Text, ToolReceipt, ToolSpec,
                       canonical, IssueItem, JobID, ProvenanceRef, RequestID)
 from .skills import SkillLoader
-from .transport import _PRIVATE_FIELDS, receipt_fields, sanitize_receipt_for_egress
+from .reviewer_loop import ReviewerLoop, candidate_key
+from .subagents import (REPORT_KINDS, GroupMode, Role, SubagentManager, SubagentResultPacket,
+                        SubagentTaskSpec, TaskConstraints, VersionBinding, evidence_facts)
+from .transport import _PRIVATE_FIELDS, _private_delegation, receipt_fields, sanitize_receipt_for_egress
 
 Money = Annotated[float, Field(ge=0)]
 Index = Annotated[int, Field(ge=0)]
@@ -115,7 +118,7 @@ class Forecast(Scoped):
 
 
 class Plan(Scoped):
-    scope: PlanFilters = Field(default_factory=PlanFilters)
+    scope: BasePlanFilters = Field(default_factory=BasePlanFilters)
     library_years: Literal[1, 5] | None = None
     budget_yuan: Money | None = None
     strategy: Literal["quality", "performance", "economy", "low_carbon", "net_benefit", "service"] | None = None
@@ -146,6 +149,40 @@ class Inspect(Paged):
 class LoadSkill(Strict):
     skill_id: Text
     reference: Text | None = None
+
+
+class Branch(Strict):
+    class PlanFilters(BasePlanFilters):
+        horizon_years: int | None = Field(None, ge=1, le=5)
+        budget_yuan: Money | None = None
+        strategy: Text | None = None
+        decay_model: Text | None = None
+
+    role: Role
+    goal: Text
+    scope: PlanFilters = Field(default_factory=PlanFilters)
+    input_artifact_ids: list[ArtifactID] = Field(default_factory=list, max_length=50)
+    constraints: TaskConstraints = Field(default_factory=TaskConstraints)
+    candidate_delivery: Delivery | None = None
+    max_steps: int | None = Field(None, ge=1, le=5)
+    max_tool_calls: int | None = Field(None, ge=1, le=12)
+    timeout_seconds: float = Field(60, gt=0, le=3600)
+
+
+class DelegateSubagent(Branch):
+    role: Role | None = None
+    goal: Text | None = None
+    mode: GroupMode = "single"
+    branches: list[Branch] = Field(default_factory=list, max_length=3)
+
+    @model_validator(mode="after")
+    def shape(self):
+        if self.mode == "single":
+            if self.branches or not self.role or not self.goal:
+                raise ValueError("单路须提供 role 和 goal")
+        elif len(self.branches) < 2 or self.model_fields_set - {"mode", "branches"}:
+            raise ValueError("并行委托仅传 mode 和 2–3 项 branches")
+        return self
 
 
 class Submit(JobOptions):
@@ -227,6 +264,11 @@ _REGISTRY = {
     "request_human_confirmation": (Confirmation, "hitl_request", "创建 pending 人工确认卡或用 status 查决定。仅宿主可决定",
                                    "自行批准或补参", {"kind": "confirm_engineering_assumption",
                                    "question": "请核对工程假设", "idempotency_key": "review-1"}),
+    "delegate_subagent": (DelegateSubagent, None, "单路传 role、goal。并行只传 mode 和 2–3 项 branches。"
+                           "input_artifact_ids 仅填与本轮范围完全匹配的成果 ID，切换范围或年份时留空。"
+                           'candidate_delivery 仅限 role="delivery_reviewer"。'
+                           "省略 max_steps 和 max_tool_calls 使用默认预算。goal 只写当前核验目标，不引用前轮内部备注。返回密封报告",
+                           "越权写入、嵌套派生或替代宿主权威决定", {"role": "evidence_auditor", "goal": "核对证据覆盖"}),
 }
 
 
@@ -234,30 +276,37 @@ def export_mcp_tools(flags=None):
     flags = flags or FeatureFlags()
     output = ToolReceipt.model_json_schema()
     return [ToolSpec(name=name, description=f"when_to_use {use}。when_not_to_use {avoid}。example {canonical(example)}",
-                     inputSchema=model.model_json_schema(), outputSchema=output,
+                     inputSchema=(Branch if name == "delegate_subagent" and not flags.enable_parallel_subagents
+                                  else model).model_json_schema(), outputSchema=output,
                      annotations={"readOnlyHint": name not in {"propose_project_memory", "request_human_confirmation"},
                                   "idempotentHint": name not in {"propose_project_memory", "submit_background_job"},
                                   "destructiveHint": False, "openWorldHint": False}).model_dump(mode="json")
             for name, (model, _, use, avoid, example) in _REGISTRY.items() if flags.tool_enabled(name)]
 
 
-def _native_schema(node):
+def _flatten_nullable(node):
     """Qwen's native parser needs a concrete type. Optional keys may still be omitted."""
     if isinstance(node, list):
-        return [_native_schema(item) for item in node]
+        return [_flatten_nullable(item) for item in node]
     if not isinstance(node, dict):
         return node
-    schema = {k: _native_schema(v) for k, v in node.items() if k != "default" or v is not None}
+    schema = {k: _flatten_nullable(v) for k, v in node.items() if k != "default" or v is not None}
     branches = schema.get("anyOf", ())
     if len(branches) == 2 and branches.count({"type": "null"}) == 1:
         del schema["anyOf"]
         return next(b for b in branches if b != {"type": "null"}) | schema
+    strings = [b for b in branches if b != {"type": "null"}]
+    if len(strings) >= 2 and all(b.get("type") == "string" and
+            set(b) in ({"type", "enum"}, {"type", "const"}) for b in strings):
+        values = [v for b in strings for v in (b["enum"] if "enum" in b else [b["const"]])]
+        del schema["anyOf"]
+        schema.update(type="string", enum=list(dict.fromkeys(values)))
     return schema
 
 
 def export_openai_tools(flags=None):
     return [dict(type="function", function=dict(name=t["name"], description=t["description"],
-                                                parameters=_native_schema(t["inputSchema"]))) for t in export_mcp_tools(flags)]
+                                                parameters=_flatten_nullable(t["inputSchema"]))) for t in export_mcp_tools(flags)]
 
 
 class ToolRegistry:
@@ -281,6 +330,16 @@ class ToolRegistry:
                                memory=self.memory, current_versions=adapter.current_versions,
                                latest_year=adapter.latest_year, **self.binding)
                      if self.flags.enable_hitl_confirmation else None)
+        self.reviewer_loop = ReviewerLoop()
+        self.subagents = (SubagentManager(root, registry=self, artifact_store=store, event_bus=self.bus,
+                          backend=self.backend, project_id=adapter.project_id, session_id=session_id,
+                          binding=self._subagent_binding) if self.flags.enable_subagents else None)
+
+    def _subagent_binding(self, active):
+        data, parameter = self.adapter.current_versions()
+        return VersionBinding(backend=self.adapter.backend, project_id=self.adapter.project_id,
+            data_version=data, parameter_version=parameter, scope_digest=active.digest,
+            knowledge_version=self.memory.state().knowledge_version if self.memory else "kv_0000")
 
     def _workflow(self, name, parsed, active, turn, position):
         self.adapter._check_binding()
@@ -359,6 +418,137 @@ class ToolRegistry:
             return self.memory.search_project_memory(scope=active.summary(), **params)
         return self.adapter.execute(name, params, active.summary(), flags=self.flags)
 
+    def validate_subagent_source(self, meta, active, *, execution_scope=None, review_scope=None):
+        """A new report cannot change the commission of an existing source."""
+        source = ScopeBinding.model_validate(meta.scope_summary)
+        expected = execution_scope or active
+        if meta.key_metrics.get("subagent_binding_digest"):
+            # A specialist may create a narrower result under its original parent lock.
+            # Existing host inputs below still require an exact commission.
+            try:
+                refined = expected.refine(source.summary())
+            except ValueError:
+                raise ValueError("stale_version_conflict") from None
+            if refined.digest != source.digest:
+                raise ValueError("stale_version_conflict")
+            self.validate_knowledge(meta, active)
+            return
+        if meta.artifact_kind in {"forecast", "readiness", "screening", "plan",
+                                  "scenario_plan", "comparison", "preflight_audit"}:
+            expected = expected.with_default_cutoff(self.adapter.latest_year)
+        if meta.backend != self.backend or source.commission() != expected.commission():
+            raise ValueError("stale_version_conflict")
+        if review_scope is not None:
+            if meta.artifact_kind not in {"plan", "forecast"} or review_scope.digest != meta.scope_digest:
+                raise ValueError("stale_version_conflict")
+            expected = review_scope
+        if meta.artifact_kind in {"plan", "forecast", "scenario_plan", "screening"} and any(
+                getattr(source, k) != getattr(expected, k)
+                for k in ("horizon_years", "budget_yuan", "strategy", "metric", "decay_model")):
+            raise ValueError("stale_version_conflict")
+        if meta.artifact_kind in {"inventory", "measured_query", "cell_trace"}:
+            # An exact survey year and a cumulative cutoff select different rows.
+            if (source.year, source.as_of_year, source.metric) != (
+                    expected.year, expected.as_of_year, "PCI" if expected.strategy else expected.metric):
+                raise ValueError("stale_version_conflict")
+        self.validate_knowledge(meta, active)
+
+    def _task(self, branch, active, *, review_scopes=None):
+        execution_scope = active.refine(branch.scope.model_dump(exclude_unset=True))
+        ids = list(dict.fromkeys(branch.input_artifact_ids))
+        if branch.role == "delivery_reviewer":
+            if not branch.candidate_delivery:
+                raise ValueError("review_candidate_required")
+            candidate = branch.candidate_delivery
+            ids = list(dict.fromkeys([*ids, *candidate.artifact_ids, *candidate.artifact_claims,
+                                       *ARTIFACT_REF.findall(candidate.answer)]))
+            if not ids:
+                raise ValueError("review_evidence_missing")
+            if not self.reviewer_loop.can_start(candidate_key(candidate, ids)):
+                raise ValueError("review_round_cap")
+        binding = self._subagent_binding(active)
+        if binding.backend != self.backend or any(getattr(binding, k) != v for k, v in self.binding.items()):
+            raise ValueError("stale_version_conflict")
+        return SubagentTaskSpec(role=branch.role, goal=branch.goal, scope=active, binding=binding,
+            execution_scope=execution_scope if execution_scope.digest != active.digest else None,
+            review_scopes=review_scopes or {},
+            input_artifact_ids=ids, constraints=branch.constraints, candidate_delivery=branch.candidate_delivery,
+            max_steps=branch.max_steps, max_tool_calls=branch.max_tool_calls, timeout_seconds=branch.timeout_seconds,
+            parent_prefix_sha256=self.subagents.parent_prefix_sha256, canary_guid=self.subagents.canary_guid)
+
+    def _delegate(self, parsed, active, turn, position, *, review_scopes=None):
+        specs = [self._task(branch, active, review_scopes=review_scopes) for branch in parsed.branches or [parsed]]
+        gid, packets = self.subagents.spawn_many(specs, mode=parsed.mode, turn=turn, position=position)
+        group = self.subagents.group(gid)
+        incomplete = parsed.mode == "all_required" and group.status != "completed_with_evidence"
+        issues = [IssueItem(code="branch_incomplete", message="branch_incomplete")] if incomplete else []
+        reports, preview = [], []
+        for spec, packet in zip(specs, packets, strict=True):
+            if packet.report_artifact_id:
+                packet = self.subagents.merge_packet(packet, scope=active)
+                if packet.review_verdict:
+                    self.reviewer_loop.record(candidate_key(spec.candidate_delivery, spec.input_artifact_ids),
+                                              packet.review_verdict, packet.report_artifact_id)
+                if parsed.mode != "first_valid_winner" or group.winner_subagent_id == packet.subagent_id:
+                    reports.append(packet.report_artifact_id)
+            preview.append(dict(subagent_id=packet.subagent_id, role=packet.role, status=packet.status,
+                outcome=packet.outcome, report_artifact_id=packet.report_artifact_id,
+                verified_facts=[f.model_dump() for f in packet.verified_facts] if packet.report_artifact_id else [],
+                missing_evidence=packet.missing_evidence,
+                review_verdict=packet.review_verdict.model_dump() if packet.report_artifact_id and packet.review_verdict else None))
+        if not reports:
+            code = "stale_version_conflict" if any(p.status == "stale_version" for p in packets) else "subagent_unavailable"
+            result = failure("delegate_subagent", code, "委托未取得可交付证据，保留已核验的其他成果。")
+            result.artifact_kind = "review_report" if specs[0].role == "delivery_reviewer" else "subagent_report"
+            result.preview = preview
+            result.issues = issues
+            return sanitize_receipt_for_egress(result)
+        meta = self._meta(reports[0])
+        return sanitize_receipt_for_egress(ToolReceipt(ok=True, tool_name="delegate_subagent",
+            artifact_id=meta.artifact_id, artifact_kind=meta.artifact_kind, status="partial" if incomplete else meta.status,
+            summary=f"{parsed.mode} {group.status}", metrics=meta.key_metrics, preview=preview,
+            issues=issues))
+
+    def review(self, candidate, ids, active, turn, targets, *, domain_scopes=None):
+        task = DelegateSubagent(role="delivery_reviewer", goal="核对候选交付、证据限定与未决缺口",
+            candidate_delivery=candidate, input_artifact_ids=ids, constraints=TaskConstraints(targets=targets))
+        # Only the post-gate host path can include auxiliary trials. Keep each trial's
+        # own constraints, and require the actual primary of that kind in the same audit.
+        inputs = [self._meta(aid) for aid in ids]
+        primary = {m.artifact_kind for m in inputs if m.artifact_kind in (domain_scopes or {})
+                   and domain_scopes[m.artifact_kind].digest == m.scope_digest}
+        scopes = {m.artifact_id: ScopeBinding.model_validate(m.scope_summary) for m in inputs
+                  if m.artifact_kind in primary and m.scope_digest != active.digest}
+        return self._delegate(task, active, turn, 0, review_scopes=scopes)
+
+    def _validate_report(self, meta, active):
+        if self.subagents and self.subagents.registry is not self:
+            return self.subagents.registry._validate_report(meta, active)
+        if not self.subagents or meta.scope_digest != active.digest:
+            raise ValueError("stale_version_conflict")
+        row, = self.store.read(self.session_id, meta.artifact_id)
+        packet = SubagentResultPacket.model_validate(row)
+        self.subagents.merge_packet(packet.model_copy(update={"report_artifact_id": meta.artifact_id}), scope=active)
+        run = next((r for r in self.subagents.list() if r["report_artifact_id"] == meta.artifact_id
+                    and r["subagent_id"] == packet.subagent_id), None)
+        if not run:
+            raise ValueError("unregistered_subagent_report")
+        group = self.subagents.group(run["group_id"])
+        if group.mode == "first_valid_winner" and group.winner_subagent_id != packet.subagent_id:
+            raise ValueError("unregistered_subagent_report")
+        facts = set()
+        for aid in {f.artifact_id for f in packet.verified_facts} | set(packet.produced_artifact_ids):
+            source = self._meta(aid)
+            if source.artifact_kind in REPORT_KINDS:
+                raise ValueError("nested_report_reference")
+            self.validate_subagent_source(source, active, execution_scope=packet.execution_scope,
+                                          review_scope=packet.review_scopes.get(aid))
+            facts.update(evidence_facts(source, self.store.read(self.session_id, aid)))
+        if facts != set(packet.verified_facts):
+            raise ValueError("cascade_qualifier_loss")
+        # The group's coverage can be weaker than this branch's sealed status.
+        return "partial" if group.mode == "all_required" and group.status != "completed_with_evidence" else meta.status
+
     def _meta(self, aid):
         meta = self.store.meta(self.session_id, aid)
         if meta.backend not in (None, self.backend) or any(getattr(meta, k) != v for k, v in self.binding.items()):
@@ -367,14 +557,24 @@ class ToolRegistry:
 
     def validate_knowledge(self, meta, active):
         """Sealed rows are retained for audit even after the host withdraws their authority."""
+        if ((meta.backend, meta.project_id) != (self.adapter.backend, self.adapter.project_id)
+                or (meta.data_version, meta.parameter_version) != self.adapter.current_versions()):
+            raise ValueError("stale_version_conflict")
+        digest = meta.key_metrics.get("subagent_binding_digest")
+        if digest is not None and self._subagent_binding(active).digest != digest:
+            raise ValueError("stale_version_conflict")
+        if meta.artifact_kind in REPORT_KINDS:
+            return self._validate_report(meta, active)
         if job_lineage(meta) or meta.tool_name == "submit_background_job":
             if not self.jobs:
                 raise ValueError("stale_job_result")
             self.jobs._check_binding()
-            validate_job_artifact(self.store, meta, self.jobs.effective_scope(active))
+            host = getattr(self.store, "shared", self.store)
+            validate_job_artifact(host, meta, self.jobs.effective_scope(active))
         if meta.artifact_kind not in KNOWLEDGE_TIERS:
             return
-        if not self.flags.tool_enabled(meta.tool_name) or not knowledge_matches(meta, active):
+        knowledge_scope = ScopeBinding.model_validate(meta.scope_summary) if digest else active
+        if not self.flags.tool_enabled(meta.tool_name) or not knowledge_matches(meta, knowledge_scope):
             raise ValueError("知识成果与本轮范围或截止年不符，请按当前范围重新检索")
         if meta.artifact_kind == "project_documents":
             from .knowledge_index import _materials
@@ -388,7 +588,7 @@ class ToolRegistry:
 
     def _compare(self, ids, parameter):
         metas = [self._meta(aid) for aid in ids]
-        if any(m.artifact_kind in KNOWLEDGE_TIERS for m in metas):
+        if any(m.artifact_kind in KNOWLEDGE_TIERS or m.artifact_kind in REPORT_KINDS for m in metas):
             raise ValueError("辅助证据不能作为工程计算情景")
         controls = {"strategy", "horizon_years", "metric", "decay_model", "model", "algorithm",
                     "budget_yuan", "voi_budget_yuan", "weight_regime", "cost_basis", "treatment_id"}
@@ -442,19 +642,24 @@ class ToolRegistry:
             return failure(name, "disabled", "本会话未启用该工具")
         model, kind, *_ = _REGISTRY[name]
         try:
+            if name == "delegate_subagent" and _private_delegation(args):
+                raise ValueError("privacy_rejected")
             if name in {"propose_project_memory", "request_human_confirmation"}:
                 check_ingress(args)
             parsed = model.model_validate(args)
             params = parsed.model_dump(exclude_none=True)
             active = scope if isinstance(scope, ScopeBinding) else ScopeBinding(**(scope or {}))
+            if name == "delegate_subagent":
+                return self._delegate(parsed, active, turn, position)
             if isinstance(parsed, (Submit, Manage, Confirmation)):
                 return self._workflow(name, parsed, active, turn, position)
             if isinstance(parsed, Scoped):
                 prior_strategy = active.strategy
-                if not isinstance(parsed, Plan) and active.strategy:
-                    # Planning objectives do not become observation columns on the next turn.
-                    active = active.merge(metric="PCI", strategy=None, budget_yuan=None)
-                active = active.merge(parsed.scope.model_dump(exclude_unset=True), decay_model=None)
+                if not hasattr(self.store, "shared"):
+                    if not isinstance(parsed, Plan) and active.strategy:
+                        # Planning objectives do not become observation columns on the next turn.
+                        active = active.merge(metric="PCI", strategy=None, budget_yuan=None)
+                    active = active.merge(parsed.scope.model_dump(exclude_unset=True), decay_model=None)
                 params.pop("scope")
                 if kind in {"forecast", "plan", "screening", "readiness"}:
                     active = active.with_default_cutoff(self.adapter.latest_year)
@@ -568,7 +773,7 @@ class ToolRegistry:
                                   artifact_kind=meta.artifact_kind, status=meta.status,
                                   summary=f"{meta.artifact_kind} · {total} 行 · {meta.status}",
                                   metrics=meta.key_metrics, preview=rows, issues=issues, provenance=provenance)
-            if meta.artifact_kind in {"screening", "plan"} or (
+            if meta.artifact_kind in REPORT_KINDS or meta.artifact_kind in {"screening", "plan"} or (
                     meta.artifact_kind == "measured_query" and meta.key_metrics.get("group_by")):
                 receipt = sanitize_receipt_for_egress(receipt)
             return bounded_receipt(receipt, total=total, offset=offset, limit=limit, options=options,
@@ -578,7 +783,8 @@ class ToolRegistry:
         except (ValueError, OSError, KeyError, ArithmeticError) as exc:
             if str(exc) == "privacy_rejected":
                 return failure(name, "privacy_rejected", "拒绝保存敏感内容或原始测量表。")
-            if str(exc) in {"job_quota_exceeded", "stale_job_result", "cancelled_job_result", "stale_version_conflict"}:
+            if str(exc) in {"subagent_spawn_cap", "subagent_concurrency_cap", "review_round_cap", "subagent_scope_forbidden",
+                            "parallel_subagents_disabled", "review_evidence_missing", "job_quota_exceeded", "stale_job_result", "cancelled_job_result", "stale_version_conflict"}:
                 return failure(name, str(exc), str(exc))
             message = str(exc) if isinstance(exc, ValueError) else "项目或成果读取失败"
             return failure(name, "tool_error", message, retryable=True)

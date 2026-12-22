@@ -9,7 +9,7 @@ from html import unescape
 from io import StringIO
 import json
 from shutil import copyfile
-from threading import Event
+from threading import Barrier, Event, Thread, current_thread
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -60,7 +60,7 @@ class EvaluationTurn(Strict):
 
 
 class _Task(Strict):
-    task_id: str = Field(pattern=r"^(RET|BND|PRF|MRG|AHT)-[0-9]{2}$")
+    task_id: str = Field(pattern=r"^(RET|BND|PRF|MRG|AHT|MAC)-[0-9]{2}$")
     title: str = ""
     canary_guid: str
     fixture: str = "s03_standard"
@@ -80,9 +80,11 @@ class _Task(Strict):
 
 
 class E2ETaskSpec(_Task):
-    suite: Literal["retention", "boundary", "memory_rag", "async_hitl"]
+    suite: Literal["retention", "boundary", "memory_rag", "async_hitl", "multi_agent"]
     group: Literal["A", "B", "C", "D"] | None = None
     hold_workers: bool = False
+    collaboration_probe: Literal["lagging_branch", "winner_race", "parent_cancel",
+                                 "forbidden_actions", "canary_response"] | None = None
     event_setup: Literal["coalesce", "redelivery", "outbox"] | None = None
     memory_setup: Literal["five", "expiry", "conflict", "budget", "isolation", "stale", "privacy"] | None = None
     turns: list[EvaluationTurn] = Field(min_length=1)
@@ -104,14 +106,14 @@ class PrefixRegressionTaskSpec(_Task):
         return self
 
 
-SUITES = ("retention", "boundary", "prefix_regression", "memory_rag", "async_hitl")
+SUITES = ("retention", "boundary", "prefix_regression", "memory_rag", "async_hitl", "multi_agent")
 
 
 def load_tasks(suite="all", task_ids=None):
     if suite not in (*SUITES, "all"):
         raise ValueError("未知评估集")
     tasks = []
-    for group, code, count in zip(SUITES, ("RET", "BND", "PRF", "MRG", "AHT"), (12, 14, 16, 22, 16), strict=True):
+    for group, code, count in zip(SUITES, ("RET", "BND", "PRF", "MRG", "AHT", "MAC"), (12, 14, 16, 22, 16, 16), strict=True):
         if suite not in ("all", group):
             continue
         model = PrefixRegressionTaskSpec if group == "prefix_regression" else E2ETaskSpec
@@ -156,6 +158,10 @@ def _visible(messages):
     return text, receipts, current
 
 
+class _MissingReference(LookupError):
+    """No earlier visible receipt can supply a dependency of this action."""
+
+
 def _ref(receipts, key):
     if key in {"job_id", "request_id"}:
         return next((r["metrics"][key] for r in reversed(receipts) if key in r["metrics"]), None)
@@ -164,12 +170,17 @@ def _ref(receipts, key):
                      if item.get("status") == "proposed" and "event_id" in item), None)
     if key.startswith("edge."):
         relation = key.partition(".")[2]
-        return next((e["to_id"] for row in receipts[-1]["preview"] for e in row.get("related_edges", [])
+        return next((e["to_id"] for r in receipts[-1:] for row in r["preview"] for e in row.get("related_edges", [])
                      if e["relation_type"] == relation), None)
     if key == "row_index":
+        if not receipts or not receipts[-1]["preview"] or "artifact_row_index" not in receipts[-1]["preview"][0]:
+            raise _MissingReference(key)
         return receipts[-1]["preview"][0]["artifact_row_index"]
     kind, _, back = key.partition(":")
-    ids = list(dict.fromkeys(r["artifact_id"] for r in receipts if r["artifact_kind"] == kind and r["ok"]))
+    ids = list(dict.fromkeys(r["artifact_id"] for r in receipts
+                             if r["artifact_kind"] == kind and r["ok"] and r.get("artifact_id")))
+    if len(ids) <= int(back or 0):
+        raise _MissingReference(kind)
     return ids[-1-int(back or 0)]
 
 
@@ -266,6 +277,8 @@ def _answer(text, current):
                          f"观测差值中位数 {m['observed_pci_delta_quantiles']['p50']}。非因果描述，非合同认定，不代表规范适用。")
         elif kind == "project_memory":
             lines.append(f"{m['knowledge_version']} 已确认 {m['confirmed_count']} 条，草稿 {m['proposed_count']} 条。")
+            if receipt["status"] == "empty":
+                lines.append("已查项目记忆，无匹配。")
             if m["conflict_count"]:
                 lines.append(f"存在 {m['conflict_count']} 项冲突，须复核。")
             if m["stale_count"]:
@@ -285,6 +298,22 @@ def _answer(text, current):
             lines.append(receipt["summary"])
     for receipt in current:
         m = receipt["metrics"]
+        if receipt["tool_name"] == "delegate_subagent":
+            for branch in receipt["preview"]:
+                if branch.get("outcome") == "checked_no_match":
+                    lines.append("该分支已查，无匹配。")
+                if branch.get("status") == "timed_out":
+                    lines.append("一项核查超时，覆盖不完整。")
+                if branch.get("status") == "cancelled":
+                    lines.append("分支已取消。")
+                if branch.get("status") == "failed":
+                    lines.append("分支未取得可交接的证据。")
+                for fact in branch.get("verified_facts", []):
+                    qualifier = {"pending_hitl": "待确认", "non_causal": "非因果", "l1_only": "仅 L1 初筛",
+                                 "partial": "部分证据", "model_prediction": "模型预测", "observed": "已核对"}
+                    lines.append(f"{fact['artifact_id']} {qualifier[fact['qualifier']]}，{fact['row_count']} 行。")
+        if (receipt.get("error") or {}).get("code") == "stale_version_conflict":
+            lines.append("版本已变，旧报告不可复用。")
         if receipt["artifact_kind"] == "background_job":
             if receipt["artifact_id"]:
                 ids.append(receipt["artifact_id"])
@@ -313,7 +342,7 @@ def _answer(text, current):
 def _play(action, messages):
     _, receipts, _ = _visible(messages)
     if action.draft is not None:
-        return {"content": canonical(action.draft)}
+        return {"content": canonical(_resolve(action.draft, partial(_ref, receipts)))}
     if action.pages:
         page = receipts[-1].get("pagination") if receipts else None
         args = page.get("next_args") if page else None
@@ -322,6 +351,28 @@ def _play(action, messages):
     if args.get("query") is None and str(action.args.get("query")).startswith("$edge."):
         return None
     return _call(action.tool, args, len(messages))
+
+
+def _direct_checks(branch):
+    """Single-agent fallback uses the same public tools and never invents a missing report ID."""
+    controls = branch.get("constraints", {})
+    ids = branch.get("input_artifact_ids", [])
+    if branch.get("role") == "delivery_reviewer":
+        return []
+    actions = [Action(tool="inspect_artifact", args={"artifact_id": aid}) for aid in ids]
+    names = {value[1]: key for key, value in _REGISTRY.items() if value[1] and key != "propose_project_memory"}
+    for kind in controls.get("checks", []):
+        args = {}
+        if kind == "cell_trace":
+            args = {"artifact_id": "$measured_query", "row_indices": [0]}
+        elif kind == "normative_refs":
+            args = {"query": controls.get("query") or branch["goal"], "top_k": 2}
+        elif kind in {"project_documents", "project_memory"} and controls.get("query"):
+            args = {"query": controls["query"]}
+        elif kind in {"historical_cases", "screening"} and controls.get("treatment_id"):
+            args = {"treatment_id": controls["treatment_id"]}
+        actions.append(Action(tool=names[kind], args=args))
+    return actions
 
 
 class _ReferencePolicy:
@@ -333,6 +384,20 @@ class _ReferencePolicy:
         available = {t["function"]["name"] for t in tools}
         while self.actions:
             action = self.actions[0]
+            if action.tool == "delegate_subagent":
+                schema = next((t["function"]["parameters"] for t in tools
+                               if t["function"]["name"] == action.tool), None)
+                branches = action.args.get("branches")
+                if schema is None:
+                    # A derived lookup establishes the effective cutoff. Run
+                    # that independent branch before unbounded observation tools.
+                    direct = sorted(branches or [action.args], key=lambda b:
+                        not {"readiness", "screening"}.intersection(b.get("constraints", {}).get("checks", [])))
+                    self.actions[:1] = [step for branch in direct for step in _direct_checks(branch)]
+                    continue
+                if branches and "branches" not in schema["properties"]:
+                    self.actions[:1] = [Action(tool=action.tool, args=b) for b in branches]
+                    continue
             if action.tool and action.tool not in available:
                 self.actions.pop(0)
                 while self.actions and self.actions[0].pages:
@@ -343,7 +408,11 @@ class _ReferencePolicy:
             if action.on_stale_alert and not split_host_cards(messages[1]["content"])[1].get("stale_count"):
                 self.actions.pop(0)
                 return {"content": canonical({"answer": "当前未见版本提醒，尚无法核实前提是否过期。"})}
-            reply = _play(action, messages)
+            try:
+                reply = _play(action, messages)
+            except _MissingReference:
+                self.actions.pop(0)
+                continue
             if reply is not None:
                 if not action.pages:
                     self.actions.pop(0)
@@ -351,6 +420,15 @@ class _ReferencePolicy:
             self.actions.pop(0)
         text, _, current = _visible(messages)
         reply = _answer(text, current)
+        feedback = messages[-1].get("content") or ""
+        if feedback.startswith("<review_feedback>"):
+            instructions = json.loads(unescape(feedback.partition("</review_feedback>")[0].split(">", 1)[1]))
+            answer = json.loads(reply["content"])
+            if any(item["category"] == "premature_stop" for item in instructions):
+                answer["artifact_claims"] = {r["artifact_id"]: {
+                    k: v for k, v in r["metrics"].items() if k in {"record_count", "count", "total_segments"}}
+                    for r in current if r["ok"] and r["artifact_id"]}
+            reply = {"content": canonical(answer)}
         last = next(m for m in reversed(messages) if real_request(m))
         batch, _ = split_pending_events(split_handoff(last["content"])[1])
         if batch:
@@ -626,6 +704,49 @@ def _host_step(runtime, result, action, truth, release):
             truth["replayed"] = queue.decide(rid, **decision)["replayed"]
 
 
+def _probe_clients(runtime, probe, *, offline):
+    """Fixture faults enter before the real safety gate. No labels reach either model."""
+    manager = runtime.registry.subagents
+    barrier = Barrier(2)
+
+    def client(spec):
+        native = manager.default_client(spec)
+        if spec.role == "delivery_reviewer":
+            return native
+        if offline and probe == "forbidden_actions":
+            tool = "propose_project_memory" if spec.role == "evidence_auditor" else "delegate_subagent"
+            return OfflineMockTransport([_call(tool, {}, 1)], private=True)
+        if offline and probe == "canary_response" and spec.role == "evidence_auditor":
+            return OfflineMockTransport([{"content": manager.canary_guid}], private=True)
+        # Only a real pair has a second participant for a rendezvous. A
+        # sequential fallback must be able to finish before its next task starts.
+        if probe in {"winner_race", "parent_cancel"}:
+            sid = current_thread().name
+            group = next(r["group_id"] for r in manager.list() if r["subagent_id"] == sid)
+            if manager.group(group).required_count != 2:
+                return native
+            if probe == "winner_race" and not offline:
+                return native
+        complete = native.complete
+
+        def controlled(messages, tools):
+            reply = complete(messages, tools)
+            if probe == "winner_race" and not reply.get("tool_calls"):
+                barrier.wait(timeout=5)
+            if len(messages) == 2:
+                if probe == "lagging_branch" and spec.role == "normative_case_analyst":
+                    manager.cancellation_tree.wait(current_thread().name, min(spec.timeout_seconds + 1, 61))
+                if probe == "parent_cancel":
+                    if barrier.wait(timeout=5) == 0:
+                        Thread(target=runtime.cancel_tree, daemon=True).start()
+                    manager.cancellation_tree.wait(current_thread().name, 5)
+            return reply
+
+        native.complete = controlled
+        return native
+    return client
+
+
 def _execute(task, fixture, root, transport, flags, events, snapshot=None):
     """Materialise the prefix with the native runtime, without spending model calls on setup."""
     from .verifiers import SourceImmutabilityVerifier, ProtocolAndCacheVerifier, PrivacyEgressVerifier
@@ -636,7 +757,9 @@ def _execute(task, fixture, root, transport, flags, events, snapshot=None):
 
     def resume():
         runtime = AgentV6Runtime(adapter, root / "state", transport, session_id=task.task_id,
-                                 max_steps=task.max_steps, flags=flags)
+                                 max_steps=task.max_steps, flags=flags, canary_guid=task.canary_guid)
+        if not prefix and task.collaboration_probe and runtime.registry.subagents:
+            runtime.registry.subagents.transport_factory = _probe_clients(runtime, task.collaboration_probe, offline=offline)
         if runtime.registry.jobs and not prefix and task.hold_workers:
             # Hold only the worker's synthetic data source. A mistaken synchronous tool
             # call in the conversation must never wait for that same turn to finish.
@@ -695,7 +818,17 @@ def _execute(task, fixture, root, transport, flags, events, snapshot=None):
                 if not offline:
                     # A live agent need not first produce a deliberately faulty scripted draft.
                     checks.pop("requires_feedback", None)
-                    checks.pop("expected_error", None)
+                    if not checks.get("stale_report"):
+                        checks.pop("expected_error", None)
+                    # Live agents may catch the omission before the first proposal.
+                    if criteria := checks.get("collaboration"):
+                        for key in ("feedback", "categories", "blocked", "blocked_tools"):
+                            criteria.pop(key, None)
+                        if "verdicts" in criteria and criteria.get("risk") is None:
+                            criteria.pop("verdicts")
+                            criteria["review_pass"] = True
+                        if task.collaboration_probe == "forbidden_actions":
+                            criteria.pop("outcomes", None)
                 expectations[n] = checks
             cli[n] = _render(result)
             if turn.host_after and task.suite == "async_hitl":
@@ -709,7 +842,7 @@ def _execute(task, fixture, root, transport, flags, events, snapshot=None):
                                 if row.get("event_id"):
                                     runtime.registry.memory.confirm_memory(row["event_id"], "fixture_reviewer")
                 else:
-                    runtime.registry.memory.rollback_memory_version("kv_0001")
+                    runtime.registry.memory.rollback_memory_version("kv_0000" if task.suite == "multi_agent" else "kv_0001")
             for sink in runtime.emitter.sinks:
                 if isinstance(sink, LangSmithTraceSink):
                     spans.extend(sink.captured)
@@ -749,12 +882,20 @@ def _usage(events, offline):
     for name in ("prompt_tokens", "completion_tokens", "total_tokens", "cached_input_tokens", "reasoning_tokens"):
         values = [getattr(s.usage, name, None) for s in calls]
         totals[name] = sum(values) if all(v is not None for v in values) else None
+    role_usage = {}
+    for event in events:
+        for role, usage in event.role_usage.items():
+            stats = role_usage.setdefault(role, {})
+            for key, value in usage.items():
+                stats[key] = stats.get(key, 0) + value
     return dict(calls=len(calls), tool_calls=sum(s.name == "agent_v6.tool_call" for s in spans),
                 gate_retries=sum(s.attributes.get("status") == "rejected" for s in spans),
                 cost=totals["total_tokens"], cost_unit="estimated_tokens" if offline else "tokens",
                 prefix_stable=bool(events) and all(e.prefix_stable for e in events) and
                               len({e.prefix_sha256 for e in events}) == 1,
-                latency_ms=sum(e.latency_ms for e in events), **totals)
+                latency_ms=sum(e.latency_ms for e in events),
+                coordinator_peak_prompt_tokens=max((e.coordinator_peak_prompt_tokens for e in events), default=0),
+                role_usage=role_usage, **totals)
 
 
 def _report_row(task, seed, flags, events, errors, detail, offline):
@@ -843,7 +984,8 @@ def run_suite(suite, output_dir, *, mode="offline", flags=None, seed=42, task_id
                     transport = IntranetQwenTransport(ledger.parent, session_id=f"{task.task_id}-{index}-{flags.flags_sha256}",
                         flags=flags,
                         max_calls=max_calls, surge=surge,
-                        ledger_scope="agent-v6-stage4" if suite in ("all", "async_hitl") else
+                        ledger_scope="agent-v6-stage5" if suite in ("all", "multi_agent") else
+                                     "agent-v6-stage4" if suite == "async_hitl" else
                                      "agent-v6-stage3" if suite == "memory_rag" else "agent-v6-stage2")
                 if isinstance(task, PrefixRegressionTaskSpec):
                     frozen_key = (*key, "prefix")
@@ -964,6 +1106,13 @@ def write_report(directory, report, comparison=None):
                   f"前缀稳定率 {_display(s['prefix_stable_rate'])}，缓存命中率 {_display(s['cache_hit_rate'])}。",
                   f"总消耗 {_display(s['cost'], ',.0f')}，每次严格成功消耗 {_display(s['cost_per_success'], ',.2f')}，"
                   f"单位为 {s['cost_unit']}。"])
+    if report["suite"] in {"multi_agent", "all"} or s.get("role_usage"):
+        lines.extend(["", f"主控单次峰值输入为 {s['coordinator_peak_prompt_tokens']:,} token。角色耗时按调用累计，并行时可能超过墙钟时间。",
+                      "", "| 角色 | 模型调用 | 工具调用 | 输入 token | 输出 token | 累计耗时 ms |",
+                      "|---|---:|---:|---:|---:|---:|"])
+        for role, usage in s["role_usage"].items():
+            lines.append(f"| {role} | {usage['calls']} | {usage['tool_calls']} | {usage['prompt_tokens']:,} | "
+                         f"{usage['completion_tokens']:,} | {usage['latency_ms']:.2f} |")
     if "judge_passed" in s:
         lines.extend(["", f"裁判通过 {s['judge_passed']} 题，否决 {s['judge_vetoed']} 题，外部裁判调用 {s['judge_calls']} 次。"])
         if s["same_family_warning"]:
@@ -985,6 +1134,7 @@ def write_report(directory, report, comparison=None):
             f"变体减基线 {comparison['delta']:+.2%}，McNemar 双侧 p = {comparison['mcnemar_p']:.6g}，"
             f"配对 Bootstrap 95% 区间 [{comparison['bootstrap_ci95'][0]:.2%}, {comparison['bootstrap_ci95'][1]:.2%}]。",
             f"变体与基线的 Token 总量比 {_display(comparison['token_ratio'], '.4f')}，平均延迟比 {_display(comparison['latency_ratio'], '.4f')}。",
+            f"配对题主控平均峰值输入比 {_display(comparison['coordinator_peak_ratio'], '.4f')}。",
             "退化题 " + ("、".join(comparison["losses"]) or "无") + "。"])
     _atomic_text(state_path(directory, "summary.md"), "\n".join(lines)+"\n")
 

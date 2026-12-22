@@ -82,7 +82,8 @@ class Delivery(CountClaims):
     answer: str = Field(min_length=1)
     deliverables: list[Literal["inventory", "readiness", "forecast", "plan", "measured_query",
                                "cell_trace", "screening", "normative_refs", "comparison", "project_documents",
-                               "historical_cases", "project_memory", "preflight_audit", "scenario_plan"]] = []
+                               "historical_cases", "project_memory", "preflight_audit", "scenario_plan",
+                               "subagent_report", "review_report"]] = []
     artifact_ids: list[ArtifactID] = []
     job_ids: list[JobID] = []
     plan_level: Literal["L1", "L2", "L3"] | None = None
@@ -196,7 +197,7 @@ def _job_errors(receipts):
 
 
 def has_host_delivery(state, receipts):
-    return bool(state.review_cards or state.job_cards or state.event_receipts or _job_errors(receipts))
+    return bool(state.review_risk or state.review_cards or state.job_cards or state.event_receipts or _job_errors(receipts))
 
 
 def _job_notice(state, receipt):
@@ -235,7 +236,13 @@ def render_host_delivery(state, artifacts, *, answer="", receipts=()):
         meta = artifacts.meta(state.session_id, aid)
         metrics = meta.key_metrics
         fields = (*CountClaims.model_fields, "horizon_years", "budget_yuan", "spend_yuan", "missing", "mean")
-        facts = [f"{key}={metrics[key]}" for key in fields if type(metrics.get(key)) in (float, int)]
+        facts = []
+        for key in fields:
+            value = metrics.get(key)
+            if type(value) in (float, int):
+                facts.append(f"{key}={value}")
+                if key == "conflict_count" and value > 0:
+                    facts.append("存在未决冲突")
         if metrics.get("plan_level") in ("L1", "L2", "L3"):
             facts.append(metrics["plan_level"])
         lines.append("，".join([f"{aid} {meta.artifact_kind} {meta.status}，{meta.row_count} 行", *facts]) + "。")
@@ -248,6 +255,10 @@ def render_host_delivery(state, artifacts, *, answer="", receipts=()):
                     for j in state.job_cards)
             and all(e.kind == "state" and e.event_type != "hitl.historical" for e in state.event_receipts)):
         lines.append(answer)
+    if state.review_risk:
+        reason = {"stagnated": "修订停滞", "limit_reached": "已达两轮审校上限",
+                  "escalate_hitl": "需人工复核", "unverified": "未取得有效审校证据"}[state.review_risk]
+        lines.append(f"独立审校未通过（{reason}）。保留已核验的研究结果，未决风险须人工复核。")
     return "\n".join(lines)
 
 
@@ -325,6 +336,7 @@ class CompletionGate:
         return self.evaluate(content, state)[:3]
 
     def evaluate(self, content, state, *, batch=None, receipts=()) -> tuple[str, str, bool, GateCode | None]:
+        state.validated_artifact_ids = []
         try:
             delivery = Delivery.parse(content)
         except ValidationError as exc:
@@ -367,7 +379,7 @@ class CompletionGate:
         clauses = re.split(r"[，,。！？\n]", answer)
         if not cards and any(_asserts_write(clause) for clause in clauses):
             return "", "只读会话不能声称已执行写入或审批。", False, "authority"
-        refs = set(delivery.artifact_ids) | set(ARTIFACT_REF.findall(answer))
+        refs = set(delivery.artifact_ids) | set(delivery.artifact_claims) | set(ARTIFACT_REF.findall(answer))
         kinds = set(state.required) | set(delivery.deliverables)
         entries = {r.artifact_id: r for r in state.artifact_ledger}
         scenario = "scenario_plan" in kinds or any(a in entries and entries[a].artifact_kind == "scenario_plan"
@@ -410,7 +422,9 @@ class CompletionGate:
             return "", "分版均值声明必须对应已验证的 measured_query 成果。", False, "missing_artifact"
         if (delivery.comparison_mode is not None or delivery.sensitivity is not None) and "comparison" not in kinds:
             return "", "情景对比声明必须对应已验证的 comparison 成果。", False, "missing_artifact"
-        partial = False
+        # Required coverage is a group property, even for implicit or sibling citations.
+        partial = any(r.tool_name == "delegate_subagent" and
+                      any(i.code == "branch_incomplete" for i in r.issues) for r in receipts)
         explicit = refs.copy()
         primary = {}
         for kind in sorted(kinds):
@@ -447,15 +461,19 @@ class CompletionGate:
             for aid in sorted(refs):
                 self.artifacts.read(state.session_id, aid)
                 kind = entries[aid].artifact_kind
+                meta = self.artifacts.meta(state.session_id, aid)
+                # Both implicit and auxiliary engineering artifacts must still
+                # match the live release, including after an in-flight review.
+                if self.validate_knowledge:
+                    partial |= self.validate_knowledge(meta, state.active_scope) == "partial"
+                elif kind in {"subagent_report", "review_report"} or "subagent_binding_digest" in meta.key_metrics:
+                    raise ValueError("缺少报告核验器")
                 if kind in primary or kind in KNOWLEDGE_TIERS:
-                    meta = self.artifacts.meta(state.session_id, aid)
                     if kind != meta.artifact_kind or not supports_delivery(kind, meta.knowledge_kind):
                         return "", "成果证据类型与交付要求不符。", False, "missing_artifact"
                     if kind in KNOWLEDGE_TIERS:
                         if not knowledge_matches(meta, state.active_scope):
                             return "", "知识成果与本轮范围或截止年不符。", False, "missing_artifact"
-                        if self.validate_knowledge:
-                            self.validate_knowledge(meta, state.active_scope)
                 # Auxiliary trials must be intact, but the claim describes the active delivery.
                 if kind in primary and primary[kind] != aid:
                     continue
@@ -489,6 +507,7 @@ class CompletionGate:
                 partial |= entries[aid].status == "partial"
         except (ValueError, OSError):
             return "", "引用的成果缺失或校验失败。", False, "missing_artifact"
+        state.validated_artifact_ids = sorted(refs)
         events = event_receipts(batch, cards)
         if cards or job_cards or events or _job_errors(receipts):
             state.review_cards = cards
@@ -505,6 +524,8 @@ KNOWLEDGE_TIERS = {"project_documents": "project_document", "historical_cases": 
 
 
 def supports_delivery(kind, tier):
+    if {kind, tier} & {"subagent_report", "review_report"}:
+        return kind == tier
     if kind in KNOWLEDGE_TIERS:
         return tier == KNOWLEDGE_TIERS[kind]
     return tier not in {*KNOWLEDGE_TIERS.values(), *KNOWLEDGE_TIERS}
