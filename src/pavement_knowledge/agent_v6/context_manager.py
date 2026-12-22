@@ -1,9 +1,9 @@
 """Bound incoming receipts once. Compaction builds a new view, never rewriting sent bytes."""
 from functools import partial
-from html import escape, unescape
+from html import unescape
 import json
 
-from .schemas import (ARTIFACT_REF, FieldSlice, PaginationInfo, ToolReceipt, canonical, real_request,
+from .schemas import (ARTIFACT_REF, FieldSlice, PaginationInfo, ToolReceipt, canonical, escape_untrusted, real_request,
                       split_handoff, split_host_cards)
 from .feature_flags import FeatureFlags, render_prompt_snapshot
 from .guardrails import KNOWLEDGE_TIERS
@@ -242,10 +242,13 @@ class ContextManager:
         self.count = token_counter or (lambda raw: (len(raw) + 1) // 2)
 
     @staticmethod
-    def user(text, state, *, status=True, memory_card=""):
+    def user(text, state, *, status=True, memory_card="", event_batch=None):
         suffix = "\n" + render_status(state) if status else ""
         prefix = memory_card + "\n" if state.turn == 1 and memory_card else ""
-        return {"role": "user", "content": prefix + f"<user_request>{escape(text)}</user_request>" + suffix}
+        events = event_batch.render() if event_batch else ""
+        body = escape_untrusted(text)
+        return {"role": "user", "content": prefix + f"<user_request>{body}</user_request>"
+                + ("\n" + events if events else "") + suffix}
 
     @staticmethod
     def observations(pairs, state, *, private=False, status=True):

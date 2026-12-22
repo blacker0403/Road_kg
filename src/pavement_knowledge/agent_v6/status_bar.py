@@ -6,11 +6,13 @@ from .guardrails import KNOWLEDGE_TIERS, knowledge_matches, supports_delivery
 from .schemas import SPATIAL, LedgerEntry, ScopeBinding, SessionState
 
 
-def refresh(state: SessionState, artifacts) -> SessionState:
+def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState:
     binding = (state.project_id, state.data_version, state.parameter_version)
     scope = state.active_scope
+    job_digest = scope.with_default_cutoff(latest_year).digest
     ledger = []
     newer = set()
+    job_scopes = {m.key_metrics["job_id"]: m.scope_digest for m in artifacts if "job_id" in m.key_metrics}
     for item in reversed(artifacts):
         if (item.session_id != state.session_id or
                 (item.project_id, item.data_version, item.parameter_version) != binding):
@@ -29,6 +31,11 @@ def refresh(state: SessionState, artifacts) -> SessionState:
                 match &= actual.constraints(kind) == state.scope_for(kind).constraints(kind)
         else:
             match = item.scope_digest == scope.digest
+        if item.tool_name == "submit_background_job":
+            match = item.scope_digest == job_digest
+        parents = item.key_metrics.get("parent_job_ids", ())
+        if parents:
+            match &= all(job_scopes.get(jid) == job_digest for jid in parents)
         status = item.status
         valid = item.row_count > 0 and status in ("complete", "partial") and supports_delivery(kind, item.knowledge_kind)
         metrics = item.key_metrics
@@ -49,7 +56,8 @@ def refresh(state: SessionState, artifacts) -> SessionState:
             summary += f"，有效预测 {metrics.get('valid_values', 0)} 个"
         ledger.append(LedgerEntry(artifact_id=item.artifact_id, artifact_kind=kind,
                                   created_turn=item.created_turn, scope_match=match, status=status,
-                                  row_count=item.row_count, summary=summary, deliverable=match and valid))
+                                  row_count=item.row_count, summary=summary, deliverable=match and valid,
+                                  stale_for_active_scope=bool(item.tool_name == "submit_background_job" or parents) and not match))
     state.artifact_ledger = ledger[::-1]
     state.missing_deliverables = [k for k in state.required if k not in newer]
     return state
@@ -71,11 +79,19 @@ def render_status(state: SessionState) -> str:
     flags += f" need={_short(gaps, 26)}"
     skills = ",".join(s.split("_")[0] for s in state.loaded_skills) or "-"
     parts = [flags, "skills=" + _short(skills, 32)]
+    counts = []
+    if state.active_jobs or state.completed_jobs:
+        counts.append(f"jobs={state.active_jobs}r/{state.completed_jobs}d")
+    if state.pending_hitl:
+        counts.append(f"hitl={state.pending_hitl}p")
+    parts.extend(counts)
     def xml():
         return "<agent_status>" + " ".join(parts) + "</agent_status>"
     if len(xml().encode()) > 220:
         parts = [f"RO {_short(version, 10)} t{state.turn} step={state.step} calls={state.tool_calls}",
-                 f"scope={scope.digest[:8]}@{inherit or 0} need={_short(gaps)} skills={_short(skills)}"]
+                 f"scope={scope.digest[:8]}@{inherit or 0} need={_short(gaps)} skills={_short(skills)}", *counts]
+    if len(xml().encode()) > 220:
+        parts = [f"RO scope={scope.digest[:8]}", *map(_short, counts)]
     details = [f"{k}={escape(str(v))}" for k, v in scope.summary().items()]
     items = [f"{r.artifact_id}:{r.artifact_kind}:{r.status}:{int(r.scope_match)}:{r.row_count}"
              for r in reversed(state.artifact_ledger)]

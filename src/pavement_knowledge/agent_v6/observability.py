@@ -94,7 +94,7 @@ _ENUMS = {
                        "invalid_delivery_json", "horizon_unsupported", "level_mismatch"},
     "artifact_kind": {"forecast", "plan", "readiness", "screening", "comparison", "measured_query",
                       "inventory", "cell_trace", "normative_refs", "project_memory", "project_documents",
-                      "historical_cases"},
+                      "historical_cases", "background_job", "hitl_request", "scenario_plan", "preflight_audit"},
 }
 
 

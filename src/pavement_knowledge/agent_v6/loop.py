@@ -10,13 +10,14 @@ import langsmith
 from .artifact_store import ArtifactStore
 from .context_manager import ContextBudgetError, ContextManager, strip_noise
 from .feature_flags import FeatureFlags
-from .guardrails import CircuitBreaker, CompletionGate, Delivery, continue_forecast, failure, horizon_in, requested
+from .guardrails import (CircuitBreaker, CompletionGate, Delivery, continue_forecast, failure, has_host_delivery,
+                         horizon_in, job_notices, requested)
 from .observability import LangSmithTraceSink, LocalTraceSink, TraceEmitter, TurnRecorder
-from .schemas import SPATIAL, ScopeBinding, SessionState, TurnResult, canonical, split_host_cards
+from .schemas import Commission, SPATIAL, ScopeBinding, SessionState, TurnResult, canonical, split_host_cards
 from .session_store import SessionStore
 from .status_bar import refresh, render_status
 from .tools import ToolRegistry
-from .transport import InferenceError, IntranetQwenTransport, ModelTransport, OfflineMockTransport, wire_bytes
+from .transport import InferenceError, IntranetQwenTransport, ModelTransport, OfflineMockTransport, private_tool_arguments, wire_bytes
 
 
 def _unique(items):
@@ -28,7 +29,7 @@ def _unique(items):
 
 class AgentV6Runtime:
     def __init__(self, adapter, state_dir, transport: ModelTransport, *, session_id="test",
-                 max_steps=8, max_tool_calls_per_turn=12, token_budget=65536,
+                 max_steps=8, max_tool_calls_per_turn=12, token_budget=65536, max_concurrent_jobs=2,
                  flags: FeatureFlags | None = None, emitter: TraceEmitter | None = None):
         if min(max_steps, max_tool_calls_per_turn) <= 0:
             raise ValueError("预算必须为正")
@@ -37,8 +38,10 @@ class AgentV6Runtime:
         self.artifacts = ArtifactStore(state_dir)
         self.flags = flags or FeatureFlags(enable_thinking=getattr(transport, "thinking", True),
                                          enable_parallel_tool_calls=getattr(transport, "parallel_tool_calls", True))
-        self.registry = ToolRegistry(adapter, self.artifacts, session_id, flags=self.flags)
-        self.gate = CompletionGate(self.artifacts, validate_knowledge=self.registry.validate_knowledge)
+        self.registry = ToolRegistry(adapter, self.artifacts, session_id, flags=self.flags,
+                                     max_concurrent_jobs=max_concurrent_jobs)
+        self.gate = CompletionGate(self.artifacts, validate_knowledge=self.registry.validate_knowledge,
+                                   hitl=self.registry.hitl, jobs=self.registry.jobs)
         self.context = ContextManager(token_budget=token_budget, skills=self.registry.skills, flags=self.flags)
         offline = isinstance(transport, OfflineMockTransport)
         binding = self.registry.binding | {"backend": adapter.backend, "offline": offline}
@@ -55,14 +58,28 @@ class AgentV6Runtime:
         self.state = latest.state if latest else SessionState(session_id=session_id, **self.registry.binding)
         self.max_steps, self.max_calls = max_steps, max_tool_calls_per_turn
 
+    def close(self):
+        if self.registry.jobs:
+            self.registry.jobs.close()
+
     def replay(self):
         return self.sessions.replay()
 
     def _refresh(self):
-        refresh(self.state, [a for a in self.artifacts.list(self.state.session_id)
-                             if a.created_turn not in self.interrupted])
+        if self.registry.jobs:
+            jobs = self.registry.jobs.list()
+            self.state.max_concurrent_jobs = self.registry.jobs.limit
+            self.state.active_jobs = sum(j["status"] in ("queued", "running") for j in jobs)
+            self.state.completed_jobs = self.registry.jobs.pending_completions()
+        if self.registry.hitl:
+            pending = [r["request_id"] for r in self.registry.hitl.list(pending_only=True)
+                       if r["thread"] == self.registry.thread and self.registry.hitl.is_current(r)]
+            self.state.pending_hitl = len(pending)
+            self.state.review_request_ids = list(dict.fromkeys(self.state.review_request_ids + pending))
+        refresh(self.state, self.artifacts.committed(self.state.session_id, self.interrupted),
+                latest_year=self.registry.adapter.latest_year)
 
-    def _batch(self, calls, breaker, bound_scope):
+    def _batch(self, calls, breaker, bound_scope, *, inferred=False):
         state = self.state
 
         def execute(item):
@@ -77,6 +94,10 @@ class AgentV6Runtime:
             except (TypeError, ValueError, RecursionError):
                 return breaker.run(name, str(fn.get("arguments")), lambda: failure(
                     name, "invalid_json", "工具参数必须为无重复键的有限 JSON 对象", retryable=True))
+            if state.main_commission and (name in {"submit_background_job", "propose_project_memory"}
+                    or name == "manage_background_job" and isinstance(args, dict) and args.get("action") == "cancel"
+                    or name == "request_human_confirmation" and isinstance(args, dict) and args.get("action") != "status"):
+                return failure(name, "independent_read_only", "并行查询只允许独立读取")
             kind = {"generate_maintenance_plan": "plan", "run_performance_forecast": "forecast"}.get(name)
             return breaker.run(name, args, lambda: self.registry.call(
                 name, args, scope=state.scope_for(kind), turn=state.turn, position=state.tool_calls + index))
@@ -92,7 +113,8 @@ class AgentV6Runtime:
             return receipt
 
         # A draft followed by a read must have the same order on every replay.
-        writes = any(c["function"]["name"] == "propose_project_memory" for c in calls)
+        writes = any(c["function"]["name"] in {"propose_project_memory", "submit_background_job",
+                     "manage_background_job", "request_human_confirmation"} for c in calls)
         if self.flags.enable_parallel_tool_calls and len(calls) > 1 and not writes:
             with ThreadPoolExecutor(max_workers=min(8, len(calls))) as pool:
                 results = list(pool.map(one, enumerate(calls)))
@@ -103,7 +125,32 @@ class AgentV6Runtime:
         for receipt in results:
             if not receipt.ok:
                 continue
-            if receipt.tool_name == "load_skill":
+            if receipt.tool_name == "submit_background_job":
+                job = self.registry.jobs.status(receipt.metrics["job_id"])
+                actual = ScopeBinding.model_validate_json(job["scope"])
+                kind = {"full_forecast": "forecast", "multi_scenario_plan": "plan"}.get(job["job_type"])
+                expected = state.active_scope
+                if bound_scope and any(getattr(actual, k) != v for k, v in bound_scope.items()):
+                    continue
+                if inferred and kind in state.required:
+                    scenarios = json.loads(job["scenarios"]) or ["quality", "economy"]
+                    if (actual.horizon_years != (state.requested_horizon or expected.horizon_years)
+                            or actual.metric != expected.metric
+                            or any(getattr(actual, k) != getattr(expected, k) for k in SPATIAL)
+                            or expected.commission()["origin"] not in (None, actual.commission()["origin"])
+                            or expected.budget_yuan not in (None, actual.budget_yuan)
+                            or kind == "plan" and expected.strategy and expected.strategy not in scenarios):
+                        continue
+                    state.required.remove(kind)
+                    state.required_job_ids.append(job["job_id"])
+                state.active_scope = actual
+                if job["job_type"] == "full_forecast":
+                    state.active_scopes["forecast"] = actual
+            elif receipt.tool_name == "request_human_confirmation":
+                rid = receipt.metrics["request_id"]
+                if rid not in state.review_request_ids:
+                    state.review_request_ids.append(rid)
+            elif receipt.tool_name == "load_skill":
                 state.loaded_skills = sorted(set(state.loaded_skills) | {receipt.metrics["skill_id"]})
             elif receipt.tool_name in {"query_measured_records", "run_performance_forecast", "generate_maintenance_plan",
                                        "screen_treatments_and_voi", "assess_planning_readiness", "inspect_project_inventory"}:
@@ -162,8 +209,9 @@ class AgentV6Runtime:
         self.sessions.checkpoint(result, clean)
         return result
 
-    def run_turn(self, text, *, scope=None, required=None, requested_horizon=None):
-        return self._invoke(text, scope=scope, required=required, requested_horizon=requested_horizon)
+    def run_turn(self, text, *, scope=None, required=None, requested_horizon=None, interrupt=False, independent_read=False):
+        return self._invoke(text, scope=scope, required=required, requested_horizon=requested_horizon,
+                            interrupt=interrupt, independent_read=independent_read)
 
     def step_prefix(self, text, *, prefix=(), scope=None, required=None, requested_horizon=None,
                     freeze=False, frozen=None):
@@ -172,7 +220,13 @@ class AgentV6Runtime:
                             requested_horizon=requested_horizon, freeze=freeze, frozen=frozen)
 
     def _invoke(self, text, **kwargs):
-        with langsmith.tracing_context(enabled=False, parent=False):
+        with self.sessions.writer(), langsmith.tracing_context(enabled=False, parent=False):
+            # An instance may have been constructed before a peer committed or died mid-turn.
+            latest, messages = self.sessions.latest()
+            self.interrupted = set(self.sessions.interrupted_turns())
+            if latest or self.interrupted:
+                self.state = latest.state if latest else SessionState(session_id=self.sessions.sid, **self.registry.binding)
+                self.messages = messages or [self.context.system]
             if self.flags != self.context.flags or self.flags.flags_sha256 != self.sessions.snapshot["flags_sha256"]:
                 raise ValueError("禁止中途替换会话特性，请使用独立会话")
             if isinstance(self.transport, (OfflineMockTransport, IntranetQwenTransport)):
@@ -192,7 +246,9 @@ class AgentV6Runtime:
                     except Exception:
                         self.last_telemetry.warnings.append("local_trace_unavailable")
 
-    def _run_turn(self, text, *, scope, required, requested_horizon, prefix=None, freeze=False, frozen=None):
+    def _run_turn(self, text, *, scope, required, requested_horizon, prefix=None, freeze=False, frozen=None,
+                  interrupt=False, independent_read=False):
+        event_batch = None
         prior = self.state
         clean = self.messages
         if frozen is not None:
@@ -215,18 +271,27 @@ class AgentV6Runtime:
                            if m["role"] in {"tool", "user"} else m for m in pending]
         else:
             needs = requested(text) if required is None else required
+            main = prior.main_commission or Commission(turn=prior.turn, active_scope=prior.active_scope,
+                                                       active_scopes=prior.active_scopes)
             if scope is None and any(word in text for word in ("全部路段", "所有路段", "全路段")):
                 scope = {"all_segments": True}
                 if (not needs and required is None and continue_forecast(text)
                         and any(r.artifact_kind == "forecast" for r in prior.artifact_ledger)):
                     needs = ["forecast"]
-                    requested_horizon = requested_horizon or horizon_in(text) or prior.scope_for("forecast").horizon_years
+                    previous = main.active_scopes.get("forecast", main.active_scope)
+                    requested_horizon = requested_horizon or horizon_in(text) or previous.horizon_years
             if requested_horizon is None and set(needs).intersection({"forecast", "plan"}):
                 requested_horizon = horizon_in(text)
-            active = prior.active_scope.merge(scope, inherited_from_turn=None if scope else prior.turn or None)
+            patch = dict(scope or {})
+            options = {k: patch.pop(k) for k in ("budget_yuan", "strategy", "horizon_years", "decay_model") if k in patch}
+            active = main.active_scope.merge(patch, **options, inherited_from_turn=None if scope else main.turn or None)
+            if self.registry.jobs:
+                self.last_route = self.registry.jobs.safe_point(active_scope=active if scope and not independent_read else None,
+                    interrupt=interrupt, independent_read=independent_read)
             self.state = state = SessionState(session_id=prior.session_id, **self.registry.binding,
                 turn=max(prior.turn, max(self.interrupted, default=0)) + 1, active_scope=active,
-                active_scopes=prior.active_scopes, loaded_skills=prior.loaded_skills,
+                active_scopes=main.active_scopes, loaded_skills=prior.loaded_skills,
+                main_commission=main if independent_read and not interrupt else None,
                 required=needs, requested_horizon=requested_horizon,
                 max_steps=self.max_steps, max_tool_calls_per_turn=self.max_calls)
             self._refresh()
@@ -234,7 +299,18 @@ class AgentV6Runtime:
             if state.turn == 1 and self.flags.enable_project_memory and self.flags.enable_memory_summary_card:
                 memory_card = self.registry.memory.state().render_l0_card(
                     scope=active.summary(), as_of_year=active.as_of_year or active.year)
-            pending = [*clean, self.context.user(text, state, memory_card=memory_card)]
+            if not freeze:
+                event_batch = self.registry.bus.prepare(self.registry.thread, limit=32)
+                if event_batch.statuses:
+                    state.dispatched_at = event_batch.dispatched_at
+                if self.registry.hitl:
+                    queue = self.registry.hitl
+                    event_batch = queue.project_batch(event_batch)
+                    existing = [rid for rid in prior.review_request_ids if queue.is_current(queue.get(rid))]
+                    notified = [e.correlation for e in event_batch.events
+                                if e.event_type in {"hitl.decision", "hitl.expired"}]
+                    state.review_request_ids = list(dict.fromkeys(existing + state.review_request_ids + notified))
+            pending = [*clean, self.context.user(text, state, memory_card=memory_card, event_batch=event_batch)]
         self.recorder = TurnRecorder(state, self.registry.adapter.backend, self.context.prompt_snapshot)
         if isinstance(self.transport, IntranetQwenTransport):
             self.transport.turn_index = state.turn
@@ -284,6 +360,8 @@ class AgentV6Runtime:
             if not replaying:
                 self.recorder.span("llm_call", state.step, started, status="ok",
                                    usage=getattr(self.transport, "last_usage", None))
+            if private_tool_arguments(reply):
+                return self._blocked(prior, clean)
             try:
                 self.transport.check_egress([reply])
             except InferenceError:
@@ -307,7 +385,7 @@ class AgentV6Runtime:
                 if frozen is not None:
                     # The target is the decision itself. No result from its tools is available for grading.
                     break
-                batch, observations = self._batch(calls, breaker, scope)
+                batch, observations = self._batch(calls, breaker, scope, inferred=required is None)
                 try:
                     self.transport.check_egress(observations)
                 except InferenceError:
@@ -320,7 +398,7 @@ class AgentV6Runtime:
             started = perf_counter()
             content = reply.get("content") or ""
             if self.flags.enable_completion_gate:
-                answer, rejection, partial, code = self.gate.evaluate(content, state)
+                answer, rejection, partial, code = self.gate.evaluate(content, state, batch=event_batch, receipts=receipts)
             else:
                 try:
                     answer = Delivery.parse(content).answer
@@ -332,7 +410,16 @@ class AgentV6Runtime:
                 status="disabled" if not self.flags.enable_completion_gate else "rejected" if rejection else "accepted",
                 rejection_code=code)
             if not rejection:
-                self.messages = [*candidate, reply]
+                # The raw response is already in the audit log. This is the first encoding
+                # of the accepted answer for a future request. Never edit previously sent bytes.
+                if not self.flags.enable_completion_gate and event_batch:
+                    from .guardrails import event_receipts
+                    state.event_receipts = event_receipts(event_batch, [])
+                    if state.event_receipts:
+                        answer = "\n".join([*(e.text for e in state.event_receipts), answer])
+                accepted = ({"role": "assistant", "content": answer}
+                            if has_host_delivery(state, receipts) else reply)
+                self.messages = [*candidate, accepted]
                 status = "partial" if partial else "complete"
                 break
             codes.append(code)
@@ -346,8 +433,9 @@ class AgentV6Runtime:
             missing = "、".join(state.missing_deliverables)
             reason = rejections[-1] if rejections else "单步决策已记录" if prefix is not None else "已达本轮步数上限"
             answer = f"本轮未完成交付。{reason}" + (f" 仍缺 {missing}。" if missing else "")
+            answer = "\n".join([answer, *job_notices(state, receipts)])
             self.messages = [*pending, {"role": "assistant", "content": answer}]
         result = TurnResult(answer=answer, delivery_status=status, state=state,
                             receipts=receipts, gate_failures=rejections, gate_codes=codes)
-        self.sessions.checkpoint(result, self.messages)
+        self.sessions.checkpoint(result, self.messages, batch=event_batch if status != "incomplete" else None)
         return result

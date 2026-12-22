@@ -1,6 +1,7 @@
 """Versioned, tenant-bound premises. Only host governance can change effective knowledge."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
@@ -15,11 +16,11 @@ from uuid import uuid4
 
 from pydantic import ConfigDict, Field, model_validator
 
-from .artifact_store import connect, session_key, state_path
+from .artifact_store import connect, new_reference, session_key, state_path
 from .domain_adapter import DomainResult
 from .guardrails import untrusted_source
 from .schemas import ArtifactID, SPATIAL, Strict, Text, canonical
-from .transport import _measurement_table, _pasted_table, private_payload, public_knowledge_value
+from .transport import _private_ingress, public_knowledge_value
 
 
 Kind = Literal["custom_unit_price", "annual_budget_cap", "performance_target",
@@ -289,22 +290,13 @@ class ProjectState:
         return _atomic_export(path, "\n".join(lines) + "\n")
 
 
-_LOCAL_PATH = re.compile(
-    r"(?:^|[\s'\"(\[（：:])(?:/(?:opt|etc|tmp|var|usr|home|Users|private|data|mnt|Volumes)/[^\s'\"<>]+"
-    r"|[A-Za-z]:\\[^\s'\"<>]+"
-    r"|(?:/[A-Za-z0-9._-]+){2,}\.(?:md|txt|csv|xlsx|xls|pdf|docx|json|jsonl|sqlite3?|db|parquet|py|yaml|yml|log))",
-    re.I,
-)
-
-
 def check_ingress(value):
-    if private_payload(value) or _measurement_table(value):
-        raise ValueError("privacy_rejected")
-    if isinstance(value, str) and (_pasted_table(value) or _LOCAL_PATH.search(value)):
-        raise ValueError("privacy_rejected")
-    if isinstance(value, (dict, list)):
-        for part in value.values() if isinstance(value, dict) else value:
-            check_ingress(part)
+    try:
+        if not _private_ingress(value):
+            return
+    except RecursionError:
+        pass
+    raise ValueError("privacy_rejected")
 
 
 def _terms(text):
@@ -350,6 +342,7 @@ class ProjectMemoryStore:
         self.tenant = (backend, project_id)
         self.versions = (data_version, parameter_version)
         self.artifacts = artifacts
+        self.current_versions = None
         with connect(self.path) as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS memory_events (
@@ -409,12 +402,13 @@ class ProjectMemoryStore:
             self._rebuild_all(db)
             self._markdown(db, self._load(db))
 
-    def _append(self, db, event):
+    def _append(self, db, event, *, export=True):
         db.execute("INSERT INTO memory_events(backend,project_id,event_id,event_json) VALUES(?,?,?,?)",
                    (*self.tenant, event["event_id"], canonical(event)))
         state = self._load(db)
         self._index(db, self.tenant, state)
-        self._markdown(db, state)
+        if export:
+            self._markdown(db, state)
         return state
 
     def propose_project_memory(self, *, source_session_id, source_turn, **fields):
@@ -433,7 +427,7 @@ class ProjectMemoryStore:
         with connect(self.path) as db:
             db.execute("BEGIN IMMEDIATE")
             version = self._load(db).knowledge_version
-            record = MemoryEvent(**proposal.model_dump(), event_id="mem_" + uuid4().hex,
+            record = MemoryEvent(**proposal.model_dump(), event_id=new_reference("mem"),
                                  backend=self.tenant[0], project_id=self.tenant[1], data_version=self.versions[0],
                                  parameter_version=self.versions[1], source_session_id=sid, source_turn=source_turn,
                                  knowledge_version=version)
@@ -441,12 +435,26 @@ class ProjectMemoryStore:
                                   record=record.model_dump()))
             return record
 
-    def _govern(self, operation, *, target=None, replacement=None, target_version=None, **audit):
+    def _govern(self, operation, *, target=None, replacement=None, target_version=None, _db=None, **audit):
         check_ingress(audit)
         if any(not isinstance(v, str) or not v.strip() or len(v) > 240 for v in audit.values()):
             raise ValueError("请提供有效的审核信息")
-        with connect(self.path) as db:
-            db.execute("BEGIN IMMEDIATE")
+        with (connect(self.path) if _db is None else nullcontext(_db)) as db:
+            if _db is None:
+                db.execute("BEGIN IMMEDIATE")
+                # A card creator needs this same memory lock. Check for the event store under
+                # the lock, then let the shared host transaction re-read both ledgers.
+                if operation in ("confirm", "reject") and state_path(self.path.parent, "v6_events.sqlite3").is_file():
+                    db.rollback()
+                    from .hitl_queue import HitlQueue
+                    queue = HitlQueue(self.path.parent, backend=self.tenant[0], project_id=self.tenant[1],
+                        data_version=self.versions[0], parameter_version=self.versions[1], memory=self,
+                        current_versions=self.current_versions)
+                    decision = queue.govern_memory(target, action="approve" if operation == "confirm" else "reject",
+                        reviewer=audit.get("reviewer", "host"), reason=audit.get("reason", ""))
+                    if decision and decision["timeout"]:
+                        raise ValueError("关联确认请求已过期")
+                    return self.state()
             state = self._load(db)
             records = {e.event_id: e for e in state.records}
 
@@ -489,13 +497,13 @@ class ProjectMemoryStore:
                          project_id=self.tenant[1], changes=changes, knowledge_version=version, **audit)
             if target_version:
                 event["target_version"] = target_version
-            return self._append(db, event)
+            return self._append(db, event, export=_db is None)
 
-    def confirm_memory(self, event_id, reviewer):
-        return self._govern("confirm", target=event_id, reviewer=reviewer)
+    def confirm_memory(self, event_id, reviewer, *, _db=None):
+        return self._govern("confirm", target=event_id, reviewer=reviewer, _db=_db)
 
-    def reject_memory(self, event_id, reason):
-        return self._govern("reject", target=event_id, reason=reason)
+    def reject_memory(self, event_id, reason, *, _db=None):
+        return self._govern("reject", target=event_id, reason=reason, _db=_db)
 
     def supersede_memory(self, old_id, new_id):
         return self._govern("supersede", target=old_id, replacement=new_id)

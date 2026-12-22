@@ -3,16 +3,17 @@ from collections import Counter
 from html import escape
 import re
 from threading import Lock
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import Field, ValidationError
 
-from .schemas import ARTIFACT_REF, SPATIAL, ArtifactID, GateCode, Strict, ToolError, ToolReceipt, canonical
+from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, EventReceipt, GateCode, JobCard, JobID, RequestID, ReviewCard, Strict,
+                      ToolError, ToolReceipt, canonical, escape_untrusted)
 
 
 def untrusted_source(text, source_id, kind):
     return (f'<untrusted_source source_id="{escape(str(source_id))}" kind="{escape(str(kind))}">'
-            f'{escape(str(text))}</untrusted_source>')
+            f'{escape_untrusted(text)}</untrusted_source>')
 
 
 def failure(name, code, message, *, retryable=False):
@@ -45,16 +46,50 @@ class CircuitBreaker:
             return receipt
 
 
-class Delivery(Strict):
+class CountClaims(Strict):
+    """Optional public totals. A multi-artifact answer can bind each metric separately."""
+    count: int | None = Field(None, ge=0)
+    valid_values: int | None = Field(None, ge=0)
+    total_segments: int | None = Field(None, ge=0)
+    row_count: int | None = Field(None, ge=0)
+    verified_count: int | None = Field(None, ge=0)
+    scenario_count: int | None = Field(None, ge=0)
+    forecastable_segments: int | None = Field(None, ge=0)
+    candidate_count: int | None = Field(None, ge=0)
+    l1_only_count: int | None = Field(None, ge=0)
+    strategy_mismatch_count: int | None = Field(None, ge=0)
+    memory_conflict_count: int | None = Field(None, ge=0)
+    record_count: int | None = Field(None, ge=0)
+    missing_count: int | None = Field(None, ge=0)
+    raw_observed_count: int | None = Field(None, ge=0)
+    confirmed_count: int | None = Field(None, ge=0)
+    proposed_count: int | None = Field(None, ge=0)
+    conflict_count: int | None = Field(None, ge=0)
+    stale_count: int | None = Field(None, ge=0)
+    demand_count: int | None = Field(None, ge=0)
+    monitored_count: int | None = Field(None, ge=0)
+    eligible_count: int | None = Field(None, ge=0)
+    reranked_count: int | None = Field(None, ge=0)
+    parent_corridor_count: int | None = Field(None, ge=0)
+    unit_subcase_count: int | None = Field(None, ge=0)
+    delta_available_count: int | None = Field(None, ge=0)
+    excluded_route_count: int | None = Field(None, ge=0)
+    excluded_block_count: int | None = Field(None, ge=0)
+
+
+class Delivery(CountClaims):
+    artifact_claims: dict[ArtifactID, CountClaims] = {}
     answer: str = Field(min_length=1)
     deliverables: list[Literal["inventory", "readiness", "forecast", "plan", "measured_query",
                                "cell_trace", "screening", "normative_refs", "comparison", "project_documents",
-                               "historical_cases", "project_memory"]] = []
+                               "historical_cases", "project_memory", "preflight_audit", "scenario_plan"]] = []
     artifact_ids: list[ArtifactID] = []
+    job_ids: list[JobID] = []
     plan_level: Literal["L1", "L2", "L3"] | None = None
     horizon_years: int | None = Field(None, ge=1, le=5)
     operation: Literal["read_only"] = "read_only"
-    approval_status: Literal["unconfirmed"] | None = None
+    approval_status: Literal["unconfirmed", "pending", "approved", "rejected", "expired", "input_received"] | None = None
+    hitl_request_id: RequestID | None = None
     field_meanings: dict[Literal["start_m"], Literal["start_stake_m"]] = {}
     score_version_means: dict[str, float] | None = None
     budget_yuan: float | None = Field(None, ge=0)
@@ -111,16 +146,185 @@ def _asserts_write(clause):
     return False
 
 
+def render_review_answer(cards, artifact_ids=(), job_ids=()):
+    """Only host fields can state a human outcome. Never splice in model or reviewer prose."""
+    labels = {"pending": "待人工复核", "approved": "人工复核通过，仅对本项有效",
+              "rejected": "人工复核未通过", "input_received": "已收到补充输入，未授予审批权限",
+              "expired": "请求已超时，未获确认"}
+    lines = []
+    for card in cards:
+        text = labels[card.status]
+        if card.status == "expired":
+            text += "，仅保留 L1 初筛" if card.fallback_policy == "hold_l1_only" else "，暂停依赖步骤"
+        lines.append(f"{card.request_id} {text}。")
+    if artifact_ids:
+        lines.append("可核对的成果为 " + "、".join(sorted(artifact_ids)) + "。")
+    if job_ids:
+        lines.append("后台作业编号为 " + "、".join(sorted(job_ids)) + "。")
+    return "\n".join(lines)
+
+
+def event_receipts(batch, cards):
+    """Bind each projected event to one final line, preserving the original inbox order."""
+    if not batch:
+        return []
+    reviews = {card.request_id: card for card in cards}
+    receipts = []
+    for index, event in enumerate(batch.events, 1):
+        if event.event_type in ("hitl.decision", "hitl.expired"):
+            card = reviews.get(event.correlation)
+            text = render_review_answer([card]) if card else f"{event.correlation} 复核通知，请查询宿主。"
+        elif event.kind == "state":
+            progress = event.payload.get("progress")
+            label = event.payload.get("message") or event.payload.get("summary") or event.event_type
+            text = f"[状态 {index}/{len(batch.events)}] {event.correlation} {event.event_type} {canonical(label)}"
+            if progress is not None:
+                text += f" {progress}%"
+        else:
+            value = event.payload.get("message") or event.payload.get("summary") or canonical(event.payload)
+            text = f"[通知 {index}/{len(batch.events)}] {canonical(value)}"
+        receipts.append(EventReceipt(event_id=event.event_id, kind=event.kind, event_type=event.event_type, text=text))
+    return receipts
+
+
+JobErrorCode = Literal["job_quota_exceeded", "stale_job_result", "cancelled_job_result"]
+JOB_ERRORS = get_args(JobErrorCode)
+
+
+def _job_errors(receipts):
+    return [r for r in receipts if not r.ok and r.error and r.error.code in JOB_ERRORS]
+
+
+def has_host_delivery(state, receipts):
+    return bool(state.review_cards or state.job_cards or state.event_receipts or _job_errors(receipts))
+
+
+def _job_notice(state, receipt):
+    """Only host error codes and numeric commission fields enter a restriction notice."""
+    code = receipt.error.code
+    if code == "job_quota_exceeded":
+        return f"{code}：已达并发上限 {state.max_concurrent_jobs}，本次提交被拒绝。"
+    if code == "cancelled_job_result":
+        return f"{code}：作业已取消，禁止交付。"
+    prior, current = receipt.metrics.get("budget_yuan"), state.active_scope.budget_yuan
+    change = ""
+    if type(prior) in (int, float) and current is not None and prior != current:
+        change = f"预算已从 {str(prior).removesuffix('.0')} 元调整为 {str(current).removesuffix('.0')} 元，"
+    return f"{code}：{change}旧作业与当前范围或预算不符，过期结果不予交付。"
+
+
+def job_notices(state, receipts):
+    return list(dict.fromkeys(_job_notice(state, r) for r in _job_errors(receipts)))
+
+
+def render_host_delivery(state, artifacts, *, answer="", receipts=()):
+    """Keep the ordered event prefix and authoritative restrictions ahead of any analysis."""
+    lines = [receipt.text for receipt in state.event_receipts]
+    for card in state.review_cards:
+        text = render_review_answer([card])
+        if text not in lines:
+            lines.append(text)
+    for job in state.job_cards:
+        restriction = "，已取消，禁止交付" if job.status == "cancelled" else ""
+        if job.stale_for_active_scope:
+            restriction += "，与当前范围不符，过期结果不予交付"
+        lines.append(f"{job.job_id} {job.status}，进度 {job.progress}%{restriction}。")
+    notices = job_notices(state, receipts)
+    lines.extend(notices)
+    for aid in state.rendered_artifact_ids:
+        meta = artifacts.meta(state.session_id, aid)
+        metrics = meta.key_metrics
+        fields = (*CountClaims.model_fields, "horizon_years", "budget_yuan", "spend_yuan", "missing", "mean")
+        facts = [f"{key}={metrics[key]}" for key in fields if type(metrics.get(key)) in (float, int)]
+        if metrics.get("plan_level") in ("L1", "L2", "L3"):
+            facts.append(metrics["plan_level"])
+        lines.append("，".join([f"{aid} {meta.artifact_kind} {meta.status}，{meta.row_count} 行", *facts]) + "。")
+    # A fast worker can finish after the model saw its queued receipt. Do not repeat
+    # superseded progress. A later result receipt in the same turn restores parity.
+    observed = {r.metrics["job_id"]: r.metrics["status"] for r in receipts
+                if r.artifact_kind == "background_job" and "job_id" in r.metrics and "status" in r.metrics}
+    if (answer and not notices and not state.review_cards
+            and all(observed.get(j.job_id, j.status) == j.status == "completed" and not j.stale_for_active_scope
+                    for j in state.job_cards)
+            and all(e.kind == "state" and e.event_type != "hitl.historical" for e in state.event_receipts)):
+        lines.append(answer)
+    return "\n".join(lines)
+
+
 class CompletionGate:
-    def __init__(self, artifacts, *, validate_knowledge=None):
+    def __init__(self, artifacts, *, validate_knowledge=None, hitl=None, jobs=None):
+        self.hitl, self.jobs = hitl, jobs
         self.artifacts = artifacts
         self.validate_knowledge = validate_knowledge
+
+    def _reviews(self, delivery, state, batch):
+        ids = list(getattr(state, "review_request_ids", ()))
+        if delivery.hitl_request_id:
+            ids.append(delivery.hitl_request_id)
+        ids.extend(re.findall(r"(?<![a-zA-Z0-9_])hitl_[0-9a-f]{32}(?![a-zA-Z0-9_])", delivery.answer))
+        explicit = delivery.approval_status not in (None, "unconfirmed")
+        if explicit and not delivery.hitl_request_id:
+            raise ValueError
+        historical = {e.correlation for e in batch.events if e.event_type == "hitl.historical"} if batch else set()
+        cards = []
+        for rid in dict.fromkeys(ids):
+            if rid in historical and not explicit:
+                continue
+            if not self.hitl or self.hitl.tenant[1] != state.project_id:
+                raise ValueError
+            record = self.hitl.get(rid)
+            if ((record["data_version"], record["parameter_version"]) != (state.data_version, state.parameter_version)
+                    or explicit and rid == delivery.hitl_request_id and record["status"] != delivery.approval_status
+                    or record["status"] == "approved" and
+                    (not record["approved"] or not record["source"]["verified"]
+                     or not self.hitl.is_current(record))):
+                raise ValueError
+            cards.append(ReviewCard(**{k: record[k] for k in ReviewCard.model_fields}))
+        return cards
+
+    def _job_issue(self, state, aid):
+        from .async_jobs import job_lineage, validate_job_artifact
+        try:
+            meta = self.artifacts.meta(state.session_id, aid)
+            active = state.active_scope
+            if self.jobs and job_lineage(meta):
+                self.jobs._check_binding()
+                active = self.jobs.effective_scope(active)
+            validate_job_artifact(self.artifacts, meta, active, require_retrieval=True)
+        except (ValueError, OSError) as exc:
+            if str(exc) == "job_result_not_retrieved":
+                return '请先用 manage_background_job 的 action="result" 取回作业成果。'
+            if str(exc) == "stale_job_result":
+                return ("stale_job_result：请勿在答复或 artifact_ids 中引用过期成果 ID（art_...）；"
+                        "说明旧作业失效时仅引用 job_id 并保持 deliverables 和 artifact_ids 为空。")
+            return "cancelled_job_result" if str(exc) == "cancelled_job_result" else "成果不存在或校验失败"
+        return ""
+
+    def _timeout_issue(self, delivery, state, refs, kinds):
+        if not self.hitl:
+            return None
+        plans = [r for r in state.artifact_ledger if r.artifact_kind in ("plan", "scenario_plan")
+                 and r.artifact_id in refs]
+        if not plans and not kinds.intersection({"plan", "scenario_plan"}):
+            return None
+        for request in self.hitl.expired_dependencies(state.active_scope, refs):
+            if request["fallback_policy"] == "pause_dependent_steps":
+                return "", "补参超时，暂停依赖该请求的方案交付。", False, "authority"
+            elevated = delivery.plan_level in {"L2", "L3"} or delivery.spend_yuan is not None
+            for item in plans:
+                metrics = self.artifacts.meta(state.session_id, item.artifact_id).key_metrics
+                scenarios = metrics.get("scenarios") if item.artifact_kind == "scenario_plan" else [metrics]
+                elevated |= not scenarios or any(r.get("plan_level") != "L1" or (r.get("spend_yuan") or 0) > 0
+                                                 for r in scenarios)
+            if elevated:
+                return "", "确认超时，仅可保留 L1 初筛。", False, "level_mismatch"
+        return None
 
     def check(self, content, state):
         """Return (accepted text, rejection reason, partial). Never trust a model's status."""
         return self.evaluate(content, state)[:3]
 
-    def evaluate(self, content, state) -> tuple[str, str, bool, GateCode | None]:
+    def evaluate(self, content, state, *, batch=None, receipts=()) -> tuple[str, str, bool, GateCode | None]:
         try:
             delivery = Delivery.parse(content)
         except ValidationError as exc:
@@ -130,14 +334,46 @@ class CompletionGate:
                 return "", "交付结构无效，操作仅限 read_only。", False, "authority"
             reason = "; ".join(".".join(map(str, e["loc"])) + " " + e["msg"] for e in errors[:3])
             return "", f"交付 JSON 格式无效（{reason}）；deliverables 与 artifact_ids 须为字符串数组。", False, "invalid_delivery_json"
+        try:
+            cards = self._reviews(delivery, state, batch)
+        except ValueError:
+            return "", "人工确认状态与宿主记录不符。", False, "authority"
         answer = delivery.answer
+        handles = set(re.findall(r"(?<![a-zA-Z0-9_])job_[a-f0-9]{32}(?![a-zA-Z0-9_])", answer))
+        required_handles = set(getattr(state, "required_job_ids", ()))
+        cited_handles = handles | set(delivery.job_ids)
+        if not required_handles <= cited_handles:
+            return "", "请明确返回本轮已受理的作业编号，等待完成通知。", False, "missing_artifact"
+        # The model may omit a handle on a failed retrieval or cancellation. The host still
+        # owns the terminal state. These implicit cards cannot satisfy required_handles.
+        cited_handles.update(r.metrics["job_id"] for r in receipts
+                             if r.artifact_kind == "background_job" and r.metrics.get("job_id"))
+        if batch and self.jobs:
+            notified = {e.correlation for e in batch.events if e.event_type.startswith("job.")}
+            if notified:
+                cited_handles.update(r["job_id"] for r in self.jobs.list() if r["job_id"] in notified)
+        job_cards = []
+        for jid in sorted(cited_handles):
+            try:
+                if (not self.jobs or self.jobs.session_id != state.session_id
+                        or any(getattr(state, k) != v for k, v in self.jobs.binding.items())):
+                    raise ValueError
+                self.jobs._check_binding()
+                row = self.jobs.status(jid)
+                job_cards.append(JobCard(job_id=jid, status=row["status"], progress=row["progress"],
+                                         stale_for_active_scope=self.jobs.is_stale(row, state.active_scope)))
+            except ValueError:
+                return "", "作业编号与当前会话或版本不符。", False, "missing_artifact"
         clauses = re.split(r"[，,。！？\n]", answer)
-        if any(_asserts_write(clause) for clause in clauses):
+        if not cards and any(_asserts_write(clause) for clause in clauses):
             return "", "只读会话不能声称已执行写入或审批。", False, "authority"
         refs = set(delivery.artifact_ids) | set(ARTIFACT_REF.findall(answer))
         kinds = set(state.required) | set(delivery.deliverables)
-        if delivery.plan_level in {"L2", "L3"}:
-            kinds.add("plan")
+        entries = {r.artifact_id: r for r in state.artifact_ledger}
+        scenario = "scenario_plan" in kinds or any(a in entries and entries[a].artifact_kind == "scenario_plan"
+                                                    for a in refs)
+        if delivery.plan_level in {"L2", "L3"} or scenario and delivery.plan_level:
+            kinds.add("scenario_plan" if scenario else "plan")
         requires_design = False
         claimed_years = delivery.horizon_years
         # Plain chat compatibility. Do not infer delivery across separate clauses
@@ -147,23 +383,28 @@ class CompletionGate:
                 if "预测" in clause and "评估" not in clause:
                     kinds.add("forecast")
                 if "方案" in clause:
-                    kinds.add("plan")
+                    kinds.add("scenario_plan" if scenario else "plan")
                     requires_design |= "施工" in clause or delivery.plan_level is None
                 if "预测" in clause or "方案" in clause:
                     stated = horizon_in(clause)
                     if stated and claimed_years and stated != claimed_years:
                         return "", "答复与结构化交付年限不符。", False, "horizon_unsupported"
                     claimed_years = claimed_years or stated
-        entries = {r.artifact_id: r for r in state.artifact_ledger}
         if not refs <= entries.keys():
             return "", "引用了当前会话不存在的成果。", False, "missing_artifact"
-        if claimed_years and not kinds.intersection({"forecast", "plan"}):
-            kinds.update(entries[aid].artifact_kind for aid in refs if entries[aid].artifact_kind in {"forecast", "plan"})
-            if not kinds.intersection({"forecast", "plan"}):
+        for aid in refs:
+            if reason := self._job_issue(state, aid):
+                return "", reason, False, "missing_artifact"
+        if issue := self._timeout_issue(delivery, state, refs, kinds):
+            return issue
+        timed = {"forecast", "plan", "scenario_plan"}
+        if claimed_years and not kinds.intersection(timed):
+            kinds.update(entries[aid].artifact_kind for aid in refs if entries[aid].artifact_kind in timed)
+            if not kinds.intersection(timed):
                 return "", "请为交付年限指定预测或方案成果。", False, "missing_artifact"
         if any(v is not None for v in (delivery.budget_yuan, delivery.strategy, delivery.spend_yuan)) and "plan" not in kinds:
             return "", "预算、策略或支出声明必须对应已验证的 plan 成果。", False, "missing_artifact"
-        if delivery.plan_level == "L1" and not kinds.intersection({"plan", "readiness", "screening"}):
+        if delivery.plan_level == "L1" and not kinds.intersection({"plan", "scenario_plan", "readiness", "screening"}):
             return "", "方案层级声明必须对应已验证的 plan、readiness 或 screening 成果。", False, "missing_artifact"
         if delivery.score_version_means is not None and "measured_query" not in kinds:
             return "", "分版均值声明必须对应已验证的 measured_query 成果。", False, "missing_artifact"
@@ -196,8 +437,12 @@ class CompletionGate:
                         break
                 return "", f"缺少匹配当前范围的有效 {kind} 成果，请调用对应工具并引用其 ID。", False, "missing_artifact"
             item = (cited or matches)[-1]
+            if item.artifact_id not in refs and (reason := self._job_issue(state, item.artifact_id)):
+                return "", reason, False, "missing_artifact"
             primary[kind] = item.artifact_id
             refs.add(item.artifact_id)
+        if refs != explicit and (issue := self._timeout_issue(delivery, state, refs, kinds)):
+            return issue
         try:
             for aid in sorted(refs):
                 self.artifacts.read(state.session_id, aid)
@@ -214,6 +459,18 @@ class CompletionGate:
                 # Auxiliary trials must be intact, but the claim describes the active delivery.
                 if kind in primary and primary[kind] != aid:
                     continue
+                if kind == "scenario_plan" and kind in primary:
+                    scenarios = meta.key_metrics.get("scenarios") or []
+                    if not scenarios or len(scenarios) != meta.key_metrics.get("scenario_count"):
+                        return "", "无法核对各情景指标。", False, "missing_artifact"
+                    requested_years = state.requested_horizon if kind in state.required else None
+                    if any(y is not None and y != r.get("horizon_years") for r in scenarios
+                           for y in (requested_years, claimed_years)):
+                        return "", "交付年限与各情景实际执行年限不符。", False, "horizon_unsupported"
+                    if any(delivery.plan_level and delivery.plan_level != r.get("plan_level")
+                           or requires_design and r.get("plan_level") == "L1" for r in scenarios):
+                        return "", "交付层级与各情景实际层级不符。", False, "level_mismatch"
+                    partial |= any(r["status"] != "complete" for r in scenarios)
                 if kind in primary and kind in {"plan", "forecast"}:
                     meta = self.artifacts.meta(state.session_id, aid)
                     years = meta.key_metrics.get("horizon_years")
@@ -232,6 +489,14 @@ class CompletionGate:
                 partial |= entries[aid].status == "partial"
         except (ValueError, OSError):
             return "", "引用的成果缺失或校验失败。", False, "missing_artifact"
+        events = event_receipts(batch, cards)
+        if cards or job_cards or events or _job_errors(receipts):
+            state.review_cards = cards
+            state.review_request_ids = [c.request_id for c in cards]
+            state.job_cards = job_cards
+            state.event_receipts = events
+            state.rendered_artifact_ids = sorted(refs)
+            answer = render_host_delivery(state, self.artifacts, answer=answer, receipts=receipts)
         return answer, "", partial, None
 
 

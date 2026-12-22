@@ -69,21 +69,63 @@ def _measurement_table(value):
     return False
 
 
-def _pasted_table(text):
-    # Decode actual JSON, including fenced blocks or a table following a question.
-    decoder = json.JSONDecoder()
+_LOCAL_PATH = re.compile(
+    r"(?:^|[\s'\"(\[（：:])(?:/(?:opt|etc|tmp|var|usr|home|Users|private|data|mnt|Volumes)/[^\s'\"<>]+"
+    r"|[A-Za-z]:\\[^\s'\"<>]+"
+    r"|(?:/[A-Za-z0-9._-]+){2,}\.(?:md|txt|csv|xlsx|xls|pdf|docx|json|jsonl|sqlite3?|db|parquet|py|yaml|yml|log))",
+    re.I,
+)
+
+
+def _members(pairs):
+    # Keep overwritten values visible to the scanner even in a duplicate-key fragment.
+    obj = dict(pairs)
+    return obj if len(obj) == len(pairs) else [obj, *({k: v} for k, v in pairs)]
+
+
+def _fragments(text):
+    """Scan independent fragments, including JSON quoted inside prose and escaped documents."""
+    if "&" in text and (decoded := unescape(text)) != text:
+        yield from _fragments(decoded)
+    decoder = json.JSONDecoder(object_pairs_hook=_members)
+    starts = '[{"' if "\\" in text else "[{"
     i = 0
     while i < len(text):
-        if text[i] in "[{":
+        if text[i] in starts:
             try:
-                value, i = decoder.raw_decode(text, i)
+                value, end = decoder.raw_decode(text, i)
             except json.JSONDecodeError:
                 pass
             else:
-                if _measurement_table(value):
-                    return True
-                continue
+                if not isinstance(value, str):
+                    yield value
+                    i = end
+                    continue
+                # A prose quote might end at the first key of an object. Always
+                # inspect brackets inside that span as well as decoded escapes.
+                if "\\" in text[i:end]:
+                    yield value
         i += 1
+
+
+def _private_ingress(value):
+    """Shared data boundary for writes, restored wire messages and untrusted public text."""
+    if private_payload(value) or _measurement_table(value):
+        return True
+    if isinstance(value, dict):
+        return any(normalize("NFKC", k).casefold() in _PRIVATE_FIELDS or _private_ingress(k)
+                   or _private_ingress(v) for k, v in value.items())
+    if isinstance(value, (tuple, list)):
+        return any(_private_ingress(v) for v in value)
+    if isinstance(value, str):
+        return bool(_LOCAL_PATH.search(normalize("NFKC", value)) or _pasted_table(value, scan_json=False)
+                    or any(_private_ingress(part) for part in _fragments(value)))
+    return False
+
+
+def _pasted_table(text, *, scan_json=True):
+    if scan_json and any(_measurement_table(value) for value in _fragments(text)):
+        return True
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if len(lines) >= 2:
         for idx, line in enumerate(lines[:-1]):
@@ -115,7 +157,17 @@ _PLAN = _fields("algorithm available_sections budget_yuan decay_model demand_cou
                 "price_basis priority_rule requested_budget_yuan requested_horizon scheduled_sections selected_available "
                 "solver_status spend_yuan strategy total_yuan requested_metric requested_strategy weight_regime")
 _QUANTILES = _fields("p25 p50 p75")
+_WORKFLOW = {
+    "background_job": _fields("job_id job_type status progress cancelled_at_progress exit_reason "
+                              "stale_for_active_scope as_of_year budget_yuan count active result_kind row_count "
+                              "valid_values forecastable_segments horizon_years plan_level candidate_count scenario_count "
+                              "verified_count l1_only_count strategy_mismatch_count memory_conflict_count"),
+    "hitl_request": _fields("request_id kind status approved timeout fallback_policy replayed expires_at"),
+}
 _METRICS = {
+    **_WORKFLOW,
+    "preflight_audit": _fields("verified_count"),
+    "scenario_plan": _fields("horizon_years plan_level scenario_count l1_only_count strategy_mismatch_count memory_conflict_count"),
     "project_memory": _fields("knowledge_version confirmed_count proposed_count conflict_count stale_count as_of_year"),
     "historical_cases": _fields("cohort_total parent_corridor_count unit_subcase_count delta_available_count "
         "right_censored_ratio as_of_year excluded_route_count excluded_block_count is_causal_effect_claimed "
@@ -155,6 +207,9 @@ _RULE = _fields("rule_id source_clause_id treatment_id deontic_level rule_modali
     referenced_indicators=(), conditions_ast=dict(logic=None, conditions=(_CONDITION,)))
 _EDGE = _fields("edge_id from_clause_id relation_type to_id")
 _PREVIEW = {
+    **_WORKFLOW,
+    "preflight_audit": _fields("verified metric"),
+    "scenario_plan": _fields("scenario level priority_rank status L2 L3"),
     "project_memory": _fields("event_id status kind knowledge_kind knowledge_version valid_from_year "
         "valid_until_year stale conflict") | dict(premise=_fields(
             "treatment_id unit_price_yuan_m2 budget_yuan horizon_years fiscal_year metric min_score "
@@ -186,7 +241,7 @@ _PREVIEW = {
 for _kind, _items in _ITEMS.items():
     _PREVIEW[_kind]["field_slice"] = dict(field=None, offset=None, total=None, items=(_items,))
 
-_ISSUES = set("memory_conflict stale_project_memory budget_exceeded rejected_treatment "
+_ISSUES = set("stale_job_result job_not_deliverable cancelled_job_result memory_conflict stale_project_memory budget_exceeded rejected_treatment "
               "dense_model_unavailable reranker_unavailable availability_unknown_excluded standard_quarantined "
               "small_sample_cohort lineage_unavailable quality_blocked_excluded missing_baseline ambiguous_baseline not_available_at_origin "
               "no_model_support no_adjacent_pair original_unavailable annual_only metric_mismatch strategy_mismatch "
@@ -292,6 +347,32 @@ def knowledge_cursor(args):
     return args
 
 
+def _workflow_view(row, kind):
+    from .async_jobs import KINDS
+    from .hitl_queue import HitlKind
+    from typing import get_args
+    codes = {"kind": get_args(HitlKind), "job_type": KINDS, "result_kind": KINDS.values(),
+             "status": ("queued", "running", "completed", "failed", "cancelled", "interrupted_recoverable",
+                        "pending", "approved", "expired", "rejected", "input_received"),
+             "plan_level": ("L1", "L2", "L3"),
+             "fallback_policy": ("hold_l1_only", "pause_dependent_steps"),
+             "exit_reason": ("scope_conflict", "user_cancelled", "worker_cancelled", "owner_lost")}
+    view = {}
+    for key, value in row.items():
+        if key not in _WORKFLOW[kind] or value is None:
+            continue
+        if key in codes:
+            if isinstance(value, str) and value in codes[key]:
+                view[key] = value
+        elif key in ("job_id", "request_id"):
+            prefix = "job" if key == "job_id" else "hitl"
+            if isinstance(value, str) and re.fullmatch(prefix + r"_[a-f0-9]{32}", value):
+                view[key] = value
+        elif type(value) in (int, float, bool):
+            view[key] = value
+    return view
+
+
 def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
     """Idempotent public view. The local artifact retains the original records and locators."""
     metrics, preview = receipt_fields(receipt)
@@ -306,6 +387,21 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
     data = receipt.model_dump(mode="json")
     data.update(metrics=_project(receipt.metrics, metrics), preview=[r for r in rows if r], provenance=[],
                 issues=[dict(code=i.code, message=i.code) for i in receipt.issues if i.code in _ISSUES])
+    if receipt.artifact_kind in _WORKFLOW:
+        kind = receipt.artifact_kind
+        if receipt.tool_name not in {"submit_background_job", "manage_background_job", "request_human_confirmation"}:
+            raise ValueError("未注册的作业或确认工具")
+        if (kind == "hitl_request" or not receipt.ok or receipt.tool_name != "manage_background_job"
+                or not re.fullmatch(r"art_[0-9a-f]{16}", receipt.artifact_id or "")
+                or receipt.metrics.get("status") != "completed" or receipt.metrics.get("stale_for_active_scope")):
+            data["artifact_id"] = None
+        data.update(summary=f"{kind} · {receipt.status}", pagination=None,
+                    metrics=_workflow_view(receipt.metrics, kind),
+                    preview=[view for r in receipt.preview if (view := _workflow_view(r, kind))])
+        if data["error"]:
+            code = data["error"]["code"]
+            code = code if code in _ISSUES else "tool_error"
+            data["error"] = dict(code=code, message=code, retryable=False)
     if receipt.artifact_kind in KNOWLEDGE_TIERS:
         data["preview"] = [r for r in _knowledge_values(data["preview"]) if r]
         data["metrics"] = _knowledge_values(data["metrics"])
@@ -316,7 +412,7 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
 
 
 # Host identifiers only. User request bodies never go through this mask.
-_HOST_ID = re.compile(r"(?<![A-Za-z0-9_])(?:art_[a-f0-9]{16}|mem_[a-f0-9]{32}|case_[a-f0-9]{16}|call_[A-Za-z0-9_-]{16,64}|"
+_HOST_ID = re.compile(r"(?<![A-Za-z0-9_])(?:art_[a-f0-9]{16}|(?:mem|evt|job|hitl)_[a-f0-9]{32}|case_[a-f0-9]{16}|call_[A-Za-z0-9_-]{16,64}|"
                       r"[a-f0-9]{24}|[a-f0-9]{32}|[a-f0-9]{64})(?![A-Za-z0-9_])")
 
 
@@ -327,7 +423,9 @@ def _host_private(value):
     if isinstance(value, (list, tuple)):
         return any(_host_private(v) for v in value)
     if isinstance(value, str):
-        return private_payload(_HOST_ID.sub("HOST_ID", value))
+        text = _HOST_ID.sub("HOST_ID", value)
+        return bool(private_payload(text) or _LOCAL_PATH.search(text)
+                    or any(_private_ingress(obj) for obj in _fragments(unescape(text))))
     return private_payload(value)
 
 
@@ -344,15 +442,23 @@ def _private_assistant(value, secret):
         return False
     text = normalize("NFKC", value)
     if ((secret and secret in value) or _PII.search(_HOST_ID.sub("ID", text))
+            or "<pending_events" in text.casefold() or "</pending_events" in text.casefold()
             or any(p.search(text) for p in (_CREDENTIAL, _PATH, _RAW))):
         return True
-    if value.lstrip().startswith(("{", "[")):
-        try:
-            # Decode escaped fields and preserve duplicates, including native tool arguments.
-            decoded = json.loads(value, object_pairs_hook=lambda pairs: [{k: v} for k, v in pairs])
-        except ValueError:
-            return False
-        return _private_assistant(decoded, secret)
+    return bool(_LOCAL_PATH.search(text) or any(_private_assistant(obj, secret) for obj in _fragments(value)))
+
+
+def private_tool_arguments(reply):
+    """Screen the decoded write payload before any copy enters the durable assistant log."""
+    calls = reply.get("tool_calls")
+    for call in calls if isinstance(calls, list) else ():
+        fn = call.get("function") if isinstance(call, dict) else None
+        if isinstance(fn, dict) and fn.get("name") in {"propose_project_memory", "request_human_confirmation"}:
+            try:
+                if _private_ingress(fn.get("arguments")):
+                    return True
+            except (RecursionError, ValueError):
+                return True
     return False
 
 
@@ -370,7 +476,8 @@ def _check_egress(messages, secret=None):
                 body, _, status = request.partition("</user_request>")
                 value = [unescape(body.removeprefix("<user_request>")), _HOST_ID.sub("ID", unescape(status))]
                 decisions = card.pop("decisions", [])
-                if _pasted_table(value[0]) or _private_assistant(decisions, secret) or _host_private(card):
+                if (_private_ingress(value[0]) or _host_private(value[1])
+                        or _private_assistant(decisions, secret) or _host_private(card)):
                     raise InferenceError("privacy")
             except (ValueError, RecursionError):
                 raise InferenceError("privacy") from None
@@ -379,7 +486,7 @@ def _check_egress(messages, secret=None):
         elif msg["role"] == "tool":
             try:
                 value, end = json.JSONDecoder(object_pairs_hook=qwen._unique).raw_decode(content)
-                if not isinstance(value, dict) or _host_private(content[end:]):
+                if not isinstance(value, dict) or _host_private(content[end:]) or _host_private(value):
                     raise InferenceError("privacy")
                 if value != {"ok": True}:
                     receipt = ToolReceipt.model_validate(value)
@@ -389,15 +496,14 @@ def _check_egress(messages, secret=None):
                 raise InferenceError("privacy") from None
         elif msg["role"] == "assistant":
             try:
-                if _private_assistant(msg, secret):
+                if _private_assistant(msg, secret) or private_tool_arguments(msg):
                     raise InferenceError("privacy")
             except RecursionError:
                 raise InferenceError("privacy") from None
             continue
         else:
             continue
-        if (private_payload(value) if msg["role"] == "user" else _host_private(value)) or (
-                secret and secret.encode() in wire_bytes(value)):
+        if secret and secret.encode() in wire_bytes(value):
             raise InferenceError("privacy")
 
 
@@ -434,6 +540,7 @@ class IntranetQwenTransport(PrivateQwen):
         self.parallel_tool_calls = flags.enable_parallel_tool_calls if flags else True
         self.last_usage = CallUsage(model=MODEL)
         self.turn_index = None
+        self.physical_calls = 0
 
     def check_egress(self, messages):
         _check_egress(messages, self.endpoint.secret)
@@ -453,6 +560,7 @@ class IntranetQwenTransport(PrivateQwen):
         # V5's _send expects a single fixed finish reason. Native ReAct permits either
         # stop or tool_calls, so select it from the validated assistant message.
         seq = self._reserve(self.session_hash, turn, body)
+        self.physical_calls += 1
         started = monotonic()
         outcome, usage = "interrupted", {}
         code = digest = returned = finish = None

@@ -11,7 +11,9 @@ import os
 from pathlib import Path
 
 from pavement_knowledge.agent_v6.artifact_store import state_path
+from pavement_knowledge.agent_v6.async_jobs import AsyncJobManager
 from pavement_knowledge.agent_v6.domain_adapter import DomainAdapter
+from pavement_knowledge.agent_v6.hitl_queue import HitlQueue
 from pavement_knowledge.agent_v6.feature_flags import FeatureFlags
 from pavement_knowledge.agent_v6.loop import AgentV6Runtime
 from pavement_knowledge.agent_v6.project_memory import ProjectMemoryStore
@@ -39,7 +41,7 @@ def _show(result, *, artifacts=None):
         # Live display can open the sealed L2 row locally. Standalone trace
         # playback needs no source directory and uses the saved bounded view.
         kind = receipt.get("artifact_kind")
-        if kind in {"historical_cases", "project_memory", "project_documents"}:
+        if kind in {"historical_cases", "project_memory", "project_documents", "background_job", "hitl_request"}:
             print("    " + json.dumps(receipt["metrics"], ensure_ascii=False))
         preview = receipt.get("preview", [])[:15]
         if artifacts and preview and kind in {"normative_refs", "historical_cases", "project_documents", "project_memory"}:
@@ -47,7 +49,9 @@ def _show(result, *, artifacts=None):
             first = (receipt.get("pagination") or {}).get("offset", 0)
             preview = [saved[r.get("artifact_row_index", first + i)] for i, r in enumerate(preview)]
         for row in preview:
-            if kind == "measured_query":
+            if kind in {"background_job", "hitl_request"}:
+                print("    " + json.dumps(row, ensure_ascii=False))
+            elif kind == "measured_query":
                 print("    " + json.dumps(row, ensure_ascii=False, separators=(",", ":"))[:2500])
             elif kind == "cell_trace" and "verified" in row:
                 status = "原格核验通过" if row["verified"] else "原格待核"
@@ -115,12 +119,19 @@ def main(argv=None):
     governance.add_argument("--memory-rollback", metavar="VERSION")
     governance.add_argument("--memory-consolidate", action="store_true")
     governance.add_argument("--memory-export-md", type=Path, metavar="PATH")
+    governance.add_argument("--hitl-list", action="store_true")
+    for option in ("approve", "reject", "input"):
+        governance.add_argument("--hitl-" + option, metavar="REQUEST_ID")
+    governance.add_argument("--jobs-list", action="store_true")
+    governance.add_argument("--job-cancel", metavar="JOB_ID")
+    parser.add_argument("--option", help="所选项或补充输入")
+    parser.add_argument("--idempotency-key", help="重复提交相同决定时复用")
     parser.add_argument("--reviewer", default="local_host")
-    parser.add_argument("--reason", default="宿主驳回")
+    parser.add_argument("--reason", default="")
     args = parser.parse_args(argv)
-    manage = any(v for k, v in vars(args).items() if k.startswith("memory_"))
+    manage = any(v for k, v in vars(args).items() if k.startswith(("memory_", "hitl_", "job_", "jobs_")))
     if manage and (args.replay_file or args.trace_file):
-        parser.error("项目记忆治理不能同时进行轨迹回放或导出")
+        parser.error("宿主管理不能同时进行轨迹回放或导出")
     if args.replay_file and args.mode != "offline":
         parser.error("文件回放仅支持离线模式")
     batch = _inputs(args.replay_file) if args.replay_file else None
@@ -147,14 +158,34 @@ def main(argv=None):
         source = Path.home() / "Library/Application Support/RoadAgent/S03"
     adapter = DomainAdapter(args.backend, source, args.project_id, args.data_version)
     adapter.check_output(args.state_dir)
+    if args.jobs_list or args.job_cancel:
+        with AsyncJobManager(args.state_dir, adapter, session_id=session_id) as jobs:
+            rows = jobs.list() if args.jobs_list else jobs.cancel(args.job_cancel)
+            print(json.dumps(rows, ensure_ascii=False))
+        return
     if manage:
         memory = ProjectMemoryStore(args.state_dir, backend=adapter.backend, project_id=adapter.project_id,
                                     data_version=adapter.data_version, parameter_version=adapter.parameter_version)
-        if args.memory_confirm:
-            memory.confirm_memory(args.memory_confirm, args.reviewer)
-        elif args.memory_reject:
-            memory.reject_memory(args.memory_reject, args.reason)
-        elif args.memory_supersede:
+        queue = HitlQueue(args.state_dir, backend=adapter.backend, project_id=adapter.project_id,
+            data_version=adapter.data_version, parameter_version=adapter.parameter_version,
+            session_id=session_id, memory=memory, current_versions=adapter.current_versions)
+        if args.hitl_list:
+            print(json.dumps(queue.list(), ensure_ascii=False))
+            return
+        request_id = args.hitl_approve or args.hitl_reject or args.hitl_input
+        target = args.memory_confirm or args.memory_reject
+        if target:
+            decision = queue.govern_memory(target, action="approve" if args.memory_confirm else "reject",
+                reviewer=args.reviewer, reason=args.reason, option=args.option, idempotency_key=args.idempotency_key)
+            print(json.dumps(decision, ensure_ascii=False) if decision else memory.state().knowledge_version)
+            return
+        if request_id:
+            action = "input" if args.hitl_input else "reject" if args.hitl_reject or args.memory_reject else "approve"
+            decision = queue.decide(request_id, action=action, reviewer=args.reviewer, option=args.option,
+                reason=args.reason, idempotency_key=args.idempotency_key or f"{action}-{request_id}")
+            print(json.dumps(decision, ensure_ascii=False))
+            return
+        if args.memory_supersede:
             memory.supersede_memory(*args.memory_supersede)
         elif args.memory_rollback:
             memory.rollback_memory_version(args.memory_rollback)
@@ -181,17 +212,21 @@ def main(argv=None):
                  IntranetQwenTransport(args.state_dir, session_id=session_id, max_calls=args.max_calls,
                                        surge=args.surge, flags=flags))
     runtime = AgentV6Runtime(adapter, args.state_dir, transport, session_id=session_id, flags=flags)
-    for entry in batch["turns"] if batch is not None else _interactive():
-        item = {"text": entry} if isinstance(entry, str) else entry
-        if batch is not None:
-            runtime.transport = OfflineMockTransport(item.get("responses"))
-        result = runtime.run_turn(item["text"], scope=item.get("scope"), required=item.get("required"),
-                                  requested_horizon=item.get("requested_horizon"))
-        _show(result.model_dump(mode="json"), artifacts=runtime.artifacts)
-    if args.trace_file:
-        with path.open("x", encoding="utf-8") as stream:
-            json.dump(runtime.sessions.trace(), stream,
-                      ensure_ascii=False, allow_nan=False, indent=2)
+    try:
+        for entry in batch["turns"] if batch is not None else _interactive():
+            item = {"text": entry} if isinstance(entry, str) else entry
+            if batch is not None:
+                runtime.transport = OfflineMockTransport(item.get("responses"))
+            result = runtime.run_turn(item["text"], scope=item.get("scope"), required=item.get("required"),
+                                      requested_horizon=item.get("requested_horizon"),
+                                      interrupt=item.get("interrupt", False), independent_read=item.get("independent_read", False))
+            _show(result.model_dump(mode="json"), artifacts=runtime.artifacts)
+        if args.trace_file:
+            with path.open("x", encoding="utf-8") as stream:
+                json.dump(runtime.sessions.trace(), stream,
+                          ensure_ascii=False, allow_nan=False, indent=2)
+    finally:
+        runtime.close()
 
 
 if __name__ == "__main__":

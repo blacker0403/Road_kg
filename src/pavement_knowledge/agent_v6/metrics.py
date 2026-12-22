@@ -7,7 +7,7 @@ from statistics import fmean, NormalDist
 
 def pass_power_k(s, n, k):
     """Unbiased pass^k, the probability that all k samples without replacement succeed."""
-    if not (0 <= s <= n and 1 <= k <= n):
+    if any(type(v) is not int for v in (s, n, k)) or not (0 <= s <= n and 1 <= k <= n):
         raise ValueError("无效成功数或抽样规模")
     return comb(s, k) / comb(n, k)
 
@@ -112,3 +112,69 @@ def compare_reports(report_a, report_b, *, seed=42, n_boot=2000):
                 only_a=len(losses), only_b=len(gains), both_fail=sum(not a[k] and not b[k] for k in keys),
                 gains=[k[0] for k in gains], losses=[k[0] for k in losses], delta=fmean(delta), mcnemar_p=p,
                 bootstrap_ci95=[_quantile(boot, q) for q in (.025, .975)])
+
+
+def pass_at_k(s, n, k):
+    """At least one success. Subtract integer counts before dividing, even for very rare hits."""
+    if any(type(v) is not int for v in (s, n, k)) or not (0 <= s <= n and 1 <= k <= n):
+        raise ValueError("无效成功数或抽样规模")
+    total = comb(n, k)
+    return (total - comb(n - s, k)) / total
+
+
+def summarize_multi_run(run_reports, k_values=(1, 2, 3)):
+    """Estimate per question first. Unattempted samples never enter the denominator."""
+    runs, ks = list(run_reports), tuple(k_values)
+    if not runs or not ks or any(type(k) is not int or k < 1 for k in ks) or len(set(ks)) != len(ks):
+        raise ValueError("运行批次或抽样规模无效")
+    snapshots = [r["work_directory"] for r in runs if r.get("work_directory")]
+    if len(snapshots) != len(set(snapshots)):
+        raise ValueError("重复使用了同一运行快照")
+    for key in ("suite", "mode", "flags_sha256", "seed"):
+        if len({r.get(key) for r in runs}) > 1:
+            raise ValueError("重复采样须对齐实验条件和题目种子")
+    observations = defaultdict(list)
+    for report in runs:
+        rows = report["tasks"]
+        ids = {r["task_id"] for r in rows}
+        if not rows or len(ids) != len(rows) or observations and ids != observations.keys():
+            raise ValueError("多跑题号不一致或重复")
+        for row in rows:
+            if row.get("evaluated", True) and type(row["strict_pass"]) is not bool:
+                raise ValueError("无效的逐题判定")
+            observations[row["task_id"]].append(row)
+    functions = {"pass_power_k": pass_power_k, "pass_at_k": pass_at_k}
+    tasks = []
+    for task_id, rows in sorted(observations.items()):
+        if len({(r["suite"], r["difficulty"]) for r in rows}) != 1:
+            raise ValueError("同题分层不一致")
+        results = [r["strict_pass"] for r in rows if r.get("evaluated", True)]
+        s, n = sum(results), len(results)
+        estimates = {name: {str(k): fn(s, n, k) if k <= n else None for k in ks} for name, fn in functions.items()}
+        tasks.append(dict(task_id=task_id, suite=rows[0]["suite"], difficulty=rows[0]["difficulty"], n=n, s=s,
+                          **estimates))
+
+    def macro(items):
+        def mean(key, k):
+            values = [r[key][str(k)] for r in items if r["n"] >= k]
+            return fmean(values) if values else None
+        return {"eligible_tasks": {str(k): sum(t["n"] >= k for t in items) for k in ks},
+                **{key: {str(k): mean(key, k) for k in ks} for key in functions}}
+
+    out = dict(runs=len(runs), tasks=tasks, flaky_tasks=[t["task_id"] for t in tasks if 0 < t["s"] < t["n"]],
+               unevaluated=sum(len(runs)-t["n"] for t in tasks), **macro(tasks))
+    for group in ("suite", "difficulty"):
+        out["by_" + group] = {v: macro([t for t in tasks if t[group] == v]) for v in sorted({t[group] for t in tasks})}
+    attempts = [r for values in observations.values() for r in values]
+    units = {r.get("cost_unit", "tokens") for r in attempts}
+    if len(units) != 1:
+        raise ValueError("不能混合不同成本单位")
+    out["cost_unit"] = units.pop()
+    # Runtime cost includes all physical model calls, including gate retries. Separate
+    # charges are additive only when reported as incremental (e.g. a remote job charge).
+    costs = [r.get("cost") for r in attempts] + [r.get(k, 0) for r in attempts
+              for k in ("retry_cost", "cancelled_job_cost", "judge_cost")]
+    out["total_cost"] = None if None in costs else sum(costs)
+    for key in ("calls", "gate_retries", "cancelled_jobs", "cancelled_job_ms", "judge_calls"):
+        out[key] = sum(r.get(key, 0) for r in attempts)
+    return out

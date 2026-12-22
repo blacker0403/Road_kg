@@ -1,4 +1,6 @@
 """Durable, append-only request/response log and turn checkpoints for lossless resume."""
+from contextlib import contextmanager, nullcontext
+import fcntl
 from hashlib import sha256
 import json
 
@@ -88,6 +90,17 @@ class SessionStore:
             if not legacy_default and saved != (canonical(binding), prefix):
                 raise ValueError("会话项目、版本或冻结前缀不匹配，请使用独立会话")
 
+    @contextmanager
+    def writer(self):
+        # Stable inode per session. The kernel drops the lease on close or process death.
+        path = state_path(self.path.parent, ".session-" + self.sid)
+        with path.open("ab") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("session_busy") from None
+            yield
+
     def append(self, turn, step, kind, body, *, prefix_sha256=None):
         blob = wire_bytes(body)
         with connect(self.path) as db:
@@ -96,8 +109,18 @@ class SessionStore:
             if kind == "request" and prefix_sha256:
                 db.execute("INSERT INTO request_prefix VALUES(?,?)", (row.lastrowid, prefix_sha256))
 
-    def checkpoint(self, result, messages):
+    def checkpoint(self, result, messages, *, batch=None):
         with connect(self.path) as db:
+            if batch and batch.statuses:
+                delivered = [r.event_id for r in result.state.event_receipts]
+                if (delivered != [e.event_id for e in batch.events]
+                        or result.answer.splitlines()[:len(delivered)] != [r.text for r in result.state.event_receipts]):
+                    raise ValueError("未交付完整事件批次，禁止确认游标")
+                db.execute("ATTACH DATABASE ? AS inbox", (str(state_path(self.path.parent, "v6_events.sqlite3")),))
+                db.execute("BEGIN IMMEDIATE")
+                batch.acknowledge(db, result.state.turn)
+                consumed = sum(e.event_type == "job.completed" for e in batch.events)
+                result.state.completed_jobs = max(0, result.state.completed_jobs - consumed)
             db.execute("INSERT INTO turns VALUES(?,?,?,?)",
                        (self.sid, result.state.turn, wire_bytes(result.model_dump(mode="json")), wire_bytes(messages)))
 
@@ -107,19 +130,19 @@ class SessionStore:
                              (self.sid,)).fetchone()
         return (TurnResult.model_validate_json(row[0]), json.loads(row[1])) if row else (None, None)
 
-    def interrupted_turns(self):
-        with connect(self.path, read_only=True) as db:
+    def interrupted_turns(self, *, _db=None):
+        with (connect(self.path, read_only=True) if _db is None else nullcontext(_db)) as db:
             return [turn for turn, in db.execute(
                 "SELECT turn FROM wire WHERE sid=? EXCEPT SELECT turn FROM turns WHERE sid=? ORDER BY turn",
                 (self.sid, self.sid))]
 
-    def replay(self):
-        with connect(self.path, read_only=True) as db:
+    def replay(self, *, _db=None):
+        with (connect(self.path, read_only=True) if _db is None else nullcontext(_db)) as db:
             return [TurnResult.model_validate_json(result) for result, in db.execute(
                 "SELECT result FROM turns WHERE sid=? ORDER BY turn", (self.sid,))]
 
-    def wire(self):
-        with connect(self.path, read_only=True) as db:
+    def wire(self, *, _db=None):
+        with (connect(self.path, read_only=True) if _db is None else nullcontext(_db)) as db:
             for turn, step, kind, body, digest in db.execute(
                     "SELECT turn,step,kind,body,digest FROM wire WHERE sid=? ORDER BY seq", (self.sid,)):
                 if sha256(body).hexdigest() != digest:
@@ -128,13 +151,15 @@ class SessionStore:
 
     def trace(self):
         with connect(self.path, read_only=True) as db:
+            # One SQLite read snapshot keeps wire, turns and interrupted markers in the same epoch.
+            db.execute("BEGIN")
             prefixes = {(t, s): d for t, s, d in db.execute(
                 "SELECT turn,step,p.digest FROM wire JOIN request_prefix p USING(seq) WHERE sid=?", (self.sid,))}
-        trace = {**self.snapshot, "session_id": self.sid, "backend": self.backend,
-                 "interrupted_turns": self.interrupted_turns(),
-                 "turns": [r.model_dump(mode="json") for r in self.replay()],
-                 "wire": [dict(turn=t, step=s, kind=k, sha256=sha256(b).hexdigest(), body=json.loads(b))
-                          for t, s, k, b in self.wire()]}
+            trace = {**self.snapshot, "session_id": self.sid, "backend": self.backend,
+                     "interrupted_turns": self.interrupted_turns(_db=db),
+                     "turns": [r.model_dump(mode="json") for r in self.replay(_db=db)],
+                     "wire": [dict(turn=t, step=s, kind=k, sha256=sha256(b).hexdigest(), body=json.loads(b))
+                              for t, s, k, b in self.wire(_db=db)]}
         for item in trace["wire"]:
             key = item["turn"], item["step"]
             if item["kind"] == "request" and key in prefixes:

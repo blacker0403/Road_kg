@@ -294,6 +294,15 @@ class DomainAdapter:
             if (current.data_version, current.parameter_version) != (self.data_version, self.meta.parameter_version):
                 raise ValueError("项目或参数版本已变化，请新建会话")
 
+    def current_versions(self):
+        """A review needs the live publication, even when a historic release is mounted."""
+        if self.store:
+            with self.store.transaction() as db:
+                latest, = db.execute("SELECT max(version) FROM versions WHERE project=?", (self.project_id,)).fetchone()
+            return str(latest), self.parameter_version
+        current = self.manager.get_project(self.project_id)
+        return current.data_version, current.parameter_version or "not_provided"
+
     def _records(self, scope):
         metric = scope.get("metric", "PCI")
         if self.store:
@@ -351,7 +360,7 @@ class DomainAdapter:
         project = self.store.root / "projects" / self.project_id
         return project if project.exists() else self.store.root / self.project_id
 
-    def execute(self, tool_name: str, args: dict, scope: dict, *, flags=None) -> DomainResult:
+    def execute(self, tool_name: str, args: dict, scope: dict, *, flags=None, progress=None) -> DomainResult:
         self._check_binding()
         if tool_name in {"lookup_normative_clauses", "search_project_documents", "search_historical_cases"}:
             from .case_prototypes import search_historical_cases
@@ -400,9 +409,9 @@ class DomainAdapter:
             elif tool_name == "run_performance_forecast":
                 if scope.get("metric", "PCI") != "PCI":
                     raise ValueError("当前衰减模型只支持标准 PCI")
-                result = self._forecast(series, args, origin)
+                result = self._forecast(series, args, origin, progress=progress)
             elif tool_name == "screen_treatments_and_voi":
-                result = self._screen(series, args, origin)
+                result = self._screen(series, args, origin, progress=progress)
             elif tool_name == "generate_maintenance_plan":
                 result = self._plan(series, args, scope, origin)
             else:
@@ -473,7 +482,11 @@ class DomainAdapter:
                        baseline_segments=available, missing=missing, parameter_status=params.get("classification", {}))
         return DomainResult(rows, metrics, "partial" if missing or available < len(rows) or not pairs else "complete")
 
-    def _forecast(self, series, args, origin):
+    @property
+    def supports_decay_model(self):
+        return bool(self.manager and self.project_id != ROAD)
+
+    def _forecast(self, series, args, origin, *, progress=None):
         horizon = args.get("horizon_years", 5)
         curves, model, issues = {}, "same_site_mean_annual_loss", []
         if self.store and args.get("decay_model"):
@@ -481,7 +494,7 @@ class DomainAdapter:
         if self.manager and any(not reason for _, _, reason in series):
             curves, model = self._workspace_curves(origin, horizon, args)
         rows = []
-        for r, losses, reason in series:
+        for r, losses, reason in _with_progress(series, progress):
             yearly = []
             if not reason and self.store:
                 if losses:
@@ -507,7 +520,7 @@ class DomainAdapter:
                      "not_available_at_origin": "资料尚未可用", "no_model_support": "模型缺少可用支持",
                      "no_adjacent_pair": "无同址相邻年配对"}[code]
             issues.append(dict(code=code, message=f"{count} 段{label}"))
-        metrics = dict(as_of_year=origin, horizon_years=horizon, model=model, decay_model=model, total_segments=len(rows),
+        metrics = dict(as_of_year=origin, horizon_years=horizon, model=model, decay_model=args.get("decay_model"), total_segments=len(rows),
                        forecastable_segments=sum(len(r["yearly"]) == horizon for r in rows),
                        missing_baseline_segments=reasons["missing_baseline"], valid_values=valid,
                        availability="按检测年截断，资料实际可用时间未知时不假设当年已知")
@@ -540,7 +553,7 @@ class DomainAdapter:
                                               pci_min=row.pci_min, pci_max=row.pci_max))
         return curves, kind
 
-    def _trace(self, args, scope):
+    def _trace(self, args, scope, *, audit_progress=None):
         if "indicator_facts" in args:
             rows, issues = [], []
             for name, ids in args["indicator_facts"].items():
@@ -554,18 +567,23 @@ class DomainAdapter:
         requested = args.get("fact_ids") or args.get("row_keys") or [args.get("fact_id") or args.get("row_key")]
         order = {key: i for i, key in enumerate(dict.fromkeys(requested)) if key}
         ids = set(order)
-        if not 1 <= len(ids) <= 50:
+        if not ids or len(ids) > 50 and not (self.store and audit_progress):
             raise ValueError("每次须指定 1 至 50 条来源")
         metric = scope.get("metric", "PCI")
         rows = []
         if self.store:
             sources, found = [], set()
-            for fact in self.data["facts"]:
+            sheets = {s["id"]: s for s in self.data["sheets"]}
+            for index, fact in enumerate(self.data["facts"]):
+                if audit_progress and index % 25 == 0:
+                    audit_progress(0, len(ids))
                 for source in fact["sources"]:
                     match = ids.intersection((fact["id"], source["id"]))
                     if not match:
                         continue
-                    cutoff = scope.get("as_of_year")
+                    cutoff = scope.get("as_of_year") or scope.get("year")
+                    if audit_progress and scope.get("year") and fact["year"] != scope["year"]:
+                        continue
                     if cutoff and (fact["year"] > cutoff or (_available_year(source) or cutoff) > cutoff):
                         continue
                     key = _FIELDS[metric]
@@ -573,18 +591,21 @@ class DomainAdapter:
                         score = source.get("metrics", {}).get(key)
                         if not score:
                             continue
-                        sheet = next(s for s in self.data["sheets"] if s["id"] == source["sheet_id"])
+                        sheet = sheets[source["sheet_id"]]
                         header = next(c for c, f in sheet["mapping"].items() if f == key)
                         source = dict(source, **score, field=key, header=header,
                                       column=get_column_letter(sheet["columns"].index(header) + 1))
                     found.update(match)
                     sources.append(source)
                     rows.append(_cell(fact["id"], source["id"], source, True))
-            if found != ids or len(sources) > 50:
+            if found != ids or len(sources) > 50 and not audit_progress:
                 raise ValueError("来源不在当前版本或原格超过 50 条")
             try:
                 paths = self.store.verify(self.data["files"])
-                _check_cells(self.data, paths, sources)
+                if audit_progress:
+                    _audit_cells(self.data, paths, sources, audit_progress)
+                else:
+                    _check_cells(self.data, paths, sources)
             except Problem as exc:
                 raise ValueError("原件缺失、摘要变化或原格与发布版本不符") from exc
         else:
@@ -655,7 +676,7 @@ class DomainAdapter:
                     verified = False
         return _cell(row["fact_id"], row["row_key"], source, verified)
 
-    def _screen(self, series, args, origin):
+    def _screen(self, series, args, origin, *, progress=None):
         from ..agent_v5.tools_knowledge import screening_engine
         from ..knowledge_v4_1.combinatorial_voi import PackagePlanner, expected_gain
         from ..knowledge_v4_1.deontic_screening import Screening
@@ -709,7 +730,7 @@ class DomainAdapter:
         if budget is None and self.meta and self.meta.parameters:
             budget = self.meta.parameters.voi_budget_yuan
         rows, candidates, matrix = [], [], []
-        for r, _, reason in series:
+        for r, _, reason in _with_progress(series, progress):
             obs = observations.get(r["segment_id"], {}) if reason in (None, "missing_baseline") else {}
             facts = {k: v for k, v in obs.items() if k in engine.layers and v is not None}
             for name, key in _FIELDS.items():
@@ -874,6 +895,42 @@ class DomainAdapter:
                              status=reason or "demand_review", L2="verify_pricing", L3="field_verification"))
         metrics.update(demand_count=len(current), priority_rule="基期标准 PCI 从低到高，缺基期另列")
         return finish(rows, "L1", 1, "PCI", "condition_ranking", issues=[dict(code="planning_gap", message=gap)])
+
+
+def _audit_cells(data, paths, sources, progress):
+    """Scan each selected sheet once, polling even across gaps between requested rows."""
+    from ..agent_s03.inventory import records as physical_records
+    from ..agent_s03.observations import _raw
+
+    needed = defaultdict(lambda: defaultdict(list))
+    for source in sources:
+        needed[source["sheet_id"]][source["row"]].append(source)
+    done = 0
+    for sheet in data["sheets"]:
+        rows = needed.get(sheet["id"])
+        if not rows:
+            continue
+        for index, (number, row) in enumerate(physical_records(paths[sheet["file_id"]], sheet)):
+            if index % 25 == 0:
+                progress(done, len(sources))
+            for source in rows.pop(number, ()):
+                if (source["file_id"] != sheet["file_id"] or source["sha256"] != sheet["sha256"]
+                        or source["header"] not in row or _raw(row[source["header"]]) != source["raw_value"]):
+                    raise ValueError("原格与发布版本不符")
+                done += 1
+            if not rows:
+                break
+    if done != len(sources):
+        raise ValueError("无法定位全部已发布原格")
+    progress(done, len(sources))
+
+
+def _with_progress(rows, progress):
+    """Retain whole-network constraints while checking cancellation between units."""
+    for i, row in enumerate(rows, 1):
+        yield row
+        if progress:
+            progress(i, len(rows))
 
 
 def _locator(row):

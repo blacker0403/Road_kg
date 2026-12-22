@@ -27,6 +27,10 @@ class FeatureFlags(Strict):
     enable_historical_cases: bool = True
     enable_project_memory: bool = True
     enable_memory_summary_card: bool = True
+    enable_async_jobs: bool = True
+    enable_hitl_confirmation: bool = True
+    enable_event_coalescing: bool = True
+    enable_llm_judge: bool = False
     prompt_variant: Literal["default", "compact"] = "default"
 
     def tool_enabled(self, name):
@@ -34,7 +38,10 @@ class FeatureFlags(Strict):
                 "search_project_documents": self.enable_project_documents,
                 "search_historical_cases": self.enable_historical_cases,
                 "search_project_memory": self.enable_project_memory,
-                "propose_project_memory": self.enable_project_memory}.get(name, True)
+                "propose_project_memory": self.enable_project_memory,
+                "submit_background_job": self.enable_async_jobs,
+                "manage_background_job": self.enable_async_jobs,
+                "request_human_confirmation": self.enable_hitl_confirmation}.get(name, True)
 
     @property
     def flags_sha256(self):
@@ -74,6 +81,10 @@ def render_prompt_snapshot(flags: FeatureFlags, skills, tools) -> PromptSnapshot
     from .transport import wire_bytes
     path = "system_prompt.md" if flags.prompt_variant == "default" else "prompts/compact.md"
     prompt = (CONFIG_DIR / path).read_text(encoding="utf-8").rstrip()
+    guidance = ("后台作业编号放 job_ids，人工确认卡放 hitl_request_id；background_job 与 hitl_request "
+                "不列入 deliverables，artifact_ids 仅放 art_ 编号。")
+    anchor = "## 交付" if flags.prompt_variant == "default" else "</untrusted_data_boundary>"
+    prompt = prompt.replace(anchor + "\n", anchor + "\n" + guidance + "\n", 1)
     tools = [t for t in tools if flags.tool_enabled(t.get("function", t).get("name"))]
     if flags.enable_skills:
         catalog = sorted(skills.catalog(), key=lambda s: s["skill_id"])

@@ -1,12 +1,26 @@
 """Append-only artifact manifests. A page is always read from the sealed full result."""
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import sqlite3
+from typing import Literal
+from uuid import uuid4
 
+from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from .schemas import ArtifactMeta, ScopeBinding, canonical
+
+
+def new_reference(prefix: Literal["job", "hitl", "mem"]) -> str:
+    """Handles re-enter strict privacy checks on reads, evidence attachment and judging.
+
+    Resample accidental phone-like UUIDs at creation. Never exempt incoming identifiers.
+    """
+    while True:
+        reference = prefix + "_" + uuid4().hex
+        if not private_payload(reference):
+            return reference
 
 
 def session_key(value: str) -> str:
@@ -42,7 +56,7 @@ class ArtifactStore:
                 PRIMARY KEY(session,id))""")
 
     def put(self, session_id, *, turn, tool_name, artifact_kind, status, knowledge_kind,
-            project_id, data_version, parameter_version, scope: ScopeBinding, rows, metrics, position=0, backend=None):
+            project_id, data_version, parameter_version, scope: ScopeBinding, rows, metrics, position=0, backend=None, _db=None):
         folder = self.path.parent / "artifacts" / session_key(session_id)
         if folder.is_symlink() or folder.parent.is_symlink():
             raise ValueError("禁止重定向成果目录")
@@ -51,14 +65,16 @@ class ArtifactStore:
         digest = sha256(blob).hexdigest()
         seed = canonical([session_id, backend, project_id, data_version, parameter_version, turn, position,
                           tool_name, scope.digest, metrics, digest])
-        with connect(self.path) as db:
-            db.execute("BEGIN IMMEDIATE")
+        # Background jobs attach this manifest to their terminal transition transaction.
+        with (connect(self.path) if _db is None else nullcontext(_db)) as db:
+            if _db is None:
+                db.execute("BEGIN IMMEDIATE")
             attempt = 0
             while True:
                 aid = "art_" + sha256(f"{seed}/{attempt}".encode()).hexdigest()[:16]
                 path = folder / (aid + ".json")
-                if not path.exists() and not db.execute("SELECT 1 FROM artifacts WHERE session=? AND id=?",
-                                                        (session_id, aid)).fetchone():
+                if not private_payload(aid) and not path.exists() and not db.execute(
+                        "SELECT 1 FROM artifacts WHERE session=? AND id=?", (session_id, aid)).fetchone():
                     break
                 attempt += 1
             meta = ArtifactMeta(artifact_id=aid, backend=backend, session_id=session_id, created_turn=turn,
@@ -79,6 +95,23 @@ class ArtifactStore:
             return [ArtifactMeta.model_validate_json(s) for s, in db.execute(
                 "SELECT meta FROM artifacts WHERE session=? ORDER BY turn,position,rowid",
                 (session_key(session_id),))]
+
+    def committed(self, session_id, interrupted):
+        """A background completion has its own atomic commit even if its submitting turn crashed."""
+        metas = self.list(session_id)
+        if not interrupted:
+            return metas
+        completed = set()
+        path = state_path(self.path.parent, "v6_events.sqlite3")
+        if path.is_file():
+            with connect(path, read_only=True) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='jobs' AND type='table'").fetchone():
+                    completed.update(db.execute("""SELECT job_id,artifact_id,backend,project_id,data_version,
+                        parameter_version,scope_digest,turn FROM jobs WHERE status='completed'
+                        AND thread=backend || ':' || project_id || ':' || ?""", (session_key(session_id),)))
+        return [m for m in metas if m.created_turn not in interrupted or m.tool_name == "submit_background_job"
+                and (m.key_metrics.get("job_id"), m.artifact_id, m.backend, m.project_id, m.data_version,
+                     m.parameter_version, m.scope_digest, m.created_turn) in completed]
 
     def meta(self, session_id, artifact_id):
         with connect(self.path, read_only=True) as db:

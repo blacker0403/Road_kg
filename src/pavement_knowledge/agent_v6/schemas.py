@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 from hashlib import sha256
+from html import escape
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -11,6 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 def canonical(value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def escape_untrusted(text):
+    """Keep quoted host markup and decision identifiers inert, with reversible escaping."""
+    return re.sub(r"hitl\.decision", lambda m: m[0].replace(".", "&#46;"), escape(str(text)), flags=re.I)
 
 
 def split_project_memory(content):
@@ -42,7 +48,22 @@ def split_host_cards(content):
     memory, request = split_project_memory(content)
     if "<project_memory>" in request or "</project_memory>" in request:
         raise ValueError("记忆卡只能由宿主在首轮请求前提供")
+    split_pending_events(request)
     return handoff, memory, request
+
+
+def split_pending_events(request):
+    """A single canonical host batch may follow, never occur inside, an escaped request."""
+    if "<pending_events" not in request and "</pending_events" not in request:
+        return [], request
+    from .event_bus import validate_event_card
+    head, sep, rest = request.partition("</user_request>\n<pending_events>")
+    body, end, suffix = rest.partition("</pending_events>")
+    if (not sep or not end or not head.startswith("<user_request>") or "</user_request>" in head
+            or any(marker in head + suffix for marker in ("<pending_events", "</pending_events"))
+            or suffix and not suffix.startswith("\n<agent_status>")):
+        raise ValueError("事件卡只能由宿主在请求后提供")
+    return validate_event_card(body), head + "</user_request>" + suffix
 
 
 def split_handoff(content):
@@ -64,6 +85,8 @@ Status = Literal["complete", "partial", "empty", "superseded"]
 SPATIAL = ("route", "section", "direction", "lane", "segment_id", "start_m", "end_m")
 ARTIFACT_REF = re.compile(r"(?<![A-Za-z0-9_])art_[0-9a-f]{16}(?![A-Za-z0-9_])")
 ArtifactID = Annotated[str, Field(pattern=r"^art_[0-9a-f]{16}$")]
+JobID = Annotated[str, Field(pattern=r"^job_[0-9a-f]{32}$")]
+RequestID = Annotated[str, Field(pattern=r"^hitl_[0-9a-f]{32}$")]
 
 
 class Filters(Strict):
@@ -104,6 +127,12 @@ class ScopeBinding(Filters):
 
     def summary(self) -> dict:
         return self.model_dump(exclude_none=True, exclude={"inherited_from_turn"})
+
+    def with_default_cutoff(self, latest_year):
+        """An explicit survey year also bounds availability. Never replace its row filter."""
+        if self.year is not None or self.as_of_year is not None or latest_year is None:
+            return self
+        return self.merge(as_of_year=latest_year)
 
     def commission(self):
         """A measured year and a cutoff represent the same origin only for derived products."""
@@ -216,6 +245,34 @@ class LedgerEntry(Strict):
     row_count: int
     summary: str
     deliverable: bool
+    stale_for_active_scope: bool = False
+
+
+class Commission(Strict):
+    """Persistent return point while a parallel query uses a different commission."""
+    turn: int
+    active_scope: ScopeBinding
+    active_scopes: dict[Literal["forecast", "plan"], ScopeBinding]
+
+
+class ReviewCard(Strict):
+    request_id: RequestID
+    status: Literal["pending", "approved", "rejected", "expired", "input_received"]
+    fallback_policy: Literal["hold_l1_only", "pause_dependent_steps"]
+
+
+class EventReceipt(Strict):
+    event_id: str = Field(pattern=r"^evt_[0-9a-f]{32}$")
+    text: str = Field(min_length=1)
+    kind: Literal["state", "message"] = "message"
+    event_type: str | None = None
+
+
+class JobCard(Strict):
+    job_id: JobID
+    status: Literal["queued", "running", "completed", "failed", "cancelled", "interrupted_recoverable"]
+    progress: int = Field(ge=0, le=100)
+    stale_for_active_scope: bool = False
 
 
 class SessionState(Strict):
@@ -234,6 +291,18 @@ class SessionState(Strict):
     loaded_skills: list[str] = []
     step: int = 0
     tool_calls: int = 0
+    main_commission: Commission | None = None
+    required_job_ids: list[JobID] = []
+    review_request_ids: list[RequestID] = []
+    review_cards: list[ReviewCard] = []
+    event_receipts: list[EventReceipt] = []
+    dispatched_at: float | None = None
+    job_cards: list[JobCard] = []
+    rendered_artifact_ids: list[ArtifactID] = []
+    active_jobs: int = Field(0, ge=0)
+    completed_jobs: int = Field(0, ge=0)
+    pending_hitl: int = Field(0, ge=0)
+    max_concurrent_jobs: int = Field(2, ge=1)
     max_steps: int = 8
     max_tool_calls_per_turn: int = 12
 

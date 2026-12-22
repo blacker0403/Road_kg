@@ -75,24 +75,77 @@ TOOL_NAMES = [
     "run_performance_forecast", "generate_maintenance_plan", "compare_scenarios_and_sensitivity",
     "inspect_artifact", "load_skill", "search_project_documents", "search_historical_cases",
     "search_project_memory", "propose_project_memory",
+    "submit_background_job", "manage_background_job", "request_human_confirmation",
 ]
+
+
+def _assert_native_schema(mcp, native):
+    """The native parser treats omission as optional. Preserve all other constraints."""
+    if isinstance(mcp, list):
+        for source, projected in zip(mcp, native, strict=True):
+            _assert_native_schema(source, projected)
+    elif isinstance(mcp, dict):
+        expected = mcp.copy()
+        branches = expected.get("anyOf", [])
+        if len(branches) == 2 and {"type": "null"} in branches:
+            del expected["anyOf"]
+            expected.update(next(b for b in branches if b != {"type": "null"}))
+        if expected.get("default") is None:
+            expected.pop("default", None)
+        assert native.keys() == expected.keys()
+        for name, value in expected.items():
+            _assert_native_schema(value, native[name])
+    else:
+        assert native == mcp
 
 
 def test_mcp_native_schema_parity():
     mcp, native = export_mcp_tools(), export_openai_tools()
     assert [spec["name"] for spec in mcp] == TOOL_NAMES
     for spec, openai in zip(mcp, native, strict=True):
-        read_only = spec["name"] != "propose_project_memory"
-        assert spec["annotations"] == dict(readOnlyHint=read_only, idempotentHint=read_only,
+        read_only = spec["name"] not in {"propose_project_memory", "request_human_confirmation"}
+        assert spec["annotations"] == dict(readOnlyHint=read_only, idempotentHint=spec["name"] not in {
+            "submit_background_job", "propose_project_memory"},
                                             destructiveHint=False, openWorldHint=False)
         assert spec["inputSchema"]["additionalProperties"] is False
         assert {"ok", "tool_name", "status", "preview"} <= spec["outputSchema"]["properties"].keys()
         assert {"project_id", "data_version", "session_id"}.isdisjoint(spec["inputSchema"]["properties"])
         assert openai["type"] == "function"
         assert openai["function"]["name"] == spec["name"]
-        assert openai["function"]["parameters"] == spec["inputSchema"]
+        _assert_native_schema(spec["inputSchema"], openai["function"]["parameters"])
         assert openai["function"]["description"] == spec["description"]
     json.dumps([mcp, native], allow_nan=False)
+
+
+def test_native_confirmation_exposes_string_enums_without_changing_runtime():
+    from typing import get_args
+    from pydantic import ValidationError
+    from pavement_knowledge.agent_v6.hitl_queue import Fallback, HitlKind
+    from pavement_knowledge.agent_v6.tools import Confirmation
+
+    mcp, native = export_mcp_tools(), export_openai_tools()
+    assert len(native) == len(mcp) == 18
+    for spec, tool in zip(mcp, native, strict=True):
+        assert tool["function"]["parameters"].get("required") == spec["inputSchema"].get("required")
+    assert native[-1]["function"]["name"] == "request_human_confirmation"
+    for field, values in (("kind", HitlKind), ("fallback_policy", Fallback)):
+        source = mcp[-1]["inputSchema"]["properties"][field]
+        prop = native[-1]["function"]["parameters"]["properties"][field]
+        assert {"type": "null"} in source["anyOf"] and source["default"] is None
+        assert prop["type"] == "string" and prop["enum"] == list(get_args(values))
+        assert "anyOf" not in prop and "default" not in prop
+    nested = native[-3]["function"]["parameters"]["$defs"]["Filters"]["properties"]
+    assert nested["metric"]["type"] == "string" and "PCI" in nested["metric"]["enum"]
+    assert nested["year"]["minimum"] == 1900 and nested["year"]["maximum"] == 2200
+    args = dict(question="请补充资料", idempotency_key="key")
+    assert Confirmation(**args, kind="request_missing_inputs", fallback_policy=None).fallback_policy is None
+    with pytest.raises(ValidationError):
+        Confirmation(**args, kind="approve")
+    with pytest.raises(ValidationError):
+        Confirmation(**args, kind="request_missing_inputs", ttl_seconds="30")
+    with pytest.raises(ValidationError) as missing:
+        Confirmation(**args, kind=None)
+    assert all(kind in str(missing.value) for kind in get_args(HitlKind))
 
 
 @pytest.fixture(params=["s03", "workspace"])

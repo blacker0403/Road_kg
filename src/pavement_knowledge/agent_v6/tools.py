@@ -1,17 +1,20 @@
 """One ordered registry for MCP discovery, native chat and in-process execution."""
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 
+from .async_jobs import ACTIVE, AsyncJobManager, JobOptions, job_lineage, validate_job_artifact
 from .context_manager import bounded_receipt
 from .domain_adapter import DomainResult
+from .event_bus import EventBus, thread_key
 from .feature_flags import FeatureFlags
 from .guardrails import KNOWLEDGE_TIERS, failure, knowledge_matches, schema_error
+from .hitl_queue import Fallback, HitlKind, HitlQueue
 from .project_memory import MemoryProposal, MemoryQuery, ProjectMemoryStore, Year, check_ingress
 from .schemas import (SPATIAL, ArtifactID, Filters, PlanFilters, ScopeBinding, Strict, Text, ToolReceipt, ToolSpec,
-                      canonical, IssueItem, ProvenanceRef)
+                      canonical, IssueItem, JobID, ProvenanceRef, RequestID)
 from .skills import SkillLoader
 from .transport import _PRIVATE_FIELDS, receipt_fields, sanitize_receipt_for_egress
 
@@ -145,6 +148,47 @@ class LoadSkill(Strict):
     reference: Text | None = None
 
 
+class Submit(JobOptions):
+    scope: Filters = Field(default_factory=Filters)
+    budget_yuan: Money | None = None
+    horizon_years: int | None = Field(None, ge=1, le=5)
+
+
+class Manage(Strict):
+    action: Literal["status", "result", "cancel", "list"]
+    job_id: JobID | None = None
+
+    @model_validator(mode="after")
+    def handle(self):
+        if bool(self.job_id) == (self.action == "list"):
+            raise ValueError("仅 list 无需 job_id")
+        return self
+
+
+class Confirmation(Strict):
+    action: Literal["create", "status"] = "create"
+    request_id: RequestID | None = None
+    kind: HitlKind | None = None
+    question: Text | None = None
+    idempotency_key: Text | None = None
+    options: list[Text] | None = Field(None, max_length=12)
+    evidence_artifact_ids: list[ArtifactID] | None = Field(None, max_length=15)
+    memory_event_id: str | None = Field(None, pattern=r"^mem_[0-9a-f]{32}$")
+    ttl_seconds: int | None = Field(None, ge=1, le=31536000)
+    fallback_policy: Fallback | None = None
+
+    @model_validator(mode="after")
+    def request_or_status(self):
+        if self.action == "status":
+            if not self.request_id or self.model_fields_set - {"action", "request_id"}:
+                raise ValueError("查状态只需 request_id")
+        elif not self.kind:
+            raise ValueError("创建待核请求须指定 kind，可选值为 " + "、".join(get_args(HitlKind)))
+        elif self.request_id or not (self.question and self.idempotency_key):
+            raise ValueError("创建待核请求须指定 kind、question、idempotency_key")
+        return self
+
+
 # Insertion order is part of the prompt cache contract.
 _REGISTRY = {
     "inspect_project_inventory": (Scoped, "inventory", "盘点原表、版本、覆盖与缺项", "规划判断或预测", {}),
@@ -176,6 +220,13 @@ _REGISTRY = {
     "propose_project_memory": (MemoryProposal, "project_memory", "仅提出待人工确认的项目记忆草稿",
                                "确认前提、修改工程库或审批", {"kind": "engineering_note",
                                "payload": {"topic": "调查", "note": "复测排水"}}),
+    "submit_background_job": (Submit, "background_job", "提交后台计算，立即返回 job_id，回执仅表明受理",
+                              "宣称结果已交付或轮询", {"job_type": "full_forecast"}),
+    "manage_background_job": (Manage, "background_job", "按 job_id 查状态、取回或取消，list 列作业。交付须取回当前成果",
+                              "提交新任务", {"action": "list"}),
+    "request_human_confirmation": (Confirmation, "hitl_request", "创建 pending 人工确认卡或用 status 查决定。仅宿主可决定",
+                                   "自行批准或补参", {"kind": "confirm_engineering_assumption",
+                                   "question": "请核对工程假设", "idempotency_key": "review-1"}),
 }
 
 
@@ -184,19 +235,33 @@ def export_mcp_tools(flags=None):
     output = ToolReceipt.model_json_schema()
     return [ToolSpec(name=name, description=f"when_to_use {use}。when_not_to_use {avoid}。example {canonical(example)}",
                      inputSchema=model.model_json_schema(), outputSchema=output,
-                     annotations={"readOnlyHint": name != "propose_project_memory",
-                                  "idempotentHint": name != "propose_project_memory",
+                     annotations={"readOnlyHint": name not in {"propose_project_memory", "request_human_confirmation"},
+                                  "idempotentHint": name not in {"propose_project_memory", "submit_background_job"},
                                   "destructiveHint": False, "openWorldHint": False}).model_dump(mode="json")
             for name, (model, _, use, avoid, example) in _REGISTRY.items() if flags.tool_enabled(name)]
 
 
+def _native_schema(node):
+    """Qwen's native parser needs a concrete type. Optional keys may still be omitted."""
+    if isinstance(node, list):
+        return [_native_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    schema = {k: _native_schema(v) for k, v in node.items() if k != "default" or v is not None}
+    branches = schema.get("anyOf", ())
+    if len(branches) == 2 and branches.count({"type": "null"}) == 1:
+        del schema["anyOf"]
+        return next(b for b in branches if b != {"type": "null"}) | schema
+    return schema
+
+
 def export_openai_tools(flags=None):
     return [dict(type="function", function=dict(name=t["name"], description=t["description"],
-                                                parameters=t["inputSchema"])) for t in export_mcp_tools(flags)]
+                                                parameters=_native_schema(t["inputSchema"]))) for t in export_mcp_tools(flags)]
 
 
 class ToolRegistry:
-    def __init__(self, adapter, store, session_id, *, skills=None, flags=None):
+    def __init__(self, adapter, store, session_id, *, skills=None, flags=None, max_concurrent_jobs=2):
         self.adapter, self.store, self.session_id = adapter, store, session_id
         adapter.check_output(store.path)
         self.skills = skills or SkillLoader()
@@ -205,6 +270,76 @@ class ToolRegistry:
         self.binding = {k: getattr(adapter, k) for k in ("project_id", "data_version", "parameter_version")}
         self.memory = (ProjectMemoryStore(store.path.parent, backend=self.backend, artifacts=store, **self.binding)
                        if self.flags.enable_project_memory else None)
+        root = store.path.parent
+        self.thread = thread_key(self.backend, adapter.project_id, session_id)
+        self.bus = EventBus(root, enable_event_coalescing=self.flags.enable_event_coalescing)
+        self.jobs = (AsyncJobManager(root, adapter, session_id=session_id, artifacts=store, bus=self.bus,
+                                     max_concurrent_jobs=max_concurrent_jobs, memory=self.memory,
+                                     enable_project_memory=self.flags.enable_project_memory)
+                     if self.flags.enable_async_jobs else None)
+        self.hitl = (HitlQueue(root, backend=self.backend, session_id=session_id, artifacts=store, bus=self.bus,
+                               memory=self.memory, current_versions=adapter.current_versions,
+                               latest_year=adapter.latest_year, **self.binding)
+                     if self.flags.enable_hitl_confirmation else None)
+
+    def _workflow(self, name, parsed, active, turn, position):
+        self.adapter._check_binding()
+        kind = _REGISTRY[name][1]
+        preview, aid, status, issues = [], None, "complete", []
+        if isinstance(parsed, Confirmation):
+            if parsed.action == "status":
+                record = self.hitl.get(parsed.request_id)
+                if (record["data_version"], record["parameter_version"]) != self.hitl.versions:
+                    raise ValueError("stale_version_conflict")
+            else:
+                for ref in parsed.evidence_artifact_ids or []:
+                    self.validate_knowledge(self._meta(ref), active)
+                record = self.hitl.request(active_scope=active, **parsed.model_dump(exclude_none=True, exclude={"action"}))
+        elif isinstance(parsed, Submit):
+            changes = parsed.scope.model_dump(exclude_unset=True)
+            params = parsed.model_dump(exclude_none=True, include={"budget_yuan", "horizon_years"})
+            actual = active.merge(changes, **params)
+            if (active.all_segments or any(getattr(active, k) is not None for k in SPATIAL)) and any(
+                    getattr(active, k) != getattr(actual, k) for k in (*SPATIAL, "all_segments")):
+                raise ValueError("作业空间范围须匹配当前委托")
+            if active.commission()["origin"] and active.commission()["origin"] != actual.commission()["origin"]:
+                raise ValueError("作业截止年须匹配当前委托")
+            if active.budget_yuan is not None and actual.budget_yuan != active.budget_yuan:
+                raise ValueError("作业预算须匹配当前委托")
+            record = self.jobs.submit(parsed.job_type, scope=actual, turn=turn, position=position,
+                                      scenarios=parsed.scenarios)
+        elif parsed.action == "list":
+            jobs = self.jobs.list()
+            record = {"count": len(jobs), "active": sum(j["status"] in ACTIVE for j in jobs)}
+            preview = jobs[-8:]
+        elif parsed.action == "cancel":
+            record = self.jobs.cancel(parsed.job_id)
+        else:
+            record = self.jobs.result(parsed.job_id, active_scope=active) if parsed.action == "result" else self.jobs.status(parsed.job_id)
+            if parsed.action == "result":
+                aid = record["artifact_id"]
+                if not aid:
+                    issue = record.get("issue", "job_not_deliverable")
+                    receipt = failure(name, issue, issue)
+                    receipt.artifact_kind = kind
+                    receipt.metrics = record
+                    receipt.issues = [IssueItem(code=issue, message=issue)]
+                    return sanitize_receipt_for_egress(receipt)
+                meta = self._meta(aid)
+                status = meta.status
+                record.update(result_kind=meta.artifact_kind, row_count=meta.row_count)
+                for key in ("valid_values", "forecastable_segments", "horizon_years", "plan_level", "candidate_count",
+                            "scenario_count", "verified_count", "l1_only_count", "strategy_mismatch_count",
+                            "memory_conflict_count"):
+                    if key in meta.key_metrics:
+                        record[key] = meta.key_metrics[key]
+                issues = [IssueItem(code=code, message=code) for code in sorted({
+                    code for s in meta.key_metrics.get("scenarios", ()) for code in s.get("memory_conflicts", ())})]
+        receipt = sanitize_receipt_for_egress(ToolReceipt(ok=True, tool_name=name, artifact_kind=kind,
+            artifact_id=aid, status=status, metrics=record, preview=preview, summary=kind, issues=issues))
+        if aid and receipt.artifact_id == aid:
+            self.jobs.record_retrieval(parsed.job_id, meta, active, turn)
+        return receipt
 
     def _knowledge(self, name, params, active, turn):
         self.adapter._check_binding()
@@ -232,6 +367,11 @@ class ToolRegistry:
 
     def validate_knowledge(self, meta, active):
         """Sealed rows are retained for audit even after the host withdraws their authority."""
+        if job_lineage(meta) or meta.tool_name == "submit_background_job":
+            if not self.jobs:
+                raise ValueError("stale_job_result")
+            self.jobs._check_binding()
+            validate_job_artifact(self.store, meta, self.jobs.effective_scope(active))
         if meta.artifact_kind not in KNOWLEDGE_TIERS:
             return
         if not self.flags.tool_enabled(meta.tool_name) or not knowledge_matches(meta, active):
@@ -302,11 +442,13 @@ class ToolRegistry:
             return failure(name, "disabled", "本会话未启用该工具")
         model, kind, *_ = _REGISTRY[name]
         try:
-            if name == "propose_project_memory":
+            if name in {"propose_project_memory", "request_human_confirmation"}:
                 check_ingress(args)
             parsed = model.model_validate(args)
             params = parsed.model_dump(exclude_none=True)
             active = scope if isinstance(scope, ScopeBinding) else ScopeBinding(**(scope or {}))
+            if isinstance(parsed, (Submit, Manage, Confirmation)):
+                return self._workflow(name, parsed, active, turn, position)
             if isinstance(parsed, Scoped):
                 prior_strategy = active.strategy
                 if not isinstance(parsed, Plan) and active.strategy:
@@ -314,8 +456,8 @@ class ToolRegistry:
                     active = active.merge(metric="PCI", strategy=None, budget_yuan=None)
                 active = active.merge(parsed.scope.model_dump(exclude_unset=True), decay_model=None)
                 params.pop("scope")
-                if kind in {"forecast", "plan", "screening", "readiness"} and not (active.year or active.as_of_year):
-                    active = active.merge(as_of_year=self.adapter.latest_year)
+                if kind in {"forecast", "plan", "screening", "readiness"}:
+                    active = active.with_default_cutoff(self.adapter.latest_year)
             if isinstance(parsed, Forecast):
                 active = active.merge(horizon_years=parsed.horizon_years)
             if isinstance(parsed, Plan):
@@ -332,6 +474,7 @@ class ToolRegistry:
                                    metrics=params, preview=[{"text": text}])
             offset, limit = params.pop("offset", 0), params.pop("limit", 15)
             options = {}
+            parents = set()
             row_char_offset = None
             field_offset = None
             if isinstance(parsed, Inspect):
@@ -362,10 +505,16 @@ class ToolRegistry:
                 issues = []
             else:
                 if isinstance(parsed, Comparison):
+                    for aid in parsed.artifact_ids:
+                        parent = self._meta(aid)
+                        self.validate_knowledge(parent, active)
+                        parents.update(job_lineage(parent))
                     result, active = self._compare(parsed.artifact_ids, parsed.sensitivity_parameter)
                 else:
                     if isinstance(parsed, Trace) and parsed.artifact_id:
                         target = self._meta(parsed.artifact_id)
+                        self.validate_knowledge(target, active)
+                        parents.update(job_lineage(target))
                         active = ScopeBinding(**target.scope_summary)
                         original = self.store.read(self.session_id, parsed.artifact_id)
                         if max(parsed.row_indices) >= len(original):
@@ -393,6 +542,8 @@ class ToolRegistry:
                     else:
                         result = self.adapter.execute(name, params, active.summary())
                 metrics = result.metrics
+                if parents:
+                    metrics["parent_job_ids"] = sorted(parents)
                 if isinstance(parsed, Plan):
                     active = active.merge(**{k: metrics[k] for k in ("horizon_years", "metric", "strategy", "budget_yuan")})
                     if self.memory and metrics.get("selected_available") is not False:
@@ -403,7 +554,7 @@ class ToolRegistry:
                         result.issues.extend(dict(code=code, message=guidance[code])
                                              for code in sorted({r["code"] for r in checks}))
                 if isinstance(parsed, Forecast):
-                    active = active.merge(decay_model=metrics["decay_model"])
+                    active = active.merge(decay_model=parsed.decay_model)
                 issues = [IssueItem.model_validate(i) for i in result.issues]
                 meta = self.store.put(self.session_id, turn=turn, position=position, tool_name=name,
                                       artifact_kind=kind, status=result.status, knowledge_kind=result.knowledge_kind,
@@ -427,5 +578,7 @@ class ToolRegistry:
         except (ValueError, OSError, KeyError, ArithmeticError) as exc:
             if str(exc) == "privacy_rejected":
                 return failure(name, "privacy_rejected", "拒绝保存敏感内容或原始测量表。")
+            if str(exc) in {"job_quota_exceeded", "stale_job_result", "cancelled_job_result", "stale_version_conflict"}:
+                return failure(name, str(exc), str(exc))
             message = str(exc) if isinstance(exc, ValueError) else "项目或成果读取失败"
             return failure(name, "tool_error", message, retryable=True)
