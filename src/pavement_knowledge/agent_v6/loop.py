@@ -136,8 +136,10 @@ class AgentV6Runtime:
         if conflicts:
             targets.append("conflict")
         state.active_review_round = len(loop.history) + 1
+        cited_reads = {entry.artifact_id for entry in state.artifact_ledger
+                       if entry.citation_only and entry.deliverable and entry.artifact_id in ids}
         receipt = self.registry.review(delivery, ids, state.active_scope, state.turn, targets,
-                                       domain_scopes=state.active_scopes)
+                                       domain_scopes=state.active_scopes, cited_reads=cited_reads)
         if not receipt.ok or not loop.history:
             state.review_risk = "unverified"
         elif loop.stop_reason:
@@ -215,7 +217,8 @@ class AgentV6Runtime:
             results = list(map(one, enumerate(calls)))
         state.tool_calls += len(calls)
         companions = []
-        for receipt in results:
+        derived_scope_set = False
+        for call, receipt in zip(calls, results, strict=True):
             if not receipt.ok:
                 continue
             if receipt.tool_name == "submit_background_job":
@@ -268,17 +271,26 @@ class AgentV6Runtime:
                     if kind in {"forecast", "plan"}:
                         companions.append((kind, actual))
                     continue
-                if kind == "measured_query" and bound_scope is None and "measured_query" not in state.required:
-                    active = state.active_scope
-                    if (active.all_segments and not actual.all_segments) or any(
-                            getattr(active, k) is None and getattr(actual, k) is not None
-                            for k in (*SPATIAL, "year", "as_of_year")):
+                # Parallel calls all read the pre-batch selection. A later inventory
+                # must not overwrite the origin or constraints a foreground tool just set.
+                if kind == "inventory" and derived_scope_set:
+                    continue
+                if kind in {"forecast", "plan", "screening", "readiness"}:
+                    derived_scope_set = True
+                if kind == "measured_query":
+                    if kind not in state.required:
+                        # A supporting read belongs to its receipt, not the next turn's commission.
                         continue
+                    # A year-only read seals an availability cutoff for that artifact. It
+                    # must not impose a new session cutoff on the next survey-year selection.
+                    if (actual.year is not None and state.active_scope.as_of_year is None
+                            and json.loads(call["function"]["arguments"]).get("scope", {}).get("as_of_year") is None):
+                        actual = actual.merge(as_of_year=None)
                 if kind in {"forecast", "plan"}:
                     state.active_scopes[kind] = actual
                     if state.requested_horizon is None and len({"plan", "forecast"}.intersection(state.required)) == 1:
                         state.requested_horizon = meta.key_metrics.get("requested_horizon", meta.key_metrics["horizon_years"])
-                if state.active_scope.digest != meta.scope_digest:
+                if state.active_scope.digest != actual.digest:
                     state.active_scope = actual
         # The required tool can establish the origin later in the same parallel batch.
         for kind, actual in companions:
@@ -397,6 +409,7 @@ class AgentV6Runtime:
                            if m["role"] in {"tool", "user"} else m for m in pending]
         else:
             needs = requested(text) if required is None else required
+            explicit_scope = bool(scope)
             main = prior.main_commission or Commission(turn=prior.turn, active_scope=prior.active_scope,
                                                        active_scopes=prior.active_scopes)
             if scope is None and any(word in text for word in ("全部路段", "所有路段", "全路段")):
@@ -424,7 +437,7 @@ class AgentV6Runtime:
                     activated = [item["entry_id"] for item in hints["items"]]
             self.state = state = SessionState(session_id=prior.session_id, **self.registry.binding,
                 **self._versions, activated_experience_ids=activated,
-                turn=turn, active_scope=active,
+                turn=turn, active_scope=active, scope_bound=explicit_scope,
                 active_scopes=main.active_scopes, loaded_skills=prior.loaded_skills,
                 main_commission=main if independent_read and not interrupt else None,
                 required=needs, requested_horizon=requested_horizon,

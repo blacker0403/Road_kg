@@ -1081,7 +1081,11 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             if private_payload(body.message):
                 raise HTTPException(422, "请移除凭据、个人信息、文件路径或原始表格后再提交。")
             with _chat_runtime(row) as runtime:
-                result = runtime.run_turn(body.message)
+                # Open dialogue has no host-mandated deliverable. The gate still checks every claim.
+                if row["mode"] == "qwen":
+                    result = runtime.run_turn(body.message, required=[])
+                else:
+                    result = runtime.run_turn(body.message)
             with connect(registry_path) as db:
                 db.execute("""UPDATE workbench_sessions SET title=CASE WHEN title='新会话' THEN ? ELSE title END,
                               updated_at=? WHERE session_id=?""",

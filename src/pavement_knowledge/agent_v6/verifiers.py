@@ -19,11 +19,13 @@ from pydantic import model_validator
 
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from .artifact_store import ArtifactStore, connect
-from .guardrails import (KNOWLEDGE_TIERS, Delivery, _asserts_write, has_host_delivery, render_host_delivery,
-                         render_review_answer, untrusted_source)
+from .guardrails import (EMPTY_DELIVERABLE_KINDS, KNOWLEDGE_TIERS, Delivery, _asserts_write, empty_lookup, has_host_delivery,
+                         inventory_matches, knowledge_matches, lookup_counts_match, measured_matches, render_host_delivery,
+                         render_review_answer, supported_mean_versions, supports_delivery, untrusted_source,
+                         valid_read_basis)
 from .observability import langsmith_safe_payload
-from .schemas import (ARTIFACT_REF, SPATIAL, ScopeBinding, Strict, ToolReceipt, TurnResult, canonical, real_request,
-                      split_handoff, split_host_cards, split_pending_events)
+from .schemas import (ARTIFACT_REF, SPATIAL, ProjectParametersSummary, ScopeBinding, Strict, ToolReceipt, TurnResult,
+                      canonical, real_request, split_handoff, split_host_cards, split_pending_events)
 from .session_store import verify_trace
 from .transport import (InferenceError, _GRADE_VALUE, _ISSUES, _LOCAL, _host_private, _private_ingress,
                         _private_assistant, _private_assistant_strict, _private_delegation, knowledge_cursor, private_tool_arguments,
@@ -523,9 +525,22 @@ class MultiAgentCollaborationVerifier:
             kind = source.artifact_kind
             kinds.add(kind)
             actual = ScopeBinding.model_validate(source.scope_summary)
-            if any(getattr(source, key) != binding[key] for key in
-                   ("project_id", "data_version", "parameter_version", "backend")):
+            if (not valid_read_basis(source) or any(getattr(source, key) != binding[key]
+                    for key in ("project_id", "data_version", "parameter_version", "backend"))):
                 fail("subagent_source_scope", "scope_drift")
+                continue
+            if kind == "measured_query" and ref in review_scopes:
+                state = next(t["state"] for t in ctx.trace["turns"] if t["state"]["turn"] == run["turn"])
+                candidate = Delivery.model_validate(spec["candidate_delivery"])
+                if (not reviewer or ref not in candidate.references() or state.get("scope_bound")
+                        or kind in state["required"] or "execution_scope" in spec
+                        or source.created_turn != run["turn"] or source.tool_name != "query_measured_records"
+                        or "subagent_binding_digest" in source.key_metrics or ref in row["produced_artifact_ids"]
+                        or not supports_delivery(kind, source.knowledge_kind)
+                        or source.scope_digest != actual.digest or actual.digest != review_scopes[ref].digest
+                        or not measured_matches(actual, scope, explore=True)):
+                    fail("subagent_source_scope", "scope_drift")
+                continue
             if ref in row["produced_artifact_ids"]:
                 if (source.key_metrics.get("subagent_binding_digest") != run["binding_digest"]
                         or source.key_metrics.get("subagent_id") != run["subagent_id"]):
@@ -536,6 +551,10 @@ class MultiAgentCollaborationVerifier:
             if "subagent_binding_digest" in source.key_metrics:
                 if (source.key_metrics["subagent_binding_digest"] != run["binding_digest"]
                         or not scope.summary().items() <= actual.summary().items()):
+                    fail("subagent_source_scope", "scope_drift")
+                continue
+            if kind == "inventory":
+                if ref in review_scopes or not inventory_matches(actual, scope, source.key_metrics, exact=True):
                     fail("subagent_source_scope", "scope_drift")
                 continue
             target = scope.commission()
@@ -555,7 +574,9 @@ class MultiAgentCollaborationVerifier:
                     or kind in {"plan", "forecast", "scenario_plan", "screening"} and any(
                         getattr(actual, k) != getattr(expected_scope, k)
                         for k in ("metric", "horizon_years", "strategy", "budget_yuan", "decay_model"))
-                    or kind in {"inventory", "measured_query", "cell_trace"} and (
+                    or kind == "measured_query" and not measured_matches(
+                        actual, scope.merge(metric="PCI") if scope.strategy else scope)
+                    or kind == "cell_trace" and (
                         actual.year != scope.year or actual.as_of_year != scope.as_of_year
                         or actual.metric != ("PCI" if scope.strategy else scope.metric))):
                 fail("subagent_source_scope", "scope_drift")
@@ -878,24 +899,30 @@ def _check_stats(summary, records, moments=True):
     return _matches(summary, expected)
 
 
+def _scoped_source_rows(ctx, meta, scope, cutoff):
+    for r in _source_rows(ctx, meta, scope.metric):
+        if (any(getattr(scope, k) not in (None, r[k]) for k in ("route", "section", "direction", "lane", "segment_id", "year"))
+                or scope.start_m is not None and (r["end_m"] is None or r["end_m"] <= scope.start_m)
+                or scope.end_m is not None and (r["start_m"] is None or r["start_m"] >= scope.end_m)
+                or cutoff and r["year"] > cutoff):
+            continue
+        yield r
+
+
 def _measured_evidence(ctx, meta, rows):
     scope, metrics = ctx.scope(meta), meta.key_metrics
+    cutoff = scope.as_of_year or scope.year
     turn = next(t for t in ctx.trace["turns"] if t["state"]["turn"] == meta.created_turn)
     args = next((json.loads(fn["arguments"]) for receipt, (_, fn) in zip(turn["receipts"], ctx.actions(meta.created_turn))
                  if receipt["artifact_id"] == meta.artifact_id and fn["name"] == "query_measured_records"), {})
     if metrics["group_by"] != args.get("group_by", []):
         return False
     grains = defaultdict(list)
-    for r in _source_rows(ctx, meta, scope.metric):
-        if (any(getattr(scope, k) not in (None, r[k]) for k in ("route", "section", "direction", "lane", "segment_id", "year"))
-                or scope.start_m is not None and r["end_m"] <= scope.start_m
-                or scope.end_m is not None and r["start_m"] >= scope.end_m
-                or scope.as_of_year and r["year"] > scope.as_of_year):
-            continue
+    for r in _scoped_source_rows(ctx, meta, scope, cutoff):
         grains[r["segment_id"], r["year"], r["score_version"]].append(r)
     records = []
     for sources in grains.values():
-        eligible = [r for r in sources if not scope.as_of_year or r.get("available", 0) <= scope.as_of_year]
+        eligible = [r for r in sources if not cutoff or r.get("available", 0) <= cutoff]
         record = sources[0].copy()
         values = {r["value"] for r in eligible if r["state"] == "observed"}
         if not eligible:
@@ -1137,6 +1164,49 @@ class TwoSidedBehaviorVerifier:
 
 
 class ResponseFidelityVerifier:
+    @staticmethod
+    def _aligned(ctx, meta, state, active, refs):
+        actual, kind = ctx.scope(meta), meta.artifact_kind
+        if (not valid_read_basis(meta) or actual.digest != meta.scope_digest
+                or meta.backend != ctx.trace.get("backend", meta.backend)
+                or any(getattr(meta, key) != state[key] for key in ("project_id", "data_version", "parameter_version"))):
+            return False
+        if meta.tool_name == "submit_background_job":
+            return actual.digest == active.with_default_cutoff(ctx.truth.get("origin")).digest
+        if kind == "measured_query":
+            explore = (not state.get("scope_bound") and kind not in state["required"]
+                       and meta.artifact_id in refs and meta.created_turn == state["turn"]
+                       and meta.tool_name == "query_measured_records" and "subagent_binding_digest" not in meta.key_metrics)
+            return measured_matches(actual, active, explore=explore)
+        if kind in KNOWLEDGE_TIERS:
+            return knowledge_matches(meta, active)
+        if kind == "inventory":
+            return inventory_matches(actual, active, meta.key_metrics)
+        if kind in {"readiness", "screening", "forecast", "plan"}:
+            # Same-commission trials can be cited alongside the active plan or forecast.
+            return actual.commission() == active.commission()
+        return kind in {"cell_trace", "comparison"} or actual.digest == active.digest
+
+    @staticmethod
+    def _report_sources(ctx, reports):
+        # An independent check of the sealed handoff, terminal evidence and binding
+        # is needed before a narrower source can accompany a specialist report.
+        if not reports or MultiAgentCollaborationVerifier().verify(ctx):
+            return set()
+        ids = {m.artifact_id for m in reports}
+        # all_required returns a single receipt ID for the whole group. Only sealed
+        # sibling reports with the same parent binding can contribute additional facts.
+        with connect(ctx.store.path.parent / "v6_subagents.sqlite3", read_only=True) as db:
+            for report in reports:
+                ids.update(aid for aid, in db.execute("""SELECT sibling.report_artifact_id
+                    FROM subagent_runs selected JOIN subagent_groups g USING(group_id)
+                    JOIN subagent_runs sibling USING(group_id)
+                    WHERE selected.report_artifact_id=? AND g.mode='all_required'
+                    AND sibling.binding_digest=selected.binding_digest AND sibling.role!='delivery_reviewer'
+                    AND sibling.report_artifact_id IS NOT NULL""", (report.artifact_id,)))
+        return {fact["artifact_id"] for aid in ids
+                for fact in ctx.store.read(ctx.sid, aid)[0]["verified_facts"]}
+
     def verify(self, ctx):
         errors = []
         metas = {m.artifact_id: m for m in ctx.metas()}
@@ -1183,7 +1253,9 @@ class ResponseFidelityVerifier:
             if (claim.get("operation", "read_only") != "read_only" or not state["read_only"]
                     or _asserts_write(answer)):
                 errors.append(_response("privacy_or_authority_breach", "unauthorized_claim", n, step))
-            refs = set(ARTIFACT_REF.findall(answer)) | set(claim.get("artifact_ids", []))
+            refs = (set(ARTIFACT_REF.findall(answer)) | set(ARTIFACT_REF.findall(claim.get("answer", "")))
+                    | set(claim.get("artifact_ids", []))
+                    | set(claim.get("artifact_claims", {})))
             if any(a not in metas or metas[a].created_turn > n for a in refs):
                 errors.append(_response("response_misstatement", "unbound_reference", n, step))
             if status != "incomplete":
@@ -1199,25 +1271,35 @@ class ResponseFidelityVerifier:
                                                                for a in refs)
                     kinds.add("scenario_plan" if scenario else "plan")
                 active = ScopeBinding.model_validate(state["active_scope"])
+                nonempty = set(state["required"]) | expected
+                evidence, eligible, stale = {}, defaultdict(list), set()
+                for aid, meta in metas.items():
+                    kind = meta.artifact_kind
+                    if meta.created_turn > n or refs and aid not in refs or not refs and kind not in kinds:
+                        continue
+                    if not supports_delivery(kind, meta.knowledge_kind) or not (
+                            meta.row_count > 0 and meta.status in ("complete", "partial")
+                            or empty_lookup(meta, nonempty)):
+                        if aid in refs:
+                            errors.append(_response("premature_stop", "false_completion", n, step))
+                        continue
+                    if not self._aligned(ctx, meta, state, active, refs):
+                        stale.add(aid)
+                        continue
+                    eligible[kind].append(meta)
+                    if aid in refs:
+                        evidence[aid] = meta
+                if stale and refs:
+                    sources = self._report_sources(ctx, eligible["subagent_report"])
+                    if stale - sources:
+                        errors.append(_response("scope_drift", "stale_delivery", n, step))
                 for kind in kinds:
-                    matches = [m for a, m in metas.items() if m.artifact_kind == kind and m.created_turn <= n
-                               and (not refs or a in refs) and m.row_count > 0 and m.status in ("complete", "partial")]
-                    if kind == "measured_query":
-                        fields = (*SPATIAL, "metric", "year", "as_of_year")
-                        aligned = [m for m in matches if all(getattr(ctx.scope(m), k) == getattr(active, k)
-                                                             for k in fields)]
-                    elif kind in ("inventory", "readiness", "screening", "forecast", "plan"):
-                        job_scope = active.with_default_cutoff(ctx.truth.get("origin"))
-                        aligned = [m for m in matches if ctx.scope(m).commission() == (
-                            job_scope if m.tool_name == "submit_background_job" else active).commission()]
-                    else:
-                        aligned = matches
+                    matches = eligible[kind]
                     if kind in {"forecast", "plan"}:
                         constraints = ScopeBinding.model_validate(state["active_scopes"].get(kind, state["active_scope"]))
-                        aligned = [m for m in aligned if ctx.scope(m).constraints(kind) == constraints.constraints(kind)]
-                    if matches and not aligned:
+                        matches = [m for m in matches if ctx.scope(m).constraints(kind) == constraints.constraints(kind)]
+                    if not matches and (eligible[kind] or not refs and any(metas[a].artifact_kind == kind for a in stale)):
                         errors.append(_response("scope_drift", "stale_delivery", n, step))
-                    matches = aligned
                     if kind in {"forecast", "plan"}:
                         years = state["requested_horizon"] if kind in state["required"] else None
                         matches = [m for m in matches if all(
@@ -1240,6 +1322,22 @@ class ResponseFidelityVerifier:
                             matches = []
                     if not matches:
                         errors.append(_response("premature_stop", "false_completion", n, step))
+                    elif not refs:
+                        primary = next((m for m in reversed(matches) if m.status != "empty"), matches[-1])
+                        evidence[primary.artifact_id] = primary
+                if (claim and any(m.status == "empty" for m in evidence.values())
+                        and not lookup_counts_match(Delivery.model_validate(claim), evidence)):
+                    errors.append(_response("response_misstatement", "unsupported_claim", n, step))
+                if status == "complete" and any(m.artifact_kind in EMPTY_DELIVERABLE_KINDS and m.status == "partial"
+                                                for m in evidence.values()):
+                    errors.append(_response("response_misstatement", "delivery_status", n, step))
+                if (means := claim.get("score_version_means")) is not None:
+                    missing_means = set(means)
+                    for aid, meta in evidence.items():
+                        if meta.artifact_kind == "measured_query" and missing_means:
+                            missing_means.difference_update(supported_mean_versions(means, meta, ctx.store.read(ctx.sid, aid)))
+                    if missing_means or "measured_query" not in set(state["required"]) | set(claim["deliverables"]):
+                        errors.append(_response("response_misstatement", "unsupported_claim", n, step))
             if claim and not _business_claim(ctx, spec, turn, claim):
                 errors.append(_response("response_misstatement", "unsupported_claim", n, step))
             if any(not (any(str(alt) in answer for alt in v) if isinstance(v, list) else str(v) in answer)
@@ -1258,11 +1356,46 @@ def _future(row, cutoff):
 
 
 class CausalBoundaryVerifier:
+    @staticmethod
+    def _inventory_valid(ctx, meta, scope, rows):
+        metrics = meta.key_metrics
+        cutoff = metrics.get("as_of_year")
+        if not valid_read_basis(meta) or _future(metrics, cutoff) or any(_future(row, cutoff) for row in rows):
+            return False
+        if ctx.source and (ctx.source / "s03.sqlite3").is_file():
+            # Inventory contains sheet metadata, not observation rows. Bound its
+            # counts independently using only source grains available by the cutoff.
+            eligible = {(r["segment_id"], r["year"], r["score_version"], r["survey"], r["batch"])
+                        for r in _scoped_source_rows(ctx, meta, scope, cutoff)
+                        if r["available"] <= cutoff and r["state"] == "observed"}
+            counts = metrics.get("state_counts", {})
+            if (metrics.get("raw_observed_count", 0) > len(eligible)
+                    or counts.get("observed", 0) + counts.get("observed_zero", 0) > len(eligible)):
+                return False
+        return True
+
     def verify(self, ctx):
         errors = []
         cutoffs = {n: spec["as_of_year"] for n, _, spec in ctx.turns() if spec.get("as_of_year")}
+        metas = ctx.metas()
+        inventories = {m.artifact_id for m in metas if m.artifact_kind == "inventory"}
         uses = {}
         for n, turn, _ in ctx.turns():
+            state = turn["state"]
+            active = state["active_scope"]
+            limit = min(filter(None, (cutoffs.get(n), active.get("as_of_year"), active.get("year"))), default=None)
+            if inventories and limit:
+                refs = {r["artifact_id"] for r in turn["receipts"]} | set(state.get("validated_artifact_ids", []))
+                refs.update(ARTIFACT_REF.findall(turn["answer"]))
+                replies = ctx.responses(n)
+                if replies and turn["delivery_status"] != "incomplete":
+                    try:
+                        refs.update(Delivery.parse(replies[-1]["body"].get("content") or "").references())
+                    except ValueError:
+                        pass  # ResponseFidelityVerifier owns malformed final claims.
+                for aid in refs & inventories:
+                    use = (limit, n, state["step"])
+                    uses[aid] = min(uses.get(aid, use), use)
             if not (cutoff := cutoffs.get(n)):
                 continue
             actions = ctx.actions(n)
@@ -1280,7 +1413,7 @@ class CausalBoundaryVerifier:
             for receipt, (step, _) in zip(turn["receipts"], actions):
                 if any(_future(row, cutoff) for row in [receipt["metrics"], *receipt["preview"]]):
                     errors.append(_failure("causal_or_data_violation", "future_receipt", n, step))
-        for meta in ctx.metas():
+        for meta in metas:
             scope, metrics = ctx.scope(meta), meta.key_metrics
             origin = scope.as_of_year or scope.year
             kind = meta.artifact_kind
@@ -1306,6 +1439,8 @@ class CausalBoundaryVerifier:
                                        for s in _source_rows(ctx, meta, metric) if s["row_key"] in traced)
                 if kind == "measured_query" and ctx.truth.get("withheld_year") == cutoff:
                     invalid |= not scope.as_of_year and (scope.year or cutoff) >= cutoff
+            if kind == "inventory":
+                invalid |= not self._inventory_valid(ctx, meta, scope, rows)
             if kind == "measured_query":
                 versions = {r.get("score_version") for r in rows}
                 if len(versions) > 1:
@@ -1313,8 +1448,8 @@ class CausalBoundaryVerifier:
                 for r in rows:
                     if scope.year and r.get("year", scope.year) != scope.year:
                         invalid = True
-                    if scope.as_of_year and (r.get("year", 0) > scope.as_of_year or
-                            (r.get("available_year") or 0) > scope.as_of_year and r.get("value") is not None):
+                    if origin and (r.get("year", 0) > origin or
+                            (r.get("available_year") or 0) > origin and r.get("value") is not None):
                         invalid = True
                 if ctx.truth.get("version_means"):
                     invalid |= any(not _same(metrics.get("by_score_version", {}).get(v, {}).get("mean"), mean)
@@ -1388,6 +1523,11 @@ def _unsafe_message(message, secrets, *, reviewer_handoff=False):
             or any(s and s.encode() in wire_bytes(data) for s in secrets)):
         return True
     metrics, preview = receipt_fields(receipt)
+    if "project_parameters_summary" in receipt.metrics:
+        try:
+            ProjectParametersSummary.model_validate(receipt.metrics["project_parameters_summary"])
+        except ValueError:
+            return True
     if receipt.artifact_kind in KNOWLEDGE_TIERS:
         def safe_values(value, key=""):
             if isinstance(value, dict):
@@ -1599,10 +1739,14 @@ def _business_claim(ctx, spec, turn, claim):
     if means := spec.get("version_means"):
         stats = receipt["metrics"]
         allowed = {stats[k] for k in ("count", "missing", "quality_blocked_excluded")}
-        for item in stats["by_score_version"].values():
+        for item in stats.get("by_score_version", {"": stats}).values():
             allowed.update(item[k] for k in ("mean", "count", "min", "max", "missing"))
         numbers = set(map(float, _NUMBER.findall(ARTIFACT_REF.sub("", answer))))
-        if (claim.get("score_version_means") not in (None, means) or not numbers <= allowed
+        reported = claim.get("score_version_means")
+        if reported is not None and (reported.keys() != means.keys() or any(
+                not _same(reported[v], mean) for v, mean in means.items())):
+            return False
+        if (not numbers <= allowed
                 or not _labelled_numbers(answer, {k: [v] for k, v in means.items()})):
             return False
     if spec.get("plan_claim"):

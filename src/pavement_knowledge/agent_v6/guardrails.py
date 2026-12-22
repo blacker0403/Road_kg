@@ -1,6 +1,7 @@
 """Host authority, typed completion claims, and per-turn convergence limits."""
 from collections import Counter
 from html import escape
+from math import isclose
 import re
 from threading import Lock
 from typing import Literal, get_args
@@ -99,6 +100,9 @@ class Delivery(CountClaims):
     sensitivity: dict[str, float] | None = None
     comparison_mode: Literal["single_factor", "multi_factor", "unavailable"] | None = None
 
+    def references(self):
+        return set(self.artifact_ids) | set(self.artifact_claims) | set(ARTIFACT_REF.findall(self.answer))
+
     @classmethod
     def parse(cls, content):
         text = content.strip()
@@ -107,6 +111,99 @@ class Delivery(CountClaims):
         if "```json" in text and text.endswith("```"):
             text = text.rsplit("```json", 1)[1][:-3].strip()
         return cls.model_validate_json(text) if text.startswith("{") else cls(answer=text)
+
+
+EMPTY_DELIVERABLE_KINDS = frozenset({
+    "project_memory", "project_documents", "historical_cases", "normative_refs", "measured_query",
+})
+
+
+def empty_lookup(meta, required):
+    """An optional search may establish absence, never positive coverage."""
+    kind = meta.artifact_kind
+    return (kind in EMPTY_DELIVERABLE_KINDS and kind not in required
+            and meta.status == "empty" and meta.row_count == 0
+            and meta.tool_name != "propose_project_memory"
+            and supports_delivery(kind, meta.knowledge_kind)
+            and not any(meta.key_metrics.get(k) for k in ("count", "record_count", "verified_anchors", "cohort_total")))
+
+
+def valid_read_basis(meta):
+    """Old sessions may contain PCI results labelled as PQI or inventories read without a cutoff."""
+    if meta.artifact_kind == "readiness":
+        return meta.scope_summary.get("metric", "PCI") == "PCI"
+    if meta.artifact_kind != "inventory":
+        return True
+    cutoff = meta.key_metrics.get("as_of_year")
+    origin = meta.scope_summary.get("as_of_year") or meta.scope_summary.get("year")
+    years = meta.key_metrics.get("years", [])
+    return (type(cutoff) is int and origin in (None, cutoff) and isinstance(years, list)
+            and all(type(year) is int and year <= cutoff for year in years))
+
+
+def inventory_matches(actual, active, metrics, *, exact=False):
+    """An undated inventory can attest to its sealed read cutoff, never an arbitrary origin."""
+    if active.as_of_year is not None:
+        actual = actual.with_default_cutoff(metrics["as_of_year"])
+    if exact and (actual.year, actual.metric) != (active.year, "PCI" if active.strategy else active.metric):
+        return False
+    return actual.commission() == active.commission()
+
+
+def measured_matches(actual, active, *, explore=False):
+    """A cited local read may change the indicator or narrow time, never lift a spatial or causal limit."""
+    if active.all_segments and not actual.all_segments:
+        return False
+    if not explore:
+        # Exact-year reads can record the same year twice to document availability.
+        return (all(getattr(actual, k) == getattr(active, k) for k in (*SPATIAL, "year", "metric"))
+                and (actual.as_of_year == active.as_of_year
+                     or active.as_of_year is None and actual.as_of_year == active.year))
+    if any(getattr(active, k) not in (None, getattr(actual, k)) for k in SPATIAL):
+        return False
+    if active.as_of_year is not None and actual.as_of_year is None:
+        return False
+    cutoff = active.as_of_year or active.year
+    years = [y for y in (actual.year, actual.as_of_year) if y is not None]
+    return cutoff is None or bool(years) and max(years) <= cutoff
+
+
+def supported_mean_versions(claims, meta, rows):
+    """Only an observed mean for the named scoring version supports a numeric claim."""
+    if not claims or meta.artifact_kind != "measured_query" or not rows:
+        return set()
+    metrics = meta.key_metrics
+    stats = metrics.get("by_score_version")
+    if stats is None:
+        # Single-version receipts keep the version on the sealed rows, not the public aggregate.
+        versions = {row.get("score_version", metrics.get("score_version")) for row in rows}
+        if len(versions) != 1 or None in versions or "score_version" in metrics and metrics["score_version"] not in versions:
+            return set()
+        stats = {versions.pop(): metrics}
+    if not isinstance(stats, dict):
+        return set()
+    return {version for version, claimed in claims.items()
+            if isinstance(values := stats.get(version), dict)
+            and type(values.get("count")) is int and values["count"] > 0
+            and type(values.get("mean")) in (int, float)
+            and isclose(claimed, values["mean"], rel_tol=0, abs_tol=1e-4)}
+
+
+def lookup_counts_match(delivery, evidence):
+    """Bind totals to the cited artifacts. Search filters can leave nonzero cohort/exclusion metrics."""
+    def matches(claims, sources):
+        for key, value in claims.model_dump(include=set(CountClaims.model_fields), exclude_none=True).items():
+            values = [m.row_count if key == "row_count" else m.key_metrics[key]
+                      for m in sources if key == "row_count" or key in m.key_metrics]
+            if not values and key in {"count", "record_count"} and all(m.row_count == 0 for m in sources):
+                values = [0]
+            if not values or any(v != value for v in values):
+                return False
+        return True
+
+    return (matches(delivery, evidence.values())
+            and all(aid in evidence and matches(claims, [evidence[aid]])
+                    for aid, claims in delivery.artifact_claims.items()))
 
 
 def horizon_in(text):
@@ -379,7 +476,7 @@ class CompletionGate:
         clauses = re.split(r"[，,。！？\n]", answer)
         if not cards and any(_asserts_write(clause) for clause in clauses):
             return "", "只读会话不能声称已执行写入或审批。", False, "authority"
-        refs = set(delivery.artifact_ids) | set(delivery.artifact_claims) | set(ARTIFACT_REF.findall(answer))
+        refs = delivery.references()
         kinds = set(state.required) | set(delivery.deliverables)
         entries = {r.artifact_id: r for r in state.artifact_ledger}
         scenario = "scenario_plan" in kinds or any(a in entries and entries[a].artifact_kind == "scenario_plan"
@@ -428,7 +525,10 @@ class CompletionGate:
         explicit = refs.copy()
         primary = {}
         for kind in sorted(kinds):
-            matches = [r for r in entries.values() if r.artifact_kind == kind and r.deliverable]
+            matches = [r for r in entries.values() if r.artifact_kind == kind
+                       and (r.status != "empty" or kind not in state.required)
+                       and (r.artifact_id in explicit and kind not in state.required
+                            if getattr(r, "citation_only", False) else r.deliverable)]
             cited = [r for r in matches if r.artifact_id in explicit]
             if not matches or (explicit and not cited):
                 optional_forecast = kind == "forecast" and kind in delivery.deliverables and kind not in state.required
@@ -450,30 +550,49 @@ class CompletionGate:
                             return "", "交付年限与实际执行年限不符。", False, "horizon_unsupported"
                         break
                 return "", f"缺少匹配当前范围的有效 {kind} 成果，请调用对应工具并引用其 ID。", False, "missing_artifact"
-            item = (cited or matches)[-1]
+            candidates = cited or matches
+            item = next((r for r in reversed(candidates) if r.status != "empty"), candidates[-1])
             if item.artifact_id not in refs and (reason := self._job_issue(state, item.artifact_id)):
                 return "", reason, False, "missing_artifact"
             primary[kind] = item.artifact_id
             refs.add(item.artifact_id)
         if refs != explicit and (issue := self._timeout_issue(delivery, state, refs, kinds)):
             return issue
+        evidence, report_sources = {}, set()
+        has_empty = False
+        missing_means = set(delivery.score_version_means or {})
         try:
             for aid in sorted(refs):
-                self.artifacts.read(state.session_id, aid)
+                rows = self.artifacts.read(state.session_id, aid)
                 kind = entries[aid].artifact_kind
-                meta = self.artifacts.meta(state.session_id, aid)
+                meta = evidence[aid] = self.artifacts.meta(state.session_id, aid)
+                # The ledger can display a superseded entry. Prefer its original sealed status.
+                status = getattr(meta, "status", entries[aid].status)
                 # Both implicit and auxiliary engineering artifacts must still
                 # match the live release, including after an in-flight review.
+                if not valid_read_basis(meta):
+                    return "", "成果的指标或资料截止年无法核验，请重新查询。", False, "missing_artifact"
                 if self.validate_knowledge:
                     partial |= self.validate_knowledge(meta, state.active_scope) == "partial"
                 elif kind in {"subagent_report", "review_report"} or "subagent_binding_digest" in meta.key_metrics:
                     raise ValueError("缺少报告核验器")
-                if kind in primary or kind in KNOWLEDGE_TIERS:
+                if kind == "subagent_report":
+                    # Verified specialist facts may be narrower than the parent commission.
+                    # They are citations for that report, never independent delivery candidates.
+                    report_sources.update(f["artifact_id"] for f in rows[0]["verified_facts"])
+                if kind in primary or kind in EMPTY_DELIVERABLE_KINDS:
                     if kind != meta.artifact_kind or not supports_delivery(kind, meta.knowledge_kind):
                         return "", "成果证据类型与交付要求不符。", False, "missing_artifact"
-                    if kind in KNOWLEDGE_TIERS:
-                        if not knowledge_matches(meta, state.active_scope):
-                            return "", "知识成果与本轮范围或截止年不符。", False, "missing_artifact"
+                    if not knowledge_matches(meta, state.active_scope):
+                        return "", "知识成果与本轮范围或截止年不符。", False, "missing_artifact"
+                    if status == "empty":
+                        if rows or not empty_lookup(meta, state.required):
+                            return "", "空查询回执不能证明本轮要求的成果。", False, "missing_artifact"
+                        has_empty = True
+                if kind in EMPTY_DELIVERABLE_KINDS:
+                    partial |= status == "partial"
+                    if missing_means and entries[aid].scope_match:
+                        missing_means.difference_update(supported_mean_versions(delivery.score_version_means, meta, rows))
                 # Auxiliary trials must be intact, but the claim describes the active delivery.
                 if kind in primary and primary[kind] != aid:
                     continue
@@ -507,7 +626,17 @@ class CompletionGate:
                 partial |= entries[aid].status == "partial"
         except (ValueError, OSError):
             return "", "引用的成果缺失或校验失败。", False, "missing_artifact"
+        if any(m.artifact_kind in {"measured_query", "inventory"} and not entries[aid].scope_match and aid not in report_sources
+               for aid, m in evidence.items()):
+            return "", "实测查询或项目盘点与本轮范围或截止年不符。", False, "missing_artifact"
+        if missing_means:
+            return "", "分版均值与实测回执的有效样本或评分版本不符。", False, "missing_artifact"
+        if has_empty and not lookup_counts_match(delivery, evidence):
+            return "", "数值声明与空查询回执不符，请按实际命中情况说明。", False, "missing_artifact"
         state.validated_artifact_ids = sorted(refs)
+        for entry in entries.values():
+            if getattr(entry, "citation_only", False):
+                entry.deliverable = entry.artifact_id in refs
         events = event_receipts(batch, cards)
         if cards or job_cards or events or _job_errors(receipts):
             state.review_cards = cards
@@ -528,6 +657,8 @@ def supports_delivery(kind, tier):
         return kind == tier
     if kind in KNOWLEDGE_TIERS:
         return tier == KNOWLEDGE_TIERS[kind]
+    if kind == "measured_query":
+        return tier in {"measured_record", "observed_summary"}
     return tier not in {*KNOWLEDGE_TIERS.values(), *KNOWLEDGE_TIERS}
 
 

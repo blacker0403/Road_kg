@@ -18,7 +18,8 @@ from ..agent_v5.orchestration_v5_5 import private_qwen as qwen
 from ..agent_v5.orchestration_v5_5.private_qwen import Endpoint, InferenceError, MODEL, PrivateQwen, database
 from .guardrails import KNOWLEDGE_TIERS, continue_forecast, horizon_in, requested, view_only
 from .observability import CallUsage
-from .schemas import FieldSlice, ToolReceipt, real_request, split_handoff, split_host_cards
+from .schemas import (TREATMENT_CODE, FieldSlice, ProjectParametersSummary, ToolReceipt, real_request,
+                      split_handoff, split_host_cards)
 
 
 def wire_bytes(value) -> bytes:
@@ -178,6 +179,7 @@ _STATS = _fields("count mean min max total observed missing missing_count raw_ob
 _STATS["state_counts"] = _COUNTS
 _LOC = _fields("route section direction lane start_m end_m segment_id source_year")
 _GENERAL = _fields("as_of_year total_segments non_asphalt_excluded quality_blocked_excluded")
+_PROJECT_PARAMETERS = dict.fromkeys(ProjectParametersSummary.model_fields) | {"custom_rate_methods": ()}
 _PLAN = _fields("algorithm available_sections budget_yuan decay_model demand_count effective_budget_yuan "
                 "forecast_backed horizon_years issue library_years metric model monitored_count plan_level "
                 "price_basis priority_rule requested_budget_yuan requested_horizon scheduled_sections selected_available "
@@ -202,13 +204,14 @@ _METRICS = {
                observed_pci_delta_quantiles=_QUANTILES, observed_pqi_delta_quantiles=_QUANTILES),
     "inventory": _GENERAL | _fields("data_version parameter_version project_non_asphalt_excluded raw_observed_count "
         "record_count scoped_exclusions") | dict(state_counts=_COUNTS, years=(), versions=(), directions=(),
-                                                lanes=(), routes=(), sections=()),
+                                                lanes=(), routes=(), sections=(), project_parameters_summary=_PROJECT_PARAMETERS),
     "measured_query": _STATS | dict(record_count=None, group_by=(), by_score_version={"*": _STATS}),
     "normative_refs": _fields("verified_anchors as_of_year reranked_count"),
     "project_documents": _fields("eligible_count as_of_year list_only availability_unknown_excluded reranked_count"),
     "cell_trace": _fields("verified_count"),
     "readiness": _GENERAL | _fields("adjacent_pairs baseline_segments") | dict(
-        levels=_fields("L1 L2 L3"), missing=(), parameter_status=_fields("budget_available width_m project_unit_prices")),
+        levels=_fields("L1 L2 L3"), missing=(), parameter_status=_fields("budget_available width_m project_unit_prices"),
+        project_parameters_summary=_PROJECT_PARAMETERS),
     "forecast": _GENERAL | _fields("availability decay_model forecastable_segments horizon_years missing_baseline_segments "
                                  "model valid_values"),
     "plan": _GENERAL | _PLAN | dict(counts=_fields("储备 待核 拟安排"), support=_fields("projected_units score_units")),
@@ -321,7 +324,7 @@ def _published_labels():
 # String-valued leaves are opt-in. Numeric slots cannot carry prose disguised as a value.
 _KNOWLEDGE_CODES = {
     "doc_id": r"[a-f0-9]{64}", "case_id": r"case_[a-f0-9]{16}", "event_id": r"mem_[a-f0-9]{32}",
-    "knowledge_version": r"kv_[0-9]{4,}", "treatment_id": r"TRT_[A-Z0-9_]{1,80}",
+    "knowledge_version": r"kv_[0-9]{4,}", "treatment_id": TREATMENT_CODE,
     "standard_code": r"(?:JTG|GB|DB[0-9]*)(?:/T)? ?[A-Z0-9.-]{3,24}|SYNTH",
     "clause_number": r"[附录表图条第章节A-Za-z0-9.()（） -]{1,40}", "valid_from": r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
     "review_status": "approved", "relation_type": "CONFLICTS_WITH|EXCLUDES|REQUIRES|DEFINES|REFERENCES",
@@ -421,6 +424,12 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
     data = receipt.model_dump(mode="json")
     data.update(metrics=_project(receipt.metrics, metrics), preview=[r for r in rows if r], provenance=[],
                 issues=[dict(code=i.code, message=i.code) for i in receipt.issues if i.code in _ISSUES])
+    if "project_parameters_summary" in data["metrics"]:
+        try:
+            ProjectParametersSummary.model_validate(data["metrics"]["project_parameters_summary"])
+        except ValueError:
+            # A forged scalar or list member cannot smuggle prose through an allowed field.
+            del data["metrics"]["project_parameters_summary"]
     if receipt.artifact_kind in _WORKFLOW:
         kind = receipt.artifact_kind
         if receipt.tool_name not in {"submit_background_job", "manage_background_job", "request_human_confirmation"}:

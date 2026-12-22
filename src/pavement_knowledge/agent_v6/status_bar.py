@@ -2,8 +2,9 @@
 from html import escape
 from hashlib import sha256
 
-from .guardrails import KNOWLEDGE_TIERS, knowledge_matches, supports_delivery
-from .schemas import SPATIAL, LedgerEntry, ScopeBinding, SessionState
+from .guardrails import (KNOWLEDGE_TIERS, empty_lookup, inventory_matches, knowledge_matches, measured_matches,
+                         supports_delivery, valid_read_basis)
+from .schemas import LedgerEntry, ScopeBinding, SessionState
 
 
 def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState:
@@ -19,13 +20,21 @@ def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState
             raise ValueError("会话绑定与成果版本不符")
         kind = item.artifact_kind
         actual = ScopeBinding(**item.scope_summary)
-        if kind in {"cell_trace", "comparison"}:
+        citation_only = False
+        if not valid_read_basis(item):
+            match = False
+        elif kind in {"cell_trace", "comparison"}:
             match = True
         elif kind in KNOWLEDGE_TIERS:
             match = knowledge_matches(item, scope)
         elif kind == "measured_query":
-            match = all(getattr(actual, k) == getattr(scope, k) for k in (*SPATIAL, "year", "as_of_year", "metric"))
-        elif kind in {"forecast", "plan", "screening", "readiness", "inventory"}:
+            match = measured_matches(actual, scope)
+            if (not match and not state.scope_bound and kind not in state.required and item.created_turn == state.turn
+                    and item.tool_name == "query_measured_records" and "subagent_binding_digest" not in item.key_metrics):
+                citation_only = match = measured_matches(actual, scope, explore=True)
+        elif kind == "inventory":
+            match = inventory_matches(actual, scope, item.key_metrics)
+        elif kind in {"forecast", "plan", "screening", "readiness"}:
             match = actual.commission() == scope.commission()
             if kind in {"forecast", "plan"}:
                 match &= actual.constraints(kind) == state.scope_for(kind).constraints(kind)
@@ -37,7 +46,8 @@ def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState
         if parents:
             match &= all(job_scopes.get(jid) == job_digest for jid in parents)
         status = item.status
-        valid = item.row_count > 0 and status in ("complete", "partial") and supports_delivery(kind, item.knowledge_kind)
+        valid = (item.row_count > 0 and status in ("complete", "partial")
+                 and supports_delivery(kind, item.knowledge_kind)) or empty_lookup(item, state.required)
         metrics = item.key_metrics
         if kind == "forecast":
             valid = (valid and item.knowledge_kind == "model_prediction"
@@ -49,14 +59,15 @@ def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState
                 valid &= years == state.requested_horizon
         if not match and kind in newer:
             status = "superseded"
-        if match and valid:
+        if match and valid and not citation_only:
             newer.add(kind)
         summary = f"{kind} {item.row_count} 行"
         if kind == "forecast":
             summary += f"，有效预测 {metrics.get('valid_values', 0)} 个"
         ledger.append(LedgerEntry(artifact_id=item.artifact_id, artifact_kind=kind,
                                   created_turn=item.created_turn, scope_match=match, status=status,
-                                  row_count=item.row_count, summary=summary, deliverable=match and valid,
+                                  row_count=item.row_count, summary=summary, citation_only=citation_only and match and valid,
+                                  deliverable=match and valid and (not citation_only or item.artifact_id in state.validated_artifact_ids),
                                   stale_for_active_scope=bool(item.tool_name == "submit_background_job" or parents) and not match))
     state.artifact_ledger = ledger[::-1]
     state.missing_deliverables = [k for k in state.required if k not in newer]

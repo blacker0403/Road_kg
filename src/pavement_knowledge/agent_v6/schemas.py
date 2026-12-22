@@ -1,13 +1,14 @@
 """JSON contracts. Only the host binds a session to a project and release."""
 from __future__ import annotations
 
+from functools import cache
 import json
 import re
 from hashlib import sha256
 from html import escape
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 
 def canonical(value) -> str:
@@ -108,6 +109,39 @@ def real_request(message):
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+TREATMENT_CODE = r"TRT_[A-Z0-9_]{1,80}"
+
+
+@cache
+def canonical_treatment_ids() -> frozenset[str]:
+    """The unmodified decision catalog is independent of project-supplied overrides."""
+    from ..decision_v3 import load_catalog
+    return frozenset(load_catalog()["treatments"])
+
+
+class ProjectParametersSummary(Strict):
+    """Public settings only. Quotes, sources, file names and notes stay in the workspace."""
+    configured: bool
+    default_read_only: bool
+    parameter_version: str = Field(pattern=r"^(not_provided|[a-f0-9]{64})$")
+    annual_budget_yuan: float | None = Field(gt=0)
+    planning_total_yuan: float | None = Field(ge=0)
+    annual_caps_count: int = Field(ge=0, le=5)
+    width_m: float | None = Field(gt=0)
+    custom_rate_count: int = Field(ge=0)
+    custom_rate_methods: list[Annotated[str, Field(pattern=f"^{TREATMENT_CODE}$")]]
+    target_pqi: float | None = Field(ge=0, le=100)
+    target_mqi: float | None = Field(ge=0, le=100)
+    budget_available: bool
+
+    @field_validator("custom_rate_methods")
+    @classmethod
+    def canonical_methods(cls, methods):
+        if methods and not set(methods) <= canonical_treatment_ids():
+            raise ValueError("项目自定义工法别名不可外发")
+        return methods
 
 
 Text = Annotated[str, Field(min_length=1, max_length=160)]
@@ -291,6 +325,7 @@ class LedgerEntry(Strict):
     row_count: int
     summary: str
     deliverable: bool
+    citation_only: bool = False
     stale_for_active_scope: bool = False
 
 
@@ -337,6 +372,7 @@ class SessionState(Strict):
     read_only: Literal[True] = True
     turn: int = 0
     active_scope: ScopeBinding = Field(default_factory=ScopeBinding)
+    scope_bound: bool = False
     active_scopes: dict[Literal["forecast", "plan"], ScopeBinding] = {}
     artifact_ledger: list[LedgerEntry] = []
     required: list[str] = []

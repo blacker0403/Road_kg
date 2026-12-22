@@ -23,7 +23,7 @@ from pavement_knowledge.agent_v6.domain_adapter import DomainResult
 from pavement_knowledge.agent_v6.server_v6 import create_agent_v6_app, resolve_turn_panels
 from pavement_knowledge.agent_v6.session_store import verify_trace
 from pavement_knowledge.agent_v6.subagents import SubagentManager
-from pavement_knowledge.agent_v6.transport import IntranetQwenTransport
+from pavement_knowledge.agent_v6.transport import DeepSeekTransport, IntranetQwenTransport
 from scripts.agent_v6.run_server import main as launch
 
 API = "/api/v6"
@@ -652,6 +652,176 @@ def test_freeze_before_first_turn_and_browse_after_parameter_change(client, tmp_
                 aid = receipt_of(first, "measured_query")["artifact_id"]
                 assert ok(resumed.get(url + "/artifacts/" + aid))["total"] == 2
         assert not resumed.app.state.runtimes
+
+
+def test_qwen_inquiries_do_not_impose_computations_but_claims_are_checked(client, monkeypatch):
+    prompts = [
+        "你的性能衰减预测模型是什么？",
+        "当前项目用于养护规划用的项目参数和预算是如何设置的？",
+        "有没有一年度的性能衰减预测模型？",
+        "支持做未来的五年性能预测不？",
+    ]
+    replies = iter([*({"answer": "可以介绍模型和设置。"} for _ in prompts),
+                    {"answer": "已生成预测。"}, {"answer": "仅介绍预测能力。"},
+                    {"answer": "养护规划。", "deliverables": ["plan"]}, {"answer": "仅介绍规划能力。"}])
+
+    def local_reply(messages, tools):
+        return {"role": "assistant", "content": json.dumps(next(replies), ensure_ascii=False)}
+
+    monkeypatch.setattr(server_v6, "IntranetQwenTransport", lambda *a, **kw: DeepSeekTransport(local_reply))
+    sid = new_session(client, mode="qwen")
+    for prompt in prompts:
+        turn = chat(client, sid, prompt)["turn"]
+        assert turn["answer"] == "可以介绍模型和设置。" and not turn["receipts"]
+    for expected in ("仅介绍预测能力。", "仅介绍规划能力。"):
+        assert chat(client, sid, "你能做什么？")["turn"]["answer"] == expected
+    trace = ok(client.get(f"{BASE}/{sid}/export_trace"))
+    verify_trace(trace)
+    assert [t["gate_codes"] for t in trace["turns"]] == [[]] * 4 + [["missing_artifact"]] * 2
+    for turn in trace["turns"]:
+        assert turn["state"]["required"] == [] and turn["state"]["requested_horizon"] is None
+        assert not turn["receipts"] and turn["delivery_status"] == "complete"
+    for request in trace["wire"]:
+        if request["kind"] == "request":
+            assert " need=-" in request["body"][-1]["content"]
+            assert request["prefix_sha256"] == trace["prefix_sha256"]
+
+
+def test_workbench_offline_retains_forecast_requirements(client):
+    project, _ = import_regional(client)
+    sid = new_session(client, project=project["project_id"])
+    chat(client, sid, "预测未来五年。")
+    turn, = ok(client.get(f"{BASE}/{sid}/export_trace"))["turns"]
+    assert turn["state"]["required"] == ["forecast"] and turn["state"]["requested_horizon"] == 5
+
+
+def test_qwen_read_only_followups_use_one_receipt_per_turn(client, monkeypatch):
+    project, _ = import_regional(client)
+    pid = project["project_id"]
+    set_budget(client, pid, 200000, 900000)
+    actions = [
+        ("你是谁？", "search_project_memory", {}),
+        ("当前项目用于养护规划的参数和预算如何设置？", "assess_planning_readiness", {}),
+        ("2025年路段的PQI指标齐全吗？", "query_measured_records", {"scope": {"metric": "PQI", "year": 2025}}),
+    ]
+    scripted = iter(actions)
+
+    def local_reply(messages, tools):
+        last = messages[-1]
+        if last["role"] == "user":
+            prompt, tool, args = next(scripted)
+            assert prompt in last["content"]
+            return {"role": "assistant", "content": None, "tool_calls": [
+                {"id": tool, "type": "function", "function": {"name": tool, "arguments": json.dumps(args)}}]}
+        receipt, _ = json.JSONDecoder().raw_decode(last["content"])
+        kind = receipt["artifact_kind"]
+        if kind == "project_memory":
+            assert receipt["status"] == "empty"
+            answer = "我是道路养护研究助手。"
+        elif kind == "readiness":
+            params = receipt["metrics"]["project_parameters_summary"]
+            assert (params["annual_budget_yuan"], params["planning_total_yuan"]) == (200000, 900000)
+            answer = "年度预算 20 万元，规划总额 90 万元。"
+        else:
+            assert kind == "measured_query" and receipt["metrics"]["count"] == 2
+            answer = "两条记录均有 PQI 实测值。"
+        return {"role": "assistant", "content": json.dumps(dict(
+            answer=answer, artifact_ids=[receipt["artifact_id"]], deliverables=[kind]), ensure_ascii=False)}
+
+    monkeypatch.setattr(server_v6, "IntranetQwenTransport", lambda *a, **kw: DeepSeekTransport(local_reply))
+    sid = new_session(client, mode="qwen", project=pid)
+    for prompt, tool, _ in actions:
+        turn = chat(client, sid, prompt)["turn"]
+        receipt, = turn["receipts"]
+        assert receipt["tool_name"] == tool and turn["deliverables"] == [receipt["artifact_id"]]
+    trace = ok(client.get(f"{BASE}/{sid}/export_trace"))
+    verify_trace(trace)
+    assert all(not t["gate_failures"] and not t["state"]["required"] for t in trace["turns"])
+    for turn in trace["turns"][1:]:
+        scope = turn["state"]["active_scope"]
+        assert scope["metric"] == "PCI" and scope["as_of_year"] == 2025 and scope["year"] is None
+
+
+@pytest.mark.parametrize("pqi", [True, False], ids=["T6-unsupported-PQI", "B1-budget-and-inventory"])
+def test_qwen_readiness_wire_in_fresh_session(client, monkeypatch, pqi):
+    from pavement_knowledge.agent_v6.subagents import SPECIALIST_INTRO, _offline_specialist
+    from test_s01_replay_loop import calls
+
+    project, _ = import_regional(client)
+    pid = project["project_id"]
+    set_budget(client, pid, 200000, 900000)
+    prompt = ("项目中的现有数据支持做未来的五年性能预测不？以PQI指标为例" if pqi
+              else "当前项目用于养护规划用的项目参数和预算是如何设置的？")
+    actions = ([("ready", "assess_planning_readiness", {"scope": {"metric": "PQI", "all_segments": True}})]
+               if pqi else [("inv", "inspect_project_inventory", {}), ("ready", "assess_planning_readiness", {})])
+
+    def local_reply(messages, tools):
+        if messages[0]["content"].startswith(SPECIALIST_INTRO.format(role="delivery_reviewer")):
+            return {"role": "assistant", **_offline_specialist(messages, tools)}
+        assert "<delivery_check>" not in messages[-1]["content"]
+        receipts = [json.JSONDecoder().raw_decode(m["content"])[0] for m in messages if m["role"] == "tool"]
+        if len(receipts) < len(actions):
+            return {"role": "assistant", **calls(actions[len(receipts)])}
+        if pqi:
+            rejected, = receipts
+            assert not rejected["ok"] and "标准 PCI" in rejected["error"]["message"]
+            assert not rejected["metrics"] and not rejected["preview"] and not rejected["artifact_id"]
+            delivery = dict(answer="就绪评估只支持标准 PCI，无法据此判断 PQI 预测能力。")
+        else:
+            for r in receipts:
+                params = r["metrics"]["project_parameters_summary"]
+                assert r["metrics"]["as_of_year"] == 2025
+                assert (params["annual_budget_yuan"], params["planning_total_yuan"]) == (200000, 900000)
+            delivery = dict(answer="年度预算 20 万元，规划总额 90 万元。", deliverables=["inventory", "readiness"],
+                            artifact_ids=[r["artifact_id"] for r in receipts])
+        return {"role": "assistant", "content": json.dumps(delivery, ensure_ascii=False)}
+
+    monkeypatch.setattr(server_v6, "IntranetQwenTransport", lambda *a, **kw: DeepSeekTransport(local_reply))
+    sid = new_session(client, mode="qwen", project=pid)
+    view = chat(client, sid, prompt)["turn"]
+    trace = ok(client.get(f"{BASE}/{sid}/export_trace"))
+    verify_trace(trace)
+    turn, = trace["turns"]
+    state = turn["state"]
+    assert not state["required"] and state["requested_horizon"] is None and not turn["gate_failures"]
+    assert state["step"] == len(actions) + 1 and view["delivery_status"] != "incomplete"
+    assert [r["tool_name"] for r in view["receipts"]] == [name for _, name, _ in actions]
+    assert state["active_scope"]["metric"] == "PCI" and not state["active_scope"]["all_segments"]
+    assert state["active_scope"]["as_of_year"] == (None if pqi else 2025)
+    assert set(view["deliverables"]) == {r["artifact_id"] for r in view["receipts"] if r["ok"]}
+    assert not state["review_risk"]
+    if not pqi:
+        report, = view["subagent_reports"]
+        assert report["review_verdict"]["verdict"] == "pass"
+        assert set(report["review_verdict"]["checked_artifact_ids"]) == set(view["deliverables"])
+
+
+def test_qwen_inferred_all_segments_does_not_bind_default_metric(client, monkeypatch):
+    project, _ = import_regional(client)
+
+    def local_reply(messages, tools):
+        last = messages[-1]
+        if last["role"] == "user":
+            assert "<delivery_check>" not in last["content"]
+            args = {"scope": {"year": 2025, "metric": "PQI"}}
+            return {"role": "assistant", "content": None, "tool_calls": [{"id": "all_pqi", "type": "function",
+                "function": {"name": "query_measured_records", "arguments": json.dumps(args)}}]}
+        receipt, _ = json.JSONDecoder().raw_decode(last["content"])
+        assert receipt["metrics"]["count"] == 2
+        return {"role": "assistant", "content": json.dumps(dict(answer="已核查全路段 PQI。",
+            deliverables=["measured_query"], artifact_ids=[receipt["artifact_id"]]))}
+
+    monkeypatch.setattr(server_v6, "IntranetQwenTransport", lambda *a, **kw: DeepSeekTransport(local_reply))
+    sid = new_session(client, mode="qwen", project=project["project_id"])
+    chat(client, sid, "查询2025年全部路段的PQI实测")
+    trace = ok(client.get(f"{BASE}/{sid}/export_trace"))
+    verify_trace(trace)
+    turn, = trace["turns"]
+    state = turn["state"]
+    assert len(turn["receipts"]) == 1 and turn["delivery_status"] == "complete" and not turn["gate_failures"]
+    assert not state["scope_bound"] and not state["required"]
+    assert state["active_scope"]["all_segments"] and state["active_scope"]["metric"] == "PCI"
+    assert state["active_scope"]["year"] is None and state["artifact_ledger"][0]["citation_only"]
 
 
 def test_qwen_history_without_endpoint_or_transport(client, tmp_path, monkeypatch):

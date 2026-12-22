@@ -26,6 +26,7 @@ from ..agent_s03.store import Store, snapshot
 from ..agent_v5 import MOUNT, ROAD, ROOT, mounted_database
 from ..agent_v5.workspace_manager import WorkspaceManager, json_value, records, select_rows
 from .guardrails import untrusted_source
+from .schemas import ProjectParametersSummary, canonical_treatment_ids
 
 _LOCATION = ("route", "section", "direction", "lane", "start_m", "end_m")
 _FIELDS = {"PCI": "pci_standard_t", **{k: k.lower() + "_t" for k in ("PQI", "RQI", "RDI", "SRI", "PBI", "PWI")},
@@ -388,9 +389,17 @@ class DomainAdapter:
         if tool_name == "trace_source_cells":
             result = self._trace(args, scope)
         elif tool_name in {"inspect_project_inventory", "query_measured_records"}:
+            # Bound the read before resolving late observations or overlapping survey rows.
+            # The inventory's effective cutoff does not change the caller's selection.
+            cutoff = scope.get("as_of_year") or scope.get("year")
+            if tool_name == "inspect_project_inventory" or cutoff is not None:
+                scope = scope | {"as_of_year": cutoff or self.latest_year}
             rows = self._records(scope)
             result = self._inventory(rows, scope) if tool_name == "inspect_project_inventory" else _query(rows, args)
         else:
+            if (tool_name in {"assess_planning_readiness", "run_performance_forecast"}
+                    and scope.get("metric", "PCI") != "PCI"):
+                raise ValueError("当前预测与规划就绪评估只支持标准 PCI")
             # A one-year request is a valid historical forecast origin when the
             # caller supplied ``year``.  It is never allowed to leak a future
             # observation into the feature window.
@@ -407,8 +416,6 @@ class DomainAdapter:
             if tool_name == "assess_planning_readiness":
                 result = self._readiness(series, args, origin)
             elif tool_name == "run_performance_forecast":
-                if scope.get("metric", "PCI") != "PCI":
-                    raise ValueError("当前衰减模型只支持标准 PCI")
                 result = self._forecast(series, args, origin, progress=progress)
             elif tool_name == "screen_treatments_and_voi":
                 result = self._screen(series, args, origin, progress=progress)
@@ -421,6 +428,26 @@ class DomainAdapter:
             result.metrics["quality_blocked_excluded"] = sum(bool(r.get("quality_blocked")) for r in rows)
         self._check_binding()
         return result
+
+    def _project_parameters_summary(self):
+        """Read only the bound snapshot. Count explicit caps before the planner fills missing years."""
+        params = self.meta.parameters if self.meta and self.project_id != ROAD else None
+        policy = params.planning if params else None
+        annual = params.budget_yuan if params else None
+        total = policy.total_yuan if policy else None
+        caps = sum(cap is not None for cap in policy.annual_yuan) if policy else 0
+        rates = params.rates if params else {}
+        # Project aliases, including TRT_-shaped ones, may contain private pricing details.
+        methods = sorted(rates.keys() & canonical_treatment_ids()) if rates else []
+        return ProjectParametersSummary(
+            configured=params is not None, default_read_only=self.project_id == ROAD,
+            parameter_version=self.parameter_version, annual_budget_yuan=annual, planning_total_yuan=total,
+            annual_caps_count=caps, width_m=params.width_m if params else None,
+            custom_rate_count=len(rates), custom_rate_methods=methods,
+            target_pqi=policy.target_percent if policy and policy.metric == "PQI" else None,
+            target_mqi=policy.target_percent if policy and policy.metric == "MQI" else None,
+            budget_available=annual is not None or total is not None or caps > 0,
+        ).model_dump()
 
     def _inventory(self, rows, scope):
         counts = _state_counts(rows)
@@ -449,7 +476,8 @@ class DomainAdapter:
             for key in ("file", "sheet", "headers"):
                 if key in sheet:
                     sheet[key] = untrusted_source(str(sheet[key]), sheet["sha256"], key)
-        metrics = dict(data_version=self.data_version, parameter_version=self.parameter_version,
+        metrics = dict(data_version=self.data_version, parameter_version=self.parameter_version, as_of_year=scope["as_of_year"],
+                       project_parameters_summary=self._project_parameters_summary(),
                        versions=self.versions, state_counts=dict.fromkeys(_MISSING, 0) | dict(counts),
                        record_count=len(rows), raw_observed_count=_raw_observed(rows),
                        total_segments=len({r["segment_id"] for r in rows}),
@@ -479,6 +507,7 @@ class DomainAdapter:
         levels = dict(L1="screenable" if available else "verify_baseline",
                       L2="verify_pricing" if missing else "price_comparison", L3="field_verification")
         metrics = dict(levels=levels, as_of_year=origin, adjacent_pairs=pairs, total_segments=len(rows),
+                       project_parameters_summary=self._project_parameters_summary(),
                        baseline_segments=available, missing=missing, parameter_status=params.get("classification", {}))
         return DomainResult(rows, metrics, "partial" if missing or available < len(rows) or not pairs else "complete")
 

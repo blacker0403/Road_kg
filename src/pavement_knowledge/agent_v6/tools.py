@@ -10,7 +10,8 @@ from .context_manager import bounded_receipt
 from .domain_adapter import DomainResult
 from .event_bus import EventBus, thread_key
 from .feature_flags import FeatureFlags
-from .guardrails import Delivery, KNOWLEDGE_TIERS, failure, knowledge_matches, schema_error
+from .guardrails import (Delivery, KNOWLEDGE_TIERS, failure, inventory_matches, knowledge_matches, measured_matches,
+                         schema_error, supports_delivery, valid_read_basis)
 from .hitl_queue import Fallback, HitlKind, HitlQueue
 from .project_memory import MemoryProposal, MemoryQuery, ProjectMemoryStore, Year, check_ingress
 from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, Filters, PlanFilters as BasePlanFilters, ScopeBinding, Strict, Text, ToolReceipt, ToolSpec,
@@ -228,12 +229,12 @@ class Confirmation(Strict):
 
 # Insertion order is part of the prompt cache contract.
 _REGISTRY = {
-    "inspect_project_inventory": (Scoped, "inventory", "盘点原表、版本、覆盖与缺项", "规划判断或预测", {}),
+    "inspect_project_inventory": (Scoped, "inventory", "盘点原表、版本、覆盖与缺项，查看项目参数、预算和单价配置概览", "规划判断或预测", {}),
     "query_measured_records": (Measured, "measured_query", "筛选原实测、分组或分页", "预测或核验原格",
                                {"scope": {"year": 2025, "metric": "PCI"}, "max_value": 80}),
     "trace_source_cells": (Trace, "cell_trace", "原行原格核验，最多50条，行索引从0开始", "全表统计或规范/资料/案例/记忆等非实测成果",
                            {"artifact_id": "art_0123456789abcdef", "row_indices": [0]}),
-    "assess_planning_readiness": (Readiness, "readiness", "检查同址年对和计价缺口", "交付预测或方案", {}),
+    "assess_planning_readiness": (Readiness, "readiness", "检查同址年对和计价缺口，查看项目参数与预算概览", "交付预测或方案", {}),
     "screen_treatments_and_voi": (Screening, "screening", "分层筛查工法和补测优先级", "养护资金分配",
                                   {"voi_budget_yuan": 10000}),
     "lookup_normative_clauses": (Normative, "normative_refs", "检索已审核条款锚点、规则卡与人工边（外发回执仅含结构化字段，无需再查正文或原格）", "推定现场满足条件",
@@ -419,10 +420,20 @@ class ToolRegistry:
             return self.memory.search_project_memory(scope=active.summary(), **params)
         return self.adapter.execute(name, params, active.summary(), flags=self.flags)
 
-    def validate_subagent_source(self, meta, active, *, execution_scope=None, review_scope=None):
+    def validate_subagent_source(self, meta, active, *, execution_scope=None, review_scope=None, review_turn=None):
         """A new report cannot change the commission of an existing source."""
         source = ScopeBinding.model_validate(meta.scope_summary)
         expected = execution_scope or active
+        if review_scope is not None and meta.artifact_kind == "measured_query":
+            # Only the host's post-gate reviewer may inspect this exact, explicitly cited read.
+            if (meta.tool_name != "query_measured_records" or meta.created_turn != review_turn
+                    or "subagent_binding_digest" in meta.key_metrics or execution_scope is not None
+                    or not supports_delivery(meta.artifact_kind, meta.knowledge_kind)
+                    or source.digest != review_scope.digest or source.digest != meta.scope_digest
+                    or not measured_matches(source, active, explore=True)):
+                raise ValueError("stale_version_conflict")
+            self.validate_knowledge(meta, active)
+            return
         if meta.key_metrics.get("subagent_binding_digest"):
             # A specialist may create a narrower result under its original parent lock.
             # Existing host inputs below still require an exact commission.
@@ -433,6 +444,11 @@ class ToolRegistry:
             if refined.digest != source.digest:
                 raise ValueError("stale_version_conflict")
             self.validate_knowledge(meta, active)
+            return
+        if meta.artifact_kind == "inventory":
+            self.validate_knowledge(meta, active)
+            if review_scope is not None or not inventory_matches(source, expected, meta.key_metrics, exact=True):
+                raise ValueError("stale_version_conflict")
             return
         if meta.artifact_kind in {"forecast", "readiness", "screening", "plan",
                                   "scenario_plan", "comparison", "preflight_audit"}:
@@ -447,7 +463,11 @@ class ToolRegistry:
                 getattr(source, k) != getattr(expected, k)
                 for k in ("horizon_years", "budget_yuan", "strategy", "metric", "decay_model")):
             raise ValueError("stale_version_conflict")
-        if meta.artifact_kind in {"inventory", "measured_query", "cell_trace"}:
+        if meta.artifact_kind == "measured_query":
+            target = expected.merge(metric="PCI") if expected.strategy else expected
+            if not measured_matches(source, target):
+                raise ValueError("stale_version_conflict")
+        if meta.artifact_kind == "cell_trace":
             # An exact survey year and a cumulative cutoff select different rows.
             if (source.year, source.as_of_year, source.metric) != (
                     expected.year, expected.as_of_year, "PCI" if expected.strategy else expected.metric):
@@ -510,7 +530,7 @@ class ToolRegistry:
             summary=f"{parsed.mode} {group.status}", metrics=meta.key_metrics, preview=preview,
             issues=issues))
 
-    def review(self, candidate, ids, active, turn, targets, *, domain_scopes=None):
+    def review(self, candidate, ids, active, turn, targets, *, domain_scopes=None, cited_reads=()):
         task = DelegateSubagent(role="delivery_reviewer", goal="核对候选交付、证据限定与未决缺口",
             candidate_delivery=candidate, input_artifact_ids=ids, constraints=TaskConstraints(targets=targets))
         # Only the post-gate host path can include auxiliary trials. Keep each trial's
@@ -520,6 +540,10 @@ class ToolRegistry:
                    and domain_scopes[m.artifact_kind].digest == m.scope_digest}
         scopes = {m.artifact_id: ScopeBinding.model_validate(m.scope_summary) for m in inputs
                   if m.artifact_kind in primary and m.scope_digest != active.digest}
+        explicit = candidate.references()
+        for meta in inputs:
+            if meta.artifact_id in cited_reads and meta.artifact_id in explicit and meta.artifact_kind == "measured_query":
+                scopes[meta.artifact_id] = ScopeBinding.model_validate(meta.scope_summary)
         return self._delegate(task, active, turn, 0, review_scopes=scopes)
 
     def _validate_report(self, meta, active):
@@ -538,12 +562,15 @@ class ToolRegistry:
         if group.mode == "first_valid_winner" and group.winner_subagent_id != packet.subagent_id:
             raise ValueError("unregistered_subagent_report")
         facts = set()
-        for aid in {f.artifact_id for f in packet.verified_facts} | set(packet.produced_artifact_ids):
+        sources = {f.artifact_id for f in packet.verified_facts} | set(packet.produced_artifact_ids)
+        if packet.review_verdict:
+            sources.update(packet.review_verdict.checked_artifact_ids)
+        for aid in sources:
             source = self._meta(aid)
             if source.artifact_kind in REPORT_KINDS:
                 raise ValueError("nested_report_reference")
             self.validate_subagent_source(source, active, execution_scope=packet.execution_scope,
-                                          review_scope=packet.review_scopes.get(aid))
+                                          review_scope=packet.review_scopes.get(aid), review_turn=meta.created_turn)
             facts.update(evidence_facts(source, self.store.read(self.session_id, aid)))
         if facts != set(packet.verified_facts):
             raise ValueError("cascade_qualifier_loss")
@@ -558,9 +585,13 @@ class ToolRegistry:
 
     def validate_knowledge(self, meta, active):
         """Sealed rows are retained for audit even after the host withdraws their authority."""
-        if ((meta.backend, meta.project_id) != (self.adapter.backend, self.adapter.project_id)
+        if (not valid_read_basis(meta) or (meta.backend, meta.project_id) != (self.adapter.backend, self.adapter.project_id)
                 or (meta.data_version, meta.parameter_version) != self.adapter.current_versions()):
             raise ValueError("stale_version_conflict")
+        if meta.artifact_kind == "inventory":
+            cutoff = active.as_of_year or active.year
+            if cutoff is not None and meta.key_metrics["as_of_year"] > cutoff:
+                raise ValueError("stale_version_conflict")
         digest = meta.key_metrics.get("subagent_binding_digest")
         if digest is not None and self._subagent_binding(active).digest != digest:
             raise ValueError("stale_version_conflict")
@@ -660,7 +691,22 @@ class ToolRegistry:
                     if not isinstance(parsed, Plan) and active.strategy:
                         # Planning objectives do not become observation columns on the next turn.
                         active = active.merge(metric="PCI", strategy=None, budget_yuan=None)
-                    active = active.merge(parsed.scope.model_dump(exclude_unset=True), decay_model=None)
+                    changes = parsed.scope.model_dump(exclude_unset=True)
+                    if isinstance(parsed, Measured):
+                        # A parallel readiness check may not have established the origin yet.
+                        # Bind availability before reading any exact-year measurements.
+                        if parsed.scope.year is not None:
+                            changes["as_of_year"] = parsed.scope.year
+                        cutoff = changes.get("as_of_year", active.as_of_year)
+                        if active.as_of_year is not None and (cutoff is None or cutoff > active.as_of_year):
+                            raise ValueError("实测查询不能移除或超出当前截止年")
+                    selected = active.merge(changes, decay_model=None)
+                    if kind == "inventory":
+                        cutoff = active.as_of_year or active.year
+                        read_at = selected.as_of_year or selected.year
+                        if cutoff is not None and (read_at is None or read_at > cutoff):
+                            raise ValueError("项目盘点不能移除或超出当前截止年")
+                    active = selected
                 params.pop("scope")
                 if kind in {"forecast", "plan", "screening", "readiness"}:
                     active = active.with_default_cutoff(self.adapter.latest_year)

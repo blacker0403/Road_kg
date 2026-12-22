@@ -19,7 +19,7 @@ from pydantic import ConfigDict, Field, ValidationError, model_validator
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from .artifact_store import ArtifactStore, connect, state_path
 from .event_bus import EventEnvelope, EventSource, thread_key
-from .guardrails import Delivery, failure
+from .guardrails import Delivery, failure, measured_matches
 from .observability import CallUsage
 from .reviewer_loop import (Category, ReviewFinding, ReviewVerdict, candidate_key, offline_review,
                             validate_review, verified_references)
@@ -109,7 +109,10 @@ class SubagentTaskSpec(Strict):
             raise ValueError("subagent_scope_forbidden")
         if self.review_scopes and (self.role != "delivery_reviewer" or
                 not self.review_scopes.keys() <= set(self.input_artifact_ids) or
-                any(s.commission() != self.scope.commission() for s in self.review_scopes.values())):
+                any(s.commission() != self.scope.commission() and not (
+                    self.candidate_delivery and aid in self.candidate_delivery.references()
+                    and measured_matches(s, self.scope, explore=True))
+                    for aid, s in self.review_scopes.items())):
             raise ValueError("subagent_scope_forbidden")
         if self.role != "delivery_reviewer" and self.candidate_delivery is not None:
             raise ValueError("candidate_delivery 仅供审校者核对")
@@ -655,7 +658,7 @@ class SubagentManager:
             for aid in spec.input_artifact_ids:
                 self.registry.validate_subagent_source(self.registry._meta(aid), spec.scope,
                                                        execution_scope=spec.execution_scope,
-                                                       review_scope=spec.review_scopes.get(aid))
+                                                       review_scope=spec.review_scopes.get(aid), review_turn=turn)
                 self.artifacts.read(self.session_id, aid)
             sid = _identifier("sub_" + ROLE_SHORT[spec.role] + "_")
             prefix = _prefix(spec.role, self.registry.flags)
@@ -860,7 +863,7 @@ class SubagentManager:
         for aid in sorted(ids):
             meta = registry._meta(aid)
             registry.validate_subagent_source(meta, spec.scope, execution_scope=spec.execution_scope,
-                                              review_scope=spec.review_scopes.get(aid))
+                                              review_scope=spec.review_scopes.get(aid), review_turn=run.turn)
             kinds.add(meta.artifact_kind)
             rows = run.store.read(self.session_id, aid)
             if not rows:
