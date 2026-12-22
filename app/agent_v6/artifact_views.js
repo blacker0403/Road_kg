@@ -336,8 +336,10 @@ function renderInventory(root, snapshot, api) {
 }
 
 function renderNormative(root, snapshot) {
+  const seen = new Set();
   const results = turnArtifacts(selectedTurn(snapshot))
-    .filter((r) => ["normative_refs", "project_documents"].includes(r.artifact_kind));
+    .filter((r) => ["normative_refs", "project_documents"].includes(r.artifact_kind))
+    .filter((r) => !seen.has(r.artifact_id) && seen.add(r.artifact_id));
   root.append(heading("规范条款与项目资料", "逐条查看已核验的原文锚点、表注和关联条款。"));
   let count = 0;
   for (const artifact of focusedFirst(results, snapshot.focusArtifactId)) {
@@ -540,7 +542,7 @@ function svgNode(name, attrs, text) {
 function buildForecastChart({ individual, mean, bounds }) {
   const figure = el("figure", null, "forecast-figure");
   const svg = svgNode("svg", {
-    viewBox: "0 0 580 264", class: "svg-chart", role: "img", "aria-label": "本页各年 PCI 预测均值与逐段曲线",
+    viewBox: "0 0 580 268", class: "svg-chart", role: "img", "aria-label": "本页各年 PCI 预测均值与逐段曲线",
   });
   const years = mean.map((p) => p.year);
   const start = years[0];
@@ -550,47 +552,62 @@ function buildForecastChart({ individual, mean, bounds }) {
   const maximum = Math.ceil(Math.max(...scores) / 5) * 5;
   const low = Math.max(0, Math.min(minimum, maximum - 10));
   const high = Math.max(maximum, low + 10);
-  const x = (year) => start === end ? 305 : 53 + 493 * (year - start) / (end - start);
-  const y = (pci) => 215 - 175 * (pci - low) / (high - low);
+  const x = (year) => start === end ? 305 : 54 + 492 * (year - start) / (end - start);
+  const y = (pci) => 216 - 174 * (pci - low) / (high - low);
   const path = (points, key, command = "M") => points.map((p, i) =>
     `${i ? "L" : command}${x(p.year).toFixed(2)} ${y(p[key]).toFixed(2)}`).join(" ");
-  svg.append(svgNode("text", { x: 12, y: 19 }, "PCI"));
+  svg.append(svgNode("text", { x: 14, y: 21, class: "chart-axis-title" }, "PCI"));
   for (let i = 0; i <= 4; i += 1) {
     const pci = low + i * (high - low) / 4;
-    svg.append(svgNode("line", { x1: 53, x2: 546, y1: y(pci), y2: y(pci), stroke: "#dce8e2" }));
-    svg.append(svgNode("text", { x: 44, y: y(pci) + 4, "text-anchor": "end" }, fmt(pci)));
+    const grid = { x1: 54, x2: 546, y1: y(pci), y2: y(pci), stroke: i === 0 ? "#c5d9d1" : "#e2ece8" };
+    if (i > 0) grid["stroke-dasharray"] = "3 4";
+    svg.append(svgNode("line", grid));
+    svg.append(svgNode("text", { x: 45, y: y(pci) + 4, "text-anchor": "end" }, fmt(pci)));
   }
   for (const year of years) {
-    svg.append(svgNode("text", { x: x(year), y: 242, "text-anchor": "middle" }, year));
+    svg.append(svgNode("line", { x1: x(year), x2: x(year), y1: 216, y2: 221, stroke: "#c5d9d1" }));
+    svg.append(svgNode("text", { x: x(year), y: 244, "text-anchor": "middle" }, year));
   }
   for (const group of contiguous(bounds)) {
     if (group.length === 1) {
       const p = group[0];
       svg.append(svgNode("line", { x1: x(p.year), x2: x(p.year), y1: y(p.lower), y2: y(p.upper),
-        stroke: "#9acdbb", "stroke-width": 6 }));
+        stroke: "#8cc8b4", "stroke-width": 7, "stroke-linecap": "round" }));
     } else {
       const d = `${path(group, "upper")} ${path([...group].reverse(), "lower", "L")} Z`;
-      svg.append(svgNode("path", { d, fill: "#d1eae1", "fill-opacity": .7, class: "forecast-envelope" }));
+      svg.append(svgNode("path", { d, fill: "#c6e7da", "fill-opacity": .58, class: "forecast-envelope" }));
     }
   }
-  function plot(points, color, width, name) {
+  function plot(points, color, width, name, primary = false) {
     for (const group of contiguous(points)) {
-      const line = svgNode("path", { d: path(group, "pci"), fill: "none", stroke: color, "stroke-width": width });
+      const line = svgNode("path", {
+        d: path(group, "pci"), fill: "none", stroke: color, "stroke-width": width,
+        "stroke-linecap": "round", "stroke-linejoin": "round",
+      });
       line.append(svgNode("title", {}, name));
       svg.append(line);
       for (const p of group) {
-        const marker = svgNode("circle", { cx: x(p.year), cy: y(p.pci), r: width + .7, fill: color });
+        const attrs = { cx: x(p.year), cy: y(p.pci), r: primary ? 4.4 : width + .7, fill: color };
+        if (primary) {
+          attrs.stroke = "#ffffff";
+          attrs["stroke-width"] = 1.8;
+        }
+        const marker = svgNode("circle", attrs);
         marker.append(svgNode("title", {}, `${name}　${p.year} 年　PCI ${fmt(p.pci)}`));
         svg.append(marker);
       }
     }
   }
-  const colors = ["#569583", "#ce8846", "#638ab0", "#9772a0"];
-  individual.slice(0, 4).forEach((series, i) => plot(series.points, colors[i], 1.5, series.segment || `路段 ${i + 1}`));
-  plot(mean, "#075c4d", 3.2, "均值");
+  const colors = ["#4d9682", "#cf8842", "#5a86b0", "#966fa1"];
+  individual.slice(0, 4).forEach((series, i) => plot(series.points, colors[i], 1.6, series.segment || `路段 ${i + 1}`));
+  plot(mean, "#055646", 3, "均值", true);
   const caption = el("figcaption", null, "chart-key");
   caption.append(el("strong", `本页 ${individual.length} 个可预测路段的逐年均值`));
-  caption.append(el("span", `细线为前 ${Math.min(4, individual.length)} 段${bounds.length ? "，阴影为可用上下界的外包络" : ""}。`));
+  const legend = el("div", null, "chart-legend");
+  legend.append(el("span", "逐年均值", "legend-item legend-mean"));
+  legend.append(el("span", `前 ${Math.min(4, individual.length)} 段曲线`, "legend-item legend-sample"));
+  if (bounds.length) legend.append(el("span", "上下界外包络", "legend-item legend-band"));
+  caption.append(legend);
   figure.append(caption, svg, table(mean, [
     ["year", "预测年份"], ["n", "有效段数"], [(p) => fmt(p.pci, 3), "平均 PCI"],
   ]));

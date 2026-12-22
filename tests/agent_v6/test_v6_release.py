@@ -17,12 +17,14 @@ V6_S4 = "configs/thesis_evaluation_v3/mainline_agent_v6_stage4_sha256.json"
 V6_S5 = "configs/thesis_evaluation_v3/mainline_agent_v6_stage5_sha256.json"
 V6_S6 = "configs/thesis_evaluation_v3/mainline_agent_v6_stage6_sha256.json"
 V6_WB = "configs/thesis_evaluation_v3/mainline_agent_v6_workbench_sha256.json"
+V6_WB2 = "configs/thesis_evaluation_v3/mainline_agent_v6_workbench_v2_sha256.json"
 S03_SHA256 = "7a03b51847291147958ffdab213008b224af2ed9996b52249b935527f5dd6a3c"
 V6_S2_SHA256 = "fc3a869bda98ef69382bef6520c2816d935864882742a6113782b75ec4066061"
 V6_S3_SHA256 = "f7e357bfb68ceb58d55690fc657120f1a34a82f6131b48f930c9e2a1f5a59cc6"
 V6_S4_SHA256 = "c0ebb38f711b85e0a79809e7ca9260a0a0fd6a6e1b6b4dcd1d7556156001e1bc"
 V6_S5_SHA256 = "212370250e20ac875b79959b1a074dc5225cd3ceff3b5aa23b4f8c7460cf9056"
 V6_S6_SHA256 = "2cf8fbf3a803773c51754145a970669bf44ef90e1e9125000373d32cf9cf3a03"
+V6_WB_SHA256 = "af9c09bb3e37a50202d8d1204d3d468bd1687cd6a281f6e39cae7f6fb46a4c23"
 V6_ROOTS = (
     "src/pavement_knowledge/agent_v6/",
     "configs/agent_v6/",
@@ -338,6 +340,53 @@ def test_workbench_manifest_pins_stage6_and_registers_workbench_cleanly():
             assert current["active"][name] == manifests.sha256(ROOT / name)
 
 
+def test_workbench_v2_manifest_pins_workbench_and_registers_ui_markdown_cleanly():
+    base = json.loads((ROOT / BASE).read_text(encoding="utf-8"))
+    s03 = json.loads((ROOT / S03).read_text(encoding="utf-8"))
+    wb = json.loads((ROOT / V6_WB).read_text(encoding="utf-8"))
+    active = manifests.mainline_lock(ROOT)
+    assert manifests.sha256(ROOT / V6_WB) == V6_WB_SHA256
+    if manifests.LOCK != V6_WB2:
+        assert active["active"][V6_WB2] == manifests.sha256(ROOT / V6_WB2)
+    current = json.loads((ROOT / V6_WB2).read_text(encoding="utf-8"))
+
+    assert manifests.sha256(ROOT / V6_WB) == V6_WB_SHA256 == current["active"][V6_WB]
+    assert manifests.sha256(ROOT / V6_S6) == V6_S6_SHA256 == current["active"][V6_S6]
+    assert manifests.sha256(ROOT / V6_S5) == V6_S5_SHA256 == current["active"][V6_S5]
+    assert manifests.sha256(ROOT / V6_S4) == V6_S4_SHA256 == current["active"][V6_S4]
+    assert manifests.sha256(ROOT / V6_S3) == V6_S3_SHA256 == current["active"][V6_S3]
+    assert manifests.sha256(ROOT / V6_S2) == V6_S2_SHA256 == current["active"][V6_S2]
+    assert manifests.sha256(ROOT / S03) == S03_SHA256 == current["active"][S03]
+    assert current["active"][S02] == s03["active"][S02] == manifests.sha256(ROOT / S02)
+    assert base["active"].items() <= current["active"].items()
+    assert {k: v for k, v in wb.items() if k != "active"} == {
+        k: v for k, v in current.items() if k != "active"
+    }
+
+    allowed_changed = {
+        "app/agent_v6/index.html",
+        "app/agent_v6/styles.css",
+        "app/agent_v6/app.js",
+        "app/agent_v6/artifact_views.js",
+        "tests/agent_v6/test_server_v6.py",
+        "tests/agent_v6/test_v6_release.py",
+    }
+    for name, digest in wb["active"].items():
+        if name not in allowed_changed:
+            assert current["active"][name] == digest
+
+    added = current["active"].keys() - wb["active"].keys() - {V6_WB}
+    changed = {
+        name for name in current["active"].keys() & wb["active"].keys()
+        if current["active"][name] != wb["active"][name]
+    }
+    assert added == {"app/agent_v6/markdown.js"}
+    assert changed <= allowed_changed
+    if manifests.LOCK == V6_WB2:
+        for name in added | changed:
+            assert current["active"][name] == manifests.sha256(ROOT / name)
+
+
 @pytest.mark.parametrize(
     "name",
     [
@@ -347,6 +396,7 @@ def test_workbench_manifest_pins_stage6_and_registers_workbench_cleanly():
         V6_S4,
         V6_S5,
         V6_S6,
+        V6_WB,
         "src/pavement_knowledge/agent_v6/loop.py",
         "src/pavement_knowledge/agent_v6/verifiers.py",
         "src/pavement_knowledge/agent_v6/observability.py",
@@ -374,6 +424,7 @@ def test_workbench_manifest_pins_stage6_and_registers_workbench_cleanly():
         "app/agent_v6/index.html",
         "app/agent_v6/styles.css",
         "app/agent_v6/app.js",
+        "app/agent_v6/markdown.js",
         "app/agent_v6/artifact_views.js",
         "app/agent_v6/project_dialogs.js",
     ],

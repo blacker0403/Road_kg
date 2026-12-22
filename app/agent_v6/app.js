@@ -1,4 +1,5 @@
 import { artifactLabels, panelLabels, renderPanel, selectedTurn, sourceLabel, turnArtifacts } from "./artifact_views.js";
+import { renderMarkdown } from "./markdown.js";
 import { openImportDialog, openManageDialog, openParametersDialog, request, setHostToken } from "./project_dialogs.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -132,11 +133,17 @@ function showProject() {
     ["检测年份", years.length > 1 ? `${years[0]}–${years.at(-1)}` : years[0]],
     ["路线数", project.route_ids?.length],
     ["路段单元", project.unit_count?.toLocaleString("zh-CN")],
-    ["数据版本", project.data_version?.slice(0, 8)],
-    ["项目参数", project.parameter_version?.slice(0, 8) || "只读挂载"],
+    ["数据版本", project.data_version?.slice(0, 8), project.data_version],
+    ["项目参数", project.parameter_version?.slice(0, 8) || "只读挂载", project.parameter_version],
   ];
   const list = make("dl");
-  for (const [label, value] of stats) list.append(make("dt", label), make("dd", value ?? "待核"));
+  for (const [label, value, version] of stats) {
+    const metric = make("div");
+    const detail = make("dd", value ?? "待核", version ? "version-pill" : "");
+    if (version) detail.title = version;
+    metric.append(make("dt", label), detail);
+    list.append(metric);
+  }
   $("#project-stats").replaceChildren(make("strong", "项目概况"), list);
 }
 
@@ -323,6 +330,31 @@ function renderPendingActions(bubble, turn) {
   }
 }
 
+function assistantCard() {
+  const answer = make("div", null, "assistant bubble");
+  const header = make("div", null, "answer-head");
+  const avatar = make("span", null, "assistant-avatar");
+  avatar.setAttribute("aria-hidden", "true");
+  avatar.append(icon("road"));
+  header.append(avatar, make("strong", "养护助手"));
+  answer.append(header);
+  return { answer, header };
+}
+
+function pendingTurn(text) {
+  const progress = make("article", null, "turn pending-turn");
+  const { answer, header } = assistantCard();
+  const dots = make("span", null, "thinking-dots");
+  dots.setAttribute("aria-hidden", "true");
+  dots.append(make("i"), make("i"), make("i"));
+  header.append(dots);
+  const message = make("p", "正在核对工程数据与规范条款…", "thinking-message");
+  message.setAttribute("role", "status");
+  answer.append(message);
+  progress.append(make("div", text, "user bubble"), answer);
+  return progress;
+}
+
 function renderFeed(preserve = false) {
   const feed = $("#feed");
   const scroll = feed.scrollTop;
@@ -339,14 +371,15 @@ function renderFeed(preserve = false) {
       focusTurn(turn.turn);
     });
     const user = make("div", turn.user_text, "user bubble");
-    const answer = make("div", null, "assistant bubble");
-    const header = make("div", null, "answer-head");
-    header.append(icon("road"), make("strong", "养护助手"));
+    const { answer, header } = assistantCard();
     const status = { complete: "已完成", partial: "部分交付", incomplete: "未完成" };
     const focus = button(`第 ${turn.turn} 轮 · ${status[turn.delivery_status] || turn.delivery_status}`,
-      "text-button", () => focusTurn(turn.turn));
+      "text-button turn-status", () => focusTurn(turn.turn));
+    focus.dataset.status = turn.delivery_status || "";
     header.append(focus);
-    answer.append(header, make("div", turn.answer || "本轮未完成交付。", "answer-text"));
+    const content = make("div", null, "answer-text");
+    content.append(renderMarkdown(turn.answer || "本轮未完成交付。"));
+    answer.append(content);
     const chips = make("div", null, "artifact-chips");
     for (const r of turnArtifacts(turn)) {
       const name = artifactLabels[r.artifact_kind] || r.artifact_kind;
@@ -355,6 +388,8 @@ function renderFeed(preserve = false) {
       const chip = button(label, "artifact-chip", () => focusTurn(turn.turn, r.artifact_id));
       chip.title = `${r.summary} · ${r.artifact_id}`;
       chip.dataset.artifactId = r.artifact_id;
+      chip.setAttribute("aria-pressed", String(turn.turn === state.snapshot.selected_turn &&
+        r.artifact_id === state.snapshot.focusArtifactId));
       chip.prepend(icon("stack"));
       chips.append(chip);
     }
@@ -420,7 +455,7 @@ function selectPanel(panelId, artifactId = null) {
   renderTabs();
   renderPanel($("#workspace-body"), panelId, state.snapshot, viewApi);
   for (const chip of document.querySelectorAll("#feed [data-artifact-id]")) {
-    chip.setAttribute("aria-pressed", String(artifactId === chip.dataset.artifactId));
+    chip.setAttribute("aria-pressed", String(artifactId === chip.dataset.artifactId && Boolean(chip.closest(".turn.selected"))));
   }
 }
 
@@ -474,8 +509,7 @@ function submitMessage(message) {
     if (!state.sessionId) await createSession();
     state.revision += 1;
     const feed = $("#feed");
-    const progress = make("article", null, "turn pending-turn");
-    progress.append(make("div", text, "user bubble"), make("p", "正在核对工程数据…", "muted"));
+    const progress = pendingTurn(text);
     $("#welcome").hidden = true;
     feed.hidden = false;
     feed.append(progress);
@@ -532,7 +566,12 @@ function highlightTask() {
 function setupQuickTasks() {
   for (const [symbol, name, prompt] of tasks) {
     const task = button("", "starter", () => submitMessage(prompt));
-    task.append(icon(symbol), make("span", name), icon("arrow"));
+    const iconWell = make("span", null, "starter-icon");
+    iconWell.setAttribute("aria-hidden", "true");
+    iconWell.append(icon(symbol));
+    const copy = make("span", null, "starter-copy");
+    copy.append(make("strong", name), make("small", prompt));
+    task.append(iconWell, copy, icon("arrow"));
     task.title = prompt;
     $("#starters").append(task);
   }

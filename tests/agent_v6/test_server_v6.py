@@ -1041,6 +1041,7 @@ def run_panel(script, snapshot=None):
           insertCell() { return this.child("td"); }
           all() { return [this, ...this.children.flatMap((c) => c.all())]; }
           text() { return this.all().map((c) => c.textContent).join(" "); }
+          verbatim() { return this.textContent + this.children.map((c) => c.verbatim()).join(""); }
           reportValidity() { return this.all().every((e) => !e.required || e.value.length > 0); }
         }
         globalThis.Node = Element;
@@ -1050,9 +1051,212 @@ def run_panel(script, snapshot=None):
         globalThis.document = {
           createElement: (tag) => new Element(tag),
           createDocumentFragment: () => new Element("fragment"),
+          createTextNode: (text) => Object.assign(new Element("#text"), {textContent:text}),
         };
         const root = new Element("root");
     """ + script, json.dumps(snapshot).encode())
+
+
+def run_markdown(script):
+    run_panel("""
+        import { renderMarkdown } from './app/agent_v6/markdown.js';
+        const tags = (node, tag) => node.all().filter((e) => e.tag === tag);
+        const texts = (node, tag) => tags(node, tag).map((e) => e.verbatim());
+        const blocks = (node) => node.children.map((e) => e.tag);
+    """ + script)
+
+
+def test_markdown_blocks_lists_code_tables_and_links():
+    run_markdown(r"""
+        const result = renderMarkdown([
+          "# 养护方案", "## 路线", "### 检测小结", "#### 核对口径", "",
+          "首行 **路况**、__预算__、*参考值* 和 `PCI_2025`。", "次行保留换行。", "",
+          "另起一段，见[资料](https://example.org/roads?q=PCI&year=2025)。",
+          "---", "1. 核对实测", "   - 方向", "   * 车道", "     1) 结构", "2. 复测",
+          "", "• 查询规范", "• 核对预算", "***", "> 仅作**初筛**", "> 需现场复核", "___",
+          "| 指标 | 均值 | 备注 |", "| :--- | ---: | :---: |",
+          "| **PCI** | 90.00 | `a|b` |", "| RQI | 0 | 上行\\|下行 |",
+          "", "```python", "    x = '<b>**原样**</b>'", "print(x)", "```",
+        ].join("\r\n"));
+        assert.deepEqual(blocks(result), ["h3","h3","h3","h4","p","p","hr","ol","ul","hr",
+                                         "blockquote","hr","div","pre"]);
+        for (const tag of ["h3", "h4"]) assert.ok(tags(result, tag).every((e) => e.className === "md-h"));
+        assert.deepEqual(texts(result, "strong"), ["路况","预算","初筛","PCI"]);
+        assert.deepEqual(texts(result, "em"), ["参考值"]);
+        assert.equal(tags(result.children[4], "br").length, 1);
+        assert.equal(tags(result, "code")[0].className, "md-inline-code");
+        assert.deepEqual(texts(result, "code"), ["PCI_2025", "a|b", "    x = '<b>**原样**</b>'\nprint(x)"]);
+        assert.equal(tags(result, "pre")[0].className, "md-code");
+        assert.equal(tags(result, "blockquote")[0].className, "md-quote");
+        assert.ok(tags(result, "hr").every((e) => e.className === "md-hr"));
+        const [outer, inner] = tags(result, "ol");
+        assert.deepEqual(blocks(outer), ["li","li"]);
+        const nested = tags(outer.children[0], "ul")[0];
+        assert.deepEqual(blocks(nested), ["li","li"]);
+        assert.equal(tags(nested.children[1], "ol")[0], inner);
+        assert.deepEqual(texts(inner, "li"), ["结构"]);
+        assert.ok([outer, inner, nested].every((e) => e.className === "md-list"));
+        assert.deepEqual(texts(result.children[8], "li"), ["查询规范","核对预算"]);
+        const table = tags(result, "table")[0];
+        assert.equal(result.children[12].className, "table-wrap md-table-wrap");
+        assert.equal(table.className, "data-table md-table");
+        assert.deepEqual(texts(table, "th"), ["指标","均值","备注"]);
+        assert.deepEqual(texts(table, "td"), ["PCI","90.00","a|b","RQI","0","上行|下行"]);
+        const [link] = tags(result, "a");
+        assert.equal(link.verbatim(), "资料");
+        assert.equal(link.attrs.href, "https://example.org/roads?q=PCI&year=2025");
+        assert.equal(link.attrs.target, "_blank");
+        assert.equal(link.attrs.rel, "noopener noreferrer");
+    """)
+
+
+def test_markdown_dense_chinese_sections_verbatim_and_conservative():
+    run_markdown(r"""
+        const intro = "结论：需区分路面技术状况指数和路面损坏状况指数，现阶段只能进行网级初筛。";
+        const sections = [
+          "一、PQI 预测：当前没有足够的分项数据，不能将 PCI 曲线当成 PQI，建议补齐 RQI、RDI 和 SRI。",
+          "二、PCI 五年预测：请逐年核对 2026—2030 年的估计值，保留 90.00、0、−0.15 和区间 [78.3, 91.2]。",
+          "三、缺口：G0422_XINBO_DOWN_B_836598_836700 需现场核实；参考单价 ≠ 结算价。",
+        ];
+        for (const lead of [intro, "以下按现有资料分别说明："]) {
+          const source = lead + sections.join("");
+          const answer = renderMarkdown(source);
+          assert.deepEqual(blocks(answer), ["p","p","p","p"]);
+          assert.deepEqual(texts(answer, "p"), [lead, ...sections]);
+          assert.equal(answer.verbatim(), source);
+          for (const label of ["一、PQI 预测：","二、PCI 五年预测：","三、缺口："]) {
+            assert.ok(texts(answer, "strong").includes(label), label);
+          }
+        }
+        for (const [a, b, c] of [["①","②","③"],["（1）","（2）","（3）"]]) {
+          const source = intro + "  " + a + "数据：保留检测零值 0.00 和未检测状态；" +
+            b + "范围：先核对上行车道与相邻路段的桩号范围！ " + c + "结论：仍需复核？";
+          const answer = renderMarkdown(source);
+          assert.equal(answer.children.length, 4);
+          assert.equal(answer.verbatim(), source);
+          assert.ok(texts(answer, "strong").includes(b + "范围："));
+        }
+        const filler = "年度规模为 3.25 km，编号与条款保持原始顺序。".repeat(6);
+        for (const s of ["一、短句。二、短句。", filler + "一、仅有一项。",
+                         filler + "一、编号跳过。三、结束。", filler + "①甲，②乙。",
+                         filler + "见一、二、三项。", filler + "（1）甲。②乙。"]) {
+          const answer = renderMarkdown(s);
+          assert.deepEqual(blocks(answer), ["p"]);
+          assert.equal(answer.verbatim(), s);
+        }
+        const dense = intro + sections.join("");
+        const long = intro + sections.map((s) => s + filler).join("");
+        assert.ok(long.length > 400 && long.length < 900);
+        assert.equal(renderMarkdown(long).verbatim(), long);
+        assert.equal(renderMarkdown(long).children.length, 4);
+        assert.deepEqual(blocks(renderMarkdown("# 标题\n" + dense)), ["h3","p"]);
+        assert.deepEqual(blocks(renderMarkdown(dense + "\n\n保留原段。")), ["p","p"]);
+        assert.deepEqual(blocks(renderMarkdown("- " + dense)), ["ul"]);
+        assert.deepEqual(blocks(renderMarkdown("> " + dense)), ["blockquote"]);
+        assert.deepEqual(blocks(renderMarkdown("指标 | 备注\n--- | ---\nPCI | " + dense)), ["div"]);
+        assert.deepEqual(texts(renderMarkdown("```text\n" + dense + "\n```"), "code"), [dense]);
+    """)
+
+
+def test_markdown_untrusted_source_and_inert_html_and_links():
+    run_markdown(r"""
+        const raw = '<script>alert(1)</script><img src=x onerror=alert(2)>';
+        const source = raw + '\n<untrusted_source file="x">&lt;svg onload=evil()&gt;&amp;表注</untrusted_source>' +
+          '与<untrusted_source>&amp;lt;原文&amp;gt;</untrusted_source>。';
+        const result = renderMarkdown(source + '\n\n' + [
+          "[脚本](javascript:alert(1))", "[大写](JaVaScRiPt:alert(2))", "[数据](data:text/html,evil)",
+          "[本机](file:///tmp/private)", "[相对](//evil.example)", "[邮箱](mailto:foo@example.org)",
+          "[编码](javascript&#58;evil)", "[空白](java\tscript:evil)", "![图片](https://example.org/img)",
+          "[路网](http://example.org/roads)", "[条款](https://example.org/docs/(2025))",
+        ].join(" "));
+        assert.ok(result.verbatim().includes(raw));
+        assert.ok(result.verbatim().includes("<svg onload=evil()>&表注与&lt;原文&gt;。"));
+        assert.ok(!result.verbatim().includes("untrusted_source"));
+        assert.deepEqual(texts(result, "a"), ["路网","条款"]);
+        for (const label of ["脚本","大写","数据","本机","相对","邮箱"]) assert.ok(result.verbatim().includes(label));
+        for (const node of result.all()) {
+          assert.ok(["fragment","#text","p","br","a"].includes(node.tag), node.tag);
+          assert.ok(!Object.keys(node.attrs).some((key) => /^on/i.test(key)));
+        }
+        assert.deepEqual(tags(result, "a").map((link) => link.attrs.href),
+                         ["http://example.org/roads","https://example.org/docs/(2025)"]);
+        const wrapped = renderMarkdown("<untrusted_source key='x'>**原文** &lt;img src=x&gt;</untrusted_source>");
+        assert.equal(wrapped.verbatim(), "原文 <img src=x>");
+        assert.deepEqual(texts(wrapped, "strong"), ["原文"]);
+        assert.deepEqual(tags(wrapped, "img"), []);
+        assert.equal(renderMarkdown("```html\n" + raw).verbatim(), raw);
+    """)
+
+
+def test_feed_replaces_pending_card_and_only_formats_assistant_markdown():
+    run_panel(r"""
+        const html = JSON.parse(readFileSync(0, "utf8"));
+        const elements = new Map([[".shell", new Element("main")]]);
+        for (const [, tag, id] of html.matchAll(/<([\w-]+)[^>]*\bid="([^"]+)"/g)) {
+          elements.set("#" + id, new Element(tag));
+        }
+        const select = (key) => elements.get(key);
+        const feed = select("#feed");
+        const byClass = (name) => feed.all().filter((e) => e.className?.split(" ").includes(name));
+        Object.defineProperty(Element.prototype, "classList", {
+          get() {
+            const names = new Set((this.className || "").split(" ").filter(Boolean));
+            return {
+              contains: (key) => names.has(key),
+              toggle: (key, on) => {
+                if (on) names.add(key);
+                else names.delete(key);
+                this.className = [...names].join(" ");
+              },
+              remove: (key) => { names.delete(key); this.className = [...names].join(" "); },
+            };
+          },
+        });
+        Object.assign(document, {
+          createElement: (tag) => Object.assign(new Element(tag), {dataset:{}}),
+          createElementNS: (namespaceURI, tag) => Object.assign(new Element(tag), {namespaceURI}),
+          querySelector: select, querySelectorAll: () => [], addEventListener: () => {},
+        });
+        globalThis.window = {matchMedia: () => ({matches:false, addEventListener:() => {}})};
+        globalThis.setInterval = () => {};
+        const session = {session_id:"local", mode:"offline", title:"本地测试"};
+        const usage = {used:0, max_calls:120};
+        const snapshot = {session, turns:[], hitl_requests:[], memory:{records:[]}, subagents:[], jobs:[]};
+        const data = {
+          "health": {default_mode:"offline", llm_usage:usage},
+          "projects": {projects:[{project_id:"demo", display_name:"示范工程"}], trash:[]},
+          "sessions?project_id=demo": {sessions:[session]},
+          "sessions/local": snapshot,
+        };
+        let finish;
+        globalThis.fetch = async (path) => {
+          const key = path.slice("/api/v6/".length);
+          const result = key === "sessions/local/chat"
+            ? await new Promise((resolve) => { finish = resolve; }) : data[key];
+          return {ok:true, json:async () => result};
+        };
+        await import("./app/agent_v6/app.js");
+        const question = "**用户原话** <img src=x>";
+        select("#message-input").value = question;
+        select("#composer").events.submit({preventDefault:() => {}});
+        assert.equal(byClass("pending-turn").length, 1);
+        assert.equal(byClass("assistant").length, 1);
+        assert.equal(byClass("thinking-dots")[0].children.length, 3);
+        assert.equal(byClass("thinking-message")[0].attrs.role, "status");
+        assert.equal(byClass("thinking-message")[0].verbatim(), "正在核对工程数据与规范条款…");
+        const turn = {turn:1, user_text:question, answer:"### 结论\n**路段**需核查", delivery_status:"complete",
+                      panels:[], request_ids:[], receipts:[]};
+        finish({turn, session:{...snapshot, turns:[turn], selected_turn:1}});
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(byClass("pending-turn").length, 0);
+        assert.equal(byClass("user")[0].verbatim(), question);
+        assert.equal(byClass("user")[0].children.length, 0);
+        const answer = byClass("answer-text")[0];
+        assert.equal(answer.all().find((e) => e.tag === "h3").verbatim(), "结论");
+        assert.equal(answer.all().find((e) => e.tag === "strong").verbatim(), "路段");
+        assert.ok(!feed.all().some((e) => e.tag === "img"));
+        assert.equal(select("#composer").attrs["aria-busy"], "false");
+    """, (UI / "index.html").read_text())
 
 
 def test_approval_form_submits_empty_optional_reason(client):
