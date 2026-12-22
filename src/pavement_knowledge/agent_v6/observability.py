@@ -14,7 +14,7 @@ from pydantic import Field
 
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from .artifact_store import state_path
-from .schemas import Strict, canonical
+from .schemas import ExperienceIDs, Strict, canonical
 
 
 class CallUsage(Strict):
@@ -63,6 +63,10 @@ class SpanRecord(Strict):
 
 
 class TurnTelemetry(Strict):
+    policy_version: str = Field("pol_0000", pattern=r"^pol_[0-9]{4,}$", frozen=True)
+    experience_version: str = Field("ev_0000", pattern=r"^ev_[0-9]{4,}$", frozen=True)
+    activated_experience_ids: ExperienceIDs = Field((), frozen=True)
+    loaded_skills: list[str] = Field(default_factory=list)
     name: Literal["agent_v6.turn"] = "agent_v6.turn"
     run_type: Literal["chain"] = "chain"
     session_hash: str
@@ -248,6 +252,8 @@ class TurnRecorder:
         self._closed = False
         self.start = perf_counter()
         self.event = TurnTelemetry(
+            policy_version=state.policy_version, experience_version=state.experience_version,
+            activated_experience_ids=state.activated_experience_ids, loaded_skills=list(state.loaded_skills),
             session_hash=sha256(state.session_id.encode()).hexdigest(),
             project_hash=sha256(state.project_id.encode()).hexdigest(), backend=backend,
             turn=state.turn, started_at=datetime.now(timezone.utc), prefix_sha256=snapshot.prefix_sha256,
@@ -288,6 +294,9 @@ class TurnRecorder:
         if result is None:
             event.outcome = "error"
             return event
+        event = self.event = event.model_copy(update={
+            "activated_experience_ids": result.state.activated_experience_ids,
+            "loaded_skills": list(result.state.loaded_skills)})
         event.delivery_status = result.delivery_status
         if "privacy" in result.gate_failures:
             event.outcome = "privacy_blocked"

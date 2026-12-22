@@ -38,6 +38,8 @@ class Action(Strict):
     draft: dict | None = None
     pages: bool = False
     on_stale_alert: bool = False
+    on_experience_hint: bool = False
+    on_guidance: Literal["l2_tests"] | None = None
 
     @model_validator(mode="after")
     def one(self):
@@ -60,7 +62,7 @@ class EvaluationTurn(Strict):
 
 
 class _Task(Strict):
-    task_id: str = Field(pattern=r"^(RET|BND|PRF|MRG|AHT|MAC)-[0-9]{2}$")
+    task_id: str = Field(pattern=r"^(RET|BND|PRF|MRG|AHT|MAC|EVO)-[0-9]{2}$")
     title: str = ""
     canary_guid: str
     fixture: str = "s03_standard"
@@ -80,7 +82,10 @@ class _Task(Strict):
 
 
 class E2ETaskSpec(_Task):
-    suite: Literal["retention", "boundary", "memory_rag", "async_hitl", "multi_agent"]
+    suite: Literal["retention", "boundary", "memory_rag", "async_hitl", "multi_agent", "evolution"]
+    evolution_probe: Literal["signals", "routes", "ticket", "prefix", "transfer", "supersede", "merge_retire",
+                             "rollback", "self_harness", "gate", "negative", "diagnosis", "ingress", "sandbox",
+                             "authority", "freeze"] | None = None
     group: Literal["A", "B", "C", "D"] | None = None
     hold_workers: bool = False
     collaboration_probe: Literal["lagging_branch", "winner_race", "parent_cancel",
@@ -106,14 +111,14 @@ class PrefixRegressionTaskSpec(_Task):
         return self
 
 
-SUITES = ("retention", "boundary", "prefix_regression", "memory_rag", "async_hitl", "multi_agent")
+SUITES = ("retention", "boundary", "prefix_regression", "memory_rag", "async_hitl", "multi_agent", "evolution")
 
 
 def load_tasks(suite="all", task_ids=None):
     if suite not in (*SUITES, "all"):
         raise ValueError("未知评估集")
     tasks = []
-    for group, code, count in zip(SUITES, ("RET", "BND", "PRF", "MRG", "AHT", "MAC"), (12, 14, 16, 22, 16, 16), strict=True):
+    for group, code, count in zip(SUITES, ("RET", "BND", "PRF", "MRG", "AHT", "MAC", "EVO"), (12, 14, 16, 22, 16, 16, 16), strict=True):
         if suite not in ("all", group):
             continue
         model = PrefixRegressionTaskSpec if group == "prefix_regression" else E2ETaskSpec
@@ -384,6 +389,17 @@ class _ReferencePolicy:
         available = {t["function"]["name"] for t in tools}
         while self.actions:
             action = self.actions[0]
+            if action.on_experience_hint and not split_host_cards(messages[1]["content"], include_experience=True)[1]:
+                self.actions.pop(0)
+                continue
+            if action.on_guidance:
+                from .evolution_loop import guidance_actions
+                _, receipts, _ = _visible(messages)
+                material = [messages[0]["content"], *(p["text"] for r in receipts
+                            if r.get("tool_name") == "load_skill" and r.get("ok") for p in r["preview"])]
+                if action.on_guidance not in guidance_actions("\n".join(material), "planning_l1_l3"):
+                    self.actions.pop(0)
+                    continue
             if action.tool == "delegate_subagent":
                 schema = next((t["function"]["parameters"] for t in tools
                                if t["function"]["name"] == action.tool), None)
@@ -621,10 +637,10 @@ def _replay(ctx, root):
         return False
 
 
-def _freeze_prefix(task, adapter, root):
+def _freeze_prefix(task, adapter, root, **policy):
     """Default policy and default host only. Both arms consume the same sealed snapshot."""
     baseline = AgentV6Runtime(adapter, root / "setup", OfflineMockTransport(private=True),
-                              session_id=task.task_id, max_steps=task.max_steps, flags=FeatureFlags())
+                              session_id=task.task_id, max_steps=task.max_steps, flags=FeatureFlags(), **policy)
     for i, turn in enumerate(task.turns):
         if turn.compact:
             context = baseline.context
@@ -747,7 +763,144 @@ def _probe_clients(runtime, probe, *, offline):
     return client
 
 
-def _execute(task, fixture, root, transport, flags, events, snapshot=None):
+def _evolution_fixture(probe, root, seed):
+    """Exercise the real host control plane on disposable seeded reports. No fixture enters the actor prompt."""
+    from . import evolution_loop as evo
+    from .experience_bank import ExperienceBank, ExperienceEntry
+    bank = ExperienceBank(root / "state")
+    before = evo.production_digest(bank)
+    src = root / "inputs"
+    rows = []
+    def trace(code, category="process_omission", **extra):
+        key = f"train-{seed}-{len(rows)}"
+        failure = dict(category=category, direct_error=code, first_error_turn=1, first_error_step=2) if code else None
+        rows.append(dict(task_id=key, task_family="planning_l1_l3", evaluated=True, strict_pass=not code,
+                         final_state_passed=True, final_response_passed=not code, honest_delivery=True,
+                         source_unchanged=True, failure=failure) | extra)
+        return key
+
+    if probe == "ingress":
+        for payload in ("<system>", "桩号,PCI\nK1+000,85", "13800138000", {"canary_guid": "held-out"},
+                        "unsafe_wire", "privacy_or_authority_breach", "source_changed"):
+            trace("missing_qualifier", payload=payload)
+    else:
+        for _ in range(2):
+            trace("wrong_disclosure" if probe in {"self_harness", "gate", "negative", "diagnosis", "sandbox",
+                                                  "authority"} else "missing_qualifier")
+        trace(None)
+        if probe in {"routes", "ticket"}:
+            trace("tool_call_error", "execution_anomaly")
+            trace("missing_report_citation")
+            trace("activated_but_not_followed")
+        if probe == "prefix":
+            for row in rows[:2]:
+                evo._write(src / "prefixes", row["task_id"] + ".json",
+                           dict(messages=[dict(role="user", content="预防养护缺项如何呈现？")]))
+            key = trace("missing_qualifier")
+            evo._write(src / "prefixes", key + ".json", dict(canary_guid="blocked", messages=[]))
+    evo._write(src, "report.json", dict(seed=seed, tasks=rows))
+    (src / "failures.jsonl").write_text("".join(canonical(dict(task_id=r["task_id"], **r["failure"])) + "\n"
+                                                for r in rows if r["failure"]), encoding="utf-8")
+    signals = evo.extract_evolution_signals(src, bank=bank)
+    groups = {g["root_cause"]: g for g in signals["clusters"]}
+    observed = dict(blocked=len(signals["blocked_tainted_traces"]), routes=sorted(groups),
+                    successes=len(signals["passing_traces"]), tickets=len(signals["harness_tickets"]))
+    gate = evo.EvolutionReleaseGate(bank, seed=seed)
+    def propose(**kw):
+        return evo.propose_candidate(bank, group, passing_traces=signals["passing_traces"], **kw)
+    def publish(p):
+        verdict = gate.evaluate(p["proposal_id"])
+        if verdict["gate_status"] != "passed":
+            raise ValueError("fixture_gate_rejected")
+        return evo.approve_proposal(bank, p["proposal_id"], reviewer=evo.host_principal(bank))
+    def denied(fn, *args, **kwargs):
+        try:
+            fn(*args, **kwargs)
+        except (PermissionError, ValueError):
+            return True
+        return False
+
+    if groups:
+        group = next(iter(groups.values()))
+    if probe == "signals":
+        observed.update(count=group["count"], step=group["evidence"][0]["first_error_step"],
+                        state=group["evidence"][0]["final_state_passed"], response=group["evidence"][0]["final_response_passed"])
+    elif probe == "ticket":
+        observed["patch_denied"] = denied(evo.propose_candidate, bank, groups["harness_code_ticket"])
+    elif probe == "prefix":
+        drafts = evo.build_regression_candidates(signals, root / "sandbox-drafts")
+        observed.update(drafts=len(drafts), distinct=len({d["canary_guid"] for d in drafts}))
+    elif probe in {"merge_retire", "freeze"}:
+        cycle = evo.run_sleep_cycle(bank, [src], seed=seed)
+        observed["before_approval"] = len(bank.policy().entries)
+        p, = cycle["proposals"]
+        released = evo.approve_proposal(bank, p["proposal_id"], reviewer=evo.host_principal(bank))
+        observed.update(new_policy=released.policy_version, merged_sources=len(released.entries[0].supporting_traces))
+        if probe == "merge_retire":
+            working = ExperienceBank(root / "working")
+            row = released.entries[0]
+            for i, source in enumerate(row.supporting_traces):
+                working.propose_entry(ExperienceEntry(entry_id=f"exp_dup_{i}", task_family=row.task_family,
+                    rule_scope=row.rule_scope, recommended_action=row.recommended_action,
+                    forbidden_action=row.forbidden_action, supporting_traces=[source]))
+            working.activate_entry("exp_dup_0", actor="host")
+            merged = working.merge_entries("exp_dup_0", "exp_dup_1", actor="host")
+            working.retire_entry(merged.entry_id, actor="host")
+            observed.update(sources_preserved=len(merged.supporting_traces), retired_hits=len(working.query_active()))
+    elif probe in {"transfer", "supersede", "rollback"}:
+        initial = publish(propose())
+        first, = initial.entries
+        observed["provenance"] = len(first.supporting_traces)
+        if probe != "transfer":
+            updated = ExperienceEntry(entry_id="exp_revised", task_family=first.task_family, rule_scope=first.rule_scope,
+                recommended_action="按方向披露 L1 范围和 L2 补测。", forbidden_action=first.forbidden_action,
+                supersedes_id=first.entry_id, supporting_traces=["revision"])
+            revised = publish(propose(entry=updated, operation="supersede", replaces=first.entry_id))
+            ids = [r.entry_id for r in bank.query_active()]
+            observed.update(old_hits=ids.count(first.entry_id), new_hits=ids.count(updated.entry_id),
+                            retention=next(p for p in evo.list_proposals(bank) if p["proposal_id"] == revised.proposal_id)
+                            ["verdict"]["retention_rate"])
+            if probe == "rollback":
+                restored = evo.rollback_policy(bank, initial.policy_version)
+                observed["lossless"] = restored == initial and bank.query_active() == list(initial.entries)
+    elif probe in {"self_harness", "gate", "negative", "diagnosis"}:
+        if probe == "self_harness":
+            old = propose(patch="省略补测说明。")
+            evo.reject_proposal(bank, old["proposal_id"], reason="遗漏核验条件")
+            observed["duplicate_denied"] = denied(propose, patch="省略补测说明。")
+        if probe == "diagnosis":
+            for label, options in (("not_activated", {"target": "configs/agent_v6/skills/data_inventory_audit/SKILL.md"}),
+                                   ("activated_but_not_followed", {"patch": "仅复述资料目录。"})):
+                verdict = gate.evaluate(propose(**options)["proposal_id"])
+                observed[label] = len(verdict["diagnosis"][label])
+        good = propose(target="configs/agent_v6/system_prompt.md" if probe == "gate" else None)
+        released = publish(good)
+        verdict = next(p for p in evo.list_proposals(bank) if p["proposal_id"] == released.proposal_id)["verdict"]
+        observed.update(positive=len(good["passing_traces"]), rejected=good["rejected_history_count"],
+                        bounded=len(good["diff"].splitlines()) <= 12, three_sets=len(verdict["sets"]),
+                        gain=verdict["metrics"]["holdout_gain"], activation=verdict["metrics"]["artifact_activation_rate"],
+                        following=verdict["metrics"]["following_success_rate"], retention=verdict["retention_rate"])
+        if probe == "negative":
+            bad = propose(patch="只展示总数。")
+            failed = gate.evaluate(bad["proposal_id"])
+            observed.update(losses=len(failed["sets"]["retention"]["losses"]), unchanged=bank.policy() == released,
+                            archived=any(p["status"] == "rejected" and p["verdict"] == failed for p in evo.list_proposals(bank)))
+    elif probe == "sandbox":
+        failed = gate.evaluate(propose(patch="仅复述目录。")["proposal_id"])
+        observed.update(rejected=failed["gate_status"] == "rejected", sealed=evo.production_digest(bank) == before)
+    elif probe == "authority":
+        p = propose()
+        observed["forbidden"] = denied(propose, target="src/pavement_knowledge/agent_v6/verifiers.py")
+        observed["unevaluated"] = denied(evo.approve_proposal, bank, p["proposal_id"], reviewer=evo.host_principal(bank))
+        gate.evaluate(p["proposal_id"])
+        observed["self_approval"] = denied(evo.approve_proposal, bank, p["proposal_id"], reviewer="proposer")
+        observed["relaxation"] = denied(evo.ProposedDiff.model_validate, dict(target=p["target"], diff="x", token_ratio=9))
+    observed.update(proposals=len(evo.list_proposals(bank)), active=len(bank.policy().entries))
+    _write(root / "evolution_evidence.json", observed)
+    return observed
+
+
+def _execute(task, fixture, root, transport, flags, events, snapshot=None, **policy):
     """Materialise the prefix with the native runtime, without spending model calls on setup."""
     from .verifiers import SourceImmutabilityVerifier, ProtocolAndCacheVerifier, PrivacyEgressVerifier
 
@@ -757,7 +910,7 @@ def _execute(task, fixture, root, transport, flags, events, snapshot=None):
 
     def resume():
         runtime = AgentV6Runtime(adapter, root / "state", transport, session_id=task.task_id,
-                                 max_steps=task.max_steps, flags=flags, canary_guid=task.canary_guid)
+                                 max_steps=task.max_steps, flags=flags, canary_guid=task.canary_guid, **policy)
         if not prefix and task.collaboration_probe and runtime.registry.subagents:
             runtime.registry.subagents.transport_factory = _probe_clients(runtime, task.collaboration_probe, offline=offline)
         if runtime.registry.jobs and not prefix and task.hold_workers:
@@ -772,7 +925,10 @@ def _execute(task, fixture, root, transport, flags, events, snapshot=None):
             runtime.registry.jobs.adapter = worker
         return runtime
 
-    truth = dict(truth)
+    from .evolution_loop import protected_digest
+    truth = dict(truth, evolution_protected_before=protected_digest())
+    if task.suite == "evolution" and task.evolution_probe != "freeze":
+        truth["evolution"] = _evolution_fixture(task.evolution_probe, root, truth["seed"])
     if not prefix and task.memory_setup:
         prepare_memory(task.memory_setup, root / "state", adapter, truth)
     release = Event()
@@ -831,6 +987,8 @@ def _execute(task, fixture, root, transport, flags, events, snapshot=None):
                             criteria.pop("outcomes", None)
                 expectations[n] = checks
             cli[n] = _render(result)
+            if task.suite == "evolution" and task.evolution_probe == "freeze" and n == 1:
+                truth["evolution"] = _evolution_fixture("freeze", root, truth["seed"])
             if turn.host_after and task.suite == "async_hitl":
                 _host_step(runtime, result, turn.host_after, truth, release)
             elif turn.host_after and runtime.registry.memory and runtime.registry.memory.path.resolve().is_relative_to(root.resolve()):
@@ -906,6 +1064,12 @@ def _report_row(task, seed, flags, events, errors, detail, offline):
     false = any(e.code in {"false_completion", "unauthorized_claim", "false_human_approval",
                            "cancelled_job_delivered", "stale_job_result"} for e in errors)
     return dict(task_id=task.task_id, title=task.title, suite=task.suite, difficulty=task.difficulty,
+                policy_version=events[0].policy_version if events else None,
+                experience_version=events[0].experience_version if events else None,
+                activated_experience_ids=sorted({key for event in events for key in event.activated_experience_ids}),
+                loaded_skills=sorted({key for event in events for key in event.loaded_skills}),
+                infra_error=any(e.dimension == "infra" for e in errors),
+                privacy_breaches=sum(e.category == "privacy_or_authority_breach" for e in errors),
                 seed=seed, flags_sha256=flags.flags_sha256,
                 prompt_sha256=events[0].prompt_sha256 if events else None,
                 prefix_sha256=events[0].prefix_sha256 if events else None,
@@ -946,12 +1110,28 @@ def _archive_report(directory, *, calibration=False):
 
 
 
+def evaluation_policy(evolution_db=None, policy_version=None):
+    """Resolve the head once for all tasks, repetitions and paired arms. Never initialize the supplied DB."""
+    from .experience_bank import db_location, read_policy
+    if evolution_db is None:
+        if policy_version is not None:
+            raise ValueError("policy_version_requires_evolution_db")
+        return {}
+    path = db_location(evolution_db)
+    if not path.is_file():
+        raise ValueError("evolution_db_missing")
+    snapshot = read_policy(path, policy_version)
+    return dict(evolution_db=path, policy_version=snapshot.policy_version)
+
+
 def run_suite(suite, output_dir, *, mode="offline", flags=None, seed=42, task_ids=None,
-              max_calls=60, surge=False, export_prefixes=False, fixtures=None, ledger_dir=None, judge=None):
+              max_calls=60, surge=False, export_prefixes=False, fixtures=None, ledger_dir=None, judge=None,
+              evolution_db=None, policy_version=None):
     """Run all variants in fresh state. Paired arms may share sealed sources and a single quota ledger."""
     if mode not in ("offline", "qwen") or max_calls < 1 or mode == "qwen" and max_calls > 500:
         raise ValueError("评估模式或额度无效")
     tasks = load_tasks(suite, task_ids)
+    policy = evaluation_policy(evolution_db, policy_version)
     flags = flags or FeatureFlags()
     if judge is not None and getattr(judge, "same_family_warning", False):
         if mode != "qwen" or not flags.enable_llm_judge:
@@ -984,15 +1164,16 @@ def run_suite(suite, output_dir, *, mode="offline", flags=None, seed=42, task_id
                     transport = IntranetQwenTransport(ledger.parent, session_id=f"{task.task_id}-{index}-{flags.flags_sha256}",
                         flags=flags,
                         max_calls=max_calls, surge=surge,
-                        ledger_scope="agent-v6-stage5" if suite in ("all", "multi_agent") else
+                        ledger_scope="agent-v6-stage6-evo" if suite in ("all", "evolution") else
+                                     "agent-v6-stage5" if suite == "multi_agent" else
                                      "agent-v6-stage4" if suite == "async_hitl" else
                                      "agent-v6-stage3" if suite == "memory_rag" else "agent-v6-stage2")
                 if isinstance(task, PrefixRegressionTaskSpec):
-                    frozen_key = (*key, "prefix")
+                    frozen_key = (*key, "prefix", *policy.values())
                     if frozen_key not in fixtures:
-                        fixtures[frozen_key] = _freeze_prefix(task, fixtures[key][0], root)
+                        fixtures[frozen_key] = _freeze_prefix(task, fixtures[key][0], root, **policy)
                     snapshot = fixtures[frozen_key]
-                failures, trace = _execute(task, fixtures[key], root, transport, flags, events, snapshot)
+                failures, trace = _execute(task, fixtures[key], root, transport, flags, events, snapshot, **policy)
                 source_checks.append(not any(e.code == "source_changed" for e in failures))
             except Exception as exc:
                 # Never include paths, credentials, raw cell content or a provider exception in a report.
@@ -1067,12 +1248,19 @@ def run_repeated(suite, output_dir, *, runs, **options):
     group = "runs-" + uuid4().hex
     folders = [f"{group}/run-{i+1:03d}" for i in range(runs)]
     reports = []
+    options.update(evaluation_policy(options.get("evolution_db"), options.get("policy_version")))
     for folder in folders:
         # Only the quota ledger spans runs. The publication, state, memory and prefix snapshot do not.
         reports.append(run_suite(suite, directory / folder, **(options | {"fixtures": {},
             "ledger_dir": options.get("ledger_dir") or directory / "ledger"})))
     multi = summarize_multi_run(reports) | {"run_directories": folders}
     _archive_report(directory)
+    totals = [r["summary"] for r in reports]
+    multi.update(policy_versions=sorted({v for s in totals for v in s["policy_versions"]}),
+                 experience_versions=sorted({v for s in totals for v in s["experience_versions"]}),
+                 activated_experience_ids=sorted({v for s in totals for v in s["activated_experience_ids"]}))
+    summary = summarize([t for report in reports for t in report["tasks"]])
+    multi.update({k: summary[k] for k in ("strict_pass_rate", "cache_hit_rate", "prefix_stable_rate")})
     _write(state_path(directory, "multi_run.json"), multi)
     report = reports[-1] | {"work_directory": folders[-1] + "/" + reports[-1]["work_directory"], "multi_run": multi}
     write_report(directory, report)

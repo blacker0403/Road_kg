@@ -226,12 +226,12 @@ def _trim_preview(message):
 
 
 class ContextManager:
-    def __init__(self, tools=None, *, token_budget=65536, skills=None, token_counter=None, flags=None):
+    def __init__(self, tools=None, *, token_budget=65536, skills=None, token_counter=None, flags=None, overlay_dir=None):
         if tools is None:
             from .tools import export_openai_tools
             tools = export_openai_tools(flags)
         self.flags = flags or FeatureFlags()
-        self.prompt_snapshot = snapshot = render_prompt_snapshot(self.flags, skills or SkillLoader(), tools)
+        self.prompt_snapshot = snapshot = render_prompt_snapshot(self.flags, skills or SkillLoader(), tools, overlay_dir)
         self.system = {"role": "system", "content": snapshot.system_prompt}
         self.tools = snapshot.tools
         self.prefix_bytes = snapshot.prefix_bytes
@@ -244,9 +244,9 @@ class ContextManager:
         self.count = token_counter or (lambda raw: (len(raw) + 1) // 2)
 
     @staticmethod
-    def user(text, state, *, status=True, memory_card="", event_batch=None):
+    def user(text, state, *, status=True, memory_card="", experience_card="", event_batch=None):
         suffix = "\n" + render_status(state) if status else ""
-        prefix = memory_card + "\n" if state.turn == 1 and memory_card else ""
+        prefix = "".join(card + "\n" for card in (experience_card, memory_card) if state.turn == 1 and card)
         events = event_batch.render() if event_batch else ""
         body = escape_untrusted(text)
         return {"role": "user", "content": prefix + f"<user_request>{body}</user_request>"
@@ -298,8 +298,10 @@ class ContextManager:
             return self.count(wire_bytes([self.tools, view]))
 
         def assemble(card, tail):
-            _, memory, request = split_host_cards(tail[0]["content"])
+            _, hints, memory, request = split_host_cards(tail[0]["content"], include_experience=True)
             prefix = "<handoff>" + canonical(card) + "</handoff>\n" if card else ""
+            if hints:
+                prefix += "<experience_hints>" + canonical(hints) + "</experience_hints>\n"
             if memory:
                 prefix += "<project_memory>" + canonical(memory) + "</project_memory>\n"
             return [self.system, dict(tail[0], content=prefix + request), *tail[1:]]

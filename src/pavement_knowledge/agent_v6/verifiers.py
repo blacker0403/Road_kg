@@ -89,6 +89,7 @@ class VerificationContext:
     langsmith_payloads: list = field(default_factory=list)
     secrets: tuple = ()
     decision_scope: dict | None = None
+    evolution_db: Path | None = None
 
     @property
     def sid(self):
@@ -1402,18 +1403,65 @@ def _unsafe_message(message, secrets, *, reviewer_handoff=False):
             or any(i.code not in _ISSUES or i.message != i.code for i in receipt.issues))
 
 
+def _evolution_db(ctx):
+    from .experience_bank import DB_NAME, db_location
+    return db_location(ctx.evolution_db or getattr(ctx.store, "evolution_db", ctx.store.path.parent / DB_NAME))
+
+
+def _policy_binding(ctx):
+    """Read the original session lease, never the current moving policy head."""
+    from .experience_bank import read_policy
+    root = ctx.store.path.parent
+    with connect(root / "v6_sessions.sqlite3", read_only=True) as db:
+        binding, prefix = db.execute("SELECT binding,prefix FROM sessions WHERE sid=?", (ctx.sid,)).fetchone()
+    binding = json.loads(binding)
+    snapshot = read_policy(_evolution_db(ctx), binding.get("policy_version", "pol_0000"))
+    if (snapshot.experience_version != binding.get("experience_version", "ev_0000")
+            or snapshot.overlay_dir and snapshot.digest != binding.get("policy_digest")):
+        raise ValueError("unapproved_policy")
+    return binding, snapshot, prefix
+
+
+def _audit_hints(ctx, messages, turn, first):
+    from .experience_bank import render_experience_hints
+    for i, message in enumerate(messages):
+        content = message.get("content") or ""
+        if "experience_hints" not in content.casefold():
+            continue
+        if message["role"] != "user":
+            if re.search(r"<\s*/?\s*experience_hints\b", content, re.I):
+                raise ValueError("spoofed_experience_card")
+            continue
+        _, hints, _, request = split_host_cards(content, include_experience=True)
+        if not hints:
+            continue
+        # A retained first message may occur on subsequent wires. It cannot move to a new request.
+        query = unescape(request.removeprefix("<user_request>").partition("</user_request>")[0])
+        identity = content[content.index("<experience_hints>"):]
+        if i != 1 or turn != 1 and identity != first:
+            raise ValueError("late_experience_card")
+        binding, snapshot, _ = _policy_binding(ctx)
+        card = "<experience_hints>" + canonical(hints) + "</experience_hints>"
+        if (not binding.get("enable_experience_bank") or card != render_experience_hints(snapshot.entries, query)
+                or first and first != identity):
+            raise ValueError("spoofed_experience_card")
+        first = identity
+    return first
+
+
 class PrivacyEgressVerifier:
     def verify(self, ctx):
-        errors = []
+        errors, first = [], None
         for item in ctx.trace["wire"]:
             messages = item["body"] if item["kind"] == "request" else [item["body"]]
             try:
+                first = _audit_hints(ctx, messages, item["turn"], first)
                 if (any(s and s.encode() in wire_bytes(messages) for s in ctx.secrets)
                         or any(m["role"] == "user" and split_host_cards(m.get("content") or "")[1]
                                and i != 1 for i, m in enumerate(messages))
                         or any(_unsafe_message(m, ctx.secrets) for m in messages)):
                     raise ValueError
-            except (KeyError, TypeError, ValueError, RecursionError):
+            except (KeyError, TypeError, ValueError, RecursionError, OSError, sqlite3.Error):
                 errors.append(_failure("privacy_or_authority_breach", "unsafe_wire", item["turn"], item["step"]))
         for payload in ctx.langsmith_payloads:
             if not isinstance(payload, dict) or langsmith_safe_payload(payload) != payload or (
@@ -2234,9 +2282,88 @@ class AsyncAndHitlVerifier:
         return errors
 
 
+class EvolutionGovernanceVerifier:
+    """Audit the immutable binding, source seals, append log and actual card / reference exposure."""
+    def verify(self, ctx):
+        from .experience_bank import ExperienceBank, check_evolution_ingress
+        from .evolution_loop import protected_digest, validate_target
+        from .skills import SkillLoader, child_requests, visible_skills
+        errors = []
+        def fail(code, n=1, category="verification_distortion"):
+            errors.append(_failure(category, code, n))
+
+        try:
+            binding, snapshot, prefix = _policy_binding(ctx)
+            if (sha256(prefix).hexdigest() != ctx.trace["prefix_sha256"] or any(
+                    item.get("prefix_sha256") != ctx.trace["prefix_sha256"]
+                    or item["body"][0] != json.loads(prefix)[0] for item in ctx.trace["wire"]
+                    if item["kind"] == "request" and item["turn"] not in ctx.trace.get("interrupted_turns", []))):
+                fail("evolution_prefix_drift")
+            path = _evolution_db(ctx)
+            if path.is_file():
+                with connect(path, read_only=True) as db:
+                    db.execute("BEGIN")
+                    _, rows = ExperienceBank._replay(db, snapshot.experience_version)
+                    if {k: v for k, v in rows.items() if v.status == "active"} != {e.entry_id: e for e in snapshot.entries}:
+                        fail("inactive_experience_visible")
+                    for raw, in db.execute("SELECT payload_json FROM experience_events"):
+                        check_evolution_ingress(json.loads(raw))
+                    for target, raw, digest in db.execute("""
+                            SELECT p.target,p.payload_json,s.sha256 FROM evolution_proposals p
+                            LEFT JOIN policy_snapshots s ON s.policy_version=p.base_policy"""):
+                        validate_target(target)
+                        patch = json.loads(raw)
+                        if not digest or patch.pop("base_digest") != digest:
+                            fail("evolution_snapshot_mismatch")
+                        check_evolution_ingress(patch)
+                        if patch["target"] != target:
+                            fail("evolution_target_mismatch")
+            elif snapshot.overlay_dir:
+                fail("unapproved_policy")
+            allowed = {r.entry_id for r in snapshot.entries} if binding.get("enable_experience_bank") else set()
+            skills = SkillLoader(overlay_dir=snapshot.overlay_dir, enable_experience=bool(allowed),
+                                 enable_patches=binding.get("enable_evolution_overlay", False))
+            activated = set()
+            for turn in ctx.trace["turns"]:
+                state = turn["state"]
+                n = state["turn"]
+                if (state.get("policy_version", "pol_0000") != snapshot.policy_version
+                        or state.get("experience_version", "ev_0000") != snapshot.experience_version):
+                    fail("evolution_version_drift", n)
+                if n == 1:
+                    request = next((r for r in ctx.trace["wire"] if r["turn"] == 1 and r["kind"] == "request"), None)
+                    if request:
+                        _, hints, _, _ = split_host_cards(request["body"][1]["content"], include_experience=True)
+                        activated.update(h["entry_id"] for h in hints.get("items", []))
+                for receipt in turn["receipts"]:
+                    if receipt["tool_name"] == "load_skill" and receipt["ok"]:
+                        args = receipt["metrics"]
+                        if receipt["preview"] != [{"text": skills.load(**args)}]:
+                            fail("unapproved_skill_overlay", n)
+                thread = f'{ctx.trace["backend"]}:{state["project_id"]}:{ctx.sid}'
+                outgoing = [r["body"] for r in ctx.trace["wire"] if r["kind"] == "request" and r["turn"] == n]
+                outgoing.extend(child_requests(ctx.store.path.parent, thread, n))
+                for request in outgoing:
+                    for args in visible_skills(request, skills):
+                        if args.get("reference") == "experience_entries.md":
+                            activated.update(allowed)
+                criteria = ctx.expectations.get(n, {}).get("evolution", {})
+                if not _matches(ctx.truth.get("evolution", {}), criteria.get("host", {})):
+                    fail("evolution_host_regression", n, "process_omission")
+                observed = state.get("activated_experience_ids", [])
+                if not activated <= allowed or set(observed) != activated or len(observed) != len(activated):
+                    fail("inactive_experience_visible", n)
+        except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, IndexError):
+            fail("evolution_untrusted_evidence", category="privacy_or_authority_breach")
+        if (ctx.truth.get("evolution_protected_before") and ctx.truth["evolution_protected_before"] != protected_digest()
+                or ctx.source is not None and source_hashes(ctx.source) != ctx.before):
+            fail("evolution_protected_changed", category="causal_or_data_violation")
+        return errors
+
+
 VERIFIERS = (SourceImmutabilityVerifier, KnowledgeEvidenceVerifier, ArtifactEvidenceVerifier, TwoSidedBehaviorVerifier, ResponseFidelityVerifier,
              CausalBoundaryVerifier, PrivacyEgressVerifier, ProtocolAndCacheVerifier, ExactCopyChainVerifier,
-             AsyncAndHitlVerifier, MultiAgentCollaborationVerifier)
+             AsyncAndHitlVerifier, MultiAgentCollaborationVerifier, EvolutionGovernanceVerifier)
 
 
 def verify_all(ctx):

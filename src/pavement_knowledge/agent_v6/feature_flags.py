@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import ConfigDict
 
 from .schemas import Strict, canonical
-from .skills import CONFIG_DIR
+from .skills import CONFIG_DIR, overlay_text
 
 
 class FeatureFlags(Strict):
@@ -34,6 +34,8 @@ class FeatureFlags(Strict):
     enable_subagents: bool = True
     enable_reviewer_loop: bool = True
     enable_parallel_subagents: bool = True
+    enable_experience_bank: bool = True
+    enable_evolution_overlay: bool = True
     prompt_variant: Literal["default", "compact"] = "default"
 
     def tool_enabled(self, name):
@@ -49,7 +51,12 @@ class FeatureFlags(Strict):
 
     @property
     def flags_sha256(self):
-        return sha256(canonical(self.model_dump()).encode()).hexdigest()
+        # Default-on extensions preserve the Stage 5 session binding when no overlay was published.
+        data = self.model_dump()
+        if self.enable_experience_bank and self.enable_evolution_overlay:
+            data.pop("enable_experience_bank")
+            data.pop("enable_evolution_overlay")
+        return sha256(canonical(data).encode()).hexdigest()
 
     @classmethod
     def parse(cls, value=None, *, langsmith=False):
@@ -81,7 +88,7 @@ class PromptSnapshot:
         return json.loads(self.prefix_bytes)[1]
 
 
-def render_prompt_snapshot(flags: FeatureFlags, skills, tools) -> PromptSnapshot:
+def render_prompt_snapshot(flags: FeatureFlags, skills, tools, overlay_dir=None) -> PromptSnapshot:
     from .transport import wire_bytes
     path = "system_prompt.md" if flags.prompt_variant == "default" else "prompts/compact.md"
     prompt = (CONFIG_DIR / path).read_text(encoding="utf-8").rstrip()
@@ -89,6 +96,10 @@ def render_prompt_snapshot(flags: FeatureFlags, skills, tools) -> PromptSnapshot
                 "不列入 deliverables，artifact_ids 仅放 art_ 编号。启用时可委托只读专家并按审校反馈修订。")
     anchor = "## 交付" if flags.prompt_variant == "default" else "</untrusted_data_boundary>"
     prompt = prompt.replace(anchor + "\n", anchor + "\n" + guidance + "\n", 1)
+    if flags.enable_evolution_overlay and overlay_dir is not None:
+        extra = overlay_text(overlay_dir, "system_prompt.md", max_bytes=1024)
+        if extra:
+            prompt += "\n## 已审核操作补充\n" + extra
     tools = [t for t in tools if flags.tool_enabled(t.get("function", t).get("name"))]
     if flags.enable_skills:
         catalog = sorted(skills.catalog(), key=lambda s: s["skill_id"])

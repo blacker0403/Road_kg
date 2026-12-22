@@ -7,7 +7,7 @@ from hashlib import sha256
 from html import escape
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 
 def canonical(value) -> str:
@@ -36,7 +36,35 @@ def split_project_memory(content):
     return card, request
 
 
-def split_host_cards(content):
+def split_experience_hints(content):
+    """Consume one canonical experience card immediately before memory or the user request."""
+    if not content.startswith("<experience_hints>"):
+        if re.search(r"<\s*/?\s*experience_hints\b", content, re.I):
+            raise ValueError("经验卡只能由宿主在首轮请求前提供")
+        return {}, content
+    from .experience_bank import check_evolution_ingress
+    raw, sep, rest = content.partition("</experience_hints>\n")
+    if (not sep or not rest.startswith(("<project_memory>", "<user_request>"))
+            or len((raw + sep).encode()) > 320 or re.search(r"<\s*/?\s*experience_hints\b", rest, re.I)):
+        raise ValueError("无效的经验卡")
+    body = raw.removeprefix("<experience_hints>")
+    value = json.loads(body)
+    check_evolution_ingress(value)
+    if (not isinstance(value, dict) or set(value) != {"items"} or canonical(value) != body
+            or not isinstance(value["items"], list) or not value["items"]):
+        raise ValueError("无效的经验卡")
+    ids = set()
+    for row in value["items"]:
+        if (not isinstance(row, dict) or set(row) != {"entry_id", "hint"}
+                or not isinstance(row["entry_id"], str) or not re.fullmatch(r"exp_[a-zA-Z0-9_-]{1,64}", row["entry_id"])
+                or row["entry_id"] in ids or not isinstance(row["hint"], str)
+                or not row["hint"].strip() or len(row["hint"]) > 48 or len(row["hint"].splitlines()) != 1):
+            raise ValueError("无效的经验卡")
+        ids.add(row["entry_id"])
+    return value, rest
+
+
+def split_host_cards(content, *, include_experience=False):
     """Compaction may prepend a handoff to a retained first-turn card."""
     handoff = {}
     if content.startswith("<handoff>"):
@@ -45,10 +73,13 @@ def split_host_cards(content):
             raise ValueError("无效的交接卡")
         handoff = card
         content = content[end + len("</handoff>\n"):]
+    hints, content = split_experience_hints(content)
     memory, request = split_project_memory(content)
     if "<project_memory>" in request or "</project_memory>" in request:
         raise ValueError("记忆卡只能由宿主在首轮请求前提供")
     split_pending_events(request)
+    if include_experience:
+        return handoff, hints, memory, request
     return handoff, memory, request
 
 
@@ -290,7 +321,15 @@ class JobCard(Strict):
     stale_for_active_scope: bool = False
 
 
+ExperienceIDs = Annotated[
+    tuple[Annotated[str, Field(pattern=r"^exp_[a-zA-Z0-9_-]{1,64}$")], ...],
+    BeforeValidator(lambda v: tuple(v) if isinstance(v, list) else v)]
+
+
 class SessionState(Strict):
+    policy_version: str = Field("pol_0000", pattern=r"^pol_[0-9]{4,}$", frozen=True)
+    experience_version: str = Field("ev_0000", pattern=r"^ev_[0-9]{4,}$", frozen=True)
+    activated_experience_ids: ExperienceIDs = Field((), frozen=True)
     session_id: str
     project_id: str
     data_version: str

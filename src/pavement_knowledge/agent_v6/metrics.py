@@ -54,6 +54,11 @@ def summarize(rows):
     if not rows:
         raise ValueError("评估任务为空")
     data = _quality(rows) | _collaboration_cost(rows)
+    data.update(infra_errors=sum(bool(r.get("infra_error")) for r in rows),
+                privacy_breaches=sum(r.get("privacy_breaches", 0) for r in rows),
+                activated_experience_ids=sorted({k for r in rows for k in r.get("activated_experience_ids", [])}),
+                policy_versions=sorted({r["policy_version"] for r in rows if r.get("policy_version")}),
+                experience_versions=sorted({r["experience_version"] for r in rows if r.get("experience_version")}))
     clusters = Counter((f["category"], f["direct_error"]) for r in rows
                        if r.get("evaluated", True) and not r["strict_pass"] and (f := r.get("failure")))
     data["failure_clusters"] = [dict(category=c, direct_error=e, count=n)

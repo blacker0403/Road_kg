@@ -151,9 +151,9 @@ def test_aht_suite_and_three_real_matched_ablations(tmp_path, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", lambda *a, **kw: pytest.fail("offline network"))
     tasks = load_tasks("async_hitl")
     assert [t.task_id for t in tasks] == [f"AHT-{i:02d}" for i in range(1,17)]
-    assert len({t.canary_guid for t in load_tasks("all")}) == 96
+    assert len({t.canary_guid for t in load_tasks("all")}) == 112
     from pavement_knowledge.agent_v6.verifiers import MultiAgentCollaborationVerifier
-    assert len(VERIFIERS) == 11 and VERIFIERS[-2] is AsyncAndHitlVerifier and VERIFIERS[-1] is MultiAgentCollaborationVerifier
+    assert len(VERIFIERS) == 12 and VERIFIERS[-3] is AsyncAndHitlVerifier and VERIFIERS[-2] is MultiAgentCollaborationVerifier
     fixtures = {}
     full = run_suite("async_hitl", tmp_path / "base", fixtures=fixtures)
     assert full["summary"]["passed"] == 16, [(t["task_id"], t["failure"]) for t in full["tasks"] if not t["strict_pass"]]

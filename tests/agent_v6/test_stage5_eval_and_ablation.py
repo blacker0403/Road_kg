@@ -17,7 +17,7 @@ def test_multi_agent_catalog_and_global_canaries():
     assert [t.task_id for t in tasks] == [f"MAC-{n:02}" for n in range(1, 17)]
     assert [t.group for t in tasks] == list("AAAABBBBCCCCDDDD")
     all_tasks = harness.load_tasks("all")
-    assert len(all_tasks) == len({t.canary_guid for t in all_tasks}) == 96
+    assert len(all_tasks) == len({t.canary_guid for t in all_tasks}) == 112
 
 
 @pytest.mark.parametrize("flag,ids", [

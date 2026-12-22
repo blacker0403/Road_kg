@@ -10,12 +10,14 @@ import langsmith
 from .artifact_store import ArtifactStore
 from .context_manager import ContextBudgetError, ContextManager, strip_noise
 from .feature_flags import FeatureFlags
+from .experience_bank import render_experience_hints, session_policy
+from .skills import child_requests, visible_skills
 from .guardrails import (CircuitBreaker, CompletionGate, Delivery, continue_forecast, failure, has_host_delivery,
                          horizon_in, job_notices, render_host_delivery, requested)
 from .observability import LangSmithTraceSink, LocalTraceSink, TraceEmitter, TurnRecorder
 from .reviewer_loop import candidate_key
 from .subagents import SubagentBudget
-from .schemas import Commission, SPATIAL, ScopeBinding, SessionState, TurnResult, canonical, split_host_cards
+from .schemas import Commission, SPATIAL, ScopeBinding, SessionState, TurnResult, canonical, split_experience_hints, split_host_cards
 from .session_store import SessionStore
 from .status_bar import refresh, render_status
 from .tools import ToolRegistry
@@ -30,10 +32,13 @@ def _unique(items):
 
 
 class AgentV6Runtime:
+    _session_policy = staticmethod(session_policy)
+
     def __init__(self, adapter, state_dir, transport: ModelTransport, *, session_id="test",
                  max_steps=8, max_tool_calls_per_turn=12, token_budget=65536, max_concurrent_jobs=2,
                  flags: FeatureFlags | None = None, emitter: TraceEmitter | None = None,
-                 reviewer_transport=None, subagent_transport_factory=None, canary_guid=None, subagent_budget=None):
+                 reviewer_transport=None, subagent_transport_factory=None, canary_guid=None, subagent_budget=None,
+                 evolution_db=None, policy_version=None):
         if min(max_steps, max_tool_calls_per_turn) <= 0:
             raise ValueError("预算必须为正")
         adapter.check_output(state_dir)
@@ -41,13 +46,20 @@ class AgentV6Runtime:
         self.artifacts = ArtifactStore(state_dir)
         self.flags = flags or FeatureFlags(enable_thinking=getattr(transport, "thinking", True),
                                          enable_parallel_tool_calls=getattr(transport, "parallel_tool_calls", True))
+        self.policy = self._session_policy(state_dir, session_id, evolution_db, policy_version)
+        if evolution_db is not None:
+            # Local verifier locator only. Never serialize a filesystem path into a trace or prompt.
+            self.artifacts.evolution_db = evolution_db
+        self._versions = dict(policy_version=self.policy.policy_version, experience_version=self.policy.experience_version)
         self.registry = ToolRegistry(adapter, self.artifacts, session_id, flags=self.flags,
+                                     overlay_dir=self.policy.overlay_dir,
                                      max_concurrent_jobs=max_concurrent_jobs)
         self.gate = CompletionGate(self.artifacts, validate_knowledge=self.registry.validate_knowledge,
                                    hitl=self.registry.hitl, jobs=self.registry.jobs)
         self.reviewer_loop = self.registry.reviewer_loop
         self.reviewer_loop.reviewer_transport = reviewer_transport
-        self.context = ContextManager(token_budget=token_budget, skills=self.registry.skills, flags=self.flags)
+        self.context = ContextManager(token_budget=token_budget, skills=self.registry.skills, flags=self.flags,
+                                      overlay_dir=self.policy.overlay_dir)
         self.subagent_budget = subagent_budget
         if manager := self.registry.subagents:
             manager.parent_prefix_sha256 = self.context.prefix_sha256
@@ -56,6 +68,10 @@ class AgentV6Runtime:
             manager.canary_guid = canary_guid or manager.canary_guid
         offline = isinstance(transport, OfflineMockTransport)
         binding = self.registry.binding | {"backend": adapter.backend, "offline": offline}
+        if self.policy.overlay_dir:
+            binding.update(self._versions, policy_digest=self.policy.digest,
+                           enable_experience_bank=self.flags.enable_experience_bank,
+                           enable_evolution_overlay=self.flags.enable_evolution_overlay)
         self.sessions = SessionStore(state_dir, session_id, binding, self.context.prefix_bytes, flags=self.flags)
         self.emitter = emitter or TraceEmitter()
         if emitter is None and self.flags.enable_langsmith:
@@ -66,7 +82,7 @@ class AgentV6Runtime:
         latest, messages = self.sessions.latest()
         self.interrupted = set(self.sessions.interrupted_turns())
         self.messages = messages or [self.context.system]
-        self.state = latest.state if latest else SessionState(session_id=session_id, **self.registry.binding)
+        self.state = latest.state if latest else SessionState(session_id=session_id, **self.registry.binding, **self._versions)
         self.max_steps, self.max_calls = max_steps, max_tool_calls_per_turn
 
     def cancel_tree(self):
@@ -302,8 +318,10 @@ class AgentV6Runtime:
             latest, messages = self.sessions.latest()
             self.interrupted = set(self.sessions.interrupted_turns())
             if latest or self.interrupted:
-                self.state = latest.state if latest else SessionState(session_id=self.sessions.sid, **self.registry.binding)
+                self.state = latest.state if latest else SessionState(session_id=self.sessions.sid, **self.registry.binding, **self._versions)
                 self.messages = messages or [self.context.system]
+            if any(getattr(self.state, k) != v for k, v in self._versions.items()):
+                raise ValueError("会话策略版本不一致")
             if self.flags != self.context.flags or self.flags.flags_sha256 != self.sessions.snapshot["flags_sha256"]:
                 raise ValueError("禁止中途替换会话特性，请使用独立会话")
             if isinstance(self.transport, (OfflineMockTransport, IntranetQwenTransport)):
@@ -335,16 +353,44 @@ class AgentV6Runtime:
             messages, saved, manifest = json.loads(frozen)
             state = SessionState.model_validate(saved)
             if (prior.turn or state.session_id != prior.session_id or
+                    any(getattr(state, k) != v for k, v in self._versions.items()) or
                     any(getattr(state, k) != v for k, v in self.registry.binding.items()) or
                     manifest != [m.model_dump(mode="json") for m in self.gate.artifacts.list(state.session_id)]):
                 raise ValueError("决策快照绑定不符")
+            # A frozen fork is an input, not a trusted source of host cards.
+            from html import unescape
+            from .schemas import real_request
+            requests = [i for i, msg in enumerate(messages) if real_request(msg)]
+            if not requests:
+                raise ValueError("invalid_frozen_request")
+            visible_ids = []
+            for index, msg in enumerate(messages):
+                content = msg.get("content") or ""
+                if msg["role"] != "user":
+                    if "<experience_hints" in content.casefold():
+                        raise ValueError("invalid_frozen_hint")
+                    continue
+                _, hints, _, body = split_host_cards(content, include_experience=True)
+                question = unescape(body.removeprefix("<user_request>").partition("</user_request>")[0])
+                if index == requests[-1] and question != text:
+                    raise ValueError("invalid_frozen_question")
+                if hints:
+                    expected = render_experience_hints(self.policy.entries, question)
+                    if (not self.flags.enable_experience_bank or index != 1 or
+                            expected != "<experience_hints>" + canonical(hints) + "</experience_hints>"):
+                        raise ValueError("invalid_frozen_hint")
+                    visible_ids = [r["entry_id"] for r in hints["items"]]
+            if tuple(visible_ids) != state.activated_experience_ids:
+                raise ValueError("invalid_frozen_activation")
             # This fork logs one decision. The replayed observations never consume its quota.
             self.state = state = state.model_copy(update={"turn": 1})
             pending = [self.context.system, *messages[1:]]
             if not (self.flags.enable_project_memory and self.flags.enable_memory_summary_card):
-                handoff, memory, body = split_host_cards(pending[1]["content"])
+                handoff, hints, memory, body = split_host_cards(pending[1]["content"], include_experience=True)
                 if memory:
                     head = "<handoff>" + canonical(handoff) + "</handoff>\n" if handoff else ""
+                    if hints:
+                        head += "<experience_hints>" + canonical(hints) + "</experience_hints>\n"
                     pending[1] = dict(pending[1], content=head + body)
             if not self.flags.enable_status_bar:
                 pending = [dict(m, content=m["content"].partition("\n<agent_status>")[0])
@@ -368,8 +414,17 @@ class AgentV6Runtime:
             if self.registry.jobs:
                 self.last_route = self.registry.jobs.safe_point(active_scope=active if scope and not independent_read else None,
                     interrupt=interrupt, independent_read=independent_read)
+            turn = max(prior.turn, max(self.interrupted, default=0)) + 1
+            experience_card = ""
+            activated = list(prior.activated_experience_ids)
+            if turn == 1 and self.flags.enable_experience_bank and self.policy.entries:
+                experience_card = render_experience_hints(self.policy.entries, text)
+                if experience_card:
+                    hints, _ = split_experience_hints(experience_card + "\n<user_request></user_request>")
+                    activated = [item["entry_id"] for item in hints["items"]]
             self.state = state = SessionState(session_id=prior.session_id, **self.registry.binding,
-                turn=max(prior.turn, max(self.interrupted, default=0)) + 1, active_scope=active,
+                **self._versions, activated_experience_ids=activated,
+                turn=turn, active_scope=active,
                 active_scopes=main.active_scopes, loaded_skills=prior.loaded_skills,
                 main_commission=main if independent_read and not interrupt else None,
                 required=needs, requested_horizon=requested_horizon,
@@ -390,7 +445,8 @@ class AgentV6Runtime:
                     notified = [e.correlation for e in event_batch.events
                                 if e.event_type in {"hitl.decision", "hitl.expired"}]
                     state.review_request_ids = list(dict.fromkeys(existing + state.review_request_ids + notified))
-            pending = [*clean, self.context.user(text, state, memory_card=memory_card, event_batch=event_batch)]
+            pending = [*clean, self.context.user(text, state, memory_card=memory_card,
+                                                        experience_card=experience_card, event_batch=event_batch)]
         self.recorder = TurnRecorder(state, self.registry.adapter.backend, self.context.prompt_snapshot)
         self.reviewer_loop.begin_turn()
         manager = self.registry.subagents
@@ -403,6 +459,7 @@ class AgentV6Runtime:
         if isinstance(self.transport, IntranetQwenTransport):
             self.transport.turn_index = state.turn
         receipts, rejections, codes = [], [], []
+        references_seen = set()
         breaker = CircuitBreaker()
         answer = ""
         status = "incomplete"
@@ -424,6 +481,8 @@ class AgentV6Runtime:
                                    [m.model_dump(mode="json") for m in self.artifacts.list(state.session_id)]])
             self.recorder.span("preflight", state.step, started, status="ok")
             self.messages = pending = candidate
+            if self.policy.entries and self.flags.enable_experience_bank:
+                references_seen.update(a.get("reference") for a in visible_skills(candidate, self.registry.skills))
             self.sessions.append(state.turn, state.step, "request", candidate, prefix_sha256=actual_prefix)
             replaying = prefix is not None and state.step <= len(prefix)
             started = perf_counter()
@@ -551,6 +610,12 @@ class AgentV6Runtime:
         state.coordinator_peak_prompt_tokens = self.recorder.event.coordinator_peak_prompt_tokens
         state.subagent_telemetry = {role: {k: v for k, v in values.items() if k != "latency_ms"}
                                     for role, values in self.recorder.event.role_usage.items()}
+        if manager and self.policy.entries and self.flags.enable_experience_bank:
+            for request in child_requests(self.artifacts.path.parent, manager.thread, state.turn):
+                references_seen.update(a.get("reference") for a in visible_skills(request, self.registry.skills))
+        if "experience_entries.md" in references_seen:
+            ids = tuple(dict.fromkeys((*state.activated_experience_ids, *(e.entry_id for e in self.policy.entries))))
+            self.state = state = state.model_copy(update={"activated_experience_ids": ids})
         result = TurnResult(answer=answer, delivery_status=status, state=state,
                             receipts=receipts, gate_failures=rejections, gate_codes=codes)
         self.sessions.checkpoint(result, self.messages, batch=event_batch if status != "incomplete" else None)

@@ -310,11 +310,12 @@ def export_openai_tools(flags=None):
 
 
 class ToolRegistry:
-    def __init__(self, adapter, store, session_id, *, skills=None, flags=None, max_concurrent_jobs=2):
+    def __init__(self, adapter, store, session_id, *, skills=None, flags=None, max_concurrent_jobs=2, overlay_dir=None):
         self.adapter, self.store, self.session_id = adapter, store, session_id
         adapter.check_output(store.path)
-        self.skills = skills or SkillLoader()
         self.flags = flags or FeatureFlags()
+        self.skills = skills or SkillLoader(overlay_dir=overlay_dir, enable_experience=self.flags.enable_experience_bank,
+                                            enable_patches=self.flags.enable_evolution_overlay)
         self.backend = adapter.backend
         self.binding = {k: getattr(adapter, k) for k in ("project_id", "data_version", "parameter_version")}
         self.memory = (ProjectMemoryStore(store.path.parent, backend=self.backend, artifacts=store, **self.binding)
