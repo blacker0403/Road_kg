@@ -1,0 +1,1160 @@
+"""Isolated HTTP and browser-module regressions using the real read-only workspace."""
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import file_digest, sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+from threading import Event
+from time import monotonic, sleep
+from urllib.parse import unquote
+from xml.etree import ElementTree
+
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+import pytest
+
+from pavement_knowledge.agent_v5.config_v5 import MOUNT
+from pavement_knowledge.agent_v6 import server_v6
+from pavement_knowledge.agent_v6.async_jobs import AsyncJobManager
+from pavement_knowledge.agent_v6.domain_adapter import DomainResult
+from pavement_knowledge.agent_v6.server_v6 import create_agent_v6_app, resolve_turn_panels
+from pavement_knowledge.agent_v6.session_store import verify_trace
+from pavement_knowledge.agent_v6.subagents import SubagentManager
+from pavement_knowledge.agent_v6.transport import IntranetQwenTransport
+from scripts.agent_v6.run_server import main as launch
+
+API = "/api/v6"
+BASE = API + "/sessions"
+PROJECTS = API + "/projects"
+UI = Path("app/agent_v6")
+DEFAULT = "road_kg_default"
+
+
+def workbench(tmp_path):
+    return create_agent_v6_app(tmp_path / "state", projects_root=tmp_path / "projects", default_mode="offline")
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("workbench verification must never dispatch a network model call")
+
+    monkeypatch.setattr(IntranetQwenTransport, "complete", forbidden)
+    with TestClient(workbench(tmp_path)) as test_client:
+        health = ok(test_client.get(API + "/health"))
+        test_client.headers["X-V6-Host-Token"] = health["host_token"]
+        yield test_client
+
+
+def ok(response):
+    assert response.status_code == 200, response.text[:500]
+    return response.json()
+
+
+def new_session(client, mode="offline", project=DEFAULT):
+    return ok(client.post(BASE, json={"project_id": project, "mode": mode}))["session_id"]
+
+
+def chat(client, sid, prompt):
+    return ok(client.post(f"{BASE}/{sid}/chat", json={"message": prompt}))
+
+
+def receipt_of(turn, kind):
+    return next(r for r in turn["receipts"] if r.get("artifact_kind") == kind)
+
+
+def import_regional(client, *, xlsx=False, retry=False, count=2):
+    rows = [["路线编码", "单元编号", "PCI", "RQI", "PQI"]]
+    rows.extend(["R01", f"A{i:02d}", 90 if i == 1 else 74, 85, 92] for i in range(1, count + 1))
+    if xlsx:
+        name = "地区原表.xlsx"
+        book = Workbook()
+        book.active.title = "年度检测"
+        for row in rows:
+            book.active.append(row)
+        data = BytesIO()
+        book.save(data)
+        content = data.getvalue()
+    else:
+        name = "地区原表.csv"
+        content = "".join(",".join(map(str, row)) + "\n" for row in rows).encode("utf-8-sig")
+    stage = ok(client.post(PROJECTS + "/upload", files={"file": (name, content)}))
+    body = {"staging_token": stage["staging_token"], "mapping": stage["proposal"]["mapping"],
+            "metadata_overrides": {"as_of_year": 2025, "highway_grade": "expressway", "pavement_type": "asphalt"}}
+    if xlsx:
+        body["display_name"] = "地区样本"
+    path = PROJECTS + ("" if xlsx else "/regional") + "/confirm_mapping"
+    if retry:
+        assert client.post(path, json=body | {"mapping": {}}).status_code == 422
+    return ok(client.post(path, json=body)), content
+
+
+def set_budget(client, pid, annual, total):
+    url = f"{PROJECTS}/{pid}/parameters"
+    settings = ok(client.get(url))
+    params = settings["parameters"]
+    params["budget_yuan"] = annual
+    params["planning"]["total_yuan"] = total
+    return ok(client.post(url, json={"expected_version": settings["expected_version"], "parameters": params}))
+
+
+def run_node(script, payload=b""):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable")
+    return subprocess.run([node, "--input-type=module", "-e", script], check=True,
+                          input=payload, stdout=subprocess.PIPE, timeout=15).stdout
+
+
+def test_loopback_only_launcher_and_reserved_ports(tmp_path, monkeypatch):
+    import uvicorn
+
+    calls = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: calls.append(kwargs))
+    args = ["--mode", "offline", "--state-dir", str(tmp_path / "state"), "--projects-root", str(tmp_path / "projects")]
+    for host in ("0.0.0.0", "::", "192.0.2.1", "localhost.example", "127.0.0.2"):
+        with pytest.raises(SystemExit) as rejected:
+            launch(args + ["--host", host])
+        assert rejected.value.code == 2
+    for port in (8000, 8771, 8780, 8782, 8785, 8786, 8787):
+        with pytest.raises(SystemExit):
+            launch(args + ["--port", str(port)])
+    assert not calls
+    for host in ("127.0.0.1", "localhost", "::1"):
+        launch(args + ["--host", host])
+        assert calls[-1] == {"host": host, "port": 8788, "proxy_headers": False}
+
+
+def test_local_peer_authority_and_per_app_host_token(tmp_path):
+    app = workbench(tmp_path)
+    with TestClient(app, client=("192.0.2.2", 3000), base_url="http://localhost:8788") as remote:
+        for url in (API + "/health", "/agent_v6/", PROJECTS):
+            denied = remote.get(url, headers={"X-Forwarded-For": "127.0.0.1"})
+            assert denied.status_code == 403 and "set-cookie" not in denied.headers
+        assert remote.post(BASE, json={"project_id": DEFAULT}).status_code == 403
+    with TestClient(app) as local:
+        assert local.get(API + "/health", headers={"host": "outside.invalid"}).status_code == 403
+        paths = [BASE, PROJECTS + "/upload", PROJECTS + "/confirm_mapping", BASE + "/unknown/chat",
+                 BASE + "/unknown/memory/rollback", BASE + "/unknown/subagents/x/cancel"]
+        for path in paths:
+            assert local.post(path, json={}).status_code == 403
+        page = local.get("/agent_v6/")
+        cookie = page.headers["set-cookie"].lower()
+        assert "httponly" in cookie and "samesite=strict" in cookie
+        new_session(local)  # Cookie issued by static HTML.
+        local.cookies.clear()
+        health = local.get(API + "/health")
+        token = ok(health)["host_token"]
+        assert token and health.cookies["v6_host_token"] == token
+        new_session(local)
+        local.cookies.clear()
+        for supplied in ("", "incorrect"):
+            response = local.post(BASE, headers={"X-V6-Host-Token": supplied}, json={"project_id": DEFAULT})
+            assert response.status_code == 403 and token not in response.text
+        local.headers["X-V6-Host-Token"] = token
+        new_session(local)
+        assert local.post(BASE, json={}, headers={"origin": "https://outside.invalid"}).status_code == 403
+    with TestClient(workbench(tmp_path)) as restarted:
+        assert restarted.post(BASE, json={}, headers={"X-V6-Host-Token": token}).status_code == 403
+        assert ok(restarted.get(API + "/health"))["host_token"] != token
+
+
+@pytest.mark.parametrize("host,authority", [("127.0.0.1", "127.0.0.1"), ("localhost", "localhost"), ("::1", "[::1]")])
+def test_valid_loopback_clients(tmp_path, host, authority):
+    with TestClient(workbench(tmp_path), client=(host, 8001), base_url=f"http://{authority}:8788") as local:
+        ok(local.get(API + "/health"))
+        new_session(local)
+
+
+def test_health_static_headers_and_no_s03(client):
+    response = client.get(API + "/health")
+    data = ok(response)
+    assert data["agent_version"] == "6.0" and data["status"] == "ok"
+    assert data["tools_count"] == 19 and data["skills"] and data["default_mode"] == "offline"
+    assert data["llm_usage"] == {"used": 0, "max_calls": 120}
+    assert "s03" not in response.text.lower()
+    assert client.get("/", follow_redirects=False).headers["location"] == "/agent_v6/"
+    page = client.get("/agent_v6/")
+    assert page.status_code == 200 and "公路养护决策助手 V6" in page.text
+    assert "研究工作台" not in page.text and "s03" not in page.text.lower()
+    assert 'id="workspace-pane"' in page.text and 'aria-hidden="true"' in page.text
+    icon = page.text.split('<link rel="icon"', 1)[1].split('href="', 1)[1].split('"', 1)[0]
+    assert icon.startswith("data:image/svg+xml,")
+    svg = ElementTree.fromstring(unquote(icon.split(",", 1)[1]))
+    assert svg.tag == "{http://www.w3.org/2000/svg}svg" and svg.find("{*}path") is not None
+    for path in UI.iterdir():
+        if path.is_file():
+            assert client.get("/agent_v6/" + path.name).status_code == 200
+            assert "s03" not in path.read_text().lower()
+    for path in ("/docs", "/redoc", "/openapi.json", API + "/s03", "/api/s03/sessions"):
+        assert client.get(path).status_code == 404
+    for headers in ({"origin": "https://outside.invalid"}, {"sec-fetch-site": "cross-site"},
+                    {"sec-fetch-site": "same-site"}):
+        refusal = client.post(BASE, json={"project_id": DEFAULT}, headers=headers)
+        assert refusal.status_code == 403
+    for item in (page, response, refusal):
+        assert item.headers["content-security-policy"] == (
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+            "connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; "
+            "form-action 'self'; frame-ancestors 'self'")
+        assert item.headers["cache-control"] == "no-store"
+        assert item.headers["referrer-policy"] == "no-referrer"
+        assert item.headers["x-content-type-options"] == "nosniff"
+    assert client.post(BASE, json={"project_id": DEFAULT, "backend": "s03"}).status_code == 422
+    for pid in ("empty", "_staging", "..", "../escape", "a/b"):
+        assert client.post(BASE, json={"project_id": pid}).status_code == 422
+    assert ok(client.post(BASE, json={"project_id": DEFAULT}, headers={"origin": "http://testserver"}))["mode"] == "offline"
+
+
+def test_ledger_reads_existing_cap_without_creating_or_changing_it(client, tmp_path):
+    path = tmp_path / "state/v6_qwen.sqlite3"
+    assert not path.exists()
+    with sqlite3.connect(path) as db:
+        db.executescript("CREATE TABLE calls(seq INTEGER PRIMARY KEY); INSERT INTO calls VALUES (1),(2);"
+                         "CREATE TABLE budget(id INTEGER PRIMARY KEY,cap INTEGER); INSERT INTO budget VALUES (1,75);")
+    before = path.read_bytes()
+    assert ok(client.get(API + "/health"))["llm_usage"] == {"used": 2, "max_calls": 75}
+    assert path.read_bytes() == before
+
+
+def test_source_isolation_before_creating_state(tmp_path):
+    with pytest.raises(ValueError):
+        create_agent_v6_app(tmp_path / "projects/state", projects_root=tmp_path / "projects")
+    assert not (tmp_path / "projects/state").exists()
+    with pytest.raises(ValueError):
+        create_agent_v6_app(Path.cwd() / "app/agent_v6", projects_root=tmp_path / "projects")
+
+
+def test_projects_multisheet_parameters_and_management(client):
+    projects = ok(client.get(PROJECTS))
+    assert [p["project_id"] for p in projects["projects"]] == [DEFAULT] and not projects["trash"]
+    assert ok(client.get(API + "/project_parameters"))["catalog"]
+    assert client.post(PROJECTS + "/" + DEFAULT + "/delete", json={"expected_version": ""}).status_code == 422
+    book = Workbook()
+    for i, year in enumerate((2024, 2025)):
+        sheet = book.active if i == 0 else book.create_sheet()
+        sheet.title = f"{year}年检测"
+        sheet.append(["路线编码", "单元编号", "PCI", "另附备注"])
+        sheet.append(["R01", "A01", 91 - i, "待核"])
+    data = BytesIO()
+    book.save(data)
+    stage = ok(client.post(PROJECTS + "/upload", files={"file": ("测试数据.xlsx", data.getvalue())}))
+    token = {"staging_token": stage["staging_token"]}
+    first = stage["proposal"]
+    assert "另附备注" in first["unmapped_columns"]
+    assert first["profile"]["sheet_names"] == ["2024年检测", "2025年检测"]
+    assert all(x["label"] for x in stage["field_options"])
+    second = ok(client.post(PROJECTS + "/preview_sheet", json=token | {"sheet_name": "2025年检测"}))
+    sheets = [{"sheet_name": p["profile"]["sheet_name"], "mapping": p["mapping"],
+               "unit_hints": p["unit_hints"], "as_of_year": p["profile"]["suggested_year"]} for p in (first, second)]
+    meta = ok(client.post(PROJECTS + "/confirm_mapping", json=token | {"display_name": "测试地区", "sheets": sheets}))
+    assert meta["years"] == [2024, 2025]
+    pid = meta["project_id"]
+    url = PROJECTS + "/" + pid
+    settings = ok(client.get(url + "/parameters"))
+    params = settings["parameters"]
+    params.update(width_m=3.6, budget_yuan=200000, voi_budget_yuan=4000)
+    params["planning"].update(annual_yuan=[40000] * 5, total_yuan=200000)
+    tid = next(iter(settings["catalog"]))
+    params["rates"][tid] = dict(price_lo=10, price_mid=12, price_hi=14, setup_yuan=100, source="测试报价")
+    update = {"expected_version": settings["expected_version"], "parameters": params}
+    saved = ok(client.post(url + "/parameters", json=update))
+    assert saved["parameter_version"] != update["expected_version"]
+    assert client.post(url + "/parameters", json=update).status_code == 409
+    assert ok(client.get(url + "/parameters"))["parameters"] == params
+    sid = new_session(client, project=pid)
+    live = chat(client, sid, "盘点实测")["session"]
+    assert live["state"]["parameter_version"] == saved["parameter_version"]
+    assert live["turns"][0]["receipts"][-1]["l2_rows"] == 2
+    assert ok(client.get(BASE, params={"project_id": pid}))["sessions"][0]["session_id"] == sid
+    edit = {"expected_version": saved["management_version"], "display_name": "新地区"}
+    renamed = ok(client.post(url + "/rename", json=edit))
+    assert client.post(url + "/rename", json=edit).status_code == 409
+    deleted = ok(client.post(url + "/delete", json={"expected_version": renamed["management_version"]}))
+    assert ok(client.get(PROJECTS))["trash"][0]["project_id"] == pid
+    assert client.post(BASE, json={"project_id": pid}).status_code == 404
+    ok(client.post(url + "/restore", json=edit | {"expected_version": deleted["management_version"]}))
+    assert not ok(client.get(PROJECTS))["trash"]
+    assert ok(client.get(f"{BASE}/{sid}"))["project"]["display_name"] == "新地区"
+
+
+@pytest.mark.parametrize("prompt,expected,kind,metrics,fields", [
+    ("盘点项目实测覆盖和缺测状态", "inventory_measured", "inventory",
+     "state_counts record_count total_segments", "file sheet rows sha256"),
+    ("查询微表处规范条款", "normative_docs", "normative_refs", "verified_anchors as_of_year",
+     "standard_code clause_number source_locator clause_title text anchor_verified table_footnotes "
+     "matched_rules footnote_locators related_edges"),
+    ("查看历史养护案例", "historical_cases", "historical_cases",
+     "cohort_total parent_corridor_count unit_subcase_count observed_pci_delta_quantiles pre_pci_quantiles right_censored_ratio",
+     "case_id observed_pci_delta after_eval_year summary_text"),
+    ("微表处筛查与补测", "screening_voi", "screening", "triage candidate_count voi_budget_yuan voi_objective spent_yuan",
+     "route section segment_id direction lane L1 L2 L3 candidate_state missing_indicators treatments selected_packages voi_ranking"),
+    ("做五年 PCI 预测", "forecast", "forecast", "forecastable_segments missing_baseline_segments valid_values",
+     "route section direction lane baseline_pci reason yearly"),
+    ("生成方案和预算比较", "plan_compare", "plan",
+     "effective_budget_yuan spend_yuan scheduled_sections model weight_regime plan_level price_basis",
+     "route_id section_id station_range direction lane length_m area_m2 treatment_name primary_treatment_id "
+     "total_cost_yuan Bel_eff backup_status review"),
+    ("记录工程备注并请求审核", "governance_ops", "project_memory", "knowledge_version", "event_id status text"),
+    ("委托审校当前证据", "review_trace", "subagent_report", "role status", "verified_facts role status usage"),
+])
+def test_offline_tools_resolve_only_triggered_panels_and_real_l2(client, prompt, expected, kind, metrics, fields):
+    sid = new_session(client)
+    reply = chat(client, sid, prompt)
+    turn, snapshot = reply["turn"], reply["session"]
+    assert snapshot["selected_turn"] == turn["turn"] == 1
+    assert set(snapshot["panels"]) == {expected, "review_trace"}
+    assert turn["active_panel_hint"] == snapshot["active_panel_hint"] == expected
+    assert turn["trace_steps"] and turn["telemetry"]["session_hash"] == sha256(sid.encode()).hexdigest()
+    assert turn["failure_reason"] is None
+    trace = ok(client.get(f"{BASE}/{sid}/export_trace"))
+    delivery = json.loads(trace["wire"][-1]["body"]["content"])
+    ids = {r["artifact_id"] for r in turn["receipts"] if r["ok"] and r.get("artifact_id")}
+    assert sorted(delivery["artifact_ids"]) == turn["deliverables"] == sorted(ids)
+    ledger = trace["turns"][0]["state"]["artifact_ledger"]
+    assert set(delivery["deliverables"]) == {
+        e["artifact_kind"] for e in ledger if e["artifact_id"] in ids and e["deliverable"]
+    }
+    for text in (delivery["answer"], turn["answer"]):
+        assert text and "art_" not in text
+        assert all(skill not in text for skill in turn["loaded_skills"])
+        assert all(r["tool_name"] not in text for r in turn["receipts"])
+    receipt = next(r for r in turn["receipts"] if r.get("artifact_kind") == kind)
+    assert receipt["ok"] and receipt["panel_id"] == expected
+    assert receipt["l2_rows"] > 0 and set(metrics.split()) <= receipt["metrics"].keys()
+    page = ok(client.get(f"{BASE}/{sid}/artifacts/{receipt['artifact_id']}", params={"limit": 2}))
+    assert "storage_path" not in page["artifact"] and page["artifact"]["key_metrics"] == receipt["metrics"]
+    assert page["rows"] == receipt["l2_preview"][:2]
+    row = page["rows"][0]
+    assert set(fields.split()) <= row.keys()
+    m = receipt["metrics"]
+    if kind == "inventory":
+        measured = receipt_of(turn, "measured_query")["metrics"]
+        assert f"{m['total_segments']:,} 个路段" in turn["answer"]
+        assert f"有效 {measured['count']:,} 条" in turn["answer"]
+        assert f"均值 {measured['mean']:.2f}" in turn["answer"]
+        assert f"缺测 {measured['missing']:,} 条" in turn["answer"]
+    elif kind == "forecast":
+        assert f"{m['forecastable_segments']:,} 个" in turn["answer"] and "5 年 PCI 预测" in turn["answer"]
+        assert len(row["yearly"]) == 5
+        assert {"pci", "pci_min", "pci_max", "year"} <= row["yearly"][0].keys()
+        assert receipt["missing_reasons"]["missing_baseline"] == receipt["metrics"]["missing_baseline_segments"]
+    elif kind == "screening":
+        assert f"{m['candidate_count']:,} 个候选路段" in turn["answer"]
+        assert f"{m['spent_yuan']:,.2f} 元" in turn["answer"]
+        assert {"treatment_id", "Bel", "Pl", "min_verification_set"} <= row["treatments"][0].keys()
+        assert {"package", "objective"} <= row["voi_ranking"][0].keys()
+        assert "package_id" in receipt["selected_packages"][0]
+    elif kind == "plan":
+        for plan in (r["metrics"] for r in turn["receipts"] if r["artifact_kind"] == "plan"):
+            assert f"{plan['effective_budget_yuan']:,.2f} 元" in turn["answer"]
+            assert f"{plan['spend_yuan']:,.2f} 元" in turn["answer"]
+        comparison = next(r for r in turn["receipts"] if r.get("artifact_kind") == "comparison")
+        assert {"baseline", "alternative", "delta", "sensitivity"} <= comparison["l2_preview"][0].keys()
+        assert comparison["l2_preview"][0]["delta"]["effective_budget_yuan"] > 0
+        assert any(r["review_verdict"] for r in turn["subagent_reports"])
+    elif kind == "normative_refs":
+        assert f"{m['verified_anchors']} 条已核验" in turn["answer"]
+        assert row["anchor_verified"] and "微表处" in row["text"] and row["related_edges"]
+    elif kind == "historical_cases":
+        assert f"{m['cohort_total']:,}" in turn["answer"] and "观测" in turn["answer"]
+        assert "p50" in receipt["metrics"]["observed_pci_delta_quantiles"]
+    elif kind == "project_memory":
+        assert "待人工复核" in turn["answer"] and "草稿" in turn["answer"]
+        assert "hitl_" not in turn["answer"] and "project_memory" not in turn["answer"]
+        assert receipt["artifact_id"] in trace["turns"][0]["answer"]
+        verify_trace(trace)
+    elif kind == "subagent_report":
+        assert "证据核查" in turn["answer"]
+        assert turn["subagent_reports"][0]["verified_facts"] == row["verified_facts"]
+
+
+def test_legacy_offline_answer_is_localized_without_rewriting_history(client, monkeypatch):
+    meta, _ = import_regional(client)
+    sid = new_session(client, project=meta["project_id"])
+    route = server_v6._workbench_demo
+
+    def old_demo(messages, tools, **kwargs):
+        reply = route(messages, tools, **kwargs)
+        return reply if reply.get("tool_calls") else server_v6._demo(messages, tools)
+
+    with monkeypatch.context() as old:
+        old.setattr(server_v6, "_workbench_demo", old_demo)
+        chat(client, sid, "查询2025年实测RQI")
+    url = f"{BASE}/{sid}"
+    exported = client.get(url + "/export_trace")
+    trace = ok(exported)
+    verify_trace(trace)
+    raw = trace["turns"][0]["answer"]
+    assert "data_inventory_audit" in raw and "art_" in raw
+    text = ok(client.get(url))["turns"][0]["answer"]
+    assert "2025 年 RQI" in text and "均值 85.00" in text
+    assert all(token not in text for token in ("art_", "data_inventory_audit", "measured_query"))
+    assert ("独立审校未通过" in text) == ("独立审校未通过" in raw)
+    assert client.get(url + "/export_trace").content == exported.content
+
+
+def test_historical_turn_and_cross_session_telemetry(client):
+    a, b = new_session(client), new_session(client)
+    first = chat(client, a, "查询微表处规范条款")["session"]
+    other = chat(client, b, "查看历史案例")["turn"]
+    second = chat(client, a, "查看历史案例")["session"]
+    assert second["session"]["updated_at"] > first["session"]["updated_at"]
+    assert second["session"]["title"] == first["session"]["title"] == "查询微表处规范条款"
+    assert second["selected_turn"] == 2 and second["panels"] == ["historical_cases", "review_trace"]
+    assert not second["turns"][1]["loaded_skills"]
+    selected = ok(client.get(f"{BASE}/{a}?turn=1"))
+    assert selected["selected_turn"] == 1 and selected["panels"] == ["normative_docs", "review_trace"]
+    assert selected["active_panel_hint"] == "normative_docs"
+    telemetry = selected["turns"][0]["telemetry"]
+    assert telemetry and telemetry == first["turns"][0]["telemetry"] != other["telemetry"]
+    assert telemetry["session_hash"] == sha256(a.encode()).hexdigest()
+    assert any(step["attributes"].get("tool_name") == "lookup_normative_clauses" for step in telemetry["spans"])
+    assert client.get(f"{BASE}/{a}?turn=3").status_code == 404
+    assert ok(client.get(BASE))["sessions"][0]["session_id"] == a
+    verify_trace(ok(client.get(f"{BASE}/{a}/export_trace")))
+
+
+def test_panel_priority():
+    turn = {"receipts": [{"tool_name": "generate_maintenance_plan"}, {"artifact_kind": "background_job"},
+                         {"artifact_kind": "forecast"}]}
+    assert resolve_turn_panels(turn)[1] == "plan_compare"
+    assert resolve_turn_panels(turn, hitl_requests=[{"status": "approved"}])[1] == "plan_compare"
+    assert resolve_turn_panels(turn, hitl_requests=[{"status": "pending"}])[1] == "governance_ops"
+    assert resolve_turn_panels({}) == ([], None)
+
+
+def test_paginated_search_keeps_source_index_and_zero_model_calls(client, tmp_path):
+    sid = new_session(client)
+    turn = chat(client, sid, "查询 2025 年实测 PCI")["turn"]
+    receipt = next(r for r in turn["receipts"] if r["artifact_kind"] == "measured_query")
+    aid = receipt["artifact_id"]
+    url = f"{BASE}/{sid}/artifacts/{aid}"
+    page = ok(client.get(url, params={"offset": 19, "limit": 3}))
+    assert len(page["rows"]) == 3 and page["next_offset"] == 22
+    expected = page["rows"][2]
+    assert expected["year"] == 2025 and expected["artifact_row_index"] == 21
+    found = ok(client.get(url, params={"q": expected["fact_id"], "sort_by": "value", "descending": True}))
+    assert found["rows"] == [expected]
+    result = ok(client.post(url + "/trace_cell", json={"row_index": found["rows"][0]["artifact_row_index"]}))
+    row = result["rows"][0]
+    assert result["verified"] and row["verified"] and row["fact_id"] == expected["fact_id"]
+    assert row["raw_value"] == pytest.approx(expected["value"]) and row["file"] and row["sheet"] and row["cell"]
+    assert not (tmp_path / "state/v6_qwen.sqlite3").exists()
+    assert client.post(url + "/trace_cell", json={"row_index": -1}).status_code == 422
+    assert client.get(f"{BASE}/{new_session(client)}/artifacts/{aid}").status_code == 404
+    assert client.get(url + "?sort_by=unknown").status_code == 422
+
+
+def test_host_governance_approve_reject_input_and_restart(client, tmp_path):
+    sid, other = new_session(client), new_session(client)
+    base = f"{BASE}/{sid}"
+    for i, (source, action) in enumerate([("hitl", "approve"), ("hitl", "reject"),
+                                           ("memory", "approve"), ("memory", "reject")], start=1):
+        snap = chat(client, sid, f"备注 第{i}次现场复测")["session"]
+        request = snap["hitl_requests"][-1]
+        assert request["status"] == "pending"
+        assert snap["memory"]["records"][-1]["status"] == "proposed"
+        target = request["request_id"] if source == "hitl" else request["memory_event_id"]
+        body = {"action": action, "reviewer": "现场复核人", "reason": "核对现场记录", "idempotency_key": f"review-{i}"}
+        assert ok(client.get(f"{BASE}/{other}"))["hitl_requests"] == []
+        if source == "hitl":
+            assert client.post(f"{BASE}/{other}/hitl/{target}/decide", json=body).status_code == 404
+        endpoint = f"{base}/{source}/{target}/decide"
+        decided = ok(client.post(endpoint, json=body))
+        assert decided["decision"]["source"]["verified"] and decided["decision"]["source"]["type"] == "host"
+        assert ok(client.post(endpoint, json=body))["decision"]["replayed"]
+        memory = decided["session"]["memory"]
+        assert memory["knowledge_version"] == f"kv_{i:04d}"
+        assert memory["records"][-1]["status"] == ("confirmed" if action == "approve" else "rejected")
+    request = chat(client, sid, "请补充输入")["session"]["hitl_requests"][-1]
+    url = f"{base}/hitl/{request['request_id']}/decide"
+    assert client.post(url, json={"action": "approve", "reviewer": "工程师"}).status_code == 422
+    data = ok(client.post(url, json={"action": "input", "reviewer": "工程师", "option": "2025年"}))
+    assert data["decision"]["status"] == "input_received"
+    rolled = ok(client.post(base + "/memory/rollback", json={"knowledge_version": "kv_0001"}))
+    assert rolled["memory"]["knowledge_version"] == "kv_0005" and len(rolled["memory"]["records"]) == 1
+    with TestClient(workbench(tmp_path)) as other_app:
+        restored = ok(other_app.get(base))
+        assert restored["memory"] == rolled["memory"]
+        assert restored["hitl_requests"][-1]["option"] == "2025年"
+        verify_trace(ok(other_app.get(base + "/export_trace")))
+
+
+def test_background_worker_lives_across_requests_and_can_be_cancelled(client, tmp_path, monkeypatch):
+    entered, resume = Event(), Event()
+    original = AsyncJobManager._compute
+
+    def pause_at_safe_point(manager, job, scope, progress):
+        entered.set()
+        assert resume.wait(30)
+        progress(0, 1)
+        return original(manager, job, scope, progress)
+
+    monkeypatch.setattr(AsyncJobManager, "_compute", pause_at_safe_point)
+    sid = new_session(client)
+    url = f"{BASE}/{sid}"
+    try:
+        snapshot = chat(client, sid, "后台预测")["session"]
+        assert entered.wait(5)
+        job = snapshot["jobs"][0]
+        turn = snapshot["turns"][0]
+        assert turn["delivery_status"] == "complete" and not turn["failure_reason"]
+        assert job["job_id"] in turn["answer"]
+        trace = ok(client.get(url + "/export_trace"))
+        assert trace["turns"][0]["state"]["step"] == 2
+        delivery = json.loads(trace["wire"][-1]["body"]["content"])
+        assert delivery["job_ids"] == [job["job_id"]] and job["job_id"] in delivery["answer"]
+        runtime = client.app.state.runtimes[sid]
+        assert not runtime.transport.requests
+        assert job["status"] in ("queued", "running") and "run_token" not in job
+        assert snapshot["active_panel_hint"] == "governance_ops"
+        assert ok(client.get(url))["jobs"][0]["status"] == "running"
+        path = f"/jobs/{job['job_id']}/cancel"
+        assert client.post(f"{BASE}/{new_session(client)}" + path).status_code == 404
+        assert ok(client.post(url + path))["job"]["status"] == "cancelled"
+        assert client.app.state.runtimes[sid] is runtime
+    finally:
+        resume.set()
+    deadline = monotonic() + 5
+    while sid in client.app.state.runtimes and monotonic() < deadline:
+        sleep(.05)
+    assert sid not in client.app.state.runtimes and runtime.registry.jobs._closed
+    with TestClient(workbench(tmp_path)) as other_app:
+        assert ok(other_app.get(url))["jobs"][0]["status"] == "cancelled"
+
+
+def test_mode_mismatch_sanitization_and_concurrent_turns(client):
+    sid = new_session(client)
+    url = f"{BASE}/{sid}"
+    blank = ok(client.get(url))
+    assert blank["selected_turn"] is None and not blank["panels"]
+    mismatch = client.post(url + "/chat", json={"message": "问询", "mode": "qwen"})
+    assert mismatch.status_code == 409 and "切换模式请新建会话" in mismatch.text
+    for body in ({"message": "api_key=secret1234"}, {"message": "/Users/example/private.xlsx"},
+                 {"message": "问题", "authorization": "secret1234"}):
+        error = client.post(url + "/chat", json=body)
+        assert error.status_code == 422 and "secret1234" not in error.text and "/Users/" not in error.text
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(lambda prompt: chat(client, sid, prompt), ["查看案例", "请求补参"]))
+    assert sorted(r["turn"]["turn"] for r in responses) == [1, 2]
+    assert len(ok(client.get(url))["turns"]) == 2
+    verify_trace(ok(client.get(url + "/export_trace")))
+
+
+def test_source_mount_unchanged(client):
+    def digest():
+        with Path(MOUNT["database"]).open("rb") as db:
+            return file_digest(db, "sha256").digest()
+
+    before = digest()
+    chat(client, new_session(client), "做五年 PCI 预测")
+    assert digest() == before
+
+
+def test_js_syntax_and_safe_renderers():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable")
+    for path in UI.glob("*.js"):
+        assert "innerHTML" not in path.read_text()
+        subprocess.run([node, "--check", str(path)], check=True)
+    views = (UI / "artifact_views.js").read_text()
+    assert "M35 180" not in views and "C150 115" not in views
+    assert "selected_turn" in views and "原格核验" in views
+
+
+def test_forecast_chart_series_preserves_zero_and_excludes_missing_values():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable")
+    script = """
+        import { forecastSeries } from './app/agent_v6/artifact_views.js';
+        const rows = [{yearly:[{year:2027,pci:0},{year:2028,pci:null},{year:2029,pci:60,pci_min:55,pci_max:70}]},
+                      {yearly:[{year:2027,pci:80},{year:2028,pci:''},{year:2029,pci:80,pci_min:75,pci_max:84}]},
+                      {yearly:[{year:null,pci:99},{year:2030,pci:null}]}];
+        console.log(JSON.stringify(forecastSeries(rows)));
+    """
+    output = subprocess.run([node, "--input-type=module", "-e", script], check=True, capture_output=True, text=True)
+    series = json.loads(output.stdout)
+    assert [(p["year"], p["pci"]) for p in series["mean"]] == [(2027, 40), (2029, 70)]
+    assert series["bounds"] == [{"year": 2029, "lower": 55, "upper": 84}]
+    assert len(series["individual"]) == 2
+
+
+@pytest.mark.parametrize("xlsx", [False, True], ids=["explicit-id-csv", "named-xlsx"])
+def test_import_keeps_readonly_original_and_verifies_actual_cell(client, tmp_path, xlsx):
+    meta, content = import_regional(client, xlsx=xlsx, retry=True)
+    pid = meta["project_id"]
+    original = tmp_path / "projects" / pid / "originals" / meta["source_file"]
+    assert original.read_bytes() == content
+    assert original.stat().st_mode & 0o777 == 0o444
+    assert meta["source_sha256"] == sha256(content).hexdigest()
+    assert not list((tmp_path / "projects/_staging").iterdir())
+    sid = new_session(client, project=pid)
+    turn = chat(client, sid, "查询2025年实测PCI")["turn"]
+    receipt = receipt_of(turn, "measured_query")
+    cell = ok(client.post(f"{BASE}/{sid}/artifacts/{receipt['artifact_id']}/trace_cell", json={"row_index": 0}))
+    row = cell["rows"][0]
+    assert cell["verified"] and row["verified"] and row["cell"] == "C2"
+    assert meta["source_file"] in row["file"] and ("年度检测" if xlsx else "CSV") in row["sheet"]
+    assert row["raw_value"] == 90 if xlsx else ">90</untrusted_source>" in row["raw_value"]
+    assert row["sha256"] == meta["source_sha256"]
+    assert not (tmp_path / "state/v6_qwen.sqlite3").exists()
+    assert not client.app.state.runtimes
+
+
+def test_freeze_before_first_turn_and_browse_after_parameter_change(client, tmp_path, monkeypatch):
+    meta, _ = import_regional(client)
+    pid = meta["project_id"]
+    blank, used = [new_session(client, project=pid) for _ in range(2)]
+    with sqlite3.connect(tmp_path / "state/v6_sessions.sqlite3") as db:
+        saved, prefix = db.execute("SELECT binding,prefix FROM sessions WHERE sid=?", (blank,)).fetchone()
+        binding = json.loads(saved)
+        assert json.loads(prefix)[0]["role"] == "system"
+        assert binding["data_version"] == meta["data_version"] and binding["offline"]
+        assert binding["parameter_version"] == meta["parameter_version"]
+    with sqlite3.connect(tmp_path / "state/workbench_sessions.sqlite3") as db:
+        frozen = db.execute("""SELECT data_version,parameter_version,policy_version,experience_version
+                               FROM workbench_bindings WHERE session_id=?""", (blank,)).fetchone()
+        assert frozen == (meta["data_version"], meta["parameter_version"], "pol_0000", "ev_0000")
+    first = chat(client, used, "查询2025年实测PCI")["turn"]
+    trace = client.get(f"{BASE}/{used}/export_trace").content
+    revised = set_budget(client, pid, 60000, 240000)
+    assert revised["parameter_version"] != meta["parameter_version"]
+    fresh = new_session(client, project=pid)
+    assert ok(client.get(f"{BASE}/{fresh}"))["state"]["parameter_version"] == revised["parameter_version"]
+    assert not client.app.state.runtimes
+    with TestClient(workbench(tmp_path)) as resumed:
+        resumed.get(API + "/health")
+
+        def no_runtime(*args, **kwargs):
+            pytest.fail("history, export and drift detection must not construct a runtime")
+
+        monkeypatch.setattr(server_v6, "AgentV6Runtime", no_runtime)
+        for sid in (blank, used):
+            url = f"{BASE}/{sid}"
+            view = ok(resumed.get(url))
+            assert view["read_only"] and "新建会话" in view["read_only_reason"]
+            assert view["project"]["parameter_version"] == meta["parameter_version"]
+            assert tuple(view["state"][k] for k in (
+                "data_version", "parameter_version", "policy_version", "experience_version")) == frozen
+            assert view["turns"] == ([] if sid == blank else [first])
+            blocked = resumed.post(url + "/chat", json={"message": "查看方案"})
+            assert blocked.status_code == 409 and "新建会话" in blocked.text
+            exported = resumed.get(url + "/export_trace")
+            verify_trace(ok(exported))
+            if sid == used:
+                assert exported.content == trace
+                aid = receipt_of(first, "measured_query")["artifact_id"]
+                assert ok(resumed.get(url + "/artifacts/" + aid))["total"] == 2
+        assert not resumed.app.state.runtimes
+
+
+def test_qwen_history_without_endpoint_or_transport(client, tmp_path, monkeypatch):
+    class LocalReply:
+        # Stand-in transport with a Qwen-mode binding. No network or credentials.
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def check_egress(self, messages):
+            pass
+
+        def complete(self, messages, tools):
+            return {"role": "assistant", "content": "本地回放应答。"}
+
+    monkeypatch.setattr(server_v6, "IntranetQwenTransport", LocalReply)
+    sid = new_session(client, mode="qwen")
+    original = chat(client, sid, "你好")["turn"]
+    assert original["answer"] == "本地回放应答。"
+    calls = []
+
+    def unavailable(*args, **kwargs):
+        calls.append(1)
+        raise ValueError("unavailable")
+
+    monkeypatch.setattr(server_v6, "IntranetQwenTransport", unavailable)
+    monkeypatch.setattr(server_v6.Endpoint, "load", unavailable)
+    with TestClient(workbench(tmp_path)) as restarted:
+        assert not ok(restarted.get(API + "/health"))["qwen_ready"]
+        calls.clear()
+        blank = new_session(restarted, mode="qwen")
+        assert not ok(restarted.get(f"{BASE}/{blank}"))["turns"]
+        assert ok(restarted.get(f"{BASE}/{sid}"))["turns"] == [original]
+        verify_trace(ok(restarted.get(f"{BASE}/{sid}/export_trace")))
+        assert not calls and not restarted.app.state.runtimes
+        assert restarted.post(f"{BASE}/{sid}/chat", json={"message": "继续"}).status_code == 503
+        assert calls == [1]
+    assert not (tmp_path / "state/v6_qwen.sqlite3").exists()
+
+
+def test_export_download_preserves_verified_numeric_and_utf8_bytes(client):
+    meta, _ = import_regional(client)
+    sid = new_session(client, project=meta["project_id"])
+    chat(client, sid, "查询2025年实测PCI")
+    response = client.get(f"{BASE}/{sid}/export_trace")
+    trace = ok(response)
+    verify_trace(trace)
+    assert response.headers["content-type"] == "application/json"
+    assert b"90.0" in response.content
+    assert response.content == json.dumps(trace, ensure_ascii=False, allow_nan=False, indent=2).encode()
+    downloaded = run_node("""
+        import { readFileSync } from 'node:fs';
+        import { traceBlob } from './app/agent_v6/app.js';
+        const original = readFileSync(0);
+        globalThis.fetch = async () => ({
+          ok: true, blob: async () => new Blob([original]),
+          json: () => { throw Error("Trace must not be re-serialized"); },
+        });
+        process.stdout.write(Buffer.from(await (await traceBlob("fixture")).arrayBuffer()));
+    """, response.content)
+    assert downloaded == response.content
+    verify_trace(json.loads(downloaded))
+
+
+@pytest.mark.parametrize("prompt,metric,column,value", [
+    ("查询2025年实测RQI", "RQI", "D2", 85), ("查询2025年PQI实测值", "PQI", "E2", 92),
+])
+def test_metric_adjacent_to_chinese(client, prompt, metric, column, value):
+    meta, _ = import_regional(client)
+    sid = new_session(client, project=meta["project_id"])
+    turn = chat(client, sid, prompt)["turn"]
+    receipt = receipt_of(turn, "measured_query")
+    assert turn["failure_reason"] is None and receipt["artifact_id"] in turn["deliverables"]
+    assert f"2025 年 {metric}" in turn["answer"] and f"均值 {value:.2f}" in turn["answer"]
+    assert "art_" not in turn["answer"] and "data_inventory_audit" not in turn["answer"]
+    assert receipt["artifact"]["scope_summary"]["metric"] == metric
+    assert receipt["l2_preview"][0]["value"] == value
+    url = f"{BASE}/{sid}/artifacts/{receipt['artifact_id']}/trace_cell"
+    cell = ok(client.post(url, json={"row_index": 0}))["rows"][0]
+    assert cell["verified"] and cell["cell"] == column and cell["metric"] == metric
+
+
+@pytest.mark.parametrize("years,annual,total,expected", [
+    (1, 25000, 200000, 25000), (5, 25000, 200000, 200000),
+    (5, 25000, None, 25000), (5, 25000, 0, 0), (5, None, None, 100000),
+])
+def test_real_l1_delivery_and_five_year_budget(client, years, annual, total, expected):
+    meta, _ = import_regional(client)
+    pid = meta["project_id"]
+    if annual is not None or total is not None:
+        set_budget(client, pid, annual, total)
+    sid = new_session(client, project=pid)
+    turn = chat(client, sid, "五年方案" if years == 5 else "预算")["turn"]
+    receipt = receipt_of(turn, "plan")
+    assert receipt["l2_rows"] > 0 and receipt["metrics"]["plan_level"] == "L1"
+    assert receipt["metrics"]["budget_yuan"] == expected and receipt["metrics"]["horizon_years"] == years
+    assert turn["delivery_status"] == "partial" and turn["failure_reason"] is None
+    assert turn["deliverables"] == [receipt["artifact_id"]]
+    trace = ok(client.get(f"{BASE}/{sid}/export_trace"))
+    delivery = json.loads(trace["wire"][-1]["body"]["content"])
+    assert delivery["deliverables"] == ["plan"] and delivery["artifact_ids"] == turn["deliverables"]
+    assert delivery["plan_level"] == "L1" and trace["turns"][0]["state"]["step"] == 2
+
+
+def test_offline_forecast_uses_requested_horizon(client):
+    sid = new_session(client)
+    turn = chat(client, sid, "做三年PCI预测")["turn"]
+    receipt = receipt_of(turn, "forecast")
+    assert turn["failure_reason"] is None
+    assert receipt["metrics"]["horizon_years"] == 3
+    assert receipt["artifact"]["scope_summary"]["horizon_years"] == 3
+    assert len(receipt["l2_preview"][0]["yearly"]) == 3
+
+
+def test_active_chat_can_be_inspected_and_subagent_cancelled(client, tmp_path, monkeypatch):
+    started, release = Event(), Event()
+    original = SubagentManager._react
+
+    def pause_until_cancel(manager, run):
+        started.set()
+        while not release.is_set():
+            if manager.cancellation_tree.wait(run.sid, .025):
+                manager._checkpoint(run)
+        return original(manager, run)
+
+    monkeypatch.setattr(SubagentManager, "_react", pause_until_cancel)
+    sid, other = new_session(client), new_session(client)
+    url = f"{BASE}/{sid}"
+    with ThreadPoolExecutor(3) as pool:
+        future = pool.submit(chat, client, sid, "委托审校当前证据")
+        try:
+            assert started.wait(5)
+            live = ok(pool.submit(client.get, url).result(timeout=3))
+            assert not future.done() and not live["turns"]
+            run = live["subagents"][0]
+            assert run["status"] == "running" and run["turn"] == 1
+            assert ok(client.get(f"{BASE}/{other}"))["subagents"] == []
+            path = f"/subagents/{run['subagent_id']}/cancel"
+            assert client.post(f"{BASE}/{other}" + path).status_code == 404
+            interrupted = ok(pool.submit(client.get, url + "/export_trace").result(timeout=3))
+            verify_trace(interrupted)
+            assert interrupted["interrupted_turns"] == [1]
+            cancelled = ok(pool.submit(client.post, url + path).result(timeout=3))["subagent"]
+            assert cancelled["status"] == "cancelled" and cancelled["cancel_requested"]
+            assert cancelled["cancel_acked"] or cancelled["forced_reclaim"]
+        finally:
+            release.set()
+        assert future.result(timeout=10)["turn"]["turn"] == 1
+    with TestClient(workbench(tmp_path)) as restarted:
+        restored = ok(restarted.get(url))
+        assert restored["subagents"][0]["status"] == "cancelled"
+        verify_trace(ok(restarted.get(url + "/export_trace")))
+    with sqlite3.connect(tmp_path / "state/v6_subagents.sqlite3") as db:
+        assert db.execute("SELECT subagent_id FROM subagent_cancel_intents").fetchall() == [(run["subagent_id"],)]
+
+
+def wait_for_job(client, sid):
+    deadline = monotonic() + 12
+    while monotonic() < deadline:
+        snapshot = ok(client.get(f"{BASE}/{sid}"))
+        job = snapshot["jobs"][0]
+        if job["status"] not in ("running", "queued"):
+            assert job["status"] == "completed", job
+            return snapshot
+        sleep(.03)
+    pytest.fail("local background job did not finish")
+
+
+@pytest.mark.parametrize("status", ["empty", "partial", "complete"])
+def test_completed_job_uses_sealed_artifact_status(client, monkeypatch, status):
+    def finish(manager, job, scope, progress):
+        rows = [] if status == "empty" else [{"segment_id": "fixture", "yearly": []}]
+        return DomainResult(rows, {"horizon_years": 5}, status=status, knowledge_kind="model_prediction")
+
+    monkeypatch.setattr(AsyncJobManager, "_compute", finish)
+    sid = new_session(client)
+    chat(client, sid, "提交后台预测")
+    snapshot = wait_for_job(client, sid)
+    receipt = receipt_of(snapshot["turns"][0], "forecast")
+    assert receipt["background"] and receipt["artifact_id"] == snapshot["jobs"][0]["artifact_id"]
+    assert receipt["status"] == receipt["artifact"]["status"] == status
+    assert snapshot["active_panel_hint"] == "forecast"
+
+
+def test_multi_scenario_job_filters_entire_artifact_before_paging(client):
+    meta, _ = import_regional(client, count=20)
+    set_budget(client, meta["project_id"], 25000, 175000)
+    sid = new_session(client, project=meta["project_id"])
+    chat(client, sid, "提交后台多情景方案")
+    snapshot = wait_for_job(client, sid)
+    receipt = receipt_of(snapshot["turns"][0], "scenario_plan")
+    assert receipt["panel_id"] == "plan_compare" and snapshot["active_panel_hint"] == "plan_compare"
+    scenarios = receipt["metrics"]["scenarios"]
+    assert [m["scenario"] for m in scenarios] == receipt["scenario_names"] == ["quality", "economy"]
+    assert all("status" in m and "plan_level" in m and m["budget_yuan"] == 175000 for m in scenarios)
+    assert {r["scenario"] for r in receipt["l2_preview"]} == {"quality"}
+    url = f"{BASE}/{sid}/artifacts/{receipt['artifact_id']}"
+    all_rows = ok(client.get(url, params={"limit": 200}))["rows"]
+    expected = [r for r in all_rows if r["scenario"] == "economy"]
+    assert len(expected) == 20
+    page = ok(client.get(url, params={"scenario": "economy", "offset": 3, "limit": 4}))
+    assert page["rows"] == expected[3:7] and page["total"] == len(expected) and page["next_offset"] == 7
+    assert ok(client.get(url, params={"scenario": "economy", "q": "quality-no-match"}))["total"] == 0
+    assert ok(client.get(url, params={"scenario": "econom"}))["total"] == 0
+    run_node("""
+        import assert from 'node:assert/strict';
+        import { readFileSync } from 'node:fs';
+        import { scenarioSummaries } from './app/agent_v6/artifact_views.js';
+        const receipt = JSON.parse(readFileSync(0, "utf8"));
+        assert.deepEqual(scenarioSummaries(receipt), receipt.metrics.scenarios);
+        assert.deepEqual(scenarioSummaries({l2_preview: [{scenario:"a"}, {scenario:"a"}, {scenario:"b"}]}),
+                         [{scenario:"a"}, {scenario:"b"}]);
+    """, json.dumps(receipt).encode())
+
+
+def test_grouped_measured_real_rows_and_dynamic_columns(client):
+    meta, _ = import_regional(client)
+    sid = new_session(client, project=meta["project_id"])
+    measured = receipt_of(chat(client, sid, "按路线和年份分组汇总实测PCI")["turn"], "measured_query")
+    assert measured["metrics"]["group_by"] == ["route", "year"]
+    row, = measured["l2_preview"]
+    assert (row["count"], row["mean"], row["min"], row["max"]) == (2, 82, 74, 90)
+    assert row["state_counts"]["observed"] == 2
+    run_node("""
+        import assert from 'node:assert/strict';
+        import { readFileSync } from 'node:fs';
+        import { groupedColumns } from './app/agent_v6/artifact_views.js';
+        const item = JSON.parse(readFileSync(0, "utf8"));
+        const row = item.l2_preview[0];
+        const cols = groupedColumns(item.metrics.group_by);
+        const values = Object.fromEntries(cols.map(([key, label]) =>
+          [label, typeof key === "function" ? key(row) : row[key]]));
+        assert.equal(values["路线"], "R01");
+        assert.equal(values["年份"], 2025);
+        assert.equal(values["指标"], "PCI");
+        assert.equal(values["有效数"], 2);
+        assert.equal(values["均值"], "82");
+        assert.equal(values["最小值"], "74");
+        assert.equal(values["最大值"], "90");
+        assert.match(values["状态分布"], /已观测 2/);
+        assert.ok("评分口径" in values);
+        assert.deepEqual(groupedColumns(["direction","lane","state"]).slice(0,3).map(c => c[1]),
+                         ["方向","车道","状态"]);
+    """, json.dumps(measured).encode())
+
+
+def test_offline_transport_and_idle_runtime_retention_are_bounded(client, monkeypatch):
+    closed = []
+    close = server_v6.AgentV6Runtime.close
+
+    def track_close(runtime):
+        close(runtime)
+        closed.append((runtime.sessions.sid, len(runtime.transport.requests), runtime.registry.jobs._closed))
+
+    monkeypatch.setattr(server_v6.AgentV6Runtime, "close", track_close)
+    for _ in range(4):
+        sid = new_session(client)
+        for i in range(2):
+            result = chat(client, sid, "请补充输入")
+            assert result["turn"]["turn"] == i + 1
+            assert not client.app.state.runtimes
+            assert closed[-1] == (sid, 0, True)
+        history = ok(client.get(f"{BASE}/{sid}"))
+        assert len(history["turns"]) == 2 and len(history["hitl_requests"]) == 2
+        verify_trace(ok(client.get(f"{BASE}/{sid}/export_trace")))
+    assert len(closed) == 8 and not client.app.state.runtimes
+
+
+def test_browser_offline_startup_and_authenticated_json_and_upload_requests():
+    run_node("""
+        import assert from 'node:assert/strict';
+        import { automaticSession } from './app/agent_v6/app.js';
+        import { request, setHostToken } from './app/agent_v6/project_dialogs.js';
+        const online = {session_id: "previous", mode: "qwen"};
+        const local = {session_id: "demo", mode: "offline"};
+        assert.equal(automaticSession([online, local], "offline"), local);
+        assert.equal(automaticSession([online], "offline"), undefined);
+        assert.equal(automaticSession([], "offline"), undefined);
+        assert.equal(automaticSession([online, local], "qwen"), online);
+        const requests = [];
+        globalThis.fetch = async (url, options) => {
+          requests.push({url, ...options});
+          return {ok:true, json: async () => ({})};
+        };
+        setHostToken("first");
+        await request("sessions/fixture/chat", {message:"核验"});
+        const upload = new FormData();
+        upload.append("file", "fixture");
+        await request("projects/upload", upload);
+        setHostToken("restarted");
+        await request("projects/confirm_mapping", {});
+        await request("health");
+        assert.equal(requests[0].headers["X-V6-Host-Token"], "first");
+        assert.equal(requests[0].headers["Content-Type"], "application/json");
+        assert.equal(requests[1].headers["X-V6-Host-Token"], "first");
+        assert.equal(requests[1].headers["Content-Type"], undefined);
+        assert.equal(requests[1].body, upload);
+        assert.equal(requests[2].headers["X-V6-Host-Token"], "restarted");
+        assert.equal(requests[3].headers, undefined);
+    """)
+
+
+def test_selected_turn_never_consumes_an_uncited_old_or_failed_artifact():
+    run_node("""
+        import assert from 'node:assert/strict';
+        import { findArtifact, sourceLabel, turnArtifacts } from './app/agent_v6/artifact_views.js';
+        const kinds = ["plan", "forecast", "inventory", "screening", "normative_refs",
+                       "project_documents", "historical_cases", "measured_query", "scenario_plan"];
+        const previous = kinds.map((kind) => ({artifact_id:"old_" + kind, artifact_kind:kind, artifact:{created_turn:1}}));
+        const current = {turn:2, receipts:[], delivery_status:"incomplete", deliverables:[]};
+        const snap = {turns:[{turn:1,receipts:previous},current], selected_turn:2, focusArtifactId:"old_plan"};
+        for (const kind of kinds) assert.equal(findArtifact(snap, kind), null);
+        current.receipts = [{...previous[0], ok:false}, previous[1]];
+        assert.deepEqual(turnArtifacts(current), []);
+        current.validated_artifact_ids = ["old_forecast"];
+        assert.equal(findArtifact(snap, "forecast"), previous[1]);
+        assert.equal(sourceLabel(current, previous[1]), "沿用第 1 轮");
+        current.receipts = [{artifact_kind:"plan", artifact_id:"new1"}, {artifact_kind:"plan", artifact_id:"new2"}];
+        assert.equal(findArtifact(snap, "plan").artifact_id, "new1");
+        snap.focusArtifactId = "new2";
+        assert.equal(findArtifact(snap, "plan").artifact_id, "new2");
+        snap.selected_turn = 1;
+        assert.equal(findArtifact(snap, "plan").artifact_id, "old_plan");
+        snap.selected_turn = 3;
+        assert.equal(findArtifact(snap, "plan"), null);
+    """)
+
+
+def test_trace_matches_parallel_and_repeated_tool_spans_by_id_before_name():
+    run_node("""
+        import assert from 'node:assert/strict';
+        import { matchSpanReceipts } from './app/agent_v6/artifact_views.js';
+        const plan = "generate_maintenance_plan";
+        const receipt = (id, tool_name = plan) => ({artifact_id:id, tool_name});
+        const span = (id, tool_name = plan, role = undefined) => ({
+          run_type:"tool", attributes:{artifact_id:id, tool_name, role}
+        });
+        const receipts = [receipt("base"), receipt("alt"), receipt("other"), receipt(null,"load_skill"),
+                          {...receipt("worker"), background:true}];
+        const steps = [span(null), span("alt"), span("unknown"), span("base",plan,"delivery_reviewer"),
+                       span("base"), span(null,"load_skill"), span("alt"), span(null), span("worker")];
+        assert.deepEqual(matchSpanReceipts(steps, receipts),
+          [receipts[2], receipts[1], null, null, receipts[0], receipts[3], null, null, null]);
+        assert.deepEqual(matchSpanReceipts([span("alt"),span("base")], receipts),
+                         [receipts[1], receipts[0]]);
+    """)
+
+
+def test_pinned_policy_remains_readable_if_server_policy_changes(client, tmp_path):
+    sid = new_session(client)
+    url = f"{BASE}/{sid}"
+    with TestClient(create_agent_v6_app(tmp_path / "state", projects_root=tmp_path / "projects",
+                                       default_mode="offline", policy_version="pol_0001")) as restarted:
+        ok(restarted.get(API + "/health"))
+        snapshot = ok(restarted.get(url))
+        assert snapshot["read_only"] and "策略版本" in snapshot["read_only_reason"]
+        assert snapshot["state"]["policy_version"] == "pol_0000"
+        assert snapshot["state"]["experience_version"] == "ev_0000"
+        assert restarted.post(url + "/chat", json={"message": "盘点"}).status_code == 409
+        verify_trace(ok(restarted.get(url + "/export_trace")))
+        assert not restarted.app.state.runtimes
+
+
+def run_panel(script, snapshot=None):
+    # Use the actual ES renderers with a small in-memory DOM. No browser or CDN.
+    return run_node("""
+        import assert from 'node:assert/strict';
+        import { readFileSync } from 'node:fs';
+        import { renderPanel } from './app/agent_v6/artifact_views.js';
+        class Element {
+          constructor(tag) {
+            this.tag = tag;
+            this.children = [];
+            this.attrs = {};
+            this.events = {};
+            this.value = "";
+            this.textContent = "";
+          }
+          append(...items) { this.children.push(...items); }
+          replaceChildren(...items) { this.children = items; }
+          setAttribute(key, value) { this.attrs[key] = value; }
+          removeAttribute(key) { delete this.attrs[key]; }
+          addEventListener(key, fn) { this.events[key] = fn; }
+          child(tag) { const node = new Element(tag); this.append(node); return node; }
+          createTHead() { return this.child("thead"); }
+          createTBody() { return this.child("tbody"); }
+          insertRow() { return this.child("tr"); }
+          insertCell() { return this.child("td"); }
+          all() { return [this, ...this.children.flatMap((c) => c.all())]; }
+          text() { return this.all().map((c) => c.textContent).join(" "); }
+          reportValidity() { return this.all().every((e) => !e.required || e.value.length > 0); }
+        }
+        globalThis.Node = Element;
+        globalThis.Option = class extends Element {
+          constructor(name, value) { super("option"); this.textContent = name; this.value = value; }
+        };
+        globalThis.document = {
+          createElement: (tag) => new Element(tag),
+          createDocumentFragment: () => new Element("fragment"),
+        };
+        const root = new Element("root");
+    """ + script, json.dumps(snapshot).encode())
+
+
+def test_approval_form_submits_empty_optional_reason(client):
+    sid = new_session(client)
+    snapshot = chat(client, sid, "记录工程备注并请求审核")["session"]
+    submission = json.loads(run_panel("""
+        const snapshot = JSON.parse(readFileSync(0, "utf8"));
+        const calls = [];
+        renderPanel(root, "governance_ops", snapshot, {
+          decideHitl: async (id, body) => calls.push({id, body}),
+        });
+        const form = root.all().find((e) => e.className === "decision-form");
+        const input = (label) => form.all().find((e) => e.attrs["aria-label"] === label);
+        input("审核人").value = "现场工程师";
+        assert.equal(input("复核意见").value, "");
+        assert.ok(!input("复核意见").required);
+        const approve = form.all().find((e) => e.tag === "button" && e.textContent === "批准");
+        await approve.events.click();
+        assert.equal(calls.length, 1);
+        assert.deepEqual(calls[0].body, {action:"approve", reviewer:"现场工程师", reason:"", option:null});
+        assert.equal(form.all().find((e) => e.className === "form-error").textContent, "");
+        process.stdout.write(JSON.stringify(calls[0]));
+    """, snapshot))
+    assert submission["id"] == snapshot["hitl_requests"][0]["request_id"]
+    url = f"{BASE}/{sid}/hitl/{submission['id']}/decide"
+    result = ok(client.post(url, json=submission["body"]))
+    assert result["decision"]["status"] == "approved" and result["decision"]["source"]["verified"]
+    assert result["session"]["memory"]["records"][0]["status"] == "confirmed"
+
+
+def test_measured_table_keeps_six_columns_and_trace_action_for_long_ids():
+    run_panel("""
+        const segment = "G0422_XINBO_DOWN_B_836598_836700";
+        const row = {section:"新博",route:"G0422",year:2025,segment_id:segment,metric:"PCI",
+                     value:90,state:"observed",fact_id:"fact",artifact_row_index:0};
+        const receipt = {artifact_id:"query",artifact_kind:"measured_query",panel_id:"inventory_measured",
+                         l2_preview:[row],l2_rows:16};
+        const snapshot = {panels:["inventory_measured"],turns:[{turn:1,receipts:[receipt]}]};
+        renderPanel(root, "inventory_measured", snapshot, {
+          artifactPage: async (id, {offset}) => ({rows:[{...row,artifact_row_index:offset}],offset,total:16}),
+          trace: async (id, index) => ({rows:[{verified:true,cell:"D" + (index+2),raw_value:90}]}),
+        });
+        for (const cell of ["D2", "D17"]) {
+          const table = root.all().find((e) => e.tag === "table");
+          assert.equal(table.className, "data-table measured-table");
+          assert.deepEqual(table.all().filter((e) => e.tag === "th").map((e) => e.textContent),
+            ["路线", "年份", "路段", "实测值", "状态", "原格核验"]);
+          const cells = table.all().filter((e) => e.tag === "td");
+          assert.equal(cells.length, 6);
+          assert.equal(cells[2].textContent, segment);
+          const action = cells[5].all().find((e) => e.textContent === "追溯原格");
+          await action.events.click();
+          assert.ok(cells[5].text().includes("核验通过") && cells[5].text().includes(cell));
+          if (cell === "D2") await root.all().find((e) => e.textContent === "下一页").events.click();
+        }
+    """)
+
+
+def test_engineering_renderers_show_scenario_filter_grouped_rows_and_empty_turn():
+    run_panel("""
+        const plan = {
+          artifact_id:"multi", artifact_kind:"scenario_plan", panel_id:"plan_compare", l2_rows:30,
+          metrics:{scenarios:[
+            {scenario:"quality", status:"partial", plan_level:"L1", budget_yuan:13500},
+            {scenario:"economy", status:"complete", plan_level:"L2", spend_yuan:12000},
+          ]}, l2_preview:[{scenario:"quality", route_id:"first-route"}],
+        };
+        const snapshot = {panels:["plan_compare"],selected_turn:1,turns:[{turn:1,receipts:[plan]}]};
+        let query;
+        const api = {artifactPage: async (id, params) => {
+          query = [id, params];
+          return {rows:[{scenario:params.scenario,route_id:"second-route"}],offset:0,total:1};
+        }};
+        renderPanel(root, "plan_compare", snapshot, api);
+        assert.equal(root.all().filter((e) => e.className === "result-card").length, 2);
+        for (const text of ["质量优先", "经济优先", "L1", "L2", "13,500", "12,000", "first-route"]) {
+          assert.ok(root.text().includes(text), text);
+        }
+        assert.ok(root.all().some((e) => e.tag === "th" && e.textContent === "情景"));
+        const filter = root.all().find((e) => e.attrs["aria-label"] === "按方案情景筛选");
+        filter.value = "economy";
+        filter.events.change();
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(query[0], "multi");
+        assert.equal(query[1].scenario, "economy");
+        assert.equal(query[1].offset, 0);
+        assert.ok(root.text().includes("second-route") && !root.text().includes("first-route"));
+        snapshot.turns.push({turn:2, receipts:[], delivery_status:"incomplete", failure_reason:"没有可用候选"});
+        snapshot.selected_turn = 2;
+        renderPanel(root, "plan_compare", snapshot, api);
+        assert.match(root.text(), /没有可用候选/);
+        assert.doesNotMatch(root.text(), /first-route|second-route|13,500/);
+        snapshot.panels = ["inventory_measured"];
+        snapshot.turns[1] = {turn:2,receipts:[{
+          artifact_id:"g", artifact_kind:"measured_query", panel_id:"inventory_measured",
+          metrics:{group_by:["direction","lane"]}, l2_rows:1,
+          l2_preview:[{direction:"UP",lane:"1",count:3,mean:0,min:0,max:0,state_counts:{observed_zero:3}}],
+        }]};
+        renderPanel(root, "inventory_measured", snapshot, api);
+        assert.match(root.text(), /实测分组统计/);
+        assert.match(root.text(), /上行/);
+        assert.match(root.text(), /实测零 3/);
+        assert.doesNotMatch(root.text(), /追溯原格|原格核验结果/);
+        assert.ok(root.all().some((e) => e.tag === "td" && e.textContent === "0"));
+    """)

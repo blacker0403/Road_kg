@@ -2915,3 +2915,37 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREAD
 
 - **第 9 章实测结论（诚实呈现正反证据）**：① Live Exp 9-9 定量证明：即便使用不透明条目 ID，仅追加（`append_only`）仍导致 `100%` 检索污染与 `66.67%` 旧规实测误选，而版本化取代（`versioned_supersede`）彻底消除旧规污染实现四维 `100%`；② Live 批次 2A/2B 从工程落地层面印证第 9.2.2–9.2.4 节核心论断——离线合成门禁放行并不自动保证真实多轮模型净收益（实测 `v1` 虽在 4/4 匹配题准确激活且保持 0 安全/保留退化与 `93.95%` 缓存命中，但 `MAC-08` 仍未通过且 `MAC-04` 出现首步工具调用退化），从而证明 **离线/实测双轨门禁 + 宿主实名审批 + 一键不可变回滚** 是持续进化系统的必备安全基础设施。
 - **6 阶段全栈收官状态**：`agent_v6` 已完整交付原生 ReAct 与 19 工具 ACI（阶段 1）→ 12 项确定性 Verifier、双轨观测与配对统计（阶段 2）→ MPS 混合规范 RAG、案例原型与 Project-as-Code 持久记忆（阶段 3）→ 异步事件总控、HITL 人工确认边界、`Pass^k` 与否决裁判（阶段 4）→ 单层只读多智能体与双轨独立审校（阶段 5）→ 三边界离线持续进化与版本化经验库（阶段 6），累计 **112 题基准、946 项 V6 自动化测试、646 项主线封存零漂移**。后续如需开展论文级大样本多模型评测或前端工作台接入，可在当前封存基线 `mainline_agent_v6_stage6_sha256.json` 之上独立立项。
+
+
+<a id="agent-v6-workbench"></a>
+
+## 2026-12-22　Agent V6 自适应养护决策工作台（独立端口 8788）
+
+**交付结论**　在已封存的 `agent_v6` 6 阶段底座（`mainline_agent_v6_stage6_sha256.json`）之上，以零侵入增量方式（所有既有封存源码、V5.3 界面及清单均零改动，仅新增 8 份工作台文件）交付面向公路养护工程师的独立 Web 工作台（默认 `http://127.0.0.1:8788/agent_v6/`）。严格落实负责人两项核心产品要求：① **不接入过时的 S03**：仅使用现行 `workspace` 项目体系（内置 7 路线只读 `road_kg_default` + 复用 V5.3 `WorkspaceManager` 地区导入/字段匹配/项目管理/版本化预算单价编辑）；② **取消顶部常驻静态“研究工作台”8 页签**：空会话默认折叠右侧区域，Agent 每轮执行结束后按本轮实际产出的工具回执/技能/成果自动展开并仅显示对应的专项工程视图（8 类零 `innerHTML` 安全视图），实现“对话驱动任务、右侧按成果类型自适应出图出表”。经 `review-astra`（`ultra`）独立审计全量修复 **17 项缺陷（6 P1 / 11 P2）**、真实浏览器 `1440×900` 离线 5 轮全视图 + 4 项界面打磨复测及内网 `qwen4-35b-a3b` 实机两轮端到端联调验收后，新增增量封存清单 [mainline_agent_v6_workbench_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_workbench_sha256.json)（SHA-256 `af9c09bb3e37a50202d8d1204d3d468bd1687cd6a281f6e39cae7f6fb46a4c23`，655 项活跃文件），联合回归 **1,025/1,025**（`tests/agent_v6` **1,009/1,009** + `agent_s02` **6/6**），Phase E `--verify-only` 零漂移。
+
+### 核心新增产物（8 份新增文件 + 增量封存）
+
+- **后端服务与启动器**：[server_v6.py](../src/pavement_knowledge/agent_v6/server_v6.py)、[run_server.py](../scripts/agent_v6/run_server.py)（FastAPI `create_agent_v6_app`，强制回环地址监听、保留端口冲突防护、同源校验 + 每实例 `X-V6-Host-Token`/`SameSite=Strict` Cookie 与严格 CSP；复用 V5 地区上传/预览/确认/改名/删改恢复与参数管理，并在 `<project_dir>/originals/` 只读保留原始上传文件以支持 CSV/XLSX 原格核验；SQLite 会话注册表与创建时 4 版本冻结；只读历史独立回放与原始字节轨迹导出；对话期非阻塞状态读取与子智能体取消；L2 成果分页/检索/情景筛选保留原始行号与 0 LLM 调用 `POST /artifacts/{id}/trace_cell`；宿主专属 HITL/记忆/作业治理接口；按轮自适应 `resolve_turn_panels`；空闲运行时自动回收与离线中文工程摘要演示器）。
+- **自适应前端与交互（V5.3 翡翠青绿视觉语言）**：[index.html](../app/agent_v6/index.html)、[styles.css](../app/agent_v6/styles.css)、[app.js](../app/agent_v6/app.js)、[artifact_views.js](../app/agent_v6/artifact_views.js)、[project_dialogs.js](../app/agent_v6/project_dialogs.js)（内嵌翡翠路 SVG 图标与 V5.3 山路欢迎页；左侧折叠项目/会话栏与地区导入/参数弹窗；中间对话区支持 `/` 快捷任务与 `内网 Qwen4`/`离线演示` 模式切换及离线启动会话隔离；右侧 `#workspace-pane` 全零 `innerHTML` 渲染 8 类自适应视图：`inventory_measured`、`normative_docs`、`historical_cases`、`screening_voi`、`forecast` 真实数据驱动 SVG 预测曲线与包络、`plan_compare` 含多情景切换与差分表、`governance_ops` 含空复核意见一键审批与版本回滚、`review_trace` 按 `artifact_id` 精确关联并行轨迹）。
+- **测试与增量清单**：[test_server_v6.py](../tests/agent_v6/test_server_v6.py)（54 项 FastAPI + Node ESM 前后端/安全/分页原格/多情景/并发/离线回放/审批回归）、[test_v6_release.py](../tests/agent_v6/test_v6_release.py) 与 [manifests.py](../src/pavement_knowledge/core/manifests.py) 链式登记 `mainline_agent_v6_stage6_sha256.json` → `mainline_agent_v6_workbench_sha256.json`。
+
+### 实际启动与验证命令
+
+```bash
+# 1. 启动工作台（默认内网 Qwen4，访问 http://127.0.0.1:8788/agent_v6/）
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/agent_v6/run_server.py --mode qwen --surge
+# 或离线演示模式（零外部模型调用）
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/agent_v6/run_server.py --mode offline
+
+# 2. JS 语法、Phase E 零漂移与全量发布回归
+node --check app/agent_v6/app.js && node --check app/agent_v6/artifact_views.js && node --check app/agent_v6/project_dialogs.js
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_v6 tests/agent_s03/test_release.py tests/agent_v5/test_v55_release.py tests/thesis_evaluation_v3/test_release_integrity.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning tests/agent_s02/test_release.py
+```
+
+| 检查项 | 实测结果 |
+|---|---|
+| 独立对抗审查（`review-astra`, `ultra`）与收尾打磨 | 检出并全量修复 **17 项缺陷（6 P1 / 11 P2）**（回环+宿主令牌防护、离线启动会话隔离、地区导入保留只读原件用于原格核验、只读历史与运行时解耦、原始字节轨迹导出、严格单轮成果隔离、建会话冻结 4 版本、5 年预算与显式零值、后台作业/L1 交付、中文相邻指标正则、预测年限解析、聊天中非阻塞快照/取消委托、多情景与分组表视图、真实后台成果状态、`artifact_id` 轨迹对齐与空闲运行时回收）；浏览器首轮复查后再完成 4 项打磨（实测表独立列宽防裁切、内嵌 SVG 图标零 404、离线中文工程摘要、空复核意见一键批准回归） |
+| 真实浏览器全链路验收（`1440×900`） | ① 离线 5 轮实测覆盖全部自适应面板切换（`实测与追溯` 含原格核验通过、`规范与资料` 5 条 `JTG 5142-2019` `anchor_verified`、`性能预测` 真实 SVG 6 路径/25 节点曲线与 2026–2030 汇总表、`方案比较` 10 万 vs 20 万连续施工段及差分表、`治理与作业` 留空复核意见一键批准 `kv_0000→kv_0001`）与历史轮次切换严格隔离；② 内网 `qwen4-35b-a3b`（`--mode qwen --surge --max-calls 30`）两轮实机联动验证（微表处规范自动切至 `规范与资料` `2/30`；2025 PCI 实测盘点自动切至 `实测与追溯` `10/30` 并原格核验通过 `PQI-2025.xlsx / S1080 / 100`）；全程 **0 控制台错误、0 失败 HTTP 请求**（含 `/favicon.ico` 零 404），`追溯原格` 按钮在 `633.6px` 右侧画布内右侧留白 **34.0 px** 无裁切 |
+| 自动化回归与主线完整性 | JS 语法 3/3 通过；`tests/agent_v6` **1,009 passed, 0 failed**（含 `test_server_v6.py` 54 项 + `test_v6_release.py` 41 项）；联合 S03/V5.5/Phase E 发布测试 **1,025 passed, 0 failed**；`tests/agent_s02/test_release.py` **6 passed**（`-W error::FutureWarning`）；Phase E `--verify-only` 主线 **655 项**及历史 9 份 F0 清单 830 项全部 **`drift=[]`** |

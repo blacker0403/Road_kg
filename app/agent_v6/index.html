@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#075c4d">
+  <title>公路养护决策助手 V6</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23075c4d'/%3E%3Cpath%20d='M4%2027L11%205H14L9%2027ZM28%2027L21%205H18L23%2027ZM15%2027V19H17V27ZM15%2014V7H17V14Z'%20fill='%23e3f6ee'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true">
+    <symbol id="icon-road" viewBox="0 0 24 24"><path d="m2.5 21 6-18h2L7 21zm19 0-6-18h-2L17 21zM11 21l.3-6h1.4l.3 6zm.5-10 .2-5h.6l.2 5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 16V3m-5 5 5-5 5 5"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 3v13m-5-5 5 5 5-5"/></symbol>
+    <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5.5 3 .5-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/><path d="M8 9h8m-8 4h5"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" stroke-width="2.2"/></symbol>
+    <symbol id="icon-menu" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+    <symbol id="icon-filter" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
+    <symbol id="icon-route" viewBox="0 0 24 24"><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="6" r="2.5"/><path d="M7.5 18H16a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8"/></symbol>
+    <symbol id="icon-chart" viewBox="0 0 24 24"><path d="M4 3v17h17M8 14l4-5 4 2 5-6"/></symbol>
+    <symbol id="icon-stack" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></symbol>
+    <symbol id="icon-split" viewBox="0 0 24 24"><path d="M3 6h15m-4-4 4 4-4 4M21 18H6m4 4-4-4 4-4"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/></symbol>
+    <symbol id="icon-book" viewBox="0 0 24 24"><path d="M4 5q4-3 8 0 4-3 8 0v15q-4-3-8 0-4-3-8 0ZM12 5v15"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="icon-spark" viewBox="0 0 24 24"><path d="M10 3c0 6-3 9-8 9 5 0 8 3 8 9 0-6 3-9 8-9-5 0-8-3-8-9ZM19 2v6m-3-3h6"/></symbol>
+    <symbol id="icon-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
+    <symbol id="icon-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></symbol>
+  </svg>
+  <header class="masthead">
+    <button id="sidebar-toggle" class="icon-button" aria-label="项目与会话" aria-controls="sidebar" aria-expanded="true">
+      <svg><use href="#icon-menu"/></svg>
+    </button>
+    <div class="brand"><svg><use href="#icon-road"/></svg>公路养护决策助手 <b>V6</b></div>
+    <div class="project-badge" id="project-badge">加载项目…</div>
+    <div class="status-pill" id="status-pill">连接中…</div>
+    <button id="workspace-toggle" aria-label="结果画布" aria-controls="workspace-pane" aria-expanded="false">
+      <svg><use href="#icon-split"/></svg><span>结果画布</span><b id="panel-count">0</b>
+    </button>
+  </header>
+  <main class="shell">
+    <aside id="sidebar" class="sidebar" aria-label="项目与会话">
+      <div class="sidebar-head">
+        <label for="project-select"><svg><use href="#icon-folder"/></svg>当前项目</label>
+        <button id="manage-project" class="text-button">管理项目</button>
+        <button id="sidebar-close" class="icon-button" aria-label="收起侧栏"><svg><use href="#icon-close"/></svg></button>
+      </div>
+      <select id="project-select" aria-label="切换项目"></select>
+      <button id="import-project" class="wide-button"><svg><use href="#icon-upload"/></svg>导入地区数据</button>
+      <button id="project-parameters" class="wide-button"><svg><use href="#icon-filter"/></svg>项目参数与预算</button>
+      <hr>
+      <label for="session-select"><svg><use href="#icon-chat"/></svg>会话记录</label>
+      <select id="session-select" aria-label="会话记录"></select>
+      <button id="new-session" class="wide-button primary"><svg><use href="#icon-plus"/></svg>新建会话</button>
+      <hr>
+      <div id="project-stats"></div>
+      <div class="sidebar-foot"><svg><use href="#icon-check"/></svg>原始工程数据只读</div>
+    </aside>
+    <button id="scrim" aria-label="收起浮层" hidden></button>
+    <section id="dialogue" aria-label="养护决策对话">
+      <div class="welcome" id="welcome">
+    <svg class="landscape" viewBox="0 0 480 155" aria-hidden="true">
+      <defs>
+        <linearGradient id="mist" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#e3f3eb"/><stop offset="1" stop-color="#f8fcf9"/></linearGradient>
+        <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".16" stop-color="white"/><stop offset=".84" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+        <mask id="edges"><rect width="480" height="155" fill="url(#fade)"/></mask>
+        <path id="pine" d="M0 0-3 6h1.5L-5 12h3l-4 6h12l-4-6h3L1.5 6H3Z"/>
+      </defs>
+      <g mask="url(#edges)">
+        <circle cx="334" cy="59" r="37" fill="#fce5b9"/>
+        <path fill="url(#mist)" d="M0 98 68 70 92 75 176 33 210 41 238 56 260 50 324 76 395 44 427 58 480 45V152H0Z"/>
+        <path fill="#cfe7dd" d="m0 77 46-18 30 6 19-4 67 30 47-17 41-7 57 11 66-17 27-5 80 27v69H0Z"/>
+        <path fill="#a1cebe" d="m0 92 48-13 46 7 47-14 39 6 62 26 75-17 35 1 71-21 57 9v76H0Z"/>
+        <path fill="#77ae9a" d="M0 88q47-3 91 11t83 9l79 11 78-17 48 1 55-13 46 6v56H0Z"/>
+        <g fill="none" stroke="#428c79" stroke-width="1.4" stroke-linecap="round"><path d="M249 29q4-2 8 2 2-5 6-5m9-5q3-2 6 2 3-5 7-5M305 73l17-2m19 1 19 1"/></g>
+        <g fill="#448873"><use href="#pine" x="66" y="87"/><use href="#pine" x="80" y="92"/><use href="#pine" x="367" y="86"/><use href="#pine" x="378" y="80"/><use href="#pine" x="400" y="88"/><use href="#pine" x="407" y="76"/></g>
+        <g fill="none" stroke="#478b7c"><path stroke-width="3" d="m124 88 1 31m39-29 2 36m91-39 1 53m58-56 1 48m45-49 1 37"/><path stroke-width="4" d="M64 84q100 14 267 2l103-7"/></g>
+        <path fill="#579782" d="M0 113q88 18 176 8t206 0l98-14v48H0Z"/>
+        <path fill="#e6f1ec" d="M56 81Q128 91 252 83C436 71 359 95 262 104S148 126 183 155h167c-36-15-119-25-38-44 127-30 74-45-53-32Q115 89 56 81Z"/>
+        <path fill="#286c5d" d="M56 81Q136 90 256 81C405 70 367 92 261 101S123 126 169 155h158c-59-17-95-30-23-44 138-27 92-45-45-32Q114 89 56 81Z"/>
+        <g fill="none" stroke="#f3faf5"><path stroke-width="2.7" d="M239 157c-49-23-28-39 44-51 89-15 120-29 27-27"/><path stroke-width="1.2" stroke-dasharray="9 6" d="M199 158q-53-38 72-54m13 55c-53-22-49-36 10-50"/><path stroke-width="2" d="M170 154q-70-42 86-55m64 55c-55-16-88-29-12-41"/></g>
+        <g stroke="#336e62" fill="none" stroke-width="2.5"><path d="m185 94 18-69 19 65m-29-26 21-1m-18-12h15"/><path stroke-width="1" d="m130 89 73-64 73 56m-123 7 50-63 49 59m-81 3 32-62 32 60"/></g>
+        <path fill="#2c755f" d="M0 134q65-32 160 2l-8 19H0ZM323 138q88-37 157-19v36H351Z"/>
+        <g fill="#256551"><use href="#pine" transform="translate(88 104) scale(1.8)"/><use href="#pine" transform="translate(105 111) scale(1.4)"/><use href="#pine" transform="translate(393 96) scale(2)"/><use href="#pine" transform="translate(367 111) scale(1.3)"/></g>
+      </g>
+    </svg>
+        <h1>今天要核对哪一段路？</h1>
+        <p id="welcome-intro">从路况、规范或预算开始，沿着证据查看工程结果。</p>
+        <div class="starter-grid" id="starters"></div>
+      </div>
+      <div id="feed" role="log" aria-label="对话记录" aria-live="polite" hidden></div>
+      <div class="compose-wrap">
+        <div id="live-delegations" role="status" hidden></div>
+        <div id="history-banner" role="status" hidden>
+          <span id="history-reason"></span>
+          <button type="button" class="text-button" id="history-new">新建会话</button>
+        </div>
+        <div id="feedback" role="status" hidden></div>
+        <form id="composer">
+          <section id="quick-menu" aria-label="快捷任务" hidden>
+            <div class="section-head"><strong>快捷任务</strong><small>↑ ↓ 选择　Enter 执行　Esc 收起</small></div>
+            <div id="quick-list" role="listbox" aria-label="工程任务"></div>
+          </section>
+          <textarea id="message-input" rows="2" placeholder="询问路况、年份或预算，输入 / 查看快捷任务" aria-label="输入工程问题" maxlength="12000"></textarea>
+          <div class="composer-foot">
+            <button id="quick-toggle" type="button" aria-label="快捷任务" aria-controls="quick-menu" aria-expanded="false">/</button>
+            <label class="mode-control"><svg><use href="#icon-spark"/></svg>
+              <select id="mode-select" aria-label="对话模式">
+                <option value="qwen">内网 Qwen4</option>
+                <option value="offline">离线演示</option>
+              </select>
+            </label>
+            <span id="mode-help">Enter 发送　Shift + Enter 换行</span>
+            <button id="send" class="send-button" type="submit" aria-label="发送" disabled><svg><use href="#icon-send"/></svg></button>
+          </div>
+        </form>
+        <p class="disclaimer">工程建议须经现场复核，参考单价仅供试算。</p>
+      </div>
+    </section>
+    <aside id="workspace-pane" aria-hidden="true" aria-label="工程结果" inert>
+      <div class="workspace-head">
+        <div><strong>工程结果</strong><span id="workspace-subtitle"></span></div>
+        <div class="action-row">
+          <button id="trace-export" class="text-button"><svg><use href="#icon-download"/></svg>导出轨迹</button>
+          <button id="workspace-close" class="icon-button" aria-label="关闭结果画布"><svg><use href="#icon-close"/></svg></button>
+        </div>
+      </div>
+      <nav id="workspace-tabs" aria-label="本轮结果视图"></nav>
+      <div id="workspace-body"></div>
+    </aside>
+  </main>
+  <dialog id="drawer" aria-labelledby="drawer-title"><div id="drawer-content"></div></dialog>
+  <dialog id="onboard" aria-labelledby="onboard-title"><div id="onboard-content"></div></dialog>
+  <dialog id="field-picker" aria-labelledby="field-picker-title"><div id="field-picker-content"></div></dialog>
+</body>
+</html>

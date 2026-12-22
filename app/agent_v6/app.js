@@ -1,0 +1,698 @@
+import { artifactLabels, panelLabels, renderPanel, selectedTurn, sourceLabel, turnArtifacts } from "./artifact_views.js";
+import { openImportDialog, openManageDialog, openParametersDialog, request, setHostToken } from "./project_dialogs.js";
+
+const $ = (selector) => document.querySelector(selector);
+let narrow, shell, input;
+const state = {
+  health: null,
+  projects: [],
+  trash: [],
+  sessions: [],
+  projectId: null,
+  sessionId: null,
+  snapshot: null,
+  panelId: null,
+  busy: false,
+  chatInFlight: false,
+  polling: false,
+  revision: 0,
+};
+
+const tasks = [
+  ["database", "盘点实测覆盖", "盘点项目实测覆盖和缺测状态"],
+  ["book", "核对规范条款", "查询微表处规范条款"],
+  ["stack", "查阅历史案例", "查看历史养护案例"],
+  ["filter", "筛查与补测", "筛查工法并给出补测优先级"],
+  ["chart", "五年 PCI 预测", "做五年 PCI 预测"],
+  ["route", "方案与预算", "生成方案和预算比较"],
+  ["pin", "记录工程备注", "备注：请现场复核路面排水情况"],
+  ["check", "委托证据审校", "委托审校当前证据"],
+];
+
+function make(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text != null) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS(svg.namespaceURI, "use");
+  use.setAttribute("href", `#icon-${name}`);
+  svg.setAttribute("aria-hidden", "true");
+  svg.append(use);
+  return svg;
+}
+
+function button(label, className, handler) {
+  const node = make("button", label, className);
+  node.type = "button";
+  node.addEventListener("click", (event) => {
+    event.stopPropagation();
+    handler();
+  });
+  return node;
+}
+
+function api(path, body) {
+  return request(path.slice(1), body);
+}
+
+function feedback(message = "", error = false) {
+  const bar = $("#feedback");
+  bar.hidden = !message;
+  bar.classList.toggle("error", error);
+  bar.textContent = message;
+}
+
+function report(error) {
+  feedback(error.message || "操作未完成，请稍后重试。", true);
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  const controls = "#new-session, #history-new, #mode-select, #project-select, #session-select, " +
+    "#manage-project, #import-project, #project-parameters";
+  for (const control of document.querySelectorAll(controls)) control.disabled = busy;
+  const readOnly = Boolean(state.snapshot?.read_only);
+  for (const control of document.querySelectorAll("#send, #quick-toggle, .starter")) {
+    control.disabled = busy || readOnly;
+  }
+  input.disabled = readOnly;
+  $("#history-banner").hidden = !readOnly;
+  $("#history-reason").textContent = state.snapshot?.read_only_reason || "";
+  $("#composer").setAttribute("aria-busy", String(busy));
+}
+
+async function exclusive(operation) {
+  if (state.busy) return;
+  setBusy(true);
+  feedback();
+  try {
+    await operation();
+  } catch (error) {
+    report(error);
+  } finally {
+    setBusy(false);
+    updateStatus();
+  }
+}
+
+function updateStatus() {
+  if (!state.health) return;
+  const usage = state.snapshot?.llm_usage || state.health.llm_usage;
+  const offline = $("#mode-select").value === "offline";
+  const ready = offline || state.health.qwen_ready;
+  const mode = offline ? "离线演示" : ready ? "内网 Qwen4" : "Qwen4 未就绪";
+  const pill = $("#status-pill");
+  pill.textContent = `${mode} · ${usage.used ?? "—"}/${usage.max_calls}`;
+  pill.classList.toggle("unavailable", !ready);
+  pill.title = "内网模型已用调用次数 / 额度上限";
+  $("#mode-help").textContent = ready ? "Enter 发送　Shift + Enter 换行" : "内网未就绪，可切换离线演示";
+}
+
+async function loadHealth() {
+  state.health = await api("/health");
+  setHostToken(state.health.host_token);
+  $("#mode-select").value = state.health.default_mode;
+  updateStatus();
+}
+
+function projectName(project) {
+  return project.display_name || (project.project_id === "road_kg_default" ? "默认路网" : project.project_id);
+}
+
+function showProject() {
+  const project = state.projects.find((p) => p.project_id === state.projectId);
+  $("#project-select").value = state.projectId;
+  $("#project-badge").textContent = projectName(project);
+  const years = project.years || [];
+  const stats = [
+    ["检测年份", years.length > 1 ? `${years[0]}–${years.at(-1)}` : years[0]],
+    ["路线数", project.route_ids?.length],
+    ["路段单元", project.unit_count?.toLocaleString("zh-CN")],
+    ["数据版本", project.data_version?.slice(0, 8)],
+    ["项目参数", project.parameter_version?.slice(0, 8) || "只读挂载"],
+  ];
+  const list = make("dl");
+  for (const [label, value] of stats) list.append(make("dt", label), make("dd", value ?? "待核"));
+  $("#project-stats").replaceChildren(make("strong", "项目概况"), list);
+}
+
+function clearConversation() {
+  state.revision += 1;
+  state.snapshot = null;
+  state.panelId = null;
+  showRunningDelegations([]);
+  $("#feed").replaceChildren();
+  $("#feed").hidden = true;
+  $("#welcome").hidden = false;
+  $("#workspace-tabs").replaceChildren();
+  $("#workspace-body").replaceChildren();
+  $("#workspace-subtitle").textContent = "";
+  $("#panel-count").textContent = "0";
+  $("#workspace-toggle").disabled = true;
+  closeWorkspace();
+  showQuickMenu(false);
+}
+
+async function loadProjects(preferredId = state.projectId, fresh = false) {
+  const data = await api("/projects");
+  state.projects = data.projects;
+  state.trash = data.trash;
+  const select = $("#project-select");
+  select.replaceChildren(...state.projects.map((p) => new Option(projectName(p), p.project_id)));
+  const target = state.projects.some((p) => p.project_id === preferredId) ? preferredId : state.projects[0].project_id;
+  if (target !== state.projectId || fresh) {
+    state.sessionId = null;
+    input.value = "";
+    clearConversation();
+  }
+  state.projectId = target;
+  showProject();
+  await loadSessions({ fresh });
+}
+
+function sessionOptions() {
+  const select = $("#session-select");
+  const options = state.sessions.map((s) => new Option(
+    `${s.title} · ${s.mode === "offline" ? "离线" : "Qwen4"}`, s.session_id));
+  if (!state.sessionId) options.unshift(new Option("新会话", ""));
+  select.replaceChildren(...options);
+  select.value = state.sessionId || "";
+}
+
+export function automaticSession(sessions, defaultMode) {
+  return defaultMode === "offline" ? sessions.find((s) => s.mode === "offline") : sessions[0];
+}
+
+async function loadSessions({ fresh = false } = {}) {
+  const data = await api(`/sessions?project_id=${encodeURIComponent(state.projectId)}`);
+  state.sessions = data.sessions;
+  if (!state.sessions.some((s) => s.session_id === state.sessionId)) {
+    const mode = state.health.default_mode;
+    state.sessionId = fresh ? null : automaticSession(state.sessions, mode)?.session_id || null;
+    if (!state.sessionId) $("#mode-select").value = mode;
+  }
+  sessionOptions();
+  if (state.sessionId) await loadSnapshot();
+  else clearConversation();
+}
+
+async function createSession(mode = $("#mode-select").value) {
+  const session = await api("/sessions", { project_id: state.projectId, mode });
+  clearConversation();
+  state.sessionId = session.session_id;
+  state.sessions.unshift(session);
+  $("#mode-select").value = session.mode;
+  sessionOptions();
+  if (narrow.matches) toggleSidebar(false);
+  updateStatus();
+}
+
+function sessionPath(sid = state.sessionId) {
+  return `/sessions/${encodeURIComponent(sid)}`;
+}
+
+async function loadSnapshot(turn) {
+  const sid = state.sessionId;
+  if (!sid) return;
+  const revision = ++state.revision;
+  const snapshot = await api(sessionPath(sid) + (turn ? `?turn=${turn}` : ""));
+  if (revision !== state.revision || sid !== state.sessionId) return;
+  applySnapshot(snapshot);
+}
+
+function applySnapshot(snapshot, { preserve = false, polling = false } = {}) {
+  const old = state.snapshot;
+  const previous = preserve ? selectedTurn(old)?.turn : null;
+  const chosen = snapshot.turns.find((t) => t.turn === previous) || selectedTurn(snapshot);
+  const wasOpen = shell.classList.contains("workspace-open");
+  state.snapshot = snapshot;
+  setBusy(state.busy);
+  if (!state.chatInFlight) showRunningDelegations(snapshot.subagents);
+  $("#mode-select").value = state.snapshot.session.mode;
+  updateStatus();
+  if (!chosen) {
+    renderFeed();
+    closeWorkspace();
+    return;
+  }
+  const keep = previous === chosen.turn && chosen.panels.includes(state.panelId);
+  const focus = keep ? old.focusArtifactId : null;
+  selectTurn(chosen, focus);
+  renderFeed(preserve);
+  if (!chosen.panels.length) {
+    closeWorkspace();
+    return;
+  }
+  const panel = keep ? state.panelId : chosen.active_panel_hint || chosen.panels[0];
+  const editing = $("#workspace-body").contains(document.activeElement) &&
+    document.activeElement.matches("input, select, textarea");
+  if (polling && keep && (panel !== "governance_ops" || editing)) {
+    renderTabs();
+  } else {
+    selectPanel(panel, focus);
+  }
+  if (!preserve || wasOpen) openWorkspace();
+}
+
+function selectTurn(turn, artifactId) {
+  Object.assign(state.snapshot, {
+    selected_turn: turn.turn,
+    panels: turn.panels,
+    active_panel_hint: turn.active_panel_hint,
+    focusArtifactId: artifactId,
+  });
+  const pending = state.snapshot.hitl_requests.filter(isPending).length;
+  const count = turnArtifacts(turn).length;
+  $("#panel-count").textContent = String(count + pending);
+  $("#workspace-toggle").disabled = !turn.panels.length;
+  $("#workspace-toggle").title = `本轮 ${count} 份成果，${pending} 项待确认`;
+  for (const node of document.querySelectorAll("#feed .turn")) {
+    node.classList.toggle("selected", Number(node.dataset.turn) === turn.turn);
+  }
+}
+
+function focusTurn(number, artifactId = null, forcedPanel = null) {
+  const turn = state.snapshot?.turns.find((t) => t.turn === number);
+  if (!turn) return;
+  state.revision += 1;
+  selectTurn(turn, artifactId);
+  const receipt = artifactId && turn.receipts.find((r) => r.artifact_id === artifactId);
+  const panel = forcedPanel || receipt?.panel_id || turn.active_panel_hint || turn.panels[0];
+  if (!panel || !turn.panels.includes(panel)) {
+    closeWorkspace();
+    return;
+  }
+  selectPanel(panel, artifactId);
+  openWorkspace();
+}
+
+function isPending(request) {
+  return request.status === "pending" && request.current !== false;
+}
+
+function renderPendingActions(bubble, turn) {
+  const snapshot = state.snapshot;
+  if (snapshot.read_only) return;
+  const requests = snapshot.hitl_requests.filter((r) => isPending(r) && turn.request_ids.includes(r.request_id));
+  const linked = new Set(snapshot.hitl_requests.filter(isPending).map((r) => r.memory_event_id));
+  const drafts = snapshot.memory.records.filter((r) => r.status === "proposed" &&
+    r.source_session_id === state.sessionId && r.source_turn === turn.turn && !linked.has(r.event_id));
+  for (const item of [...requests, ...drafts]) {
+    const draft = !item.request_id;
+    const note = draft ? item : snapshot.memory.records.find((r) => r.event_id === item.memory_event_id);
+    const bar = make("div", null, "inline-governance");
+    bar.append(make("strong", draft ? "项目记忆待确认" : item.question));
+    if (note?.payload?.note) bar.append(make("p", note.payload.note));
+    const actions = make("div", null, "action-row");
+    const needsChoice = item.kind === "request_missing_inputs" || item.options?.length;
+    for (const action of needsChoice ? ["reject"] : ["approve", "reject"]) {
+      const label = action === "approve" ? "批准" : "驳回";
+      actions.append(button(label, "action-button secondary", () => {
+        const decide = draft ? viewApi.decideMemory : viewApi.decideHitl;
+        exclusive(() => decide(item.request_id || item.event_id, { action, reviewer: "local_host" }));
+      }));
+    }
+    actions.append(button(needsChoice ? "补充或选择" : "打开治理面板", "text-button",
+      () => focusTurn(turn.turn, null, "governance_ops")));
+    bar.append(actions);
+    bubble.append(bar);
+  }
+}
+
+function renderFeed(preserve = false) {
+  const feed = $("#feed");
+  const scroll = feed.scrollTop;
+  const turns = state.snapshot?.turns || [];
+  $("#welcome").hidden = turns.length > 0;
+  feed.hidden = !turns.length;
+  feed.replaceChildren();
+  for (const turn of turns) {
+    const item = make("article", null, "turn");
+    item.dataset.turn = turn.turn;
+    item.classList.toggle("selected", turn.turn === state.snapshot.selected_turn);
+    item.addEventListener("click", (event) => {
+      if (event.target.closest("button, input, a, select, summary") || window.getSelection()?.toString()) return;
+      focusTurn(turn.turn);
+    });
+    const user = make("div", turn.user_text, "user bubble");
+    const answer = make("div", null, "assistant bubble");
+    const header = make("div", null, "answer-head");
+    header.append(icon("road"), make("strong", "养护助手"));
+    const status = { complete: "已完成", partial: "部分交付", incomplete: "未完成" };
+    const focus = button(`第 ${turn.turn} 轮 · ${status[turn.delivery_status] || turn.delivery_status}`,
+      "text-button", () => focusTurn(turn.turn));
+    header.append(focus);
+    answer.append(header, make("div", turn.answer || "本轮未完成交付。", "answer-text"));
+    const chips = make("div", null, "artifact-chips");
+    for (const r of turnArtifacts(turn)) {
+      const name = artifactLabels[r.artifact_kind] || r.artifact_kind;
+      const rows = r.l2_rows == null ? "" : ` · ${r.l2_rows.toLocaleString("zh-CN")} 行`;
+      const label = [name + rows, sourceLabel(turn, r)].filter(Boolean).join(" · ");
+      const chip = button(label, "artifact-chip", () => focusTurn(turn.turn, r.artifact_id));
+      chip.title = `${r.summary} · ${r.artifact_id}`;
+      chip.dataset.artifactId = r.artifact_id;
+      chip.prepend(icon("stack"));
+      chips.append(chip);
+    }
+    if (chips.childElementCount) answer.append(chips);
+    renderPendingActions(answer, turn);
+    item.append(user, answer);
+    feed.append(item);
+  }
+  feed.scrollTop = preserve ? scroll : feed.scrollHeight;
+}
+
+function syncPanels() {
+  const side = narrow.matches ? shell.classList.contains("sidebar-open") : !shell.classList.contains("sidebar-collapsed");
+  const pane = shell.classList.contains("workspace-open");
+  $("#sidebar").inert = !side;
+  $("#sidebar-toggle").setAttribute("aria-expanded", String(side));
+  $("#workspace-pane").inert = !pane;
+  $("#workspace-pane").setAttribute("aria-hidden", String(!pane));
+  $("#workspace-toggle").setAttribute("aria-expanded", String(pane));
+  $("#scrim").hidden = !narrow.matches || !(side || pane);
+  $("#dialogue").inert = narrow.matches && (side || pane);
+}
+
+function toggleSidebar(open) {
+  if (narrow.matches) {
+    shell.classList.toggle("sidebar-open", open);
+    if (open) shell.classList.remove("workspace-open");
+  } else {
+    shell.classList.toggle("sidebar-collapsed", !open);
+  }
+  syncPanels();
+}
+
+function openWorkspace() {
+  if (!state.snapshot?.panels.length) return;
+  shell.classList.remove("sidebar-open");
+  shell.classList.add("workspace-open");
+  syncPanels();
+}
+
+function closeWorkspace() {
+  shell.classList.remove("workspace-open");
+  syncPanels();
+}
+
+function renderTabs() {
+  const tabs = $("#workspace-tabs");
+  tabs.replaceChildren();
+  for (const panel of state.snapshot.panels) {
+    const tab = button(panelLabels[panel], "workspace-tab", () => selectPanel(panel));
+    tab.classList.toggle("active", panel === state.panelId);
+    tab.setAttribute("aria-pressed", String(panel === state.panelId));
+    tab.dataset.panelId = panel;
+    tabs.append(tab);
+  }
+  $("#workspace-subtitle").textContent = `第 ${state.snapshot.selected_turn} 轮`;
+}
+
+function selectPanel(panelId, artifactId = null) {
+  if (!state.snapshot?.panels.includes(panelId)) return;
+  state.panelId = panelId;
+  state.snapshot.focusArtifactId = artifactId;
+  renderTabs();
+  renderPanel($("#workspace-body"), panelId, state.snapshot, viewApi);
+  for (const chip of document.querySelectorAll("#feed [data-artifact-id]")) {
+    chip.setAttribute("aria-pressed", String(artifactId === chip.dataset.artifactId));
+  }
+}
+
+async function govern(path, body = {}) {
+  const sid = state.sessionId;
+  state.revision += 1;
+  const result = await api(sessionPath(sid) + path, body);
+  if (sid !== state.sessionId) return;
+  state.revision += 1;
+  applySnapshot(result.session, { preserve: true });
+  feedback("本地记录已更新。");
+}
+
+function traceCell(artifactId, rowIndex) {
+  return api(`${sessionPath()}/artifacts/${encodeURIComponent(artifactId)}/trace_cell`, { row_index: rowIndex });
+}
+
+const viewApi = {
+  trace: traceCell,
+  artifactPage: (aid, params) => api(`${sessionPath()}/artifacts/${encodeURIComponent(aid)}?${new URLSearchParams(params)}`),
+  openArtifact: (turn, aid) => focusTurn(turn, aid),
+  decideHitl: (id, body) => govern(`/hitl/${encodeURIComponent(id)}/decide`, body),
+  decideMemory: (id, body) => govern(`/memory/${encodeURIComponent(id)}/decide`, body),
+  rollbackMemory: (knowledge_version) => govern("/memory/rollback", { knowledge_version }),
+  cancelJob: (id) => govern(`/jobs/${encodeURIComponent(id)}/cancel`),
+  cancelSubagent: (id) => govern(`/subagents/${encodeURIComponent(id)}/cancel`),
+};
+
+export async function traceBlob(sid) {
+  const response = await fetch(`/api/v6${sessionPath(sid)}/export_trace`);
+  if (!response.ok) throw new Error("轨迹导出失败，请检查本地会话记录。");
+  // Re-encoding in JavaScript changes numeric spellings such as 90.0 and breaks trace verification.
+  return await response.blob();
+}
+
+async function exportTrace() {
+  const sid = state.sessionId;
+  const url = URL.createObjectURL(await traceBlob(sid));
+  const link = make("a");
+  link.href = url;
+  link.download = `agent_v6_trace_${sid}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function submitMessage(message) {
+  const text = message.trim();
+  if (!text || state.busy || state.snapshot?.read_only) return;
+  showQuickMenu(false);
+  exclusive(async () => {
+    if (!state.sessionId) await createSession();
+    state.revision += 1;
+    const feed = $("#feed");
+    const progress = make("article", null, "turn pending-turn");
+    progress.append(make("div", text, "user bubble"), make("p", "正在核对工程数据…", "muted"));
+    $("#welcome").hidden = true;
+    feed.hidden = false;
+    feed.append(progress);
+    feed.scrollTop = feed.scrollHeight;
+    input.value = "";
+    state.chatInFlight = true;
+    try {
+      const result = await api(sessionPath() + "/chat", { message: text, mode: $("#mode-select").value });
+      const session = result.session.session;
+      state.sessions = [session, ...state.sessions.filter((s) => s.session_id !== session.session_id)];
+      sessionOptions();
+      applySnapshot(result.session);
+    } catch (error) {
+      progress.remove();
+      if (!input.value) input.value = text;
+      if (error.status === 409) await loadSnapshot();
+      else if (!state.snapshot?.turns.length) clearConversation();
+      throw error;
+    } finally {
+      state.chatInFlight = false;
+      state.revision += 1;
+      showRunningDelegations([]);
+    }
+  });
+}
+
+let quickIndex = 0;
+let matches = [];
+function showQuickMenu(open, term = "") {
+  const menu = $("#quick-menu");
+  menu.hidden = !open;
+  $("#quick-toggle").setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  quickIndex = 0;
+  matches = tasks.filter(([, name, prompt]) => (name + prompt).toLowerCase().includes(term.trim().toLowerCase()));
+  const list = $("#quick-list");
+  list.replaceChildren();
+  for (const [symbol, name, prompt] of matches) {
+    const item = button("", "quick-item", () => submitMessage(prompt));
+    item.setAttribute("role", "option");
+    item.append(icon(symbol), make("strong", name), make("small", prompt));
+    list.append(item);
+  }
+  if (!matches.length) list.append(make("p", "没有匹配任务，请调整关键词。", "muted"));
+  highlightTask();
+}
+
+function highlightTask() {
+  const items = document.querySelectorAll(".quick-item");
+  items.forEach((node, i) => node.setAttribute("aria-selected", String(i === quickIndex)));
+  items[quickIndex]?.scrollIntoView({ block: "nearest" });
+}
+
+function setupQuickTasks() {
+  for (const [symbol, name, prompt] of tasks) {
+    const task = button("", "starter", () => submitMessage(prompt));
+    task.append(icon(symbol), make("span", name), icon("arrow"));
+    task.title = prompt;
+    $("#starters").append(task);
+  }
+  $("#quick-toggle").addEventListener("click", () => {
+    showQuickMenu($("#quick-menu").hidden);
+    input.focus();
+  });
+  input.addEventListener("input", () => showQuickMenu(input.value.startsWith("/"), input.value.slice(1)));
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (!$("#quick-menu").hidden && ["ArrowUp", "ArrowDown", "Enter", "Escape"].includes(event.key)) {
+      event.preventDefault();
+      if (event.key === "Escape") {
+        showQuickMenu(false);
+        if (input.value === "/") input.value = "";
+      } else if (matches.length) {
+        if (event.key === "Enter") submitMessage(matches[quickIndex][2]);
+        else {
+          quickIndex = (quickIndex + (event.key === "ArrowUp" ? -1 : 1) + matches.length) % matches.length;
+          highlightTask();
+        }
+      }
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      $("#composer").requestSubmit();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("#composer")) showQuickMenu(false);
+  });
+}
+
+function setupEvents() {
+  $("#composer").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitMessage(input.value);
+  });
+  $("#workspace-toggle").addEventListener("click", () => {
+    if (shell.classList.contains("workspace-open")) closeWorkspace();
+    else openWorkspace();
+  });
+  $("#workspace-close").addEventListener("click", closeWorkspace);
+  $("#trace-export").addEventListener("click", () => exportTrace().catch(report));
+  $("#sidebar-toggle").addEventListener("click", () => toggleSidebar($("#sidebar").inert));
+  $("#sidebar-close").addEventListener("click", () => toggleSidebar(false));
+  function dismiss() {
+    if (narrow.matches) toggleSidebar(false);
+    closeWorkspace();
+  }
+  $("#scrim").addEventListener("click", dismiss);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) dismiss();
+  });
+  narrow.addEventListener("change", () => {
+    shell.classList.remove("sidebar-open");
+    syncPanels();
+  });
+  $("#project-select").addEventListener("change", (e) => exclusive(() => loadProjects(e.target.value)));
+  $("#session-select").addEventListener("change", (e) => exclusive(async () => {
+    state.sessionId = e.target.value || null;
+    clearConversation();
+    input.value = "";
+    if (narrow.matches) toggleSidebar(false);
+    const row = state.sessions.find((s) => s.session_id === state.sessionId);
+    if (row) $("#mode-select").value = row.mode;
+    await loadSnapshot();
+  }));
+  const newSession = () => exclusive(async () => {
+    await createSession();
+    input.value = "";
+    input.focus();
+  });
+  $("#new-session").addEventListener("click", newSession);
+  $("#history-new").addEventListener("click", newSession);
+  $("#mode-select").addEventListener("change", (e) => exclusive(async () => {
+    try {
+      await createSession(e.target.value);
+    } catch (error) {
+      $("#mode-select").value = state.snapshot?.session.mode || state.health.default_mode;
+      throw error;
+    }
+  }));
+  $("#import-project").addEventListener("click", () =>
+    openImportDialog($("#onboard"), (id) => exclusive(() => loadProjects(id, true))));
+  $("#manage-project").addEventListener("click", () =>
+    openManageDialog($("#drawer"), [...state.projects, ...state.trash], () => exclusive(() => loadProjects())));
+  $("#project-parameters").addEventListener("click", () =>
+    openParametersDialog($("#drawer"), state.projectId,
+      () => exclusive(() => loadProjects(state.projectId, true))).catch(report));
+}
+
+function showRunningDelegations(runs) {
+  const host = $("#live-delegations");
+  const active = runs.filter((run) => run.status === "running");
+  host.hidden = !active.length;
+  host.replaceChildren();
+  const roles = { evidence_auditor: "证据核查", normative_case_analyst: "规范与案例分析", delivery_reviewer: "交付审校" };
+  for (const run of active) {
+    const row = make("div", null, "action-row");
+    const sid = state.sessionId;
+    const cancel = button("取消委托", "text-button", async () => {
+      cancel.disabled = true;
+      try {
+        const result = await api(`${sessionPath(sid)}/subagents/${encodeURIComponent(run.subagent_id)}/cancel`, {});
+        if (sid !== state.sessionId) return;
+        if (state.chatInFlight) showRunningDelegations(result.session.subagents);
+        else if (state.snapshot?.subagents.some((r) => r.subagent_id === run.subagent_id && r.status === "running")) {
+          applySnapshot(result.session, { preserve: true });
+        }
+      } catch (error) {
+        cancel.disabled = false;
+        report(error);
+      }
+    });
+    cancel.disabled = Boolean(run.cancel_requested);
+    row.append(make("span", `${roles[run.role] || run.role} · ${cancel.disabled ? "正在取消" : "运行中"}`), cancel);
+    host.append(row);
+  }
+}
+
+async function pollJobs() {
+  const inFlight = state.chatInFlight;
+  if (state.polling || document.hidden || !state.sessionId) return;
+  const hasDelegate = state.snapshot?.subagents.some((run) => run.status === "running");
+  const hasJob = state.snapshot?.jobs.some((job) => ["queued", "running"].includes(job.status));
+  if (!inFlight && (state.busy || !(hasDelegate || hasJob))) return;
+  const sid = state.sessionId;
+  const revision = state.revision;
+  state.polling = true;
+  try {
+    const turn = state.snapshot?.selected_turn;
+    const snapshot = await api(sessionPath(sid) + (turn && !inFlight ? `?turn=${turn}` : ""));
+    if (revision !== state.revision || sid !== state.sessionId || inFlight !== state.chatInFlight) return;
+    if (inFlight) {
+      showRunningDelegations(snapshot.subagents);
+      return;
+    }
+    if (state.busy) return;
+    if (hasDelegate || JSON.stringify(snapshot.jobs) !== JSON.stringify(state.snapshot.jobs)) {
+      applySnapshot(snapshot, { preserve: true, polling: true });
+    }
+  } catch (error) {
+    report(error);
+  } finally {
+    state.polling = false;
+  }
+}
+
+if (typeof document !== "undefined") {
+  narrow = window.matchMedia("(max-width: 1119px)");
+  shell = $(".shell");
+  input = $("#message-input");
+  setupEvents();
+  setupQuickTasks();
+  clearConversation();
+  await exclusive(async () => {
+    await loadHealth();
+    await loadProjects();
+  });
+  setInterval(pollJobs, 1500);
+}

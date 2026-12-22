@@ -1,0 +1,1025 @@
+// Everything read from the local evidence store is text, including workbook headers.
+export const panelLabels = {
+  inventory_measured: "实测与追溯",
+  normative_docs: "规范与资料",
+  historical_cases: "历史案例",
+  screening_voi: "筛查与补测",
+  forecast: "性能预测",
+  plan_compare: "方案比较",
+  governance_ops: "治理与作业",
+  review_trace: "审校轨迹",
+};
+
+export const artifactLabels = {
+  inventory: "来源清单", measured_query: "实测记录", cell_trace: "原格核验",
+  normative_refs: "规范条款", project_documents: "项目资料", historical_cases: "代表案例",
+  readiness: "数据就绪度", screening: "工法筛查", forecast: "预测轨迹", plan: "施工方案",
+  scenario_plan: "情景方案", comparison: "情景差分", project_memory: "工程备注",
+  subagent_report: "委托报告", review_report: "审校报告", background_job: "后台作业",
+};
+
+const states = {
+  observed: "已观测", observed_zero: "实测零", missing_not_tested: "未检测", not_provided: "未提供",
+  non_asphalt_excluded: "排除非沥青", quality_blocked_excluded: "质量隔离", conflict: "有冲突",
+  not_available_at_origin: "起报时不可用", missing_baseline: "缺少基期 PCI", no: "非候选", yes: "候选",
+  routine_monitoring: "常规监测", preventive_candidate: "预防养护候选", rehab_review_queue: "修复复核",
+  verify_baseline: "基期待核", fallback_low_pci_inspection_queue: "低 PCI 复查",
+  screenable: "可初筛", pending_verification: "待核验", field_verification: "现场核验",
+  verify_pricing: "待核计价", price_comparison: "可比较单价", confirmed: "已确认",
+  rejected: "已驳回", proposed: "待确认", approved: "已批准", expired: "已过期",
+  input_received: "已补充", superseded: "已替代", archived: "已归档", pending: "待确认",
+  running: "运行中", queued: "排队中", completed: "已完成", cancelled: "已取消", failed: "失败",
+  interrupted_recoverable: "已中断", full_forecast: "全网预测", network_screening: "路网筛查",
+  engineering_note: "工程备注", delivery_reviewer: "交付审校", evidence_auditor: "证据核查",
+  normative_case_analyst: "规范与案例分析", UP: "上行", DOWN: "下行",
+  quality: "质量优先", performance: "性能优先", economy: "经济优先", service: "服务优先",
+  net_benefit: "净效益优先", low_carbon: "低碳优先", multi_scenario_plan: "多情景方案",
+  partial: "部分完成", complete: "完整", empty: "无结果",
+};
+const status = (key) => Object.hasOwn(states, key) ? states[key] : key;
+const numeric = (value) => typeof value === "number" && Number.isFinite(value);
+const fmt = (value, places = 2) => numeric(value)
+  ? value.toLocaleString("zh-CN", { maximumFractionDigits: places })
+  : value ?? "—";
+const money = (value) => numeric(value) ? `¥${fmt(value)}` : "待核";
+const area = (value) => numeric(value) ? `${fmt(value)} m²` : "待核";
+const list = (values) => (values || []).map(unwrapUntrusted).join("、");
+const metrics = (receipt) => receipt?.artifact?.key_metrics || receipt?.metrics || {};
+
+export function unwrapUntrusted(value) {
+  if (value == null) return "";
+  if (typeof value === "object") return JSON.stringify(value);
+  const text = String(value);
+  const match = text.match(/^<untrusted_source\b[^>]*>([\s\S]*)<\/untrusted_source>$/i);
+  if (!match) return text;
+  // Decode the single html.escape pass made by the host. Never parse source text as HTML.
+  const entities = { amp: "&", quot: '"', lt: "<", gt: ">", apos: "'", "#x27": "'", "#39": "'" };
+  return match[1].replace(/&(amp|quot|lt|gt|apos|#x27|#39);/g, (_, name) => entities[name]);
+}
+
+export function selectedTurn(snapshot) {
+  const turns = snapshot?.turns || [];
+  return snapshot?.selected_turn == null
+    ? turns.at(-1)
+    : turns.find((turn) => turn.turn === snapshot.selected_turn);
+}
+
+export function turnArtifacts(turn) {
+  if (!turn) return [];
+  const cited = new Set([...(turn.deliverables || []), ...(turn.validated_artifact_ids || [])]);
+  return turn.receipts.filter((receipt) => {
+    if (!receipt.artifact_id || receipt.ok === false) return false;
+    const source = receipt.artifact?.created_turn;
+    return source == null || source === turn.turn || (source < turn.turn && cited.has(receipt.artifact_id));
+  });
+}
+
+export function sourceLabel(turn, receipt) {
+  const source = receipt.artifact?.created_turn;
+  return source != null && source < turn.turn ? `沿用第 ${source} 轮` : "";
+}
+
+export function findArtifact(snapshot, kind) {
+  const matches = turnArtifacts(selectedTurn(snapshot)).filter((r) => r.artifact_kind === kind);
+  return matches.find((r) => r.artifact_id === snapshot.focusArtifactId) || matches[0] || null;
+}
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = unwrapUntrusted(text);
+  if (className) node.className = className;
+  return node;
+}
+
+function button(label, run, className = "action-button secondary") {
+  const control = el("button", label, className);
+  control.type = "button";
+  control.addEventListener("click", run);
+  return control;
+}
+
+function heading(title, subtitle) {
+  const fragment = document.createDocumentFragment();
+  fragment.append(el("h2", title, "panel-title"), el("p", subtitle, "panel-subtitle"));
+  return fragment;
+}
+
+function notice(text) {
+  return el("p", text, "notice");
+}
+
+function badge(text, tone = "") {
+  return el("span", text, `badge ${tone}`);
+}
+
+function kpis(items) {
+  const grid = el("div", null, "kpi-grid");
+  for (const [title, value, note] of items) {
+    const card = el("div", null, "kpi");
+    card.append(el("span", title), el("strong", value ?? "待核"));
+    if (note) card.append(el("small", note, "muted"));
+    grid.append(card);
+  }
+  return grid;
+}
+
+function table(rows, columns, variant = "") {
+  const wrap = el("div", null, "table-wrap");
+  const grid = el("table", null, variant ? `data-table ${variant}` : "data-table");
+  const header = grid.createTHead().insertRow();
+  for (const [, label] of columns) {
+    const th = el("th", label);
+    th.scope = "col";
+    header.append(th);
+  }
+  const body = grid.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    for (const [key] of columns) {
+      const value = typeof key === "function" ? key(row) : row[key];
+      const cell = tr.insertCell();
+      if (value instanceof Node) cell.append(value);
+      else cell.textContent = unwrapUntrusted(value) || "—";
+    }
+  }
+  wrap.append(grid);
+  return wrap;
+}
+
+function details(title, ...content) {
+  const node = el("details", null, "detail-block");
+  node.append(el("summary", title), ...content);
+  return node;
+}
+
+// All pages, including the first preview, are rendered through the same row builder.
+function paged(root, artifact, api, draw, { search = true, sort = [], scenarios = [] } = {}) {
+  if (!artifact) {
+    root.append(notice("本轮没有可查阅的明细。"));
+    return;
+  }
+  const controls = el("div", null, "page-controls");
+  const host = el("div");
+  const label = el("span", null, "page-label");
+  const prev = button("上一页", () => loadPage(offset - size));
+  const next = button("下一页", () => loadPage(offset + size));
+  const input = el("input");
+  input.type = "search";
+  input.placeholder = "搜索路线、路段或状态";
+  input.setAttribute("aria-label", "搜索成果明细");
+  const order = el("select");
+  order.setAttribute("aria-label", "明细排序");
+  order.append(new Option("原始顺序", ""));
+  for (const [key, name] of sort) {
+    order.append(new Option(`${name}升序`, key), new Option(`${name}降序`, `-${key}`));
+  }
+  let offset = 0;
+  let query = "";
+  let revision = 0;
+  const size = 15;
+  const apply = () => {
+    query = input.value.trim();
+    loadPage(0);
+  };
+  const go = button("搜索", apply);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing) apply();
+  });
+  order.addEventListener("change", apply);
+  const scenario = el("select");
+  if (scenarios.length) {
+    scenario.setAttribute("aria-label", "按方案情景筛选");
+    scenario.append(new Option("全部情景", ""));
+    for (const name of scenarios) scenario.append(new Option(status(name), name));
+    scenario.addEventListener("change", apply);
+    controls.append(scenario);
+  }
+  if (search) controls.append(input, go);
+  if (sort.length) controls.append(order);
+  controls.append(prev, next, label);
+  root.append(controls, host);
+  function show(rows, total) {
+    host.replaceChildren();
+    prev.disabled = offset <= 0;
+    next.disabled = offset + size >= total;
+    const page = total ? Math.floor(offset / size) + 1 : 0;
+    label.textContent = `第 ${page} / ${Math.ceil(total / size)} 页 · 共 ${fmt(total)} 行`;
+    if (rows.length) draw(host, rows);
+    else host.append(notice(query ? "没有匹配的记录，请调整搜索条件。" : "成果未返回明细。"));
+  }
+  async function loadPage(start) {
+    const request = ++revision;
+    host.setAttribute("aria-busy", "true");
+    prev.disabled = next.disabled = true;
+    host.replaceChildren();
+    label.textContent = "读取本地成果…";
+    try {
+      const params = { offset: Math.max(0, start), limit: size, q: query };
+      if (scenario.value) params.scenario = scenario.value;
+      if (order.value) {
+        params.sort_by = order.value.replace(/^-/, "");
+        params.descending = order.value.startsWith("-");
+      }
+      const page = await api.artifactPage(artifact.artifact_id, params);
+      if (request !== revision) return;
+      offset = page.offset;
+      show(page.rows, page.total);
+    } catch (error) {
+      if (request === revision) {
+        label.textContent = error.message;
+        host.replaceChildren(button("重试读取", () => loadPage(start)));
+      }
+    } finally {
+      if (request === revision) host.removeAttribute("aria-busy");
+    }
+  }
+  show(artifact.l2_preview || [], artifact.l2_rows ?? artifact.l2_preview?.length ?? 0);
+}
+
+function traceResult(result) {
+  const row = result?.rows?.[0];
+  const box = el("div", null, "trace-result");
+  if (!row) return el("span", result.reason || "该行暂无可核验原格", "muted");
+  box.append(badge(row.verified ? "核验通过" : "待核", row.verified ? "" : "warn"));
+  box.append(el("div", [row.file, row.sheet, row.cell, row.raw_value].map((v) => unwrapUntrusted(v) || "—").join(" / ")));
+  if (row.mismatch_reason) box.append(el("small", row.mismatch_reason));
+  return box;
+}
+
+function renderMeasuredRows(host, rows, artifactId, api) {
+  function trace(row) {
+    if (!row.fact_id && !row.row_key) return "汇总行";
+    const cell = el("div");
+    const control = button("追溯原格", async () => {
+      control.disabled = true;
+      control.textContent = "核验中…";
+      try {
+        const result = await api.trace(artifactId, row.artifact_row_index);
+        cell.replaceChildren(traceResult(result));
+      } catch (error) {
+        control.disabled = false;
+        control.textContent = "重试核验";
+        cell.replaceChildren(control, el("span", error.message, "muted"));
+      }
+    }, "trace-button");
+    cell.append(control);
+    return cell;
+  }
+  host.append(table(rows, [
+    [(r) => [r.section, r.route].filter(Boolean).join(" / "), "路线"],
+    ["year", "年份"], ["segment_id", "路段"],
+    [(r) => r.value == null ? "—" : `${r.metric || ""} ${fmt(r.value)}`, "实测值"],
+    [(r) => status(r.quality_blocked ? "quality_blocked_excluded" : r.state), "状态"],
+    [trace, "原格核验"],
+  ], "measured-table"));
+}
+
+export function groupedColumns(groupBy) {
+  const labels = {
+    route: "路线", section: "管理区段", direction: "方向", lane: "车道", year: "年份",
+    segment_id: "路段", state: "状态", metric: "指标", score_version: "评分口径",
+  };
+  const keys = [...new Set([...groupBy, "metric", "score_version"])];
+  const columns = keys.map((key) => [(row) => status(row[key]), labels[key] || key]);
+  const counts = (row) => Object.entries(row.state_counts || {})
+    .map(([key, n]) => `${status(key)} ${fmt(n)}`).join(" · ");
+  return [
+    ...columns, ["count", "有效数"], ["total", "总数"], ["missing", "缺测数"],
+    [(r) => fmt(r.mean, 4), "均值"], [(r) => fmt(r.min), "最小值"], [(r) => fmt(r.max), "最大值"],
+    [counts, "状态分布"],
+  ];
+}
+
+function renderInventory(root, snapshot, api) {
+  const inventory = findArtifact(snapshot, "inventory");
+  const measured = findArtifact(snapshot, "measured_query");
+  const trace = findArtifact(snapshot, "cell_trace");
+  const focus = snapshot.focusArtifactId;
+  const sourceFirst = inventory && (!measured || focus === inventory.artifact_id);
+  const m = metrics(sourceFirst ? inventory : measured || inventory);
+  const counts = m.state_counts || {};
+  root.append(heading("实测覆盖与原格核验", "按检测年份和原始粒度核对。空项、实测零和质量隔离分别统计。"));
+  if (m.record_count != null) {
+    root.append(kpis([
+      ["记录总数", fmt(m.record_count)], ["已观测", fmt(counts.observed)], ["实测零", fmt(counts.observed_zero)],
+      ["未检测", fmt(counts.missing_not_tested)], ["未提供", fmt(counts.not_provided)], ["冲突", fmt(counts.conflict)],
+      ["质量隔离", fmt(counts.quality_blocked_excluded)], ["排除非沥青", fmt(counts.non_asphalt_excluded)],
+      m.total_segments != null ? ["路段总数", fmt(m.total_segments)] : ["有效均值", fmt(m.mean)],
+    ]));
+  }
+  if (trace) {
+    root.append(el("h3", "原格核验结果"));
+    for (const row of trace.l2_preview) root.append(traceResult({ rows: [row] }));
+    if (focus === trace.artifact_id) return;
+  }
+  function files() {
+    root.append(el("h3", "源文件与工作表"));
+    paged(root, inventory, api, (host, rows) => {
+      host.append(table(rows, [["file", "源文件"], ["sheet", "工作表"], ["rows", "记录数"]]));
+    });
+  }
+  if (sourceFirst) files();
+  if (measured) {
+    const groups = metrics(measured).group_by || [];
+    if (groups.length) {
+      root.append(el("h3", "实测分组统计"), el("p", "按指标和评分口径分别汇总，有效数包含实测零。", "muted"));
+      paged(root, measured, api, (host, rows) => host.append(table(rows, groupedColumns(groups))),
+        { sort: [["count", "有效数"], ["mean", "均值"], ["min", "最小值"], ["max", "最大值"]] });
+    } else {
+      root.append(el("h3", "实测明细"));
+      paged(root, measured, api, (host, rows) => renderMeasuredRows(host, rows, measured.artifact_id, api),
+        { sort: [["value", "指标"], ["year", "年份"]] });
+    }
+  }
+  if (!sourceFirst && inventory) files();
+  if (!inventory && !measured && !trace) root.append(notice("本轮尚无实测成果。"));
+}
+
+function renderNormative(root, snapshot) {
+  const results = turnArtifacts(selectedTurn(snapshot))
+    .filter((r) => ["normative_refs", "project_documents"].includes(r.artifact_kind));
+  root.append(heading("规范条款与项目资料", "逐条查看已核验的原文锚点、表注和关联条款。"));
+  let count = 0;
+  for (const artifact of focusedFirst(results, snapshot.focusArtifactId)) {
+    for (const row of artifact.l2_preview || []) {
+      count += 1;
+      const box = el("article", null, "clause-card");
+      if (artifact.artifact_kind === "project_documents") {
+        box.append(badge("非规范资料", "warn"), el("h3", row.filename || row.doc_id || "项目资料"));
+        box.append(el("p", `资料可用年 ${row.available_year ?? "待核"}`, "muted"));
+        box.append(el("p", row.local_locator || row.source_locator || row.locator, "source-line"));
+        if (row.text) box.append(el("p", row.text, "clause-text"));
+      } else {
+        box.append(el("h3", [row.standard_code || row.standard, row.clause_number].map(unwrapUntrusted).join("  ")));
+        box.append(badge(row.anchor_verified ? "原文已核验 · anchor_verified" : "原文锚点待核", row.anchor_verified ? "" : "warn"));
+        if (row.clause_title) box.append(el("h4", row.clause_title));
+        box.append(el("p", row.verbatim_text || row.text || row.excerpt || "无可展示原文", "clause-text"));
+        if (row.source_locator) box.append(el("p", row.source_locator, "source-line"));
+        (row.table_footnotes || []).forEach((note, i) => {
+          const foot = el("aside", null, "footnote");
+          foot.append(el("strong", `表注 ${i + 1}`), el("p", note));
+          if (row.footnote_locators?.[i]) foot.append(el("small", row.footnote_locators[i]));
+          box.append(foot);
+        });
+        for (const loc of (row.footnote_locators || []).slice(row.table_footnotes?.length || 0)) {
+          box.append(el("p", loc, "source-line"));
+        }
+        if (row.matched_rules?.length) {
+          const rules = row.matched_rules.map((r) => el("p",
+            [r.rule_id || r.source_clause_id, r.treatment_id, r.summary || r.rule_type].filter(Boolean).join(" · ") || r));
+          box.append(details(`匹配规则 ${rules.length} 条`, ...rules));
+        }
+        if (row.related_edges?.length) {
+          box.append(details(`关联条款 ${row.related_edges.length} 条`,
+            table(row.related_edges, [["relation_type", "关系"], ["to_id", "关联对象"]])));
+        }
+      }
+      root.append(box);
+    }
+  }
+  if (!count) root.append(notice("本轮没有匹配的条款或项目资料。"));
+}
+
+function renderCases(root, snapshot) {
+  const artifact = findArtifact(snapshot, "historical_cases");
+  const m = metrics(artifact);
+  const pre = m.pre_pci_quantiles || {};
+  root.append(heading("历史工程案例", "统计覆盖整个匹配队列。下方仅展示返回的代表案例。"));
+  root.append(notice("非因果观测　养护前后的变化仅供描述，历史采用记录不能证明工法适用。"));
+  if (!artifact) return root.append(notice("本轮未返回历史案例。"));
+  root.append(kpis([
+    ["队列样本", fmt(m.cohort_total)], ["走廊案例", fmt(m.parent_corridor_count)],
+    ["单元子案例", fmt(m.unit_subcase_count)], ["前测 PCI 中位数", fmt(pre.p50),
+      `P25 / P75　${fmt(pre.p25)} / ${fmt(pre.p75)}`],
+    ["观测 ΔPCI 中位数", fmt(m.observed_pci_delta_quantiles?.p50)],
+    ["右删失率", numeric(m.right_censored_ratio) ? `${fmt(m.right_censored_ratio * 100, 1)}%` : "待核"],
+  ]));
+  (artifact.l2_preview || []).forEach((row, i) => {
+    const box = el("article", null, "case-card");
+    box.append(el("h3", `代表案例 ${String(i + 1).padStart(2, "0")}`), badge(`质量等级 ${row.case_quality_grade || "待核"}`));
+    box.append(el("p", `${unwrapUntrusted(row.treatment_id) || "工法待核"}　前测 PCI ${fmt(row.pre_pci_standard ?? row.pre_pci_band)}`));
+    box.append(el("p", `养护后评价年份 ${row.after_eval_year ?? "待核"}　观测 ΔPCI ${fmt(row.observed_pci_delta)}`));
+    if (row.summary_text) box.append(details("查看案例摘要", el("p", row.summary_text, "clause-text")));
+    box.append(el("small", row.case_id, "muted"));
+    root.append(box);
+  });
+  if (!artifact.l2_rows) root.append(notice("本次筛选未返回代表案例。"));
+}
+
+function levels(data) {
+  const strip = el("div", null, "level-strip");
+  for (const level of ["L1", "L2", "L3"]) {
+    if (data[level]) strip.append(badge(`${level}　${status(data[level])}`, level === "L1" ? "" : "warn"));
+  }
+  return strip;
+}
+
+function location(row) {
+  return [row.route || row.route_id, row.section, status(row.direction), row.lane && `${row.lane} 车道`]
+    .filter(Boolean).map(unwrapUntrusted).join(" / ");
+}
+
+function renderScreening(root, snapshot, api) {
+  const readiness = findArtifact(snapshot, "readiness");
+  const screening = findArtifact(snapshot, "screening");
+  root.append(heading("分层筛查与补测", "L1 网级初筛　L2 项目核验　L3 施工设计"));
+  if (readiness) {
+    const m = metrics(readiness);
+    root.append(levels(m.levels || {}), kpis([
+      ["路段", fmt(m.total_segments)], ["有基期路段", fmt(m.baseline_segments)], ["同址相邻年配对", fmt(m.adjacent_pairs)],
+    ]));
+    if (m.missing?.length) root.append(notice(`计价待补　${list(m.missing)}`));
+    if (!screening || readiness.artifact_id === snapshot.focusArtifactId) {
+      return paged(root, readiness, api, (host, rows) => host.append(table(rows, [
+        [location, "位置"], ["segment_id", "路段"], ["adjacent_pairs", "配对数"],
+        [(r) => r.baseline_available ? "可用" : status(r.reason), "基期"],
+      ])));
+    }
+  }
+  const artifact = screening;
+  if (!artifact) return root.append(notice("本轮未产生工法筛查明细。"));
+  const m = metrics(artifact);
+  const triage = m.triage || {};
+  root.append(kpis([
+    ["候选路段", fmt(m.candidate_count)], ["预防养护候选", fmt(triage.preventive_candidate)],
+    ["修复复核队列", fmt(triage.rehab_review_queue)], ["常规监测", fmt(triage.routine_monitoring)],
+    ["低 PCI 复查", fmt(triage.fallback_low_pci_inspection_queue)], ["基期待核", fmt(triage.verify_baseline)],
+    ["补测预算", money(m.voi_budget_yuan)], ["已分配", money(m.spent_yuan)], ["VoI 目标值", fmt(m.voi_objective, 4)],
+  ]));
+  if (artifact.selected_packages?.length) {
+    const packages = artifact.selected_packages;
+    root.append(details(`入选补测包 ${packages.length} / ${artifact.selected_package_count}`, table(packages, [
+      ["segment_id", "路段"], ["package_id", "补测包"], [(r) => money(r.unit_cost_yuan), "单次费用"],
+      [(r) => r.first_on_route ? money(r.mobilisation_cost_yuan) : "—", "首次进场费"],
+      [(r) => list(r.fields), "核验字段"],
+    ])));
+  }
+  root.append(el("h3", "路段与工法"));
+  paged(root, artifact, api, (host, rows) => {
+    const ranking = [];
+    rows.forEach((row, i) => {
+      const group = details(`${location(row) || row.segment_id} · ${status(row.L1) || "待核"}`);
+      group.open = i === 0;
+      group.append(el("p", row.segment_id, "source-line"), levels(row));
+      group.append(el("p", `候选状态　${status(row.candidate_state) ?? "待核"}`, "muted"));
+      if (row.missing_indicators?.length) group.append(notice(`缺项　${list(row.missing_indicators)}`));
+      if (row.conflicting_indicators?.length) group.append(notice(`冲突　${list(row.conflicting_indicators)}`));
+      if (row.treatments?.length) {
+        group.append(table(row.treatments, [
+          ["treatment_id", "工法"], ["region", "适用性"],
+          [(t) => `[${fmt(t.Bel, 3)}, ${fmt(t.Pl, 3)}]`, "[Bel, Pl]"],
+          [(t) => list(t.min_verification_set), "L2 必核项"],
+        ]));
+      }
+      for (const pack of row.selected_packages || []) {
+        group.append(badge(`入选　${pack.package_id}　${money(pack.unit_cost_yuan)}`));
+      }
+      (row.voi_ranking || []).forEach((item, index) => {
+        ranking.push({ segment: row.segment_id, rank: index + 1, ...item });
+      });
+      host.append(group);
+    });
+    if (ranking.length) {
+      host.append(el("h3", "本页逐段补测优先级"), table(ranking, [
+        ["segment", "路段"], ["rank", "段内顺序"], ["package", "补测包"], [(r) => fmt(r.objective, 4), "VoI 目标值"],
+      ]));
+    }
+  });
+}
+
+// One entry per segment and year. Missing scores are never coerced to zero.
+export function forecastSeries(rows) {
+  const years = new Map();
+  const individual = [];
+  for (const row of rows) {
+    const points = new Map();
+    for (const p of Array.isArray(row.yearly) ? row.yearly : []) {
+      if (!Number.isInteger(p?.year) || !numeric(p.pci)) continue;
+      points.set(p.year, p);
+    }
+    if (!points.size) continue;
+    const series = [...points.values()].sort((a, b) => a.year - b.year);
+    individual.push({ segment: row.segment_id, points: series });
+    for (const p of series) {
+      if (!years.has(p.year)) years.set(p.year, { sum: 0, n: 0, lower: [], upper: [] });
+      const group = years.get(p.year);
+      group.n += 1;
+      group.sum += p.pci;
+      if (numeric(p.pci_min) && numeric(p.pci_max) && p.pci_min <= p.pci_max) {
+        group.lower.push(p.pci_min);
+        group.upper.push(p.pci_max);
+      }
+    }
+  }
+  const mean = [];
+  const bounds = [];
+  for (const year of [...years.keys()].sort((a, b) => a - b)) {
+    const { sum, n, lower, upper } = years.get(year);
+    mean.push({ year, pci: sum / n, n });
+    if (lower.length) bounds.push({ year, lower: Math.min(...lower), upper: Math.max(...upper) });
+  }
+  return { individual, mean, bounds };
+}
+
+function contiguous(points) {
+  const groups = [];
+  for (const point of points) {
+    if (groups.at(-1)?.at(-1)?.year !== point.year - 1) groups.push([]);
+    groups.at(-1).push(point);
+  }
+  return groups;
+}
+
+function svgNode(name, attrs, text) {
+  const item = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attrs)) item.setAttribute(key, value);
+  if (text != null) item.textContent = text;
+  return item;
+}
+
+function buildForecastChart({ individual, mean, bounds }) {
+  const figure = el("figure", null, "forecast-figure");
+  const svg = svgNode("svg", {
+    viewBox: "0 0 580 264", class: "svg-chart", role: "img", "aria-label": "本页各年 PCI 预测均值与逐段曲线",
+  });
+  const years = mean.map((p) => p.year);
+  const start = years[0];
+  const end = years.at(-1);
+  const scores = individual.flatMap((r) => r.points.map((p) => p.pci)).concat(bounds.flatMap((b) => [b.lower, b.upper]));
+  const minimum = Math.floor(Math.min(...scores) / 5) * 5;
+  const maximum = Math.ceil(Math.max(...scores) / 5) * 5;
+  const low = Math.max(0, Math.min(minimum, maximum - 10));
+  const high = Math.max(maximum, low + 10);
+  const x = (year) => start === end ? 305 : 53 + 493 * (year - start) / (end - start);
+  const y = (pci) => 215 - 175 * (pci - low) / (high - low);
+  const path = (points, key, command = "M") => points.map((p, i) =>
+    `${i ? "L" : command}${x(p.year).toFixed(2)} ${y(p[key]).toFixed(2)}`).join(" ");
+  svg.append(svgNode("text", { x: 12, y: 19 }, "PCI"));
+  for (let i = 0; i <= 4; i += 1) {
+    const pci = low + i * (high - low) / 4;
+    svg.append(svgNode("line", { x1: 53, x2: 546, y1: y(pci), y2: y(pci), stroke: "#dce8e2" }));
+    svg.append(svgNode("text", { x: 44, y: y(pci) + 4, "text-anchor": "end" }, fmt(pci)));
+  }
+  for (const year of years) {
+    svg.append(svgNode("text", { x: x(year), y: 242, "text-anchor": "middle" }, year));
+  }
+  for (const group of contiguous(bounds)) {
+    if (group.length === 1) {
+      const p = group[0];
+      svg.append(svgNode("line", { x1: x(p.year), x2: x(p.year), y1: y(p.lower), y2: y(p.upper),
+        stroke: "#9acdbb", "stroke-width": 6 }));
+    } else {
+      const d = `${path(group, "upper")} ${path([...group].reverse(), "lower", "L")} Z`;
+      svg.append(svgNode("path", { d, fill: "#d1eae1", "fill-opacity": .7, class: "forecast-envelope" }));
+    }
+  }
+  function plot(points, color, width, name) {
+    for (const group of contiguous(points)) {
+      const line = svgNode("path", { d: path(group, "pci"), fill: "none", stroke: color, "stroke-width": width });
+      line.append(svgNode("title", {}, name));
+      svg.append(line);
+      for (const p of group) {
+        const marker = svgNode("circle", { cx: x(p.year), cy: y(p.pci), r: width + .7, fill: color });
+        marker.append(svgNode("title", {}, `${name}　${p.year} 年　PCI ${fmt(p.pci)}`));
+        svg.append(marker);
+      }
+    }
+  }
+  const colors = ["#569583", "#ce8846", "#638ab0", "#9772a0"];
+  individual.slice(0, 4).forEach((series, i) => plot(series.points, colors[i], 1.5, series.segment || `路段 ${i + 1}`));
+  plot(mean, "#075c4d", 3.2, "均值");
+  const caption = el("figcaption", null, "chart-key");
+  caption.append(el("strong", `本页 ${individual.length} 个可预测路段的逐年均值`));
+  caption.append(el("span", `细线为前 ${Math.min(4, individual.length)} 段${bounds.length ? "，阴影为可用上下界的外包络" : ""}。`));
+  figure.append(caption, svg, table(mean, [
+    ["year", "预测年份"], ["n", "有效段数"], [(p) => fmt(p.pci, 3), "平均 PCI"],
+  ]));
+  return figure;
+}
+
+function renderForecast(root, snapshot, api) {
+  const artifact = findArtifact(snapshot, "forecast");
+  const m = metrics(artifact);
+  const title = m.horizon_years ? `${m.horizon_years} 年 PCI 预测` : "PCI 预测";
+  root.append(heading(title, m.availability || "模型预测按起报年截断历史特征。"));
+  if (!artifact) return root.append(notice("本轮没有预测成果。"));
+  root.append(kpis([
+    ["可预测路段", fmt(m.forecastable_segments), `共 ${fmt(m.total_segments)} 段`],
+    ["预测值", fmt(m.valid_values)], ["缺少基期", fmt(m.missing_baseline_segments)],
+  ]));
+  root.append(el("p", `起报年 ${m.as_of_year ?? "待核"}　模型 ${m.decay_model || m.model || "待核"}`, "muted"));
+  const reasons = Object.entries(artifact.missing_reasons || {});
+  if (reasons.length) {
+    root.append(details("未预测路段的原因", ...reasons.map(([reason, count]) =>
+      el("p", `${status(reason)}　${fmt(count)} 段`))));
+  }
+  paged(root, artifact, api, (host, rows) => {
+    const series = forecastSeries(rows);
+    if (series.mean.length) host.append(buildForecastChart(series));
+    else host.append(notice("本页无有效的逐年 PCI 数值，无法绘制曲线。请查看明细中的未算原因。"));
+    const years = series.mean.map((p) => p.year);
+    host.append(el("h3", "逐段年度 PCI"), table(rows, [
+      ["route", "路线"], ["section", "管理区段"], [(r) => status(r.direction), "方向"], ["lane", "车道"],
+      ["segment_id", "路段"], [(r) => fmt(r.baseline_pci), "基期 PCI"],
+      ...years.map((year) => [(r) => fmt(r.yearly?.find((p) => p.year === year)?.pci), String(year)]),
+      [(r) => status(r.reason), "未算原因"],
+    ]));
+  }, { sort: [["baseline_pci", "基期 PCI"]] });
+}
+
+function focusedFirst(items, aid) {
+  return [...items].sort((a, b) => Number(b.artifact_id === aid) - Number(a.artifact_id === aid));
+}
+
+function renderComparison(root, comparison, snapshot) {
+  const references = turnArtifacts(selectedTurn(snapshot));
+  const names = {
+    spend_yuan: "支出（元）", scheduled_sections: "安排区段数", effective_budget_yuan: "有效预算（元）",
+    horizon_years: "年限", demand_count: "需求数", valid_values: "预测值数", candidate_count: "候选数",
+    requested_budget_yuan: "申请预算（元）", selected_area_m2: "入选面积（m²）",
+  };
+  for (const row of comparison.l2_preview || []) {
+    const a = references.find((r) => r.artifact_id === row.baseline);
+    const b = references.find((r) => r.artifact_id === row.alternative);
+    root.append(el("h3", "情景比较与差分敏感度"));
+    const header = el("div", null, "scenario-columns");
+    for (const [title, id, item] of [["基准", row.baseline, a], ["对比", row.alternative, b]]) {
+      const box = el("article", null, "result-card");
+      const m = metrics(item);
+      box.append(el("strong", title), el("p", id, "source-line"));
+      if (m.effective_budget_yuan != null) box.append(el("p", `预算 ${money(m.effective_budget_yuan)}`));
+      if (m.spend_yuan != null) box.append(el("p", `支出 ${money(m.spend_yuan)}`));
+      if (m.scheduled_sections != null) box.append(el("p", `安排 ${fmt(m.scheduled_sections)} 段`));
+      header.append(box);
+    }
+    root.append(header);
+    if (row.note) root.append(notice(row.note));
+    if (row.parameter) root.append(el("p", `变化参数 ${row.parameter}　差值 ${fmt(row.delta_parameter)}`, "muted"));
+    const changes = Object.entries(row.delta || {}).map(([key, delta]) => ({
+      name: names[key] || key, base: fmt(metrics(a)[key]), other: fmt(metrics(b)[key]),
+      delta: fmt(delta, 5), sensitivity: fmt(row.sensitivity?.[key], 8),
+    }));
+    if (changes.length) root.append(table(changes, [
+      ["name", "指标"], ["base", "基准"], ["other", "对比"], ["delta", "差值"], ["sensitivity", "差分敏感度"],
+    ]));
+  }
+}
+
+export function scenarioSummaries(artifact) {
+  const summaries = new Map();
+  for (const entry of metrics(artifact).scenarios || []) {
+    if (entry.scenario) summaries.set(entry.scenario, entry);
+  }
+  const names = [...(artifact.scenario_names || []), ...(artifact.l2_preview || []).map((r) => r.scenario)];
+  for (const name of names) {
+    if (name && !summaries.has(name)) summaries.set(name, { scenario: name });
+  }
+  return [...summaries.values()];
+}
+
+function renderScenarioCards(root, scenarios) {
+  const cards = el("div", null, "scenario-cards");
+  for (const m of scenarios) {
+    const box = el("article", null, "result-card");
+    box.append(el("strong", status(m.scenario)), badge(m.plan_level || "等级待核"));
+    if (m.status) box.append(badge(status(m.status), m.status === "complete" ? "" : "warn"));
+    box.append(kpis([
+      ["有效预算", money(m.effective_budget_yuan ?? m.budget_yuan)],
+      ["计划支出", money(m.spend_yuan)], ["安排区段", fmt(m.scheduled_sections)],
+      ["入选面积", area(m.selected_area_m2 ?? m.scheduled_area_m2)],
+    ]));
+    if (m.demand_count != null) box.append(el("p", `初筛需求 ${fmt(m.demand_count)} 项`));
+    if (m.strategy && m.strategy !== m.scenario) box.append(notice(`实际采用策略为${status(m.strategy)}。`));
+    if (m.memory_conflicts?.length) box.append(notice(`工程前提冲突　${list(m.memory_conflicts)}`));
+    cards.append(box);
+  }
+  root.append(cards);
+}
+
+function renderPlan(root, snapshot, api) {
+  const current = turnArtifacts(selectedTurn(snapshot));
+  const plans = current.filter((r) => ["plan", "scenario_plan"].includes(r.artifact_kind));
+  const comparison = findArtifact(snapshot, "comparison");
+  const focus = snapshot.focusArtifactId;
+  const compareFirst = comparison && focus === comparison.artifact_id;
+  root.append(heading("连续施工方案与情景比较", "网级候选、项目核验和施工设计分层展示。"));
+  root.append(notice("参考单价≠结算价。方案排序须经工程复核。"));
+  if (compareFirst) renderComparison(root, comparison, snapshot);
+  if (!plans.length && !comparison) {
+    return root.append(notice("本轮未产生可查阅的方案或情景差分。"));
+  }
+  for (const art of focusedFirst(plans, focus)) {
+    const m = metrics(art);
+    const rows = art.l2_preview || [];
+    const scenarios = scenarioSummaries(art);
+    let selectedArea = m.selected_area_m2 ?? m.scheduled_area_m2;
+    if (selectedArea == null && rows.length && rows.length === m.scheduled_sections &&
+        rows.length === art.l2_rows && rows.every((r) => numeric(r.area_m2))) {
+      selectedArea = rows.reduce((sum, r) => sum + r.area_m2, 0);
+    }
+    const head = el("div", null, "section-head");
+    head.append(el("h3", plans.length > 1 ? `方案 ${plans.indexOf(art) + 1} · ${art.artifact_id.slice(-6)}` : "方案概览"));
+    head.append(badge(scenarios.length ? `${scenarios.length} 个情景` : m.plan_level || "等级待核"));
+    root.append(head);
+    if (scenarios.length) {
+      renderScenarioCards(root, scenarios);
+    } else {
+      root.append(kpis([
+        ["有效预算", money(m.effective_budget_yuan)], ["计划支出", money(m.spend_yuan)],
+        ["安排区段", fmt(m.scheduled_sections)], ["入选面积", area(selectedArea)],
+        ["执行年限", m.horizon_years == null ? "待核" : `${m.horizon_years} 年`], ["权重方案", m.weight_regime ?? "待核"],
+      ]));
+    }
+    root.append(el("p", [m.model, m.strategy, m.price_basis].filter(Boolean).join(" · "), "muted"));
+    for (const issue of art.issues || []) root.append(notice(issue.message));
+    paged(root, art, api, (host, page) => {
+      host.append(el("h3", "连续施工段与 L2 核验缺口"));
+      const columns = [
+        [(r) => r.route_id ?? r.route, "路线"],
+        [(r) => r.section_id ?? r.construction_section ?? r.section ?? r.segment_id, "区段"],
+        [(r) => r.station_range ?? (r.start_m == null ? null : `${r.start_m}–${r.end_m} m`), "桩号范围"],
+        [(r) => status(r.direction), "方向"], ["lane", "车道"],
+        [(r) => fmt(r.length_m ?? (numeric(r.end_m) && numeric(r.start_m) ? r.end_m - r.start_m : null)), "长度 m"],
+        [(r) => fmt(r.area_m2), "面积 m²"],
+        [(r) => r.treatment_name ?? r.method, "措施"], [(r) => r.primary_treatment_id ?? r.method_id, "工法编码"],
+        [(r) => money(r.total_cost_yuan ?? r.allocated_yuan ?? r.estimate_yuan), "费用"],
+        [(r) => fmt(r.Bel_eff, 4), "Bel_eff"], ["backup_status", "备选状态"],
+        [(r) => r.review ?? r.pending ?? status(r.L2), "复核与缺口"],
+      ];
+      if (scenarios.length) columns.unshift([(r) => status(r.scenario), "情景"]);
+      for (const [field, title] of [["year", "年份"], ["priority_rank", "需求排序"], ["baseline_pci", "基期 PCI"],
+        ["segment_id", "单元"], ["status", "状态"], ["L3", "施工核验"]]) {
+        if (page.some((r) => r[field] != null)) columns.push([field, title]);
+      }
+      host.append(table(page, columns));
+    }, { search: art.l2_rows > 15, scenarios: scenarios.map((m) => m.scenario) });
+  }
+  if (comparison && !compareFirst) renderComparison(root, comparison, snapshot);
+}
+
+function actionForm(box, request, submit, memory = false) {
+  const form = el("form", null, "decision-form");
+  const reviewer = el("input");
+  reviewer.placeholder = "审核人";
+  reviewer.setAttribute("aria-label", "审核人");
+  reviewer.required = true;
+  reviewer.maxLength = 120;
+  reviewer.value = "local_host";
+  const reason = el("input");
+  reason.placeholder = "复核意见（可选）";
+  reason.setAttribute("aria-label", "复核意见");
+  reason.maxLength = 240;
+  form.append(reviewer, reason);
+  const needsInput = request.kind === "request_missing_inputs";
+  let option;
+  if (request.options?.length) {
+    option = el("select");
+    option.append(new Option("请选择确认项", ""));
+    for (const value of request.options) option.append(new Option(value, value));
+  } else if (needsInput) {
+    option = el("input");
+    option.placeholder = "填写缺失输入";
+    option.maxLength = 160;
+  }
+  if (option) {
+    option.setAttribute("aria-label", "补充输入或选择确认项");
+    form.append(option);
+  }
+  const feedback = el("div", null, "form-error");
+  const actions = el("div", null, "action-row");
+  form.addEventListener("submit", (e) => e.preventDefault());
+  async function decide(action) {
+    if (!form.reportValidity()) return;
+    const selected = option?.value.trim() || null;
+    if (option && action !== "reject" && !selected) {
+      feedback.textContent = "请先选择确认项或填写补充输入。";
+      return;
+    }
+    const buttons = [...actions.children];
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      await submit(request.request_id || request.event_id, {
+        action, reviewer: reviewer.value.trim(), reason: reason.value.trim(), option: selected,
+      });
+    } catch (error) {
+      feedback.textContent = error.message;
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  }
+  actions.append(button(needsInput ? "提交补充" : memory ? "确认记忆" : "批准",
+    () => decide(needsInput ? "input" : "approve"), "action-button"));
+  actions.append(button("驳回", () => decide("reject")));
+  form.append(actions, feedback);
+  box.append(form);
+}
+
+function cancelButton(label, run) {
+  const control = button(label, async () => {
+    control.disabled = true;
+    try {
+      await run();
+    } catch (error) {
+      control.disabled = false;
+      control.after(notice(error.message));
+    }
+  });
+  return control;
+}
+
+function renderGovernance(root, snapshot, api) {
+  const memory = snapshot.memory;
+  const pending = snapshot.hitl_requests.filter((r) => !snapshot.read_only && r.status === "pending" && r.current !== false);
+  root.append(heading("人工确认与后台作业", "审核决定记录在本地，提交后立即更新项目状态。"));
+  if (pending.length) root.append(el("h3", `待确认 ${pending.length} 项`));
+  for (const request of pending) {
+    const box = el("article", null, "action-card");
+    box.append(badge("待确认", "warn"), el("h3", request.question));
+    const linked = memory.records.find((r) => r.event_id === request.memory_event_id);
+    if (linked) box.append(el("p", linked.payload?.note || linked.payload));
+    if (request.expires_at) box.append(el("small", `截止 ${new Date(request.expires_at * 1000).toLocaleString("zh-CN")}`, "muted"));
+    actionForm(box, request, api.decideHitl);
+    root.append(box);
+  }
+  const history = snapshot.hitl_requests.filter((r) => !pending.includes(r));
+  if (history.length) root.append(details(`确认记录 ${history.length} 条`, ...history.map((r) =>
+    el("p", [r.question, r.current === false ? "历史版本" : status(r.status), r.reviewer, r.option, r.reason].filter(Boolean).join(" · ")))));
+  if (snapshot.jobs.length) root.append(el("h3", "后台计算"));
+  for (const job of snapshot.jobs) {
+    const box = el("article", null, "result-card");
+    box.append(el("h4", status(job.job_type)), el("p", `${status(job.status)}　${job.progress ?? 0}%`));
+    const progress = el("progress");
+    progress.max = 100;
+    progress.value = job.progress ?? 0;
+    box.append(progress);
+    if (["queued", "running"].includes(job.status)) {
+      box.append(cancelButton("取消作业", () => api.cancelJob(job.job_id)));
+    }
+    if (job.status === "completed" && job.artifact_id) {
+      box.append(button("查看作业成果", () => api.openArtifact(job.turn, job.artifact_id)));
+    }
+    root.append(box);
+  }
+  const header = el("div", null, "section-head");
+  header.append(el("h3", "项目记忆"), badge(memory.knowledge_version));
+  root.append(header);
+  for (const conflict of memory.conflicts) {
+    root.append(notice(`已确认的工程前提存在冲突　${status(conflict.kind)} · ${list(conflict.event_ids)}`));
+  }
+  const newest = [...memory.records].reverse();
+  const focus = findArtifact(snapshot, "project_memory");
+  const eventId = focus?.artifact_id === snapshot.focusArtifactId ? focus?.l2_preview[0]?.event_id : null;
+  for (const item of newest.sort((a, b) => Number(b.event_id === eventId) - Number(a.event_id === eventId))) {
+    const box = el("article", null, "result-card");
+    box.append(el("strong", status(item.kind)), badge(status(item.status), item.status === "proposed" ? "warn" : ""));
+    box.append(el("p", item.payload?.note || item.payload || item.text));
+    box.append(el("small", `${item.knowledge_version} · ${item.event_id}`, "source-line"));
+    if (!snapshot.read_only && item.status === "proposed") {
+      const linked = pending.find((r) => r.memory_event_id === item.event_id);
+      if (linked) box.append(el("p", "请在上方关联确认卡中处理。", "muted"));
+      else actionForm(box, item, api.decideMemory, true);
+    }
+    root.append(box);
+  }
+  if (!memory.records.length) root.append(el("p", "暂无项目记忆。", "muted"));
+  const versions = memory.versions.filter((v) => v !== memory.knowledge_version);
+  if (!snapshot.read_only && (versions.length || memory.records.length)) {
+    const row = el("div", null, "action-row");
+    const select = el("select");
+    select.setAttribute("aria-label", "目标记忆版本");
+    for (const version of versions.reverse()) select.append(new Option(version, version));
+    if (!versions.length) select.append(new Option(memory.knowledge_version, memory.knowledge_version));
+    row.append(select, cancelButton("回滚记忆版本", async () => {
+      if (window.confirm(`确认将整个项目的记忆回滚至 ${select.value}？此次操作将生成新版本。`)) {
+        await api.rollbackMemory(select.value);
+      }
+    }));
+    root.append(row);
+  }
+}
+
+export function matchSpanReceipts(spans, receipts) {
+  // Reserve exact references first, even when an unbound span finishes earlier.
+  const remaining = new Set(receipts.filter((r) => !r.background));
+  const matches = spans.map(() => null);
+  for (const exact of [true, false]) {
+    spans.forEach((step, index) => {
+      const { artifact_id: id, role, tool_name: name } = step.attributes || {};
+      if (role || Boolean(id) !== exact || (!id && !name)) return;
+      const candidates = [...remaining];
+      const receipt = id
+        ? candidates.find((r) => r.artifact_id === id && r.tool_name === name)
+          || candidates.find((r) => r.artifact_id === id)
+        : candidates.find((r) => r.tool_name === name);
+      if (receipt) {
+        matches[index] = receipt;
+        remaining.delete(receipt);
+      }
+    });
+  }
+  return matches;
+}
+
+function renderTrace(root, snapshot, api) {
+  const turn = selectedTurn(snapshot);
+  if (!turn) return;
+  const telemetry = turn.telemetry || {};
+  root.append(heading(`第 ${turn.turn} 轮审校与执行轨迹`, "以下步骤按本轮记录排列，展开可查看工具参数摘要和用量。"));
+  const spans = turn.trace_steps || [];
+  const usage = spans.filter((s) => s.usage).map((s) => s.usage);
+  const tokens = usage.filter((u) => numeric(u.total_tokens));
+  const total = tokens.reduce((n, u) => n + u.total_tokens, 0);
+  root.append(kpis([
+    ["本轮耗时", numeric(telemetry.latency_ms) ? `${fmt(telemetry.latency_ms, 0)} ms` : "未记录"],
+    [tokens.some((u) => u.estimated) ? "估算令牌" : "总令牌", tokens.length ? fmt(total) : "未记录"],
+    ["工具调用", fmt(spans.filter((s) => s.run_type === "tool").length)],
+  ]));
+  if (turn.loaded_skills.length) {
+    root.append(el("h3", "本轮技能"));
+    const strip = el("div", null, "level-strip");
+    for (const skill of turn.loaded_skills) strip.append(badge(skill));
+    root.append(strip);
+  }
+  const reports = focusedFirst(turn.subagent_reports.map((r) => ({ ...r, artifact_id: r.report_artifact_id })),
+    snapshot.focusArtifactId);
+  for (const report of reports) {
+    const verdict = report.review_verdict;
+    const box = el("article", null, "result-card");
+    box.append(el("h3", status(report.role)), badge(verdict?.verdict || status(report.status),
+      verdict && verdict.verdict !== "pass" ? "warn" : ""));
+    if (verdict?.same_family_warning) box.append(el("p", "审校与协调模型同源，仍需人工复核。", "muted"));
+    for (const finding of verdict?.findings || report.findings || []) {
+      box.append(notice(finding.message || finding.description || unwrapUntrusted(finding)));
+    }
+    if (report.missing_evidence?.length) box.append(notice(`待补证据　${list(report.missing_evidence)}`));
+    if (report.verified_facts?.length) {
+      box.append(el("h4", "已核验事实"), table(report.verified_facts, [
+        ["artifact_id", "成果"], ["knowledge_kind", "证据类型"], ["qualifier", "限定"], ["row_count", "行数"],
+      ]));
+    }
+    if (["running", "queued", "pending"].includes(report.status)) {
+      box.append(cancelButton("取消委托", () => api.cancelSubagent(report.subagent_id)));
+    }
+    root.append(box);
+  }
+  if (turn.warnings.length) root.append(details("交付提示", ...turn.warnings.map((w) => el("p", w))));
+  const titles = {
+    "agent_v6.preflight": "输入检查", "agent_v6.llm_call": "模型调用", "agent_v6.tool_call": "工具调用",
+    "agent_v6.delivery_gate": "交付核验",
+  };
+  const timeline = el("ol", null, "timeline");
+  const matches = matchSpanReceipts(spans, turn.receipts);
+  for (const [index, step] of spans.entries()) {
+    const name = step.attributes?.tool_name;
+    const li = el("li");
+    const title = [titles[step.name] || step.name, name, status(step.attributes?.role),
+      numeric(step.latency_ms) ? `${fmt(step.latency_ms, 0)} ms` : ""].filter(Boolean).join(" · ");
+    const payload = { ...step };
+    const r = matches[index];
+    if (r) {
+      payload.receipt = { artifact_id: r.artifact_id, status: r.status, summary: r.summary,
+        metrics: r.metrics, issues: r.issues, error: r.error };
+    }
+    li.append(details(title, el("pre", JSON.stringify(payload, null, 2))));
+    timeline.append(li);
+  }
+  if (timeline.children.length) root.append(el("h3", "执行时间线"), timeline);
+  else root.append(notice("本轮没有可用的步骤遥测。"));
+}
+
+const renderers = {
+  inventory_measured: renderInventory,
+  normative_docs: renderNormative,
+  historical_cases: renderCases,
+  screening_voi: renderScreening,
+  forecast: renderForecast,
+  plan_compare: renderPlan,
+  governance_ops: renderGovernance,
+  review_trace: renderTrace,
+};
+
+export function renderPanel(root, panelId, snapshot, api) {
+  root.replaceChildren();
+  root.scrollTop = 0;
+  if (!snapshot.panels.includes(panelId)) return;
+  const turn = selectedTurn(snapshot);
+  if (!turn) return;
+  const matching = turnArtifacts(turn).filter((r) => r.panel_id === panelId);
+  if (turn.delivery_status === "incomplete") {
+    root.append(notice(`本轮未完成交付。${turn.failure_reason || "请在审校轨迹中查看原因。"}`));
+  }
+  for (const receipt of matching) {
+    const label = sourceLabel(turn, receipt);
+    if (label) root.append(notice(`${artifactLabels[receipt.artifact_kind] || receipt.artifact_kind} · ${label} · ${receipt.artifact_id}`));
+  }
+  if (matching.length > 1) {
+    const picker = el("div", null, "artifact-picker");
+    for (const r of matching) {
+      const control = button(`${artifactLabels[r.artifact_kind] || r.artifact_kind} · ${r.artifact_id.slice(-6)}`,
+        () => api.openArtifact(snapshot.selected_turn, r.artifact_id), "artifact-chip");
+      control.setAttribute("aria-pressed", String(r.artifact_id === snapshot.focusArtifactId));
+      picker.append(control);
+    }
+    root.append(picker);
+  }
+  renderers[panelId](root, snapshot, api);
+}
