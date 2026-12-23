@@ -4,12 +4,13 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
 from threading import Event
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 from urllib.parse import unquote
 import warnings
 from xml.etree import ElementTree
@@ -1903,3 +1904,426 @@ def test_engineering_renderers_show_scenario_filter_grouped_rows_and_empty_turn(
         assert.doesNotMatch(root.text(), /追溯原格|原格核验结果/);
         assert.ok(root.all().some((e) => e.tag === "td" && e.textContent === "0"));
     """)
+
+
+# V6.3 accepts an opaque, project-local upload token at every mapping/confirmation step.
+TABLES = PROJECTS + "/regional/tables"
+FLOW = ("路线编码,路线方向,起点桩号,终点桩号,年份,交通量（自然数）（辆/日）,重车数量（辆/日）,收费站间断面\n"
+        "R01,UP,100,200,2023,2000,250,内部甲乙段\n").encode("utf-8-sig")
+
+
+@pytest.fixture
+def table_project(client):
+    source = ("路线编码,单元编号,路线方向,起点桩号,终点桩号,年份,PCI,路面类型,技术等级\n"
+              "R01,A01,上行,100,200,2023,92,沥青,高速公路\n").encode("utf-8-sig")
+    upload = ok(client.post(PROJECTS + "/upload", files={"file": ("实测.csv", source)}))
+    return ok(client.post(PROJECTS + "/regional/confirm_mapping", json={
+        "staging_token": upload["staging_token"], "mapping": upload["proposal"]["mapping"]}))
+
+
+def stage_flow(client):
+    upload = ok(client.post(TABLES + "/upload", files={"file": ("断面.csv", FLOW)}))
+    assert upload["role"] == "traffic" and not upload["proposal"]["missing_fields"]
+    assert set(upload["roles"]) == {"inspection_append", "section", "structure", "traffic"}
+    assert "heavy_vehicle_veh_per_day" in upload["canonical_fields"]
+    return dict(staging_token=upload["staging_token"], role=upload["role"], mapping=upload["proposal"]["mapping"],
+                unit_hints=upload["proposal"]["unit_hints"], expected_version=upload["data_version"])
+
+
+def test_discard_staged_is_project_local_and_idempotent(client, table_project, tmp_path):
+    other, _ = import_regional(client, xlsx=True)
+    discarded, retained = stage_flow(client), stage_flow(client)
+    token = discarded["staging_token"]
+    folder = tmp_path / "projects/regional/supplemental/staging" / token
+    url = TABLES + "/staging/" + token
+    ok(client.delete(f"{PROJECTS}/{other['project_id']}/tables/staging/{token}"))
+    assert (folder / "content").read_bytes() == FLOW
+    assert ok(client.delete(url))["discarded"]
+    assert not folder.exists()
+    ok(client.delete(url))
+    assert client.post(TABLES + "/confirm", json=discarded).status_code == 404
+    assert ok(client.get(TABLES))["data_version"] == table_project["data_version"]
+    item = ok(client.post(TABLES + "/confirm", json=retained))["item"]
+    ok(client.delete(TABLES + "/staging/" + retained["staging_token"]))
+    assert client.get(TABLES + "/" + item["table_id"]).content == FLOW
+
+
+def test_discard_staged_checks_token_binding_and_links(client, table_project, tmp_path):
+    token = stage_flow(client)["staging_token"]
+    folder = tmp_path / "projects/regional/supplemental/staging" / token
+    url = TABLES + "/staging/"
+    for bad in ["a" * 31, "0" * 33, "A" * 32, "not-a-token", "%2e%2e%2fmetadata.json"]:
+        assert client.delete(url + bad).status_code == 404
+    binding = folder / "binding.json"
+    binding.write_text(json.dumps(json.loads(binding.read_text()) | {"project_id": "other"}))
+    assert client.delete(url + token).status_code == 409
+    outside = tmp_path / "outside"
+    folder.rename(outside)
+    folder.symlink_to(outside, target_is_directory=True)
+    assert client.delete(url + token).status_code == 422
+    assert (outside / "content").read_bytes() == FLOW
+    folder.unlink()
+    outside.rename(folder)
+    binding.rename(tmp_path / "binding.json")
+    binding.symlink_to(tmp_path / "binding.json")
+    assert client.delete(url + token).status_code == 422
+    assert (folder / "content").read_bytes() == FLOW
+
+
+def test_table_staging_prunes_only_expired_token_directories(client, table_project, tmp_path):
+    root = tmp_path / "projects/regional/supplemental/staging"
+    old, fresh = (root / stage_flow(client)["staging_token"] for _ in range(2))
+    unrelated = root / "keep"
+    unrelated.mkdir()
+    regular = root / ("a" * 32)
+    regular.write_text("keep")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "content").write_bytes(FLOW)
+    link = root / ("b" * 32)
+    link.symlink_to(outside, target_is_directory=True)
+    past = time() - 25 * 3600
+    for path in (old, unrelated, regular, outside, link):
+        os.utime(path, (past, past), follow_symlinks=False)
+    recent = time() - 23 * 3600
+    os.utime(fresh, (recent, recent))
+    staged = stage_flow(client)
+    assert not old.exists()
+    assert fresh.is_dir() and unrelated.is_dir() and regular.read_text() == "keep"
+    assert link.is_symlink() and (outside / "content").read_bytes() == FLOW
+    assert ok(client.post(TABLES + "/preview_join", json=staged))["matched_rows"] == 1
+
+
+def test_discard_staged_while_confirm_prepares_prevents_publication(client, table_project, tmp_path, monkeypatch):
+    body = stage_flow(client)
+    entered, release = Event(), Event()
+    join = server_v6.supplemental_tables._join
+
+    def pause(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return join(*args, **kwargs)
+
+    monkeypatch.setattr(server_v6.supplemental_tables, "_join", pause)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        confirm = pool.submit(client.post, TABLES + "/confirm", json=body)
+        try:
+            assert entered.wait(3)
+            ok(pool.submit(client.delete, TABLES + "/staging/" + body["staging_token"]).result(timeout=3))
+        finally:
+            release.set()
+        assert confirm.result(timeout=5).status_code == 404
+    assert ok(client.get(TABLES))["data_version"] == table_project["data_version"]
+    assert not (tmp_path / "projects/regional/supplemental/manifest.json").exists()
+
+
+def test_tables_http_preview_publish_rebuild_download_and_session_versions(client, table_project, tmp_path):
+    root = tmp_path / "projects/regional"
+    before = (root / "units.parquet").read_bytes()
+    old_session = new_session(client, project="regional")
+    empty = ok(client.get(TABLES))
+    assert not empty["items"] and empty["base_sources"][0]["source_sha256"] == table_project["source_sha256"]
+    body = stage_flow(client)
+    assert client.post(TABLES + "/confirm", json=body | {"mapping": {}}).status_code == 422
+    assert client.post(TABLES + "/confirm", json=body | {"expected_version": "old"}).status_code == 409
+    preview = ok(client.post(TABLES + "/preview_join", json=body))
+    assert preview["matched_rows"] == 1 and not preview["audit_counts"]
+    assert preview["data_version"] == table_project["data_version"]
+    assert ok(client.get(TABLES)) == empty and (root / "units.parquet").read_bytes() == before
+    assert not (root / "supplemental/manifest.json").exists()
+    published = ok(client.post(TABLES + "/confirm", json=body))
+    assert str(tmp_path) not in json.dumps(published)
+    entry = published["item"]
+    assert entry["active"] and entry["source_sha256"] == sha256(FLOW).hexdigest()
+    assert published["data_version"] != table_project["data_version"]
+    assert published["project"]["management_version"] == table_project["management_version"]
+    listing = ok(client.get(TABLES))
+    assert listing["items"] == [entry] and listing["summary"]["traffic_matched_rows"] == 1
+    assert listing["summary"]["has_heavy_traffic"] and str(tmp_path) not in json.dumps(listing)
+    assert not (root / "supplemental/staging" / body["staging_token"]).exists()
+    assert client.post(TABLES + "/confirm", json={"staging_token": body["staging_token"]}).status_code == 404
+    assert client.post(f"{BASE}/{old_session}/chat", json={"message": "查询实测"}).status_code == 409
+    current = new_session(client, project="regional")
+    url = TABLES + "/" + entry["table_id"]
+    unchanged = ok(client.post(url + "/active", json={"active": True}))
+    assert unchanged["unchanged"] and unchanged["data_version"] == published["data_version"]
+    assert unchanged["summary"] == listing["summary"] and unchanged["manifest"]["tables"] == listing["items"]
+    card = receipt_of(chat(client, current, "盘点项目实测覆盖和缺测状态")["turn"], "inventory")
+    assert card["metrics"]["supplemental_tables"] == listing["summary"]
+    attachment = client.get(url)
+    assert attachment.content == FLOW and attachment.headers["content-type"] == "application/octet-stream"
+    assert "attachment" in attachment.headers["content-disposition"]
+    assert "断面.csv" in unquote(attachment.headers["content-disposition"])
+    assert attachment.headers["x-content-type-options"] == "nosniff" and attachment.headers["cache-control"] == "no-store"
+    joined = (root / "panel.parquet").read_bytes()
+    off = ok(client.post(url + "/active", json={"active": False}))
+    assert not off["item"]["active"] and not off["summary"]["roles_present"]
+    assert (root / "panel.parquet").read_bytes() == (root / "supplemental/base_panel.parquet").read_bytes() == before
+    assert (root / "units.parquet").read_bytes() == before
+    on = ok(client.post(url + "/active", json={"active": True}))
+    assert on["item"]["active"] and (root / "panel.parquet").read_bytes() == joined
+    assert len({r["data_version"] for r in [table_project, published, off, on]}) == 4
+    assert all(r["project"]["management_version"] == table_project["management_version"] for r in [published, off, on])
+    assert client.post(url + "/active", json={"active": "false"}).status_code == 422
+    duplicate = stage_flow(client)
+    assert client.post(TABLES + "/confirm", json=duplicate).status_code == 409
+
+
+def test_tables_multisheet_http_append_and_trace_after_activation(client, table_project, tmp_path):
+    ok(client.post(TABLES + "/confirm", json=stage_flow(client)))
+    book = Workbook()
+    book.active.title = "封面"
+    for year in (2024, 2025):
+        page = book.create_sheet(f"检测{year}")
+        page.append(["路线编码", "单元编号", "方向", "起点桩号", "终点桩号", "标准PCI", "路面类型"])
+        page.append(["R01", "A01", "上行", 100, 200, 90 - (year - 2024), "沥青"])
+    original = BytesIO()
+    book.save(original)
+    stage = ok(client.post(TABLES + "/upload", files={"file": ("年度汇总.xlsx", original.getvalue())}))
+    profile = stage["proposal"]["profile"]
+    assert stage["role"] == "inspection_append" and profile["sheet_name"] == "检测2024"
+    assert profile["sheet_names"] == ["封面", "检测2024", "检测2025"]
+    token = dict(staging_token=stage["staging_token"])
+    assert client.post(TABLES + "/preview_sheet", json=token | {"sheet_name": "封面"}).status_code == 422
+    sheets = []
+    for name in profile["sheet_names"][1:]:
+        preview = ok(client.post(TABLES + "/preview_sheet", json=token | {"sheet_name": name}))
+        assert preview["proposal"]["profile"]["suggested_year"] == int(name[-4:])
+        assert "pci_standard_t" in preview["canonical_fields"]
+        sheets.append(dict(sheet_name=name, mapping=preview["proposal"]["mapping"]))
+    body = token | dict(role="inspection_append", sheets=sheets)
+    assert ok(client.post(TABLES + "/preview_join", json=body))["panel_rows"] == 3
+    saved = ok(client.post(TABLES + "/confirm", json=body))
+    assert saved["summary"]["appended_source_count"] == 1 and saved["summary"]["traffic_matched_rows"] == 3
+    assert saved["project"]["years"] == [2023, 2024, 2025]
+    item = saved["item"]
+    url = TABLES + "/" + item["table_id"]
+    assert client.get(url).content == original.getvalue()
+    for active, years in [(False, [2023]), (True, [2023, 2024, 2025])]:
+        changed = ok(client.post(url + "/active", json={"active": active}))
+        assert changed["project"]["years"] == years and changed["summary"]["traffic_matched_rows"] == len(years)
+    sid = new_session(client, project="regional")
+    turn = chat(client, sid, "查询2025年实测PCI")["turn"]
+    aid = receipt_of(turn, "measured_query")["artifact_id"]
+    traced = ok(client.post(f"{BASE}/{sid}/artifacts/{aid}/trace_cell", json={"row_index": 0}))
+    cell, = traced["rows"]
+    assert traced["verified"] and cell["cell"] == "F2" and cell["raw_value"] == 89
+    assert "检测2025" in cell["sheet"] and cell["sha256"] == item["source_sha256"]
+    assert not (tmp_path / "state/v6_qwen.sqlite3").exists()
+
+
+@pytest.mark.parametrize("project,status", [(DEFAULT, 422), ("unknown", 404), ("regional", 404)])
+def test_table_endpoints_reject_nonregional_or_trashed_projects(client, table_project, project, status):
+    if project == "regional":
+        ok(client.post(PROJECTS + "/regional/delete", json={"expected_version": table_project["management_version"]}))
+    url = f"{PROJECTS}/{project}/tables"
+    key = url + "/tbl_" + "a"*16
+    token = {"staging_token": "a"*32}
+    for response in (client.get(url), client.get(key), client.post(key + "/active", json={"active": False}),
+                     client.delete(url + "/staging/" + token["staging_token"]),
+                     client.post(url + "/upload", files={"file": ("a.csv", FLOW)}, headers={"content-length": "200000000"}),
+                     *[client.post(url + "/" + endpoint, json=token) for endpoint in ("preview_sheet", "preview_join", "confirm")]):
+        assert response.status_code == status
+        if status == 404:
+            assert response.json()["detail"] == "项目不存在或已移至回收站。"
+
+
+@pytest.mark.parametrize("auth", ["missing", "wrong", "cross-origin"])
+def test_tables_every_write_requires_explicit_token_and_origin(client, table_project, auth):
+    body = stage_flow(client)
+    if auth == "missing":
+        del client.headers["X-V6-Host-Token"]
+    elif auth == "wrong":
+        client.headers["X-V6-Host-Token"] = "wrong"
+    else:
+        client.headers["Origin"] = "https://outside.invalid"
+    for response in (client.post(TABLES + "/upload", files={"file": ("flow.csv", FLOW)}),
+                     client.delete(TABLES + "/staging/" + body["staging_token"]),
+                     client.post(TABLES + "/preview_sheet", json={"staging_token": body["staging_token"]}),
+                     client.post(TABLES + "/preview_join", json=body), client.post(TABLES + "/confirm", json=body),
+                     client.post(TABLES + "/tbl_" + "a"*16 + "/active", json={"active": False})):
+        assert response.status_code == 403
+    assert not ok(client.get(TABLES))["items"]
+
+
+def test_tables_bounded_upload_rejects_paths_and_unreadable_files(client, table_project, monkeypatch, tmp_path):
+    url = TABLES + "/upload"
+    assert client.post(url, json={"file_path": str(tmp_path / "private.csv")}).status_code == 422
+    for name, content in [("a.exe", b"binary"), ("../a.csv", FLOW), ("empty.xlsx", b"")]:
+        rejected = client.post(url, files={"file": (name, content)})
+        assert rejected.status_code == 422 and rejected.json()["detail"] == server_v6.supplemental_tables.FORMAT_ERROR
+    assert "/private/" not in server_v6._safe_error(ValueError(server_v6.supplemental_tables.FORMAT_ERROR + " /private/"))
+    for name in ("a.xlsx", "a.parquet", "a.csv"):
+        assert client.post(url, files={"file": (name, b"not a table")}).status_code == 422
+    monkeypatch.setattr(server_v6, "MAX_MATERIAL_BYTES", 1024)
+    assert client.post(url, files={"file": ("a.csv", b"x"*1025)}).status_code == 413
+
+    async def chunks():
+        yield b"x"*1024
+        yield b"x"
+        pytest.fail("server read past the size boundary")
+
+    async def send():
+        headers = {"content-type": "multipart/form-data; boundary=data", "X-V6-Host-Token": client.headers["X-V6-Host-Token"]}
+        async with AsyncClient(transport=ASGITransport(app=client.app), base_url="http://localhost") as http:
+            return await http.post(url, content=chunks(), headers=headers)
+
+    assert asyncio.run(send()).status_code == 413
+    assert not (tmp_path / "projects/regional/supplemental").exists()
+
+
+@pytest.mark.parametrize("damage,status", [("drift", 409), ("missing", 404), ("symlink", 422)])
+def test_table_original_required_only_for_download_and_reactivation(client, table_project, tmp_path, damage, status):
+    item = ok(client.post(TABLES + "/confirm", json=stage_flow(client)))["item"]
+    url = TABLES + "/" + item["table_id"]
+    archive = tmp_path / "projects/regional/supplemental/originals" / item["source_file"]
+    assert archive.stat().st_mode & 0o777 == 0o444
+    archive.unlink()
+    if damage == "drift":
+        archive.write_bytes(b"wrong")
+    if damage == "symlink":
+        outside = tmp_path / "unrelated.csv"
+        outside.write_bytes(FLOW)
+        archive.symlink_to(outside)
+    assert client.get(url).status_code == status
+    assert client.post(url + "/active", json={"active": True}).status_code == status
+    withdrawn = ok(client.post(url + "/active", json={"active": False}))
+    assert not withdrawn["item"]["active"]
+    repeated = ok(client.post(url + "/active", json={"active": False}))
+    assert repeated["unchanged"] and repeated["data_version"] == withdrawn["data_version"]
+    assert client.post(url + "/active", json={"active": True}).status_code == status
+    listing = ok(client.get(TABLES))
+    assert listing["data_version"] == withdrawn["data_version"] and not listing["items"][0]["active"]
+
+
+def test_tables_tokens_and_keys_cannot_cross_projects_or_follow_links(client, table_project, tmp_path):
+    other, _ = import_regional(client, xlsx=True)
+    other_url = f"{PROJECTS}/{other['project_id']}/tables"
+    body = stage_flow(client)
+    assert client.post(other_url + "/confirm", json={"staging_token": body["staging_token"]}).status_code == 404
+    root = tmp_path / "projects/regional/supplemental"
+    staged = root / "staging" / body["staging_token"] / "content"
+    outside = tmp_path / "private.csv"
+    outside.write_bytes(FLOW)
+    staged.unlink()
+    staged.symlink_to(outside)
+    assert client.post(TABLES + "/confirm", json=body).status_code == 422
+    staged.unlink()
+    staged.write_bytes(FLOW + b"\n")
+    assert client.post(TABLES + "/confirm", json=body).status_code == 409
+    staged.write_bytes(FLOW)
+    item = ok(client.post(TABLES + "/confirm", json=body))["item"]
+    for path, key in [(other_url, item["table_id"]), (TABLES, "tbl_" + "f"*16), (TABLES, "tbl_123"),
+                      (TABLES, "%2e%2e%2fmetadata.json"), (TABLES, "tbl_" + "A"*16)]:
+        assert client.get(path + "/" + key).status_code == 404
+        assert client.post(path + "/" + key + "/active", json={"active": True}).status_code == 404
+    base = root / "base_panel.parquet"
+    saved = base.read_bytes()
+    base.unlink()
+    base.symlink_to(outside)
+    assert client.post(TABLES + "/" + item["table_id"] + "/active", json={"active": False}).status_code == 422
+    assert outside.read_bytes() == FLOW
+    base.unlink()
+    base.write_bytes(saved)
+    root.rename(root.with_name("old"))
+    root.symlink_to(root.with_name("old"), target_is_directory=True)
+    assert client.get(TABLES).status_code == 422
+    assert client.post(TABLES + "/upload", files={"file": ("flow.csv", FLOW)}).status_code == 422
+
+
+@pytest.mark.parametrize("change", ["delete", "delete_and_restore", "parameters"])
+def test_tables_publish_rechecks_project_after_unlocked_join(client, table_project, tmp_path, monkeypatch, change):
+    body = stage_flow(client)
+    root = tmp_path / "projects/regional"
+    before = {f: f.read_bytes() for f in root.rglob("*") if f.is_file()}
+    entered, release = Event(), Event()
+    join = server_v6.supplemental_tables._join
+
+    def pause(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return join(*args, **kwargs)
+
+    monkeypatch.setattr(server_v6.supplemental_tables, "_join", pause)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        confirm = pool.submit(client.post, TABLES + "/confirm", json=body)
+        try:
+            assert entered.wait(3)
+            ok(pool.submit(client.get, PROJECTS).result(timeout=3))
+            if change == "parameters":
+                set_budget(client, "regional", 30000, 90000)
+            else:
+                deleted = ok(client.post(PROJECTS + "/regional/delete",
+                                         json={"expected_version": table_project["management_version"]}))
+                if change == "delete_and_restore":
+                    ok(client.post(PROJECTS + "/regional/restore", json={"expected_version": deleted["management_version"],
+                                                                        "display_name": "立即恢复"}))
+        finally:
+            release.set()
+        response = confirm.result(timeout=5)
+    assert response.status_code == (409 if change == "parameters" else 404)
+    assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()
+            and p.name not in {"management.json", "parameters.json"}} == before
+    if change != "delete":
+        assert ok(client.get(TABLES))["items"] == []
+
+
+@pytest.mark.parametrize("phase", ["list_tables", "_verified_original", "read_table"])
+def test_tables_slow_listing_hashing_and_parsing_leave_projects_readable(client, table_project, monkeypatch, phase):
+    item = ok(client.post(TABLES + "/confirm", json=stage_flow(client)))["item"]
+    module = server_v6.supplemental_tables
+    original, entered, release = getattr(module, phase), Event(), Event()
+
+    def pause(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(module, phase, pause)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        if phase == "read_table":
+            task = pool.submit(client.post, TABLES + "/upload", files={"file": ("second.csv", FLOW)})
+        else:
+            url = TABLES if phase == "list_tables" else TABLES + "/" + item["table_id"]
+            task = pool.submit(client.get, url)
+        try:
+            assert entered.wait(3)
+            ok(pool.submit(client.get, PROJECTS).result(timeout=3))
+        finally:
+            release.set()
+        assert task.result(timeout=5).status_code == 200
+
+
+def test_tables_preserve_saved_parameter_revision_and_do_not_lose_concurrent_confirmation(
+        client, table_project, tmp_path, monkeypatch):
+    from threading import Barrier
+
+    saved = set_budget(client, "regional", 42000, 170000)
+    params = tmp_path / "projects/regional/parameters.json"
+    before = params.read_bytes()
+    flow = stage_flow(client)
+    upload = ok(client.post(TABLES + "/upload", files={"file": (
+        "路段.csv", "路线编码,起点桩号,终点桩号,通车时间\nR01,100,200,2019\n".encode())}))
+    section = dict(staging_token=upload["staging_token"], role="section", expected_version=upload["data_version"])
+    barrier = Barrier(2)
+    join = server_v6.supplemental_tables._join
+
+    def concurrent(*args, **kwargs):
+        result = join(*args, **kwargs)
+        barrier.wait(timeout=8)
+        return result
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as pool:
+        patch.setattr(server_v6.supplemental_tables, "_join", concurrent)
+        jobs = [pool.submit(client.post, TABLES + "/confirm", json=body) for body in [flow, section]]
+        responses = [j.result(timeout=12) for j in jobs]
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    published = next(r.json() for r in responses if r.status_code == 200)
+    current = ok(client.get(PROJECTS + "/regional/parameters"))
+    assert saved["parameter_version"] != current["expected_version"] == published["project"]["parameter_version"]
+    assert current["parameters"] == saved["parameters"] and params.read_bytes() == before
+    assert len(ok(client.get(TABLES))["items"]) == 1
+    retry = [flow, section][next(i for i, r in enumerate(responses) if r.status_code == 409)]
+    result = ok(client.post(TABLES + "/confirm", json=retry | {"expected_version": published["data_version"]}))
+    assert set(result["summary"]["roles_present"]) == {"traffic", "section"}
+    assert result["project"]["management_version"] == table_project["management_version"]

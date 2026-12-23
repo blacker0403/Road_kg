@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from hashlib import file_digest
 import json
+from math import isfinite
 from pathlib import Path
 import re
 import sqlite3
@@ -25,8 +26,9 @@ from ..agent_s03.fields import identity
 from ..agent_s03.store import Store, snapshot
 from ..agent_v5 import MOUNT, ROAD, ROOT, mounted_database
 from ..agent_v5.workspace_manager import WorkspaceManager, json_value, records, select_rows
+from . import supplemental_tables
 from .guardrails import untrusted_source
-from .schemas import ProjectParametersSummary, canonical_treatment_ids
+from .schemas import ProjectParametersSummary, SupplementalTablesSummary, canonical_treatment_ids
 
 _LOCATION = ("route", "section", "direction", "lane", "start_m", "end_m")
 _FIELDS = {"PCI": "pci_standard_t", **{k: k.lower() + "_t" for k in ("PQI", "RQI", "RDI", "SRI", "PBI", "PWI")},
@@ -270,7 +272,7 @@ class DomainAdapter:
             self.latest_year = max(f["year"] for f in self.data["facts"])
         elif backend == "workspace":
             self.manager = source if isinstance(source, WorkspaceManager) else WorkspaceManager(source)
-            self.meta = self.manager.get_project(project_id)
+            self.meta = self._workspace_meta()
             if not self.meta.years or data_version is not None and data_version != self.meta.data_version:
                 raise ValueError("项目无实测版本或版本不匹配")
             self.data_version = self.meta.data_version
@@ -289,9 +291,22 @@ class DomainAdapter:
         if Path(path).expanduser().resolve().is_relative_to(root.resolve()):
             raise ValueError("会话和导出目录必须独立于原始项目")
 
+    def _workspace_meta(self):
+        if self.project_id == ROAD:
+            return self.manager.get_project(self.project_id)
+        with supplemental_tables.publish_lock():
+            return self.manager.get_project(self.project_id)
+
+    @contextmanager
+    def _regional_read(self):
+        """Validate the binding inside the same critical section as the dependent file reads."""
+        with supplemental_tables.publish_lock():
+            self._check_binding()
+            yield
+
     def _check_binding(self):
         if self.manager:
-            current = self.manager.get_project(self.project_id)
+            current = self._workspace_meta()
             if (current.data_version, current.parameter_version) != (self.data_version, self.meta.parameter_version):
                 raise ValueError("项目或参数版本已变化，请新建会话")
 
@@ -301,38 +316,50 @@ class DomainAdapter:
             with self.store.transaction() as db:
                 latest, = db.execute("SELECT max(version) FROM versions WHERE project=?", (self.project_id,)).fetchone()
             return str(latest), self.parameter_version
-        current = self.manager.get_project(self.project_id)
+        current = self._workspace_meta()
         return current.data_version, current.parameter_version or "not_provided"
 
-    def _records(self, scope):
+    def _regional_observations(self):
+        with self._regional_read():
+            frame = self.manager.units(self.project_id, history=True)
+            sources = supplemental_tables.read_manifest(self.manager, self.meta)["base_sources"]
+            missing = {}
+            issues = self.manager.project_dir(self.project_id) / "import_issues.jsonl"
+            if self.meta.import_issues and issues.is_file() and not issues.is_symlink():
+                with issues.open() as stream:
+                    for line in stream:
+                        item = json.loads(line)
+                        missing[item["source_locator"], item["field"], str(item.get("as_of_year"))] = item.get("original_value")
+        mapped = {key: set(mapping.values()) for key, mapping in supplemental_tables.source_mappings(sources).items()}
+        return frame, mapped, missing
+
+    def _records(self, scope, *, trace=False):
         metric = scope.get("metric", "PCI")
         if self.store:
             candidates = _target_details(self.data["facts"], metric, scope.get("as_of_year"))
             return [row for row in candidates if _matches(row, scope)]
         if self.project_id == ROAD:
             frame = _mounted_frame(metric, self.mount.database) if self.mount else _mounted_frame(metric)
+            mapped, missing = {}, {}
         else:
-            frame = self.manager.units(self.project_id, history=True)
+            frame, mapped, missing = self._regional_observations()
         frame = select_rows(frame, [scope["route"]] if scope.get("route") else None,
                             [scope["segment_id"]] if scope.get("segment_id") else None)
         if scope.get("as_of_year"):
             frame = frame[frame.as_of_year.le(scope["as_of_year"])]
-        missing = {}
-        if self.meta.import_issues:
-            issues = self.manager.project_dir(self.project_id) / "import_issues.jsonl"
-            if issues.is_file() and not issues.is_symlink():
-                with issues.open() as stream:
-                    for line in stream:
-                        item = json.loads(line)
-                        missing[item["source_locator"], item["field"], str(item.get("as_of_year"))] = item.get("original_value")
         result = []
         key = _FIELDS[metric]
         for r in records(frame):
             value = r.get(key)
             state = "observed" if value is not None else "not_provided" if key not in r else "blank"
             if value is None:
-                raw = missing.get((r.get("source_locator"), key, str(r["as_of_year"])))
-                state = _STATES.get(raw, state)
+                filename = r.get("source_file")
+                fields = mapped.get((filename, r.get("source_sheet")), mapped.get((filename, None)))
+                if fields is not None and key not in fields and f"{key}@{r['as_of_year']}" not in fields:
+                    state = "not_provided"
+                else:
+                    raw = missing.get((r.get("source_locator"), key, str(r["as_of_year"])))
+                    state = _STATES.get(raw, state)
             if r.get("pavement_type") == "cement":
                 state, value = "non_asphalt_excluded", None
             elif r.get("conflict"):
@@ -340,12 +367,14 @@ class DomainAdapter:
             sid = r.get("segment_id") or identity(*(r.get(k) for k in (
                 "route_id", "direction_code", "lane_code", "start_m", "end_m")))[:24]
             fid = r.get("inspection_id") or identity(self.data_version, sid, r["as_of_year"], r.get("source_record_id"))
-            row = dict(route=r["route_id"], section=r.get("management_unit") or r.get("region_name"),
+            row = dict(route=r["route_id"], section=supplemental_tables.measured_section(r),
                        direction=r.get("direction_code"), lane=r.get("lane_code"), start_m=r.get("start_m"),
                        end_m=r.get("end_m"), segment_id=sid, year=r["as_of_year"], score_version=None,
                        metric=metric, value=value, state=_state(state, value), fact_id=fid, row_key=fid,
                        source_row=r.get("source_row"), source_id=r.get("source_record_id"))
             row["pavement_type"] = r.get("pavement_type")
+            if trace and self.project_id != ROAD:
+                row.update({k: r.get(k) for k in ("source_file", "source_sheet", "source_locator")})
             if self.project_id == ROAD:
                 row["quality_blocked"] = (fid, row["year"]) in self.blocked
             if _matches(row, scope):
@@ -466,6 +495,7 @@ class DomainAdapter:
     def _inventory(self, rows, scope):
         counts = _state_counts(rows)
         extra = {}
+        summary = SupplementalTablesSummary().model_dump()
         if self.store:
             sheets = [dict(file=s["name"], sheet=s.get("sheet_name") or "CSV", rows=s["rows"],
                            headers=s["columns"], sha256=s["sha256"], selected=s["selected"]) for s in self.data["sheets"]]
@@ -483,15 +513,20 @@ class DomainAdapter:
                      file_sha256 AS sha256,count(*) AS rows FROM source_records
                      GROUP BY ALL ORDER BY file,sheet""").df())
         else:
-            meta = self.meta
-            sheets = [dict(file=meta.source_file, sheet=s.sheet_name if s else meta.overrides.get("sheet_name") or "CSV",
-                           sha256=meta.source_sha256, headers=list(s.mapping if s else meta.mapping)) for s in meta.sheets or [None]]
+            with self._regional_read():
+                sources, summary = supplemental_tables.inventory(self.manager, self.meta, scope, rows)
+            sheets = []
+            for source in sources:
+                for spec in source["sheets"] or [source]:
+                    sheets.append(dict(file=source["filename"], sheet=spec.get("sheet_name") or
+                                       Path(source["filename"]).suffix[1:].upper(), role=source["role"],
+                                       sha256=source["source_sha256"], headers=list(spec["mapping"])))
         for sheet in sheets:
             for key in ("file", "sheet", "headers"):
                 if key in sheet:
                     sheet[key] = untrusted_source(str(sheet[key]), sheet["sha256"], key)
         metrics = dict(data_version=self.data_version, parameter_version=self.parameter_version, as_of_year=scope["as_of_year"],
-                       project_parameters_summary=self._project_parameters_summary(),
+                       project_parameters_summary=self._project_parameters_summary(), supplemental_tables=summary,
                        versions=self.versions, state_counts=dict.fromkeys(_MISSING, 0) | dict(counts),
                        record_count=len(rows), raw_observed_count=_raw_observed(rows),
                        total_segments=len({r["segment_id"] for r in rows}),
@@ -506,7 +541,8 @@ class DomainAdapter:
         params = {}
         if self.meta and self.meta.parameters and not self.mount:
             from ..agent_v5.agentic_v5_3.tools import read_project_parameters
-            params = read_project_parameters(self.project_id, projects_root=self.manager.projects_root).result
+            with self._regional_read():
+                params = read_project_parameters(self.project_id, projects_root=self.manager.projects_root).result
         missing = []
         if not params.get("budget_available") and args.get("budget_yuan") is None:
             missing.append("budget_yuan")
@@ -532,10 +568,11 @@ class DomainAdapter:
     def _forecast(self, series, args, origin, *, progress=None):
         horizon = args.get("horizon_years", 5)
         curves, model, issues = {}, "same_site_mean_annual_loss", []
+        traffic_scenarios = False
         if self.store and args.get("decay_model"):
             raise ValueError("S03 仅支持同址相邻年衰减基线，请省略地区模型参数")
         if self.manager and any(not reason for _, _, reason in series):
-            curves, model = self._workspace_curves(origin, horizon, args)
+            curves, model, traffic_scenarios = self._workspace_curves(origin, horizon, args)
         rows = []
         for r, losses, reason in _with_progress(series, progress):
             yearly = []
@@ -567,11 +604,14 @@ class DomainAdapter:
                        forecastable_segments=sum(len(r["yearly"]) == horizon for r in rows),
                        missing_baseline_segments=reasons["missing_baseline"], valid_values=valid,
                        availability="按检测年截断，资料实际可用时间未知时不假设当年已知")
+        if self.manager and self.project_id != ROAD:
+            metrics["traffic_scenarios"] = traffic_scenarios
         return DomainResult(rows, metrics, "partial" if reasons else "complete", "model_prediction", issues)
 
     def _workspace_curves(self, origin, horizon, args):
         from ..agent_v5.regional_forecast import _fit_lock, _project_paths
         from ..agent_v5.tools_prediction import _validate
+        traffic_scenarios = False
         if self.project_id == ROAD:
             if args.get("decay_model"):
                 raise ValueError("内置路网使用已封存的情景包络，不适用地区衰减模型")
@@ -581,12 +621,13 @@ class DomainAdapter:
             kind = "mounted_ipcw_envelope"
         else:
             kind = args.get("decay_model") or self.meta.parameters.planning.decay_model
-            with _fit_lock:
+            with self._regional_read(), _fit_lock:
                 _, paths, _, support = _project_paths(self.manager.projects_root, self.project_id,
                                                       self.data_version, origin, kind)
             if paths is None:
-                return {}, kind
-            scenario = "medium" if support["traffic_scenarios"] else "baseline"
+                return {}, kind, False
+            traffic_scenarios = support["traffic_scenarios"]
+            scenario = "medium" if traffic_scenarios else "baseline"
             paths = paths[paths.scenario.eq(scenario) & paths.horizon.le(horizon)]
         curves = defaultdict(list)
         for row in paths.sort_values(["segment_id", "target_year"]).itertuples():
@@ -594,7 +635,7 @@ class DomainAdapter:
                 raise ValueError("预测起报年与目标年不符")
             curves[row.segment_id].append(dict(year=row.target_year, pci=row.pci_stabilized_ipcw,
                                               pci_min=row.pci_min, pci_max=row.pci_max))
-        return curves, kind
+        return curves, kind, traffic_scenarios
 
     def _trace(self, args, scope, *, audit_progress=None):
         if "indicator_facts" in args:
@@ -652,7 +693,7 @@ class DomainAdapter:
             except Problem as exc:
                 raise ValueError("原件缺失、摘要变化或原格与发布版本不符") from exc
         else:
-            for r in self._records({"metric": metric}):
+            for r in self._records({"metric": metric}, trace=True):
                 if r["fact_id"] in ids:
                     rows.append(self._workspace_cell(r))
             if len(rows) != len(ids):
@@ -666,6 +707,13 @@ class DomainAdapter:
 
     def _workspace_cell(self, row):
         if self.project_id == ROAD:
+            return self._read_workspace_cell(row)
+        with self._regional_read():
+            return self._read_workspace_cell(row)
+
+    def _read_workspace_cell(self, row):
+        header_row = 1
+        if self.project_id == ROAD:
             with duckdb.connect(str(self.mount.database if self.mount else mounted_database()), read_only=True) as db:
                 name, sheet, digest = db.execute("""SELECT relative_path,sheet_name,file_sha256
                     FROM source_records WHERE source_record_id=?""", [row["source_id"]]).fetchone()
@@ -674,19 +722,29 @@ class DomainAdapter:
             header = row["metric"]
         else:
             folder = self.manager.project_dir(self.project_id)
-            name, digest = self.meta.source_file, self.meta.source_sha256
+            sources = supplemental_tables.read_manifest(self.manager, self.meta)["base_sources"]
+            locator = row.get("source_locator") or ""
+            name = row.get("source_file") or next((s["source_file"] for s in sources if locator.startswith(
+                (s["source_file"] + "#sheet=", s["source_file"] + "!R"))), self.meta.source_file)
+            entry = next((s for s in sources if s["active"] and s["source_file"] == name), None)
+            if entry is None:
+                raise ValueError("检测原件未登记或已停用")
+            digest = entry["source_sha256"]
             if not name or Path(name).name != name:
                 raise ValueError("项目原件名无效")
             path = folder / "originals" / name
-            if not path.exists():
+            if path.parent.is_symlink() or path.is_symlink():
+                raise ValueError("项目原件必须位于项目内")
+            if not path.exists() and entry is sources[0]:
                 path = folder / name
-            frame = self.manager.units(self.project_id, history=True)
-            selected = frame[frame.segment_id.eq(row["segment_id"]) & frame.as_of_year.eq(row["year"])]
-            sheet = json_value(selected.iloc[0].get("source_sheet"))
-            mapping = next((s.mapping for s in self.meta.sheets if s.sheet_name == sheet), self.meta.mapping)
+            sheet = row["source_sheet"]
+            spec = next((s for s in entry["sheets"] if s["sheet_name"] == sheet), entry)
+            mapping = spec["mapping"]
+            header_row = spec.get("header_row", 1)
             key = _FIELDS[row["metric"]]
-            header = next((k for k, v in mapping.items() if v in (key, f"{key}@{row['year']}")), None)
-        source = dict(file=name, sheet=sheet or "CSV", row=row["source_row"], sha256=digest,
+            inverse = {v: k for k, v in mapping.items()}
+            header = inverse.get(f"{key}@{row['year']}", inverse.get(key))
+        source = dict(file=name, sheet=sheet or path.suffix[1:].upper(), row=row["source_row"], sha256=digest,
                       header=header, column=None, cell=None, raw_value=None)
         verified = False
         if (path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(folder.resolve())
@@ -696,22 +754,40 @@ class DomainAdapter:
                     raise ValueError("地区原件摘要与发布记录不符")
             n, headers = row["source_row"], []
             if path.suffix.lower() == ".csv":
-                with path.open(encoding="utf-8-sig", newline="") as stream:
-                    reader = csv.reader(stream)
-                    headers = next(reader)
-                    raw_row = next((line for line in reader if reader.line_num == n), ())
+                for encoding in ("utf-8-sig", "gb18030"):
+                    try:
+                        with path.open(encoding=encoding, newline="") as stream:
+                            reader = csv.reader(stream)
+                            headers = next((line for line in reader if reader.line_num == header_row), [])
+                            raw_row = next((line for line in reader if reader.line_num == n), ())
+                        break
+                    except UnicodeDecodeError:
+                        if encoding == "gb18030":
+                            raise
             elif path.suffix.lower() == ".xlsx":
                 with closing(load_workbook(path, read_only=True, keep_links=False)) as workbook:
                     page = workbook[sheet] if sheet else workbook.active
                     page.reset_dimensions()
-                    headers = list(next(page.values))
+                    headers = list(next(page.iter_rows(min_row=header_row, max_row=header_row, values_only=True), ()))
                     raw_row = next(page.iter_rows(min_row=n, max_row=n, values_only=True), ())
+            elif path.suffix.lower() == ".parquet":
+                frame = pd.read_parquet(path)
+                headers = frame.columns.astype(str).tolist()
+                raw_row = next(frame.iloc[n - 1:n].itertuples(index=False, name=None), ())
             else:
                 raw_row = ()
+            if self.project_id != ROAD and path.suffix.lower() in (".csv", ".xlsx"):
+                headers = supplemental_tables.column_names(headers, len(raw_row))
             if header in headers and len(raw_row) > headers.index(header):
                 index = headers.index(header)
                 col = get_column_letter(index + 1)
                 raw = raw_row[index]
+                if path.suffix.lower() == ".parquet":
+                    raw = json_value(raw)
+                    # Preserve exact decimals and invalid source literals without emitting non-JSON numbers.
+                    if raw is not None and (not isinstance(raw, (str, int, float))
+                                            or isinstance(raw, float) and not isfinite(raw)):
+                        raw = str(raw)
                 source.update(column=col, cell=f"{col}{n}", raw_value=raw)
                 try:
                     verified = row["value"] is not None and float(raw) == row["value"]
@@ -732,7 +808,8 @@ class DomainAdapter:
         matrices = {(m["pavement_type"], g): m["rows"] for m in cfg["matrix"] for g in m["grades"]}
         observations = {}
         if self.meta and self.project_id != ROAD:
-            frame = self.manager.units(self.project_id, history=True, filters=[("as_of_year", "=", origin)])
+            with self._regional_read():
+                frame = self.manager.units(self.project_id, history=True, filters=[("as_of_year", "=", origin)])
             observations = {r["segment_id"]: r for r in records(frame)}
         elif self.store:
             by_site = defaultdict(dict)
@@ -868,9 +945,10 @@ class DomainAdapter:
 
             # build() is the unsaved preview engine. Its public V5 wrapper drops the demand rows.
             try:
-                data, demands = build(ScopedWorkspace(self.manager.projects_root), self.meta, horizon,
-                                      scope.get("route"), investment_yuan=budget, strategy=args.get("strategy"),
-                                      metric=requested_metric if requested_metric in {"PQI", "MQI"} else None)
+                with self._regional_read():
+                    data, demands = build(ScopedWorkspace(self.manager.projects_root), self.meta, horizon,
+                                          scope.get("route"), investment_yuan=budget, strategy=args.get("strategy"),
+                                          metric=requested_metric if requested_metric in {"PQI", "MQI"} else None)
             except ValueError as exc:
                 gap = untrusted_source(str(exc)[:240], self.data_version, "planning_gap")
             else:

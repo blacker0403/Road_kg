@@ -121,6 +121,22 @@ def canonical_treatment_ids() -> frozenset[str]:
     return frozenset(load_catalog()["treatments"])
 
 
+class SupplementalTablesSummary(Strict):
+    """Public aggregate of regional table joins. Source identifiers stay local."""
+    table_count: int = Field(0, ge=0)
+    active_table_count: int = Field(0, ge=0)
+    appended_source_count: int = Field(0, ge=0)
+    roles_present: list[Literal["traffic", "structure", "section"]] = Field(default_factory=list, max_length=3)
+    traffic_matched_rows: int = Field(0, ge=0)
+    structure_matched_rows: int = Field(0, ge=0)
+    section_matched_rows: int = Field(0, ge=0)
+    conflict_count: int = Field(0, ge=0)
+    ambiguous_count: int = Field(0, ge=0)
+    has_heavy_traffic: bool = False
+    has_asphalt_thickness: bool = False
+    has_service_age: bool = False
+
+
 class ProjectParametersSummary(Strict):
     """Public settings only. Quotes, sources, file names and notes stay in the workspace."""
     configured: bool

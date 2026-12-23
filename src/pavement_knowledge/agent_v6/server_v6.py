@@ -19,6 +19,7 @@ from tempfile import TemporaryDirectory
 from threading import RLock
 from time import time
 from typing import Literal
+from urllib.parse import quote
 from uuid import uuid4
 from weakref import WeakValueDictionary, proxy
 
@@ -33,6 +34,7 @@ from ..agent_v5 import project_management, project_parameters, quality_targets, 
 from ..agent_v5.config_v5 import ROAD
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from ..agent_v5.workspace_manager import WorkspaceManager
+from . import supplemental_tables
 from .artifact_store import ArtifactStore, connect, state_path
 from .async_jobs import AsyncJobManager
 from .context_manager import ContextManager
@@ -571,7 +573,8 @@ class _SubagentHistory(SubagentManager):
         return self.list() if _has_table(self.path, "subagent_runs") else []
 
 
-_SAFE_ERROR_ALLOWLIST = frozenset({"请上传非空 PDF、DOCX、TXT、Markdown 或图片文件。"})
+_SAFE_ERROR_ALLOWLIST = frozenset({"请上传非空 PDF、DOCX、TXT、Markdown 或图片文件。",
+                                   supplemental_tables.FORMAT_ERROR})
 
 
 def _safe_error(exc):
@@ -935,7 +938,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                                     request.headers.get("host", ""), re.I)
                 or request.url.hostname == "testserver" and client != "testclient"):
             return _headers(JSONResponse({"detail": "仅允许本机访问工作台。"}, status_code=403))
-        if request.method == "POST":
+        if request.method in {"POST", "DELETE"}:
             origin = request.headers.get("origin")
             site = request.headers.get("sec-fetch-site")
             token = request.headers.get("x-v6-host-token", request.cookies.get(HOST_COOKIE, ""))
@@ -1095,6 +1098,83 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             if last_deletion.get(project_id) != deletion_version:
                 raise HTTPException(404, "项目不存在或已移至回收站。")
             return meta
+
+    @contextmanager
+    def table_publication(meta, deletion_version):
+        # Parsing, joins, hashing and Parquet writes are complete before taking this lock.
+        with lock:
+            current = recheck_material_write(meta.project_id, deletion_version)
+            if current.data_version != meta.data_version:
+                raise HTTPException(409, "项目数据版本已变化，请刷新后重新核对。")
+            yield
+
+    @app.get(API + "/projects/{project_id}/tables")
+    def tables(project_id: str):
+        meta = project_meta(regional(project_id))
+        return supplemental_tables.list_tables(manager, meta)
+
+    @app.post(API + "/projects/{project_id}/tables/upload")
+    async def upload_table(project_id: str, request: Request, role: supplemental_tables.Role | None = None):
+        meta, deletion = await run_in_threadpool(begin_material_write, project_id, request)
+        mime = request.headers.get("content-type", "")
+        if mime.partition(";")[0].strip().lower() != "multipart/form-data":
+            raise HTTPException(422, "请选择需要上传的地区表格。")
+        raw = await _read_bounded_body(request, MAX_MATERIAL_BYTES)
+        name, content = await run_in_threadpool(server_uploads.multipart_file, mime, raw)
+        del raw
+        source = supplemental_tables.Source(name, content)
+        return await run_in_threadpool(supplemental_tables.stage_table, manager, meta, source, role,
+                                       publish_guard=partial(table_publication, meta, deletion))
+
+    @app.delete(API + "/projects/{project_id}/tables/staging/{staging_token}")
+    def discard_table_upload(project_id: str, staging_token: str, request: Request):
+        meta, deletion = begin_material_write(project_id, request)
+        discarded = supplemental_tables.discard_staged(manager, meta, staging_token,
+                                                       publish_guard=partial(table_publication, meta, deletion))
+        return {"discarded": discarded}
+
+    @app.post(API + "/projects/{project_id}/tables/preview_sheet")
+    def preview_table_sheet(project_id: str, body: supplemental_tables.TableSheet, request: Request):
+        meta, deletion = begin_material_write(project_id, request)
+        source = supplemental_tables.staged_source(manager, meta, body.staging_token)
+        preview = supplemental_tables.sheet_preview(source, body.role, body.sheet_name)
+        with table_publication(meta, deletion):
+            return preview | dict(staging_token=body.staging_token, data_version=meta.data_version)
+
+    def selected_table(project_id, body, request):
+        meta, deletion = begin_material_write(project_id, request)
+        if body.expected_version is not None and body.expected_version != meta.data_version:
+            raise HTTPException(409, "项目数据版本已变化，请刷新后重新核对。")
+        source = supplemental_tables.staged_source(manager, meta, body.staging_token)
+        options = body.model_dump(exclude={"staging_token", "expected_version"})
+        return meta, deletion, source, options
+
+    @app.post(API + "/projects/{project_id}/tables/preview_join")
+    def preview_table_join(project_id: str, body: supplemental_tables.TableSelection, request: Request):
+        meta, deletion, source, options = selected_table(project_id, body, request)
+        preview = supplemental_tables.preview_join(manager, meta, source, **options)
+        with table_publication(meta, deletion):
+            return preview | dict(data_version=meta.data_version)
+
+    @app.post(API + "/projects/{project_id}/tables/confirm")
+    def confirm_table(project_id: str, body: supplemental_tables.TableSelection, request: Request):
+        meta, deletion, source, options = selected_table(project_id, body, request)
+        return supplemental_tables.commit_table(manager, meta, source, **options, staging_token=body.staging_token,
+                                                 publish_guard=partial(table_publication, meta, deletion))
+
+    @app.get(API + "/projects/{project_id}/tables/{table_id}")
+    def download_table(project_id: str, table_id: str):
+        meta = project_meta(regional(project_id))
+        item, content = supplemental_tables.table_file(manager, meta, table_id)
+        # Serve the exact bytes verified, without reopening a mutable path.
+        disposition = "attachment; filename*=UTF-8''" + quote(item["filename"], safe="")
+        return Response(content, media_type="application/octet-stream", headers={"Content-Disposition": disposition})
+
+    @app.post(API + "/projects/{project_id}/tables/{table_id}/active")
+    def set_table_active(project_id: str, table_id: str, body: MaterialActive, request: Request):
+        meta, deletion = begin_material_write(project_id, request)
+        return supplemental_tables.set_table_active(manager, meta, table_id, body.active,
+                                                    publish_guard=partial(table_publication, meta, deletion))
 
     def verified_material_file(meta, key):
         try:

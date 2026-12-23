@@ -1,6 +1,6 @@
 import { artifactLabels, panelLabels, renderPanel, selectedTurn, sourceLabel, turnArtifacts } from "./artifact_views.js";
 import { renderMarkdown } from "./markdown.js";
-import { openImportDialog, openManageDialog, openMaterialsDialog, openParametersDialog, request, setHostToken } from "./project_dialogs.js";
+import { openImportDialog, openManageDialog, openMaterialsDialog, openParametersDialog, openTablesDialog, request, setHostToken } from "./project_dialogs.js";
 
 const $ = (selector) => document.querySelector(selector);
 let narrow, shell, input;
@@ -74,7 +74,7 @@ function report(error) {
 function setBusy(busy) {
   state.busy = busy;
   const controls = "#new-session, #history-new, #mode-select, #project-select, #session-select, " +
-    "#manage-project, #import-project, #project-parameters, #project-materials";
+    "#manage-project, #import-project, #project-parameters, #project-materials, #project-tables";
   for (const control of document.querySelectorAll(controls)) control.disabled = busy;
   const readOnly = Boolean(state.snapshot?.read_only);
   for (const control of document.querySelectorAll("#send, #quick-toggle, .starter")) {
@@ -665,6 +665,9 @@ function setupEvents() {
       () => exclusive(() => loadProjects(state.projectId, true))).catch(report));
   $("#project-materials").addEventListener("click", () =>
     openMaterialsDialog($("#drawer"), state.projectId).catch(report));
+  $("#project-tables").addEventListener("click", () =>
+    openTablesDialog($("#drawer"), state.projectId,
+      () => exclusive(() => loadProjects(state.projectId, true))).catch(report));
 }
 
 function showRunningDelegations(runs) {

@@ -43,7 +43,7 @@ function selectInput(entries, selected) {
 }
 
 function dialogContent(dialog, title, subtitle) {
-  dialog.classList?.remove("drawer-materials");
+  dialog.classList?.remove("drawer-materials", "drawer-tables");
   const content = dialog.querySelector(`#${dialog.id}-content`);
   const head = node("div", null, "dialog-head");
   const heading = node("h2", title);
@@ -937,4 +937,1360 @@ export async function openMaterialsDialog(dialog, projectId) {
   });
 
   renderMaterials(data.items || [], "");
+}
+
+const TABLE_ACCEPT = ".xlsx,.csv,.parquet";
+const TABLE_MAX_BYTES = 100 * 1024 * 1024;
+const TABLE_ID_RE = /^tbl_[0-9a-f]{16}$/;
+const STAGING_TOKEN_RE = /^[0-9a-f]{32}$/;
+const TABLE_FORMATS_RE = /\.(xlsx|csv|parquet)$/i;
+
+const TABLE_ROLE_LABELS = {
+  inspection: "主检测表",
+  inspection_append: "追加年度检测表",
+  traffic: "路面交通流量表",
+  structure: "路面结构信息表",
+  section: "路段基础信息表",
+};
+
+const TABLE_ROLE_GRANULARITY = {
+  traffic: "收费站断面 / 方向区间",
+  structure: "结构层方向区间",
+  section: "路线区段",
+  inspection_append: "年度检测观测",
+};
+
+const TABLE_SECTION_BLOCKS = [
+  ["", "主段 / 通用"],
+  ["1", "分段一"],
+  ["2", "分段二"],
+  ["3", "分段三"],
+  ["4", "分段四"],
+  ["5", "分段五"],
+];
+
+const TABLE_AUDIT_LABELS = {
+  traffic_value_conflict: "自然交通量冲突（保留实测值）",
+  traffic_heavy_exceeds_measured_natural: "重车数大于实测自然交通量（未覆盖）",
+  traffic_ambiguous_boundary: "交通量桩号边界歧义（未关联）",
+  structure_pavement_type_conflict: "路面类型冲突（保留实测值）",
+  structure_category_conflict: "构造物类别冲突（保留实测值）",
+  structure_thickness_conflict: "结构层厚度校验冲突（未写入厚度）",
+  structure_ambiguous_boundary: "路面结构桩号边界歧义（未关联）",
+  opening_year_after_survey: "通车年份晚于检测年（未计算服役年限）",
+  section_ambiguous_boundary: "路段信息桩号边界歧义（未关联）",
+};
+
+function formatTableCount(value) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString("zh-CN")
+    : "—";
+}
+
+function formatTableYears(years) {
+  if (!Array.isArray(years) || !years.length) return "—";
+  const sorted = [...new Set(years.filter((y) => y != null))].sort((a, b) => Number(a) - Number(b));
+  if (!sorted.length) return "—";
+  return sorted.length > 3 ? `${sorted[0]}–${sorted.at(-1)} 年` : `${sorted.join("、")} 年`;
+}
+
+function formatRatioPercent(value) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? `${(value * 100).toFixed(1)}%`
+    : "—";
+}
+
+function auditCodeLabel(code) {
+  return Object.hasOwn(TABLE_AUDIT_LABELS, code) ? TABLE_AUDIT_LABELS[code] : (code || "未知审计项");
+}
+
+function normalizeFieldOptions(options) {
+  return (options || []).map((opt) => (typeof opt === "string" ? { key: opt, label: opt } : opt));
+}
+
+function makeTableDraft(proposal, role) {
+  const profile = proposal?.profile || {};
+  const mapping = proposal?.mapping || {};
+  const columns = [...new Set([
+    ...(profile.columns || []),
+    ...Object.keys(mapping),
+    ...(proposal?.unmapped_columns || []),
+  ])];
+  const rows = columns.map((column) => {
+    const rawTarget = Object.hasOwn(mapping, column) ? String(mapping[column] || "") : "";
+    const parts = rawTarget.split("@");
+    const key = parts[0] || "";
+    const suffix = parts[1] || "";
+    return {
+      column,
+      key,
+      block: role === "section" ? suffix : "",
+      year: role === "inspection_append" ? suffix : "",
+      unit: proposal?.unit_hints?.[column] || "",
+    };
+  });
+  return {
+    profile,
+    rows,
+    year: profile.suggested_year ?? "",
+    warnings: proposal?.ambiguities || [],
+    missingFields: proposal?.missing_fields || [],
+  };
+}
+
+function buildTableSheetSpec(name, draft, role) {
+  const mapping = Object.create(null);
+  const unit_hints = Object.create(null);
+  const used = new Set();
+  for (const row of draft.rows) {
+    if (!row.key) continue;
+    let target = row.key;
+    if (role === "section" && row.block) {
+      target = `${row.key}@${row.block}`;
+    } else if (role === "inspection_append" && row.year) {
+      const yearText = String(row.year).trim();
+      if (!/^\d{4}$/.test(yearText)) {
+        throw new Error(`请核对「${row.column}」的指标年份（须为四位年份）。`);
+      }
+      target = `${row.key}@${yearText}`;
+    }
+    if (used.has(target)) {
+      throw new Error(`${name || "当前表格"}中存在重复字段映射，请核对「${row.column}」。`);
+    }
+    used.add(target);
+    mapping[row.column] = target;
+    const stakeKeys = role === "inspection_append"
+      ? ["start_m", "end_m", "segment_length_m"]
+      : ["start_m", "end_m"];
+    if (row.unit && stakeKeys.includes(row.key)) {
+      unit_hints[row.column] = row.unit;
+    }
+  }
+  if (!used.size) {
+    throw new Error(`请至少为「${name || "当前表格"}」映射关键字段。`);
+  }
+  const spec = { mapping, unit_hints };
+  if (name) spec.sheet_name = name;
+  if (role === "inspection_append" && !used.has("as_of_year") && ![...used].some((t) => t.includes("@"))) {
+    const yearRaw = String(draft.year ?? "").trim();
+    if (!yearRaw) {
+      throw new Error(`请为「${name || "追加年度检测表"}」填写整表检测年份或映射年份列。`);
+    }
+    if (!/^\d{4}$/.test(yearRaw)) {
+      throw new Error("整表检测年份须为 1900 至 2100 之间的四位整数。");
+    }
+    const yearNum = Number(yearRaw);
+    if (!Number.isInteger(yearNum) || yearNum < 1900 || yearNum > 2100) {
+      throw new Error("整表检测年份须在 1900 至 2100 之间。");
+    }
+    spec.as_of_year = yearNum;
+  }
+  return spec;
+}
+
+function buildTableSelectionPayload(staged, expectedVersion) {
+  const role = staged.role;
+  const includedSheets = [...staged.included].filter((name) => staged.drafts.has(name));
+  if (role === "inspection_append" && includedSheets.length > 1) {
+    const sheets = includedSheets.map((sheetName) => buildTableSheetSpec(sheetName, staged.drafts.get(sheetName), role));
+    return {
+      staging_token: staged.stagingToken,
+      role: "inspection_append",
+      sheets,
+      expected_version: expectedVersion,
+    };
+  }
+  const sheetName = role === "inspection_append" ? includedSheets[0] : staged.activeSheet;
+  if (role === "inspection_append" && !includedSheets.length) {
+    throw new Error("请至少选择一张需要追加的工作表。");
+  }
+  const draft = staged.drafts.get(sheetName);
+  if (!draft) throw new Error("当前工作表草稿不可用，请重新选择工作表。");
+  const spec = buildTableSheetSpec(sheetName, draft, role);
+  const payload = {
+    staging_token: staged.stagingToken,
+    role,
+    mapping: spec.mapping,
+    unit_hints: spec.unit_hints,
+    expected_version: expectedVersion,
+  };
+  if (spec.sheet_name) payload.sheet_name = spec.sheet_name;
+  if (spec.as_of_year != null) payload.metadata_overrides = { as_of_year: spec.as_of_year };
+  return payload;
+}
+
+function renderDefaultTablesNotice(dialog, content) {
+  const panel = node("section", null, "table-readonly-panel");
+  const head = node("div", null, "table-readonly-head");
+  head.append(node("strong", "默认路网多表只读基线"), node("span", "只读示范数据", "badge"));
+  const body = node(
+    "p",
+    "「默认路网」已挂载封存的七条高速公路多表 DuckDB（含历年检测、交通流量、路面结构与路线基础信息），用于保证论文研究基准与历史对照可复现，不支持直接附加或改写外部表格。",
+  );
+  const guide = node(
+    "p",
+    "如需关联路面交通流量表、路面结构信息表、路段基础信息表，或为地区项目追加多年度检测工作簿（.xlsx / .csv / .parquet），请先通过左侧「导入地区数据」创建独立地区项目，或在「当前项目」下拉框切换至已导入的地区项目。",
+  );
+  const chips = node("div", null, "table-format-list");
+  for (const label of [
+    "交通流量因果截断关联",
+    "路面结构与面层厚度",
+    "路段信息与服役年限",
+    "多年度检测表追加",
+    "停用可逆回滚",
+  ]) {
+    chips.append(node("span", label, "material-meta-item"));
+  }
+  panel.append(head, body, guide, chips);
+  const footer = node("div", null, "dialog-actions");
+  footer.append(button("关闭", () => dialog.close()));
+  content.append(panel, footer);
+}
+
+export async function openTablesDialog(dialog, projectId, onDone) {
+  const builtIn = !projectId || projectId === "road_kg_default";
+  if (builtIn) {
+    const content = dialogContent(dialog, "关联结构化附表", "默认路网已内置七条高速公路多表基线，保持只读。");
+    renderDefaultTablesNotice(dialog, content);
+    return;
+  }
+
+  const content = dialogContent(
+    dialog,
+    "关联结构化附表",
+    "为当前地区项目关联交通流量、路面结构、路段基础信息表或追加多年度检测表。所有关联严格遵循实测优先与因果截断原则，且支持随时停用回滚。",
+  );
+  const basePath = `projects/${encodeURIComponent(projectId)}/tables`;
+
+  let staged = null;
+  let previewResult = null;
+  let previewSnapshot = null;
+  let conflictState = null;
+  let wizardBusy = false;
+  let inFlightWrites = 0;
+  let confirmInFlight = false;
+  let listSeq = 0;
+
+  function discardStaged(token) {
+    if (!token || !STAGING_TOKEN_RE.test(token)) return;
+    fetch(`/api/v6/${basePath}/staging/${token}`, {
+      method: "DELETE",
+      headers: { "X-V6-Host-Token": hostToken },
+    }).catch(() => {});
+  }
+
+  function clearStagedAndDiscard() {
+    const token = staged?.stagingToken || null;
+    if (staged) staged.stagingToken = null;
+    staged = null;
+    previewResult = null;
+    previewSnapshot = null;
+    conflictState = null;
+    discardStaged(token);
+  }
+
+  function notifyDone() {
+    return Promise.resolve().then(() => onDone?.()).catch(() => {});
+  }
+
+  function onDialogCancel(event) {
+    if (inFlightWrites > 0) event.preventDefault();
+  }
+
+  dialog.classList?.toggle("drawer-tables", true);
+  dialog.addEventListener("cancel", onDialogCancel);
+  dialog.addEventListener("close", () => {
+    dialog.classList?.remove("drawer-tables");
+    dialog.removeEventListener?.("cancel", onDialogCancel);
+    if (!confirmInFlight) clearStagedAndDiscard();
+  }, { once: true });
+
+  const loading = node("p", "正在读取项目关联表格…", "muted table-loading");
+  content.append(loading);
+
+  let initial;
+  try {
+    initial = await request(basePath);
+  } catch (error) {
+    if (!dialog.open || !loading.isConnected) return;
+    loading.className = "form-error";
+    loading.setAttribute("role", "alert");
+    loading.textContent = error.message || "无法读取项目结构化附表，请稍后重试。";
+    const footer = node("div", null, "dialog-actions");
+    footer.append(button("关闭", () => dialog.close()));
+    content.append(footer);
+    return;
+  }
+  if (!dialog.open || !loading.isConnected) return;
+  loading.remove();
+
+  let rolesMap = { ...TABLE_ROLE_LABELS, ...(initial.roles || {}) };
+  let currentDataVersion = initial.data_version || "";
+  let currentSummary = initial.summary || {};
+  let currentItems = initial.items || [];
+  let currentBaseSources = initial.base_sources || [];
+
+  const roleLabel = (role) => (Object.hasOwn(rolesMap, role) ? rolesMap[role] : (role || "未分类"));
+
+  const host = node("div", null, "table-workbench");
+  const overviewHost = node("section", null, "table-overview-strip");
+  const wizardCard = node("section", null, "table-wizard-card");
+  const registrySection = node("section", null, "table-registry");
+  const footer = node("div", null, "dialog-actions");
+  footer.append(button("关闭", () => dialog.close()));
+  host.append(overviewHost, wizardCard, registrySection);
+  content.append(host, footer);
+
+  // Persistent wizard status banner (e.g., confirmation or conflict version refresh).
+  const wizardHead = node("div", null, "table-section-head");
+  const wizardTitle = node("h3", "新增关联表 / 追加年度检测表");
+  const stepPills = node("div", null, "table-step-pills");
+  const pillStep1 = node("span", "1 上传识别", "table-step-pill");
+  const pillStep2 = node("span", "2 核对映射", "table-step-pill");
+  const pillStep3 = node("span", "3 试关联确认", "table-step-pill");
+  stepPills.append(pillStep1, pillStep2, pillStep3);
+  wizardHead.append(wizardTitle, stepPills);
+
+  const wizardStatus = node("p", "", "table-feedback");
+  wizardStatus.setAttribute("role", "status");
+  const step1Host = node("div", null, "table-step-upload");
+  const step2Host = node("div", null, "table-step-mapping");
+  const step3Host = node("div", null, "table-step-preview");
+  const conflictHost = node("div", null, "table-conflict-host");
+  wizardCard.append(wizardHead, wizardStatus, step1Host, step2Host, conflictHost, step3Host);
+
+  // Registry host containers.
+  const registryHead = node("div", null, "table-registry-head");
+  const registryTitle = node("div", null, "table-title-group");
+  const registryCounts = node("div", null, "material-counts");
+  registryTitle.append(node("h3", "已登记检测原件与关联附表"), registryCounts);
+  registryHead.append(registryTitle);
+  const listError = node("p", "", "form-error");
+  listError.setAttribute("role", "alert");
+  const registryBody = node("div", null, "table-registry-body");
+  registrySection.append(registryHead, listError, registryBody);
+
+  // Step 1 form elements.
+  const uploadForm = node("form", null, "dialog-form table-upload-form");
+  const uploadGrid = node("div", null, "table-upload-grid");
+  const fileInput = node("input", null, "material-file-input");
+  fileInput.type = "file";
+  fileInput.accept = TABLE_ACCEPT;
+  fileInput.required = true;
+  const roleEntries = [
+    ["", "自动识别（推荐）"],
+    ["traffic", roleLabel("traffic")],
+    ["structure", roleLabel("structure")],
+    ["section", roleLabel("section")],
+    ["inspection_append", roleLabel("inspection_append")],
+  ];
+  const preRoleSelect = selectInput(roleEntries, "");
+  uploadGrid.append(field("选择结构化表格（.xlsx / .csv / .parquet）", fileInput), field("表格类型（可选预选）", preRoleSelect));
+  const ruleNote = node(
+    "p",
+    "关联原则：绝不覆盖已有实测指标；交通量严格按因果截断（traffic_year ≤ 检测年）匹配；单文件上限 100 MB。",
+    "table-rule-note",
+  );
+  const uploadError = node("p", "", "form-error");
+  uploadError.setAttribute("role", "alert");
+  const uploadActions = node("div", null, "material-submit-row");
+  const uploadButton = node("button", "上传并识别表头", "action-button");
+  uploadButton.type = "submit";
+  uploadActions.append(uploadButton);
+  uploadForm.append(uploadGrid, ruleNote, uploadError, uploadActions);
+  step1Host.append(uploadForm);
+
+  function syncStepPills() {
+    const step = !staged ? 1 : (previewResult && previewSnapshot) ? 3 : 2;
+    pillStep1.className = `table-step-pill${step === 1 ? " is-active" : " is-done"}`;
+    pillStep2.className = `table-step-pill${step === 2 ? " is-active" : step > 2 ? " is-done" : ""}`;
+    pillStep3.className = `table-step-pill${step === 3 ? " is-active" : ""}`;
+    step1Host.hidden = Boolean(staged);
+    step2Host.hidden = !staged;
+    step3Host.hidden = !staged || !previewResult || !previewSnapshot;
+  }
+
+  function renderOverview() {
+    const s = currentSummary || {};
+    overviewHost.replaceChildren();
+    const head = node("div", null, "table-overview-head");
+    head.append(node("strong", "当前附表关联概览"));
+    const ver = node("span", currentDataVersion ? `数据版本 ${currentDataVersion.slice(0, 8)}` : "数据版本 待核", "badge table-version-badge");
+    if (currentDataVersion) ver.title = currentDataVersion;
+    head.append(ver);
+
+    const grid = node("div", null, "table-overview-grid");
+    const tiles = [
+      ["交通流量匹配", `${formatTableCount(s.traffic_matched_rows ?? 0)} 行`, (s.roles_present || []).includes("traffic") ? "已启用交通表" : "未关联"],
+      ["路面结构匹配", `${formatTableCount(s.structure_matched_rows ?? 0)} 行`, (s.roles_present || []).includes("structure") ? "已启用结构表" : "未关联"],
+      ["路段信息匹配", `${formatTableCount(s.section_matched_rows ?? 0)} 行`, (s.roles_present || []).includes("section") ? "已启用路段表" : "未关联"],
+      ["追加年度检测", `${formatTableCount(s.appended_source_count ?? 0)} 份`, `已启用附表 ${formatTableCount(s.active_table_count ?? 0)} 份`],
+    ];
+    for (const [label, value, sub] of tiles) {
+      const tile = node("div", null, "table-overview-tile");
+      tile.append(node("span", label), node("strong", value), node("small", sub, "muted"));
+      grid.append(tile);
+    }
+
+    const caps = node("div", null, "table-capability-row");
+    const capItems = [
+      ["含重车交通数据", "重车交通数据 · 未关联", Boolean(s.has_heavy_traffic)],
+      ["沥青面层厚度 · 已关联", "沥青面层厚度 · 未关联", Boolean(s.has_asphalt_thickness)],
+      ["服役年限 · 已计算", "服役年限 · 未关联", Boolean(s.has_service_age)],
+    ];
+    for (const [unlockedLabel, lockedLabel, unlocked] of capItems) {
+      caps.append(node("span", unlocked ? unlockedLabel : lockedLabel, unlocked ? "badge table-cap-unlocked" : "badge table-cap-locked"));
+    }
+    if ((s.conflict_count || 0) > 0) {
+      caps.append(node("span", `字段冲突 ${formatTableCount(s.conflict_count)} 条`, "badge warn"));
+    }
+    if ((s.ambiguous_count || 0) > 0) {
+      caps.append(node("span", `边界歧义 ${formatTableCount(s.ambiguous_count)} 条`, "badge warn"));
+    }
+    overviewHost.append(head, grid, caps);
+  }
+
+  function renderConflictBanner() {
+    conflictHost.replaceChildren();
+    if (!conflictState) return;
+    const banner = node("div", null, "table-conflict-banner");
+    banner.setAttribute("role", "alert");
+    const textWrap = node("div", null, "table-conflict-copy");
+    textWrap.append(
+      node("strong", "项目数据版本已更新（409 冲突）"),
+      node("p", conflictState.message || "其他操作已更新当前项目版本。当前已上传文件与字段映射已保留，请刷新版本后重新试关联。"),
+    );
+    const retryBtn = button("刷新版本后重试", async () => {
+      if (retryBtn.disabled) return;
+      retryBtn.disabled = true;
+      retryBtn.textContent = "正在刷新版本…";
+      const ok = await refreshTables();
+      if (!dialog.open || !host.isConnected) return;
+      if (ok) {
+        previewResult = null;
+        previewSnapshot = null;
+        conflictState = null;
+        step3Host.replaceChildren();
+        renderConflictBanner();
+        syncStepPills();
+        wizardStatus.textContent = `已刷新至最新数据版本 ${currentDataVersion.slice(0, 8)}，当前映射已保留，请重新点击「试关联预览」核对后再确认。`;
+      } else {
+        retryBtn.disabled = false;
+        retryBtn.textContent = "刷新版本后重试";
+      }
+    }, "action-button compact");
+    banner.append(textWrap, retryBtn);
+    conflictHost.append(banner);
+  }
+
+  function invalidatePreview() {
+    if (!previewResult && !previewSnapshot && !conflictState) return;
+    previewResult = null;
+    previewSnapshot = null;
+    conflictState = null;
+    step3Host.replaceChildren();
+    renderConflictBanner();
+    syncStepPills();
+  }
+
+  function formatMissingFieldLabel(spec, byKey) {
+    return String(spec)
+      .split("|")
+      .map((part) => byKey.get(part)?.label || part)
+      .join(" 或 ");
+  }
+
+  function remainingMissingFields(draft, role, byKey) {
+    const mappedKeys = new Set(draft.rows.filter((r) => r.key).map((r) => r.key));
+    const hasDatedYear = draft.rows.some((r) => r.key && r.year);
+    const hasSheetYear = Boolean(String(draft.year ?? "").trim());
+    const result = [];
+    for (const raw of draft.missingFields || []) {
+      const parts = String(raw).split("|");
+      const satisfied = parts.some((key) => {
+        if (key === "as_of_year") return mappedKeys.has("as_of_year") || hasDatedYear || (role === "inspection_append" && hasSheetYear);
+        return mappedKeys.has(key);
+      });
+      if (!satisfied) result.push(formatMissingFieldLabel(raw, byKey));
+    }
+    return result;
+  }
+
+  function renderStep3() {
+    step3Host.replaceChildren();
+    if (!staged || !previewResult || !previewSnapshot) {
+      syncStepPills();
+      return;
+    }
+    const preview = previewResult;
+    const role = preview.role || staged.role;
+    const summary = preview.summary || {};
+
+    const head = node("div", null, "table-preview-head");
+    const titleWrap = node("div", null, "table-title-group");
+    titleWrap.append(
+      node("h4", "试关联覆盖率与冲突预览"),
+      node("span", roleLabel(role), "badge material-topic-pill"),
+      node("span", "预览未写入项目，确认后生效", "badge table-preview-draft-badge"),
+    );
+    head.append(titleWrap);
+
+    const kpiGrid = node("div", null, "table-preview-kpis");
+    const conflicts = summary.conflict_count ?? 0;
+    const ambiguous = summary.ambiguous_count ?? 0;
+    const tiles = role === "inspection_append"
+      ? [
+        ["新增检测行", formatTableCount(preview.row_count), false],
+        ["追加后总行数", formatTableCount(preview.panel_rows), false],
+        ["新增覆盖年份", formatTableYears(preview.item?.years), false],
+        ["字段冲突", formatTableCount(conflicts), conflicts > 0],
+        ["边界歧义", formatTableCount(ambiguous), ambiguous > 0],
+      ]
+      : [
+        ["源表行数", formatTableCount(preview.row_count), false],
+        ["关联 / 面板行", `${formatTableCount(preview.matched_rows)} / ${formatTableCount(preview.panel_rows)}`, false],
+        ["面板覆盖率", preview.panel_rows > 0 ? `${((preview.matched_rows / preview.panel_rows) * 100).toFixed(1)}%` : "—", false],
+        ["字段冲突", formatTableCount(conflicts), conflicts > 0],
+        ["边界歧义", formatTableCount(ambiguous), ambiguous > 0],
+      ];
+    for (const [label, value, isWarn] of tiles) {
+      const tile = node("div", null, isWarn ? "table-preview-kpi is-warn" : "table-preview-kpi");
+      tile.append(node("span", label), node("strong", value));
+      kpiGrid.append(tile);
+    }
+
+    const capRow = node("div", null, "table-capability-row");
+    capRow.append(node("span", "关联后数据覆盖：", "muted"));
+    for (const [unlockedLabel, lockedLabel, active] of [
+      ["含重车交通数据", "重车交通数据 · 未关联", Boolean(summary.has_heavy_traffic)],
+      ["沥青面层厚度 · 已关联", "沥青面层厚度 · 未关联", Boolean(summary.has_asphalt_thickness)],
+      ["服役年限 · 已计算", "服役年限 · 未关联", Boolean(summary.has_service_age)],
+    ]) {
+      capRow.append(node("span", active ? unlockedLabel : lockedLabel, active ? "badge table-cap-unlocked" : "badge table-cap-locked"));
+    }
+
+    const causalBanner = node(
+      "p",
+      "实测优先：已存在实测值保持不变，冲突仅写入 join_audit.jsonl 审计记录；交通量仅按年份 ≤ 检测年关联。",
+      "table-causal-banner",
+    );
+
+    step3Host.append(head, kpiGrid, capRow, causalBanner);
+
+    const auditCounts = preview.audit_counts || {};
+    const auditEntries = Object.entries(auditCounts).filter(([, count]) => count > 0);
+    const auditPreview = preview.audit_preview || [];
+    if (auditEntries.length || auditPreview.length) {
+      const auditBox = node("div", null, "table-audit-section");
+      auditBox.append(node("h4", "审计冲突与边界歧义明细（预览前 10 条）"));
+      if (auditEntries.length) {
+        const badges = node("div", null, "table-audit-badges");
+        for (const [code, count] of auditEntries) {
+          badges.append(node("span", `${auditCodeLabel(code)} · ${formatTableCount(count)}`, "badge warn"));
+        }
+        auditBox.append(badges);
+      }
+      if (auditPreview.length) {
+        const wrap = node("div", null, "table-wrap");
+        const tbl = node("table", null, "data-table table-audit-table");
+        const trHead = tbl.createTHead().insertRow();
+        for (const colTitle of ["类型", "路段", "年份", "覆盖比例", "来源定位"]) {
+          const th = node("th", colTitle);
+          th.scope = "col";
+          trHead.append(th);
+        }
+        const tbody = tbl.createTBody();
+        for (const ev of auditPreview) {
+          const tr = tbody.insertRow();
+          const vals = [
+            auditCodeLabel(ev.code),
+            ev.segment_id || "—",
+            ev.as_of_year != null ? String(ev.as_of_year) : "—",
+            formatRatioPercent(ev.coverage_ratio),
+            ev.source_locator || "—",
+          ];
+          for (const v of vals) {
+            const td = tr.insertCell();
+            td.textContent = v;
+          }
+        }
+        wrap.append(tbl);
+        auditBox.append(wrap);
+      }
+      step3Host.append(auditBox);
+    }
+
+    const confirmError = node("p", "", "form-error");
+    confirmError.setAttribute("role", "alert");
+    const actionRow = node("div", null, "material-submit-row table-confirm-row");
+    const confirmBtn = button("确认关联并更新项目版本", async () => {
+      if (wizardBusy || confirmBtn.disabled || !staged) return;
+      confirmError.textContent = "";
+      conflictState = null;
+      renderConflictBanner();
+      if (!previewSnapshot) {
+        confirmError.textContent = "请先执行「试关联预览」，核对无误后再确认关联。";
+        return;
+      }
+      const snapshotPayload = previewSnapshot.payload;
+      const doneName = staged.filename;
+      const doneFallbackRole = staged.role;
+      const submittedToken = staged.stagingToken;
+      inFlightWrites += 1;
+      confirmInFlight = true;
+      wizardBusy = true;
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = "正在确认并更新项目…";
+      setStep2ControlsDisabled(true);
+      try {
+        const confirmed = await request(`${basePath}/confirm`, snapshotPayload);
+        // Token consumed on server; clear immediately so close handlers never DELETE it.
+        if (staged?.stagingToken === submittedToken) staged.stagingToken = null;
+        staged = null;
+        previewResult = null;
+        previewSnapshot = null;
+        conflictState = null;
+        if (confirmed.data_version) currentDataVersion = confirmed.data_version;
+        if (confirmed.summary) currentSummary = confirmed.summary;
+        const donePromise = notifyDone();
+        if (!dialog.open || !host.isConnected) {
+          await donePromise;
+          return;
+        }
+        const doneRole = confirmed.role || doneFallbackRole;
+        const doneRowCount = confirmed.row_count;
+        const doneMatched = confirmed.matched_rows;
+        const donePanel = confirmed.panel_rows;
+        const refreshed = await refreshTables();
+        await donePromise;
+        if (!dialog.open || !host.isConnected) return;
+        if (!refreshed) {
+          renderOverview();
+          renderRegistry();
+        }
+        const verTag = currentDataVersion ? currentDataVersion.slice(0, 8) : "已更新";
+        wizardStatus.textContent = doneRole === "inspection_append"
+          ? `已追加「${doneName}」（${roleLabel(doneRole)}，新增 ${formatTableCount(doneRowCount)} 行，当前面板共 ${formatTableCount(donePanel)} 行，数据版本 ${verTag}）。${refreshed ? "" : "列表刷新失败，请稍后重新打开核对。"}`
+          : `已确认关联「${doneName}」（${roleLabel(doneRole)}，源表 ${formatTableCount(doneRowCount)} 行，匹配 ${formatTableCount(doneMatched)} / ${formatTableCount(donePanel)} 面板行，数据版本 ${verTag}）。${refreshed ? "" : "列表刷新失败，请稍后重新打开核对。"}`;
+        renderStep2();
+        renderStep3();
+        renderConflictBanner();
+      } catch (error) {
+        if (!dialog.open || !host.isConnected) {
+          if (staged?.stagingToken === submittedToken) staged.stagingToken = null;
+          staged = null;
+          previewResult = null;
+          previewSnapshot = null;
+          discardStaged(submittedToken);
+          return;
+        }
+        if (error.status === 409) {
+          previewResult = null;
+          previewSnapshot = null;
+          renderStep3();
+          conflictState = {
+            message: error.message || "项目数据版本已变化，请刷新版本后重新试关联。",
+            phase: "confirm",
+          };
+          renderConflictBanner();
+        } else {
+          confirmError.textContent = error.message || "确认关联失败，请检查映射与原表数据。";
+        }
+      } finally {
+        confirmInFlight = false;
+        inFlightWrites = Math.max(0, inFlightWrites - 1);
+        wizardBusy = false;
+        if (dialog.open && host.isConnected) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = "确认关联并更新项目版本";
+          setStep2ControlsDisabled(false);
+        }
+      }
+    }, "action-button");
+    actionRow.append(confirmBtn);
+    step3Host.append(confirmError, actionRow);
+    syncStepPills();
+  }
+
+  let step2Controls = [];
+  let step2RowControls = [];
+  let step2YearControl = null;
+  let step2YearField = null;
+  function setStep2ControlsDisabled(disabled) {
+    for (const ctrl of step2Controls) {
+      if (ctrl) ctrl.disabled = disabled;
+    }
+    for (const entry of step2RowControls) {
+      if (entry.fieldSel) entry.fieldSel.disabled = disabled;
+      for (const child of entry.settingsCell.children) {
+        child.disabled = disabled;
+      }
+    }
+    if (step2YearControl) {
+      step2YearControl.disabled = disabled || Boolean(step2YearField?.hidden);
+    }
+  }
+
+  function renderStep2() {
+    step2Host.replaceChildren();
+    step2Controls = [];
+    step2RowControls = [];
+    step2YearControl = null;
+    step2YearField = null;
+    if (!staged) {
+      syncStepPills();
+      return;
+    }
+    const role = staged.role;
+    const draft = staged.drafts.get(staged.activeSheet);
+    if (!draft) {
+      syncStepPills();
+      return;
+    }
+
+    // Banner: filename + detected role badge + re-select file button.
+    const banner = node("div", null, "table-staged-banner");
+    const fileInfo = node("div", null, "table-staged-file");
+    fileInfo.append(
+      node("strong", staged.filename, "table-staged-name"),
+      node("span", `自动识别：${roleLabel(staged.detectedRole)}`, "badge material-topic-pill"),
+    );
+    const resetTopBtn = button("重新选择文件", () => {
+      if (wizardBusy) return;
+      clearStagedAndDiscard();
+      renderStep2();
+      renderStep3();
+      renderConflictBanner();
+      syncStepPills();
+    }, "text-button");
+    banner.append(fileInfo, resetTopBtn);
+
+    // Controls: editable role dropdown, optional sheet dropdown, optional multi-sheet merge checkbox.
+    const controlsBar = node("div", null, "table-mapping-controls");
+    const roleSelect = selectInput([
+      ["traffic", roleLabel("traffic")],
+      ["structure", roleLabel("structure")],
+      ["section", roleLabel("section")],
+      ["inspection_append", roleLabel("inspection_append")],
+    ], role);
+    roleSelect.setAttribute("aria-label", "表格类型");
+    controlsBar.append(field("表格类型", roleSelect));
+
+    let sheetSelect = null;
+    let includeCheck = null;
+    let includeSummary = null;
+    if (staged.sheetNames.length > 1) {
+      sheetSelect = selectInput(staged.sheetNames.map((n) => [n, n]), staged.activeSheet);
+      sheetSelect.setAttribute("aria-label", "选择工作表");
+      controlsBar.append(field("工作表", sheetSelect));
+      if (role === "inspection_append") {
+        includeCheck = node("input");
+        includeCheck.type = "checkbox";
+        includeCheck.checked = staged.included.has(staged.activeSheet);
+        const includeLabel = node("label", null, "check-label table-merge-check");
+        includeLabel.append(includeCheck, document.createTextNode("合并此表"));
+        includeSummary = node("span", `已选 ${staged.included.size} / ${staged.sheetNames.length} 张`, "muted table-merge-count");
+        controlsBar.append(includeLabel, includeSummary);
+      }
+    }
+
+    // Optional whole-sheet as_of_year input for inspection_append.
+    let yearField = null;
+    let yearControl = null;
+    if (role === "inspection_append") {
+      yearControl = numberInput(draft.year, 1900, 2099);
+      yearControl.step = "1";
+      yearControl.placeholder = "未映射年份列时填写";
+      yearControl.setAttribute("aria-label", "整表检测年份");
+      yearField = field("整表检测年份", yearControl);
+      controlsBar.append(yearField);
+    }
+
+    const alertsHost = node("div", null, "table-mapping-alerts");
+    const toolbar = node("div", null, "table-map-toolbar");
+    const mapCounter = node("span", "", "muted");
+    let filterToggleBtn = null;
+    if (draft.rows.length > 12) {
+      filterToggleBtn = button("", () => {
+        staged.onlyMatched = !staged.onlyMatched;
+        syncRowFilter();
+      }, "text-button table-filter-toggle");
+      toolbar.append(mapCounter, filterToggleBtn);
+    } else {
+      toolbar.append(mapCounter);
+    }
+
+    const tableMap = node("div", null, "field-map table-field-map");
+    const thirdColLabel = role === "section"
+      ? "单位 / 所属分段"
+      : role === "inspection_append"
+        ? "单位 / 指标年份"
+        : "桩号单位";
+    const mapHead = node("div", null, "map-row table-map-row map-heading");
+    for (const label of ["原始列与样例", "标准字段", thirdColLabel]) {
+      mapHead.append(node("strong", label));
+    }
+    tableMap.append(mapHead);
+
+    const selectTemplate = selectInput([
+      ["", "跳过此列"],
+      ...staged.fieldOptions.map((opt) => [opt.key, opt.label || opt.key]),
+    ]);
+    const rowElements = [];
+
+    function syncAlertsAndCounts() {
+      const matchedCount = draft.rows.filter((r) => r.key).length;
+      const totalCols = draft.rows.length;
+      mapCounter.textContent = `${formatTableCount(draft.profile?.row_count)} 行 · 已匹配 ${matchedCount} 列 · 跳过 ${totalCols - matchedCount} 列`;
+      if (filterToggleBtn) {
+        filterToggleBtn.textContent = staged.onlyMatched
+          ? `显示全部列（${totalCols}）`
+          : `仅显示已匹配列（${matchedCount}）`;
+      }
+      if (yearField && yearControl) {
+        const hasYearCol = draft.rows.some((r) => r.key === "as_of_year" || (r.key && r.year));
+        yearField.hidden = hasYearCol;
+        yearControl.disabled = hasYearCol;
+      }
+      if (includeSummary) {
+        includeSummary.textContent = `已选 ${staged.included.size} / ${staged.sheetNames.length} 张`;
+      }
+      alertsHost.replaceChildren();
+      const missing = remainingMissingFields(draft, role, staged.byKey);
+      if (missing.length) {
+        alertsHost.append(node("p", `待补关键字段：${missing.join("、")}`, "notice"));
+      }
+      for (const warn of draft.warnings || []) {
+        alertsHost.append(node("p", warn, "notice"));
+      }
+    }
+
+    function syncRowFilter() {
+      for (const entry of rowElements) {
+        entry.line.hidden = Boolean(staged.onlyMatched && !entry.row.key);
+      }
+      syncAlertsAndCounts();
+    }
+
+    for (const row of draft.rows) {
+      const line = node("div", null, "map-row table-map-row");
+      const titleCell = node("div");
+      const sample = draft.profile?.samples?.[row.column];
+      titleCell.append(
+        node("strong", row.column),
+        node("small", sample == null ? "—" : String(sample), "muted"),
+      );
+
+      const fieldSel = selectTemplate.cloneNode(true);
+      fieldSel.setAttribute("aria-label", `${row.column} 标准字段`);
+      if (row.key && !staged.byKey.has(row.key)) {
+        fieldSel.append(new Option(row.key, row.key));
+      }
+      fieldSel.value = row.key;
+
+      const settingsCell = node("div", null, "table-row-settings");
+      function renderRowSettings() {
+        settingsCell.replaceChildren();
+        if (!row.key) return;
+        if (role === "section") {
+          const blockSel = selectInput(TABLE_SECTION_BLOCKS, row.block || "");
+          blockSel.setAttribute("aria-label", `${row.column} 所属分段`);
+          blockSel.addEventListener("change", () => {
+            row.block = blockSel.value;
+            invalidatePreview();
+          });
+          settingsCell.append(blockSel);
+          if (row.key === "start_m" || row.key === "end_m") {
+            const unitSel = selectInput([["m", "米"], ["km", "千米"], ["K+m", "K+米"]], row.unit || "m");
+            unitSel.setAttribute("aria-label", `${row.column} 桩号单位`);
+            row.unit = unitSel.value;
+            unitSel.addEventListener("change", () => {
+              row.unit = unitSel.value;
+              invalidatePreview();
+            });
+            settingsCell.append(unitSel);
+          }
+        } else if (role === "inspection_append") {
+          if (["start_m", "end_m", "segment_length_m"].includes(row.key)) {
+            const choices = [["m", "米"], ["km", "千米"]];
+            if (row.key !== "segment_length_m") choices.push(["K+m", "K+米"]);
+            const unitSel = selectInput(choices, row.unit || "m");
+            unitSel.setAttribute("aria-label", `${row.column} 单位`);
+            row.unit = unitSel.value;
+            unitSel.addEventListener("change", () => {
+              row.unit = unitSel.value;
+              invalidatePreview();
+            });
+            settingsCell.append(unitSel);
+          } else if (staged.byKey.get(row.key)?.dated || row.year) {
+            const yrInput = numberInput(row.year, 1900, 2099);
+            yrInput.step = "1";
+            yrInput.placeholder = "随表";
+            yrInput.setAttribute("aria-label", `${row.column} 指标年份`);
+            yrInput.addEventListener("input", () => {
+              row.year = yrInput.value;
+              syncAlertsAndCounts();
+              invalidatePreview();
+            });
+            settingsCell.append(yrInput);
+          }
+        } else if (row.key === "start_m" || row.key === "end_m") {
+          const unitSel = selectInput([["m", "米"], ["km", "千米"], ["K+m", "K+米"]], row.unit || "m");
+          unitSel.setAttribute("aria-label", `${row.column} 桩号单位`);
+          row.unit = unitSel.value;
+          unitSel.addEventListener("change", () => {
+            row.unit = unitSel.value;
+            invalidatePreview();
+          });
+          settingsCell.append(unitSel);
+        }
+      }
+
+      fieldSel.addEventListener("change", () => {
+        row.key = fieldSel.value;
+        if (!row.key) {
+          row.block = "";
+          row.year = "";
+          row.unit = "";
+        } else {
+          if (role !== "section") row.block = "";
+          if (role !== "inspection_append" || !staged.byKey.get(row.key)?.dated) row.year = "";
+        }
+        renderRowSettings();
+        syncRowFilter();
+        invalidatePreview();
+      });
+
+      renderRowSettings();
+      line.append(titleCell, fieldSel, settingsCell);
+      tableMap.append(line);
+      rowElements.push({ row, line });
+      step2RowControls.push({ fieldSel, settingsCell });
+    }
+
+    const mappingError = node("p", "", "form-error");
+    mappingError.setAttribute("role", "alert");
+
+    const actionRow = node("div", null, "material-submit-row table-step2-actions");
+    const resetBtn = button("重新选择文件", () => {
+      if (wizardBusy) return;
+      clearStagedAndDiscard();
+      renderStep2();
+      renderStep3();
+      renderConflictBanner();
+      syncStepPills();
+    });
+    const previewBtn = button("试关联预览", async () => {
+      if (wizardBusy || previewBtn.disabled || !staged) return;
+      mappingError.textContent = "";
+      wizardStatus.textContent = "";
+      conflictState = null;
+      renderConflictBanner();
+      let payload;
+      try {
+        payload = buildTableSelectionPayload(staged, currentDataVersion);
+      } catch (err) {
+        mappingError.textContent = err.message;
+        return;
+      }
+      wizardBusy = true;
+      previewBtn.textContent = "正在试关联预览…";
+      setStep2ControlsDisabled(true);
+      try {
+        const res = await request(`${basePath}/preview_join`, payload);
+        if (!dialog.open || !host.isConnected || !staged) return;
+        const resolvedVersion = res.data_version || currentDataVersion;
+        if (res.data_version) currentDataVersion = res.data_version;
+        const snapshotPayload = structuredClone(payload);
+        snapshotPayload.expected_version = resolvedVersion;
+        previewSnapshot = { payload: snapshotPayload, dataVersion: resolvedVersion };
+        previewResult = res;
+        renderStep3();
+      } catch (error) {
+        if (!dialog.open || !host.isConnected) return;
+        if (error.status === 409) {
+          previewResult = null;
+          previewSnapshot = null;
+          renderStep3();
+          conflictState = {
+            message: error.message || "项目数据版本已变化，请刷新版本后重新试关联。",
+            phase: "preview",
+          };
+          renderConflictBanner();
+        } else {
+          mappingError.textContent = error.message || "试关联预览失败，请检查表头映射与数据格式。";
+        }
+      } finally {
+        wizardBusy = false;
+        if (dialog.open && host.isConnected) {
+          previewBtn.textContent = "试关联预览";
+          setStep2ControlsDisabled(false);
+        }
+      }
+    }, "action-button");
+    actionRow.append(resetBtn, previewBtn);
+
+    step2Controls = [roleSelect, sheetSelect, includeCheck, filterToggleBtn, resetTopBtn, resetBtn, previewBtn].filter(Boolean);
+    step2YearControl = yearControl;
+    step2YearField = yearField;
+
+    async function switchPreviewSheet(nextRole, nextSheet, roleChanged) {
+      if (wizardBusy || !staged) return;
+      mappingError.textContent = "";
+      invalidatePreview();
+      if (!roleChanged && nextRole === "inspection_append" && staged.drafts.has(nextSheet)) {
+        staged.activeSheet = nextSheet;
+        renderStep2();
+        return;
+      }
+      wizardBusy = true;
+      setStep2ControlsDisabled(true);
+      const prevRole = staged.role;
+      const prevSheet = staged.activeSheet;
+      try {
+        const body = { staging_token: staged.stagingToken, role: nextRole };
+        if (nextSheet) body.sheet_name = nextSheet;
+        const res = await request(`${basePath}/preview_sheet`, body);
+        if (!dialog.open || !host.isConnected || !staged) return;
+        if (res.data_version) currentDataVersion = res.data_version;
+        const resolvedRole = res.role || nextRole;
+        const proposal = res.proposal || {};
+        const resolvedSheet = proposal.profile?.sheet_name || nextSheet || "";
+        const fieldOptions = normalizeFieldOptions(res.field_options || []);
+        const nextDraft = makeTableDraft(proposal, resolvedRole);
+        if (roleChanged) {
+          staged.role = resolvedRole;
+          staged.fieldOptions = fieldOptions;
+          staged.byKey = new Map(fieldOptions.map((o) => [o.key, o]));
+          staged.activeSheet = resolvedSheet;
+          staged.drafts = new Map([[resolvedSheet, nextDraft]]);
+          staged.included = new Set([resolvedSheet]);
+          staged.onlyMatched = false;
+        } else {
+          staged.activeSheet = resolvedSheet;
+          staged.drafts.set(resolvedSheet, nextDraft);
+          if (resolvedRole === "inspection_append") staged.included.add(resolvedSheet);
+          else staged.included = new Set([resolvedSheet]);
+        }
+        renderStep2();
+      } catch (error) {
+        if (!dialog.open || !host.isConnected) return;
+        roleSelect.value = prevRole;
+        if (sheetSelect) sheetSelect.value = prevSheet;
+        mappingError.textContent = error.message || "切换表格类型或工作表失败，请重试。";
+      } finally {
+        wizardBusy = false;
+        if (dialog.open && host.isConnected) setStep2ControlsDisabled(false);
+      }
+    }
+
+    roleSelect.addEventListener("change", () => {
+      switchPreviewSheet(roleSelect.value, staged.activeSheet, true);
+    });
+
+    if (sheetSelect) {
+      sheetSelect.addEventListener("change", () => {
+        switchPreviewSheet(staged.role, sheetSelect.value, false);
+      });
+    }
+
+    if (includeCheck) {
+      includeCheck.addEventListener("change", () => {
+        if (includeCheck.checked) staged.included.add(staged.activeSheet);
+        else staged.included.delete(staged.activeSheet);
+        syncAlertsAndCounts();
+        invalidatePreview();
+      });
+    }
+
+    if (yearControl) {
+      yearControl.addEventListener("input", () => {
+        draft.year = yearControl.value;
+        syncAlertsAndCounts();
+        invalidatePreview();
+      });
+    }
+
+    step2Host.append(banner, controlsBar, alertsHost, toolbar, tableMap, mappingError, actionRow);
+    syncRowFilter();
+    syncStepPills();
+  }
+
+  function renderTableCard(item, { isBaseline = false } = {}) {
+    const active = isBaseline ? true : Boolean(item.active);
+    const cardClass = isBaseline
+      ? "table-item-card is-baseline"
+      : active
+        ? "table-item-card"
+        : "table-item-card is-inactive";
+    const card = node("article", null, cardClass);
+
+    const head = node("div", null, "table-item-head");
+    head.append(node("strong", item.filename || item.source_file || "未命名表格", "material-filename"));
+    const pills = node("div", null, "material-pills");
+    pills.append(node("span", roleLabel(item.role), "badge material-topic-pill"));
+    if (isBaseline) {
+      pills.append(node("span", "固定基线", "badge material-status-active"));
+    } else {
+      pills.append(node(
+        "span",
+        active ? "已启用" : "已停用",
+        active ? "badge material-status-active" : "badge material-status-withdrawn",
+      ));
+    }
+    head.append(pills);
+
+    const meta = node("div", null, "table-item-meta");
+    if (!isBaseline && TABLE_ROLE_GRANULARITY[item.role]) {
+      meta.append(node("span", TABLE_ROLE_GRANULARITY[item.role], "material-meta-item"));
+    }
+    if (item.years?.length) {
+      meta.append(node("span", `年份 ${formatTableYears(item.years)}`, "material-meta-item"));
+    }
+    if (item.row_count != null) {
+      meta.append(node("span", `源表 ${formatTableCount(item.row_count)} 行`, "material-meta-item"));
+    }
+    if (!isBaseline && item.role !== "inspection_append" && item.matched_rows != null) {
+      meta.append(node(
+        "span",
+        `匹配 ${formatTableCount(item.matched_rows)} 行`,
+        active && item.matched_rows > 0 ? "material-meta-item table-meta-matched" : "material-meta-item",
+      ));
+    }
+    if (item.sheets?.length > 1) {
+      meta.append(node("span", `合并 ${item.sheets.length} 张工作表`, "material-meta-item"));
+    } else if (item.sheet_name) {
+      meta.append(node("span", `工作表 ${item.sheet_name}`, "material-meta-item"));
+    }
+    if (item.source_sha256) {
+      const hash = node("span", item.source_sha256.slice(0, 8), "material-meta-item material-hash");
+      hash.title = `SHA-256: ${item.source_sha256}`;
+      meta.append(hash);
+    }
+    card.append(head, meta);
+
+    if (!isBaseline && TABLE_ID_RE.test(item.table_id || "")) {
+      const actions = node("div", null, "table-item-actions");
+      const download = node("a", "下载原件", "action-button secondary compact");
+      download.href = `/api/v6/${basePath}/${item.table_id}`;
+      download.download = item.filename || "";
+      download.rel = "noopener";
+      actions.append(download);
+
+      const toggle = button(
+        active ? "停用回滚" : "重新启用",
+        async () => {
+          if (toggle.disabled) return;
+          const nextActive = !active;
+          toggle.disabled = true;
+          toggle.textContent = nextActive ? "正在启用…" : "正在停用…";
+          listError.textContent = "";
+          inFlightWrites += 1;
+          let updated;
+          try {
+            updated = await request(`${basePath}/${item.table_id}/active`, { active: nextActive });
+          } catch (error) {
+            if (dialog.open && host.isConnected) {
+              toggle.disabled = false;
+              toggle.textContent = active ? "停用回滚" : "重新启用";
+              listError.textContent = error.message || "更新表格状态失败，请稍后重试。";
+            }
+            return;
+          } finally {
+            inFlightWrites = Math.max(0, inFlightWrites - 1);
+          }
+          const donePromise = updated?.unchanged ? Promise.resolve() : notifyDone();
+          if (!dialog.open || !host.isConnected) {
+            await donePromise;
+            return;
+          }
+          if (updated.data_version) currentDataVersion = updated.data_version;
+          if (updated.summary) currentSummary = updated.summary;
+          item.active = nextActive;
+          for (const entry of currentItems) {
+            if (entry.table_id === item.table_id) entry.active = nextActive;
+          }
+          for (const entry of currentBaseSources) {
+            if (entry.table_id === item.table_id) entry.active = nextActive;
+          }
+          invalidatePreview();
+          const refreshed = await refreshTables();
+          await donePromise;
+          if (!dialog.open || !host.isConnected) return;
+          if (!refreshed) {
+            renderOverview();
+            renderRegistry();
+            listError.textContent = "状态已更新，但列表刷新失败，请重新打开对话框核对最新覆盖统计。";
+          }
+        },
+        active
+          ? "action-button secondary compact material-toggle-withdraw"
+          : "action-button compact material-toggle-restore",
+      );
+      actions.append(toggle);
+      card.append(actions);
+    }
+    return card;
+  }
+
+  function renderRegistry() {
+    const tables = currentItems.filter((item) => item.role !== "inspection_append");
+    const baseSources = currentBaseSources.length
+      ? currentBaseSources
+      : currentItems.filter((item) => item.role === "inspection_append");
+    const activeTables = tables.filter((t) => t.active).length;
+
+    registryCounts.replaceChildren(
+      node("span", `年度检测 ${baseSources.length} 份`, "badge"),
+      node("span", `关联附表 ${activeTables} / ${tables.length} 份`, "badge"),
+    );
+
+    registryBody.replaceChildren();
+
+    // Subsection A: Annual inspection sources (base + appended).
+    const baseGroup = node("div", null, "table-registry-group");
+    baseGroup.append(node("h4", "年度检测原件", "table-group-title"));
+    const baseList = node("div", null, "table-card-list");
+    if (baseSources.length) {
+      baseSources.forEach((src, index) => {
+        const isBaseline = index === 0 && src.role === "inspection" && !src.table_id;
+        baseList.append(renderTableCard(src, { isBaseline }));
+      });
+    } else {
+      const emptyBase = node("div", null, "table-empty");
+      emptyBase.append(node("strong", "暂无检测原件记录"), node("p", "当前项目检测来源信息暂不可用。", "muted"));
+      baseList.append(emptyBase);
+    }
+    baseGroup.append(baseList);
+
+    // Subsection B: Supplemental structured tables (traffic / structure / section).
+    const suppGroup = node("div", null, "table-registry-group");
+    suppGroup.append(node("h4", "关联结构化附表", "table-group-title"));
+    const suppList = node("div", null, "table-card-list");
+    if (tables.length) {
+      for (const tbl of tables) suppList.append(renderTableCard(tbl));
+    } else {
+      const emptySupp = node("div", null, "table-empty");
+      emptySupp.append(
+        node("strong", "尚未关联结构化附表"),
+        node("p", "在上方上传路面交通流量表、路面结构信息表或路段基础信息表，即可在不覆盖已有实测值的前提下补充重车交通数据、沥青面层厚度与服役年限指标。", "muted"),
+      );
+      suppList.append(emptySupp);
+    }
+    suppGroup.append(suppList);
+
+    registryBody.append(baseGroup, suppGroup);
+  }
+
+  async function refreshTables() {
+    const seq = ++listSeq;
+    listError.textContent = "";
+    registryBody.classList?.toggle("is-loading", true);
+    try {
+      const fresh = await request(basePath);
+      if (seq !== listSeq || !dialog.open || !host.isConnected) return true;
+      rolesMap = { ...TABLE_ROLE_LABELS, ...(fresh.roles || rolesMap) };
+      currentDataVersion = fresh.data_version || currentDataVersion;
+      currentSummary = fresh.summary || {};
+      currentItems = fresh.items || [];
+      currentBaseSources = fresh.base_sources || [];
+      renderOverview();
+      renderRegistry();
+      return true;
+    } catch (error) {
+      if (seq !== listSeq || !dialog.open || !host.isConnected) return true;
+      listError.textContent = error.message || "表格列表刷新失败，请稍后重试。";
+      return false;
+    } finally {
+      if (seq === listSeq) registryBody.classList?.toggle("is-loading", false);
+    }
+  }
+
+  uploadForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (wizardBusy || uploadButton.disabled) return;
+    uploadError.textContent = "";
+    wizardStatus.textContent = "";
+    conflictState = null;
+    renderConflictBanner();
+
+    const selectedFile = fileInput.files?.[0];
+    try {
+      if (!selectedFile) throw new Error("请先选择需要上传的表格文件。");
+      if (selectedFile.size === 0) throw new Error("所选文件为空，请上传非空 .xlsx、.csv 或 .parquet 文件。");
+      if (selectedFile.size > TABLE_MAX_BYTES) throw new Error("上传文件超过大小上限（100 MB）。");
+      if (!TABLE_FORMATS_RE.test(selectedFile.name || "")) {
+        throw new Error("仅支持 .xlsx、.csv 或 .parquet 格式的结构化表格。");
+      }
+    } catch (err) {
+      uploadError.textContent = err.message;
+      return;
+    }
+
+    const body = new FormData();
+    body.append("file", selectedFile);
+    const chosenRole = preRoleSelect.value;
+    const url = chosenRole
+      ? `${basePath}/upload?${new URLSearchParams({ role: chosenRole })}`
+      : `${basePath}/upload`;
+
+    wizardBusy = true;
+    fileInput.disabled = preRoleSelect.disabled = uploadButton.disabled = true;
+    uploadButton.textContent = "正在上传并识别表头…";
+    uploadForm.setAttribute("aria-busy", "true");
+    try {
+      const res = await request(url, body);
+      if (!dialog.open || !host.isConnected) {
+        discardStaged(res.staging_token);
+        return;
+      }
+      if (staged?.stagingToken && staged.stagingToken !== res.staging_token) {
+        discardStaged(staged.stagingToken);
+      }
+      if (res.roles) rolesMap = { ...TABLE_ROLE_LABELS, ...res.roles };
+      if (res.data_version) currentDataVersion = res.data_version;
+      const role = res.role || res.proposal?.role || "section";
+      const detectedRole = res.proposal?.detected_role || role;
+      const proposal = res.proposal || {};
+      const sheetNames = (proposal.profile?.sheet_names || []).filter(Boolean);
+      const activeSheet = proposal.profile?.sheet_name || sheetNames[0] || "";
+      const fieldOptions = normalizeFieldOptions(res.field_options || []);
+      const draft = makeTableDraft(proposal, role);
+      staged = {
+        stagingToken: res.staging_token,
+        filename: res.filename || selectedFile.name,
+        role,
+        detectedRole,
+        sheetNames,
+        activeSheet,
+        fieldOptions,
+        byKey: new Map(fieldOptions.map((o) => [o.key, o])),
+        drafts: new Map([[activeSheet, draft]]),
+        included: new Set([activeSheet]),
+        onlyMatched: false,
+      };
+      previewResult = null;
+      previewSnapshot = null;
+      conflictState = null;
+      fileInput.value = "";
+      renderOverview();
+      renderStep2();
+      renderStep3();
+      renderConflictBanner();
+    } catch (error) {
+      if (!dialog.open || !host.isConnected) return;
+      uploadError.textContent = error.message || "上传并识别表格失败，请核对文件格式与表头。";
+    } finally {
+      wizardBusy = false;
+      if (dialog.open && host.isConnected) {
+        fileInput.disabled = preRoleSelect.disabled = uploadButton.disabled = false;
+        uploadButton.textContent = "上传并识别表头";
+        uploadForm.setAttribute("aria-busy", "false");
+      }
+    }
+  });
+
+  renderOverview();
+  renderRegistry();
+  syncStepPills();
 }

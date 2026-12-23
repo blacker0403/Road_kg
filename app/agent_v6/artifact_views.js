@@ -36,6 +36,17 @@ const states = {
   net_benefit: "净效益优先", low_carbon: "低碳优先", multi_scenario_plan: "多情景方案",
   partial: "部分完成", complete: "完整", empty: "无结果",
 };
+const tableRoles = {
+  inspection: "主检测表",
+  inspection_append: "追加年度检测表",
+  traffic: "路面交通流量表",
+  structure: "路面结构信息表",
+  section: "路段基础信息表",
+};
+const tableRoleLabel = (role) => {
+  const raw = unwrapUntrusted(role);
+  return Object.hasOwn(tableRoles, raw) ? tableRoles[raw] : (raw || "—");
+};
 const status = (key) => Object.hasOwn(states, key) ? states[key] : key;
 const numeric = (value) => typeof value === "number" && Number.isFinite(value);
 const fmt = (value, places = 2) => numeric(value)
@@ -307,6 +318,39 @@ function renderInventory(root, snapshot, api) {
       m.total_segments != null ? ["路段总数", fmt(m.total_segments)] : ["有效均值", fmt(m.mean)],
     ]));
   }
+  const st = m.supplemental_tables || metrics(inventory).supplemental_tables;
+  if (st && ((st.active_table_count || 0) > 0 || (st.appended_source_count || 0) > 0)) {
+    const box = el("section", null, "supplemental-summary");
+    const head = el("div", null, "supplemental-summary-head");
+    head.append(el("strong", "结构化附表与多年度覆盖"));
+    const countPills = el("div", null, "supplemental-pills");
+    if ((st.active_table_count || 0) > 0) {
+      countPills.append(badge(`附表 ${fmt(st.active_table_count, 0)} 份`));
+    }
+    if ((st.appended_source_count || 0) > 0) {
+      countPills.append(badge(`追加检测 ${fmt(st.appended_source_count, 0)} 份`));
+    }
+    head.append(countPills);
+    const chips = el("div", null, "supplemental-chips");
+    const rolesPresent = Array.isArray(st.roles_present) ? st.roles_present : [];
+    if (rolesPresent.includes("traffic") || (st.traffic_matched_rows || 0) > 0) {
+      chips.append(el("span", `交通流量匹配 ${fmt(st.traffic_matched_rows, 0)} 行`, "supplemental-chip"));
+    }
+    if (rolesPresent.includes("structure") || (st.structure_matched_rows || 0) > 0) {
+      chips.append(el("span", `路面结构匹配 ${fmt(st.structure_matched_rows, 0)} 行`, "supplemental-chip"));
+    }
+    if (rolesPresent.includes("section") || (st.section_matched_rows || 0) > 0) {
+      chips.append(el("span", `路段信息匹配 ${fmt(st.section_matched_rows, 0)} 行`, "supplemental-chip"));
+    }
+    if (st.has_heavy_traffic) chips.append(badge("含重车交通数据"));
+    if (st.has_asphalt_thickness) chips.append(badge("沥青面层厚度已关联"));
+    if (st.has_service_age) chips.append(badge("服役年限已计算"));
+    if ((st.conflict_count || 0) > 0) chips.append(badge(`字段冲突 ${fmt(st.conflict_count, 0)} 条`, "warn"));
+    if ((st.ambiguous_count || 0) > 0) chips.append(badge(`边界待核 ${fmt(st.ambiguous_count, 0)} 条`, "warn"));
+    box.append(head);
+    if (chips.childElementCount) box.append(chips);
+    root.append(box);
+  }
   if (trace) {
     root.append(el("h3", "原格核验结果"));
     for (const row of trace.l2_preview) root.append(traceResult({ rows: [row] }));
@@ -315,7 +359,10 @@ function renderInventory(root, snapshot, api) {
   function files() {
     root.append(el("h3", "源文件与工作表"));
     paged(root, inventory, api, (host, rows) => {
-      host.append(table(rows, [["file", "源文件"], ["sheet", "工作表"], ["rows", "记录数"]]));
+      const columns = [["file", "源文件"], ["sheet", "工作表"]];
+      if (rows.some((r) => r.role)) columns.push([(r) => tableRoleLabel(r.role), "表格类型"]);
+      if (rows.some((r) => r.rows != null)) columns.push(["rows", "记录数"]);
+      host.append(table(rows, columns));
     });
   }
   if (sourceFirst) files();
@@ -624,7 +671,12 @@ function renderForecast(root, snapshot, api) {
     ["可预测路段", fmt(m.forecastable_segments), `共 ${fmt(m.total_segments)} 段`],
     ["预测值", fmt(m.valid_values)], ["缺少基期", fmt(m.missing_baseline_segments)],
   ]));
-  root.append(el("p", `起报年 ${m.as_of_year ?? "待核"}　模型 ${m.decay_model || m.model || "待核"}`, "muted"));
+  const metaRow = el("div", null, "forecast-meta-row");
+  metaRow.append(el("p", `起报年 ${m.as_of_year ?? "待核"}　模型 ${m.decay_model || m.model || "待核"}`, "muted"));
+  if (m.traffic_scenarios === true) {
+    metaRow.append(badge("含重车交通情景", "forecast-traffic-badge"));
+  }
+  root.append(metaRow);
   const reasons = Object.entries(artifact.missing_reasons || {});
   if (reasons.length) {
     root.append(details("未预测路段的原因", ...reasons.map(([reason, count]) =>

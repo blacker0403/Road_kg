@@ -18,8 +18,8 @@ from ..agent_v5.orchestration_v5_5 import private_qwen as qwen
 from ..agent_v5.orchestration_v5_5.private_qwen import Endpoint, InferenceError, MODEL, PrivateQwen, database
 from .guardrails import KNOWLEDGE_TIERS, continue_forecast, horizon_in, requested, view_only
 from .observability import CallUsage
-from .schemas import (TREATMENT_CODE, FieldSlice, ProjectParametersSummary, ToolReceipt, real_request,
-                      split_handoff, split_host_cards)
+from .schemas import (TREATMENT_CODE, FieldSlice, ProjectParametersSummary, SupplementalTablesSummary,
+                      ToolReceipt, real_request, split_handoff, split_host_cards)
 
 
 def wire_bytes(value) -> bytes:
@@ -180,6 +180,7 @@ _STATS["state_counts"] = _COUNTS
 _LOC = _fields("route section direction lane start_m end_m segment_id source_year")
 _GENERAL = _fields("as_of_year total_segments non_asphalt_excluded quality_blocked_excluded")
 _PROJECT_PARAMETERS = dict.fromkeys(ProjectParametersSummary.model_fields) | {"custom_rate_methods": ()}
+_SUPPLEMENTAL_TABLES = dict.fromkeys(SupplementalTablesSummary.model_fields) | {"roles_present": ()}
 _PLAN = _fields("algorithm available_sections budget_yuan decay_model demand_count effective_budget_yuan "
                 "forecast_backed horizon_years issue library_years metric model monitored_count plan_level "
                 "price_basis priority_rule requested_budget_yuan requested_horizon scheduled_sections selected_available "
@@ -204,7 +205,8 @@ _METRICS = {
                observed_pci_delta_quantiles=_QUANTILES, observed_pqi_delta_quantiles=_QUANTILES),
     "inventory": _GENERAL | _fields("data_version parameter_version project_non_asphalt_excluded raw_observed_count "
         "record_count scoped_exclusions") | dict(state_counts=_COUNTS, years=(), versions=(), directions=(),
-                                                lanes=(), routes=(), sections=(), project_parameters_summary=_PROJECT_PARAMETERS),
+                                                lanes=(), routes=(), sections=(), project_parameters_summary=_PROJECT_PARAMETERS,
+                                                supplemental_tables=_SUPPLEMENTAL_TABLES),
     "measured_query": _STATS | dict(record_count=None, group_by=(), by_score_version={"*": _STATS}),
     "normative_refs": _fields("verified_anchors as_of_year reranked_count"),
     "project_documents": _fields("eligible_count as_of_year list_only availability_unknown_excluded reranked_count"),
@@ -213,7 +215,7 @@ _METRICS = {
         levels=_fields("L1 L2 L3"), missing=(), parameter_status=_fields("budget_available width_m project_unit_prices"),
         project_parameters_summary=_PROJECT_PARAMETERS),
     "forecast": _GENERAL | _fields("availability decay_model forecastable_segments horizon_years missing_baseline_segments "
-                                 "model valid_values"),
+                                 "model valid_values traffic_scenarios"),
     "plan": _GENERAL | _PLAN | dict(counts=_fields("储备 待核 拟安排"), support=_fields("projected_units score_units")),
     "screening": _GENERAL | _fields("candidate_count treatment_id voi_budget_yuan voi_objective spent_yuan") | dict(
         triage=_fields("rehab_review_queue preventive_candidate verify_baseline routine_monitoring")),
@@ -287,11 +289,19 @@ _ISSUES = set("branch_incomplete stale_job_result job_not_deliverable cancelled_
 
 def receipt_fields(receipt):
     kind = receipt.artifact_kind
+    metrics = _METRICS.get(kind, {})
+    if kind == "inventory" and "supplemental_tables" in receipt.metrics:
+        try:
+            SupplementalTablesSummary.model_validate(receipt.metrics["supplemental_tables"])
+        except ValueError:
+            # The runtime and independent wire verifier both use this allowlist. A forged
+            # role or a prose-valued count invalidates the entire optional summary.
+            metrics = {k: v for k, v in metrics.items() if k != "supplemental_tables"}
     preview = _PREVIEW.get(kind, {})
     if (kind == "measured_query" and not receipt.metrics.get("group_by")) or (
             kind is None and receipt.tool_name != "load_skill"):
         preview = {}
-    return _METRICS.get(kind, {}), preview | _fields("artifact_row_index _omitted_fields")
+    return metrics, preview | _fields("artifact_row_index _omitted_fields")
 
 
 def _project(value, fields):
@@ -323,6 +333,7 @@ def _published_labels():
 
 # String-valued leaves are opt-in. Numeric slots cannot carry prose disguised as a value.
 _KNOWLEDGE_CODES = {
+    "roles_present": "traffic|structure|section",
     "doc_id": r"[a-f0-9]{64}", "case_id": r"case_[a-f0-9]{16}", "event_id": r"mem_[a-f0-9]{32}",
     "knowledge_version": r"kv_[0-9]{4,}", "treatment_id": TREATMENT_CODE,
     "standard_code": r"(?:JTG|GB|DB[0-9]*)(?:/T)? ?[A-Z0-9.-]{3,24}|SYNTH",
