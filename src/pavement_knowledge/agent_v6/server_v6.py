@@ -8,11 +8,12 @@ from datetime import datetime, timezone
 from functools import lru_cache, partial
 from hashlib import file_digest, sha256
 from html import unescape
+from io import BytesIO
 import json
 from pathlib import Path
 import re
 import secrets
-from shutil import copyfile
+from shutil import copyfile, rmtree
 import sqlite3
 from tempfile import TemporaryDirectory
 from threading import RLock
@@ -23,12 +24,12 @@ from weakref import WeakValueDictionary, proxy
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
-from ..agent_v5 import project_management, project_parameters, quality_targets, server_uploads
+from ..agent_v5 import project_management, project_parameters, quality_targets, regional_materials, server_uploads
 from ..agent_v5.config_v5 import ROAD
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from ..agent_v5.workspace_manager import WorkspaceManager
@@ -53,6 +54,7 @@ from .transport import Endpoint, IntranetQwenTransport, OfflineMockTransport, _d
 API = "/api/v6"
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 HOST_COOKIE = "v6_host_token"
+MAX_MATERIAL_BYTES = 100 * 1024 * 1024
 UI_ROOT = Path(__file__).resolve().parents[3] / "app" / "agent_v6"
 DEFAULT_STATE = Path.home() / "Library/Application Support/RoadAgent/V6_Workbench"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -112,6 +114,10 @@ class MemoryDecision(HitlDecision):
 
 class MemoryRollback(Strict):
     knowledge_version: str = Field(pattern=r"^kv_[0-9]{4,}$")
+
+
+class MaterialActive(Strict):
+    active: bool
 
 
 def _now():
@@ -565,12 +571,33 @@ class _SubagentHistory(SubagentManager):
         return self.list() if _has_table(self.path, "subagent_runs") else []
 
 
+_SAFE_ERROR_ALLOWLIST = frozenset({"请上传非空 PDF、DOCX、TXT、Markdown 或图片文件。"})
+
+
 def _safe_error(exc):
     # Never echo arbitrary exceptions, input values, Pydantic contexts or transport errors.
     msg = str(exc.args[0]) if exc.args else ""
-    if isinstance(exc, (ValueError, KeyError)) and re.fullmatch(r"[\u3400-\u9fff，。？！、；：≤（）\s0-9]{1,160}", msg):
+    if isinstance(exc, (ValueError, KeyError)) and (
+            msg in _SAFE_ERROR_ALLOWLIST or re.fullmatch(r"[\u3400-\u9fff，。？！、；：≤（）\s0-9]{1,160}", msg)):
         return msg
     return "操作未完成，请核对输入、项目版本和本地配置。"
+
+
+async def _read_bounded_body(request: Request, limit: int) -> bytes:
+    too_large = "上传文件超过大小上限（100 MB）。"
+    length = request.headers.get("content-length")
+    if length is not None:
+        if not length.isascii() or not length.isdecimal():
+            raise HTTPException(422, "上传请求长度无效。")
+        length = length.lstrip("0") or "0"
+        if len(length) > len(str(limit)) or int(length) > limit:
+            raise HTTPException(413, too_large)
+    body = BytesIO()
+    async for chunk in request.stream():
+        if body.tell() + len(chunk) > limit:
+            raise HTTPException(413, too_large)
+        body.write(chunk)
+    return body.getvalue()
 
 
 def _headers(response):
@@ -597,6 +624,8 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     artifacts = ArtifactStore(state_root)
     host_token = secrets.token_hex(32)
     lock = RLock()
+    # An immediate restore must not revive an in-flight write. Renames leave this version alone.
+    last_deletion: dict[str, str] = {}
     runtimes: dict[str, AgentV6Runtime] = {}
     runtime_locks = WeakValueDictionary()
     with connect(registry_path) as db:
@@ -618,7 +647,9 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         with lock:
             try:
                 return manager.get_project(clean_project_id(project_id))
-            except KeyError:
+            except (KeyError, ValueError) as exc:
+                if isinstance(exc, ValueError) and str(exc) != f"Unknown project: {project_id}":
+                    raise
                 raise HTTPException(404, "项目不存在或已移至回收站。") from None
 
     def project_inventory():
@@ -1016,7 +1047,9 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     @app.post(API + "/projects/{project_id}/delete")
     def delete(project_id: str, body: project_management.Change):
         with lock:
-            return project_management.change(manager, regional(project_id), "delete", body)
+            deleted = project_management.change(manager, regional(project_id), "delete", body)
+            last_deletion[project_id] = deleted.management_version
+            return deleted
 
     @app.post(API + "/projects/{project_id}/restore")
     def restore(project_id: str, body: project_management.Rename):
@@ -1042,6 +1075,107 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             if meta.parameter_version != body.expected_version:
                 raise HTTPException(409, "项目参数已变更，请刷新后重新核对。")
             return project_parameters.save_parameters(manager, meta, body)
+
+    def withdrawal_flag(folder):
+        flag = folder / "withdrawn"
+        if flag.is_symlink():
+            raise ValueError("资料状态标记必须位于项目内。")
+        return flag
+
+    def begin_material_write(project_id, request):
+        # The security middleware verifies the header value and origin. A cookie alone is insufficient here.
+        if "x-v6-host-token" not in request.headers:
+            raise HTTPException(403, "请从当前工作台提交，或刷新页面后重试。")
+        with lock:
+            return project_meta(regional(project_id)), last_deletion.get(project_id)
+
+    def recheck_material_write(project_id, deletion_version):
+        with lock:
+            meta = project_meta(regional(project_id))
+            if last_deletion.get(project_id) != deletion_version:
+                raise HTTPException(404, "项目不存在或已移至回收站。")
+            return meta
+
+    def verified_material_file(meta, key):
+        try:
+            info, source = regional_materials.material_file(manager, meta, key)
+            with source.open("rb") as stream:
+                digest = file_digest(stream, "sha256").hexdigest()
+        except FileNotFoundError:
+            raise HTTPException(404, "找不到资料原件。") from None
+        if digest != info.get("sha256"):
+            raise HTTPException(409, "资料原件校验不一致，无法确认与登记版本一致。")
+        return info, source
+
+    @app.get(API + "/projects/{project_id}/materials")
+    def materials(project_id: str, q: str = Query("", max_length=160)):
+        meta = project_meta(regional(project_id))
+        items = regional_materials.materials(manager, meta, q)
+        root = manager.project_dir(meta.project_id) / "materials"
+        for item in items:
+            withdrawal_flag(root / item["id"])
+        _, choices = manager.imported_names(meta)
+        return {"items": items, "routes": list(meta.route_ids), "regions": choices.get("region_name", []),
+                "directions": choices.get("direction_code", []),
+                "topics": {k: v[0] for k, v in regional_materials.TOPICS.items()}}
+
+    def publish_material(project_id, deletion_version, filename, content, spec):
+        # Keep extraction and its publication check on one worker, with no project lock during OCR.
+        meta = recheck_material_write(project_id, deletion_version)
+        try:
+            item = regional_materials.add_material(manager, meta, filename, content, spec)
+        except ValueError as exc:
+            if str(exc).startswith("相同资料和适用范围已登记"):
+                raise HTTPException(409, str(exc)) from None
+            raise
+        with lock:
+            try:
+                recheck_material_write(project_id, deletion_version)
+            except HTTPException as exc:
+                if exc.status_code == 404:
+                    # Only undo the directory atomically published by this successful add.
+                    root = regional_materials._folder(manager, meta)
+                    folder = root / item["id"]
+                    if (re.fullmatch(r"[0-9a-f]{64}", item["id"]) and folder.parent == root
+                            and not folder.is_symlink() and folder.is_dir()):
+                        rmtree(folder)
+                raise
+        return item | {"active": True}
+
+    @app.post(API + "/projects/{project_id}/materials")
+    async def add_material(project_id: str, request: Request):
+        _, deletion_version = await run_in_threadpool(begin_material_write, project_id, request)
+        mime = request.headers.get("content-type", "")
+        if mime.partition(";")[0].strip().lower() != "multipart/form-data":
+            raise HTTPException(422, "请选择需要上传的地区资料。")
+        raw_body = await _read_bounded_body(request, MAX_MATERIAL_BYTES)
+        filename, content, spec = await run_in_threadpool(server_uploads.multipart_file, mime, raw_body, with_scope=True)
+        del raw_body
+        return await run_in_threadpool(publish_material, project_id, deletion_version, filename, content, spec)
+
+    @app.get(API + "/projects/{project_id}/materials/{key}")
+    def material_file(project_id: str, key: str):
+        meta = project_meta(regional(project_id))
+        info, source = verified_material_file(meta, key)
+        return FileResponse(source, filename=info["filename"], media_type="application/octet-stream",
+                            content_disposition_type="attachment")
+
+    @app.post(API + "/projects/{project_id}/materials/{key}/active")
+    def set_material_active(project_id: str, key: str, body: MaterialActive, request: Request):
+        with lock:
+            meta, deletion_version = begin_material_write(project_id, request)
+            if not body.active:
+                if not re.fullmatch(r"[0-9a-f]{64}", key):
+                    raise KeyError("无效的资料编号。")
+                folder = regional_materials._folder(manager, meta) / key
+                info = regional_materials._entry(folder)
+                withdrawal_flag(folder).touch(exist_ok=True)
+                return {"id": info["id"], "active": False}
+        info, source = verified_material_file(meta, key)
+        with lock:
+            recheck_material_write(project_id, deletion_version)
+            withdrawal_flag(source.parent).unlink(missing_ok=True)
+        return {"id": info["id"], "active": True}
 
     @app.get(API + "/sessions")
     def sessions(project_id: str | None = None):

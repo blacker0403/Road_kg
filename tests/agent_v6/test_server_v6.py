@@ -1,4 +1,5 @@
 """Isolated HTTP and browser-module regressions using the real read-only workspace."""
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
 from io import BytesIO
@@ -10,16 +11,19 @@ import subprocess
 from threading import Event
 from time import monotonic, sleep
 from urllib.parse import unquote
+import warnings
 from xml.etree import ElementTree
 
+from docx import Document
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from openpyxl import Workbook
 import pytest
 
 from pavement_knowledge.agent_v5.config_v5 import MOUNT
 from pavement_knowledge.agent_v6 import server_v6
 from pavement_knowledge.agent_v6.async_jobs import AsyncJobManager
-from pavement_knowledge.agent_v6.domain_adapter import DomainResult
+from pavement_knowledge.agent_v6.domain_adapter import DomainAdapter, DomainResult
 from pavement_knowledge.agent_v6.server_v6 import create_agent_v6_app, resolve_turn_panels
 from pavement_knowledge.agent_v6.session_store import verify_trace
 from pavement_knowledge.agent_v6.subagents import SubagentManager
@@ -66,9 +70,13 @@ def receipt_of(turn, kind):
     return next(r for r in turn["receipts"] if r.get("artifact_kind") == kind)
 
 
-def import_regional(client, *, xlsx=False, retry=False, count=2):
+def import_regional(client, *, xlsx=False, retry=False, count=2, locations=False):
     rows = [["路线编码", "单元编号", "PCI", "RQI", "PQI"]]
     rows.extend(["R01", f"A{i:02d}", 90 if i == 1 else 74, 85, 92] for i in range(1, count + 1))
+    if locations:
+        rows[0].extend(["政区名称", "方向"])
+        for i, row in enumerate(rows[1:]):
+            row.extend(["北区", "上行" if i % 2 else "下行"])
     if xlsx:
         name = "地区原表.xlsx"
         book = Workbook()
@@ -281,6 +289,365 @@ def test_projects_multisheet_parameters_and_management(client):
     assert ok(client.get(f"{BASE}/{sid}"))["project"]["display_name"] == "新地区"
 
 
+@pytest.fixture
+def material_url(client):
+    meta, _ = import_regional(client, locations=True)
+    return f"{PROJECTS}/{meta['project_id']}/materials"
+
+
+def upload_material(client, url, name="现场记录.md", content=b"site visit", *, headers=None, **scope):
+    spec = dict(kind="maintenance", source_year=2025, available_year=2025, route_id="R01", note="现场复核") | scope
+    return client.post(url, files={"file": (name, content)}, headers=headers,
+                       data={"scope": json.dumps(spec, ensure_ascii=False)})
+
+
+@pytest.fixture
+def cost_docx():
+    doc = Document()
+    doc.add_paragraph("北区春季养护记录，桥面完成复查。")
+    doc.add_paragraph("以下单价按平方米计。")
+    table = doc.add_table(rows=0, cols=2)
+    for method, rate in [("工法", "参考单价"), ("微表处", "25 元"), ("薄层罩面", "48 元")]:
+        cells = table.add_row().cells
+        cells[0].text, cells[1].text = method, rate
+    data = BytesIO()
+    doc.save(data)
+    return data.getvalue()
+
+
+def test_materials_docx_and_markdown_search_download_and_scope(client, material_url, cost_docx, tmp_path):
+    url = material_url
+    assert ok(client.get(url))["items"] == []
+    report = ok(upload_material(client, url, "养护费用.docx", cost_docx))
+    notes = ok(upload_material(client, url, "巡查.md", "路肩排水\n局部积水".encode()))
+    assert report["sha256"] == sha256(cost_docx).hexdigest() and report["blocks"] == 5
+    assert notes["blocks"] == 2 and report["active"] is notes["active"] is True
+    response = client.get(url)
+    catalog = ok(response)
+    assert catalog["routes"] == ["R01"] and catalog["regions"] == ["北区"]
+    assert set(catalog["directions"]) == {"上行", "下行"} and catalog["topics"]["maintenance"] == "历年养护"
+    for path in (str(tmp_path), "/private/", "/Users/", "source.docx", "text.json", "item.json"):
+        assert path not in response.text
+    items = {i["id"]: i for i in catalog["items"]}
+    assert set(items) == {report["id"], notes["id"]}
+    for item in (report, notes):
+        assert items[item["id"]] == item | {"hits": items[item["id"]]["hits"]}
+        assert item["route_id"] == "R01" and item["kind"] == "maintenance"
+        assert item["source_year"] == item["available_year"] == 2025
+    for q, expected, locator, excerpt in [
+        ("桥面", report, "第 1 段", "桥面完成复查"),
+        ("微表处", report, "表格第 2 行", "微表处 | 25 元"),
+        ("48 元", report, "表格第 3 行", "薄层罩面 | 48 元"),
+        ("积水", notes, "第 2 行", "局部积水"),
+    ]:
+        match, = ok(client.get(url, params={"q": q}))["items"]
+        hit, = match["hits"]
+        assert match["id"] == expected["id"] and locator in hit["locator"] and excerpt in hit["excerpt"]
+    assert not ok(client.get(url, params={"q": "无此工法"}))["items"]
+    assert client.get(url, params={"q": "查" * 161}).status_code == 422
+    download = client.get(f"{url}/{report['id']}")
+    assert download.status_code == 200 and download.content == cost_docx
+    assert download.headers["content-type"] == "application/octet-stream"
+    disposition = unquote(download.headers["content-disposition"])
+    assert "attachment" in disposition and "养护费用.docx" in disposition and str(tmp_path) not in disposition
+    assert download.headers["x-content-type-options"] == "nosniff" and download.headers["cache-control"] == "no-store"
+
+
+def test_materials_activation_updates_live_document_search_and_chat(client, material_url, cost_docx, tmp_path):
+    pid = material_url.split("/")[-2]
+    adapter = DomainAdapter("workspace", tmp_path / "projects", pid)
+    sid = new_session(client, project=pid)
+    report = ok(upload_material(client, material_url, "工法价格.docx", cost_docx))
+    notes = ok(upload_material(client, material_url))
+    key = report["id"]
+
+    def documents(year=2025):
+        return adapter.execute("search_project_documents", {"kind": "maintenance", "top_k": 15},
+                               {"route": "R01", "as_of_year": year}).rows
+
+    def check_visible(active):
+        expected = {key, notes["id"]} if active else {notes["id"]}
+        items = ok(client.get(material_url))["items"]
+        assert {r["id"]: r["active"] for r in items} == {key: active, notes["id"]: True}
+        rows = documents()
+        assert {r["doc_id"] for r in rows} == expected
+        assert any("微表处 | 25 元" in r["text"] for r in rows) is active
+        turn = chat(client, sid, "查看项目资料。")["turn"]
+        receipt, = turn["receipts"]
+        assert receipt["ok"] and receipt["tool_name"] == "search_project_documents"
+        assert receipt["artifact_kind"] == "project_documents" and turn["deliverables"] == [receipt["artifact_id"]]
+        assert turn["active_panel_hint"] == receipt["panel_id"] == "normative_docs"
+        assert {r["doc_id"] for r in receipt["l2_preview"]} == expected
+        assert not turn["failure_reason"] and turn["delivery_status"] == "complete"
+
+    assert not documents(2024)
+    check_visible(True)
+    for active in (False, False, True, True):
+        assert ok(client.post(f"{material_url}/{key}/active", json={"active": active})) == {"id": key, "active": active}
+        check_visible(active)
+    trace = ok(client.get(f"{BASE}/{sid}/export_trace"))
+    verify_trace(trace)
+    assert len(server_v6._REGISTRY) == 19
+    assert trace["prefix_sha256"] == "ce5e554818cf209731337fc21786850721d682d75546f3de7def8a5f3a192feb"
+    assert not (tmp_path / "state/v6_qwen.sqlite3").exists()
+
+
+@pytest.mark.parametrize("project,status", [(DEFAULT, 422), ("unknown", 404), ("trashed", 404)])
+def test_materials_reject_nonregional_or_unavailable_projects(client, project, status):
+    if project == "trashed":
+        meta, _ = import_regional(client)
+        project = meta["project_id"]
+        ok(client.post(f"{PROJECTS}/{project}/delete", json={"expected_version": meta["management_version"]}))
+    url = f"{PROJECTS}/{project}/materials"
+    source = f"{url}/{'a' * 64}"
+    # Project rejection precedes reading an oversize or malformed upload.
+    for response in (client.get(url), upload_material(client, url, headers={"content-length": "200000000"}),
+                     client.get(source), client.post(source + "/active", json={"active": False})):
+        assert response.status_code == status
+        if status == 404:
+            assert response.json()["detail"] == "项目不存在或已移至回收站。"
+
+
+def test_materials_keys_are_local_to_one_project(client, material_url):
+    key = ok(upload_material(client, material_url))["id"]
+    other, _ = import_regional(client, xlsx=True)
+    other_url = f"{PROJECTS}/{other['project_id']}/materials"
+    assert not ok(client.get(other_url))["items"]
+    for url, invalid in [(other_url, key), (material_url, "bad"), (material_url, "f" * 64),
+                         (material_url, "%2e%2e%2fmetadata.json"), (material_url, "..%5cmetadata.json")]:
+        assert client.get(f"{url}/{invalid}").status_code == 404
+        assert client.post(f"{url}/{invalid}/active", json={"active": False}).status_code == 404
+    assert ok(client.get(material_url))["items"][0]["active"]
+
+
+@pytest.mark.parametrize("name,content", [("file.exe", b"bad"), ("table.xlsx", b"bad"), ("empty.txt", b"")])
+def test_materials_unsupported_upload_preserves_only_the_safe_message(client, material_url, name, content):
+    response = upload_material(client, material_url, name, content)
+    message = "请上传非空 PDF、DOCX、TXT、Markdown 或图片文件。"
+    assert response.status_code == 422 and response.json()["detail"] == message
+    assert message not in server_v6._safe_error(ValueError(message + " /private/secret"))
+    assert not ok(client.get(material_url))["items"]
+
+
+def test_materials_multipart_scope_duplicate_and_strict_activation(client, material_url):
+    url = material_url
+    response = client.post(url, json={"file_path": "/private/other.txt"})
+    assert response.status_code == 422 and response.json()["detail"] == "请选择需要上传的地区资料。"
+    assert client.post(url, files={"file": ("a.txt", b"note")}).status_code == 422
+    assert upload_material(client, url, kind="unknown").status_code == 422
+    assert upload_material(client, url, route_id="R02").status_code == 422
+    bad = upload_material(client, url, available_year=2024)
+    assert bad.status_code == 422 and bad.json()["detail"] == "资料可用年份不得早于成文年份。"
+    item = ok(upload_material(client, url))
+    duplicate = upload_material(client, url, name="副本.txt")
+    assert duplicate.status_code == 409 and duplicate.json()["detail"].startswith("相同资料和适用范围已登记")
+    assert ok(upload_material(client, url, available_year=2026))["id"] != item["id"]
+    for payload in ({}, {"active": "false"}, {"active": 1}, {"active": True, "extra": "ignored"}):
+        assert client.post(f"{url}/{item['id']}/active", json=payload).status_code == 422
+    assert all(i["active"] for i in ok(client.get(url))["items"])
+
+
+def test_materials_accept_exact_multipart_size_limit(client, material_url, monkeypatch):
+    assert server_v6.MAX_MATERIAL_BYTES == 100 * 1024 * 1024
+    request = client.build_request("POST", material_url, files={"file": ("note.txt", b"boundary")},
+                                   data={"scope": json.dumps({"kind": "other"})})
+    monkeypatch.setattr(server_v6, "MAX_MATERIAL_BYTES", len(request.read()))
+    assert ok(client.send(request))["blocks"] == 1
+
+
+@pytest.mark.parametrize("length,status", [("bad", 422), ("-1", 422), ("1_0", 422), ("1025", 413)])
+def test_materials_validate_content_length_before_parsing(client, material_url, monkeypatch, length, status):
+    monkeypatch.setattr(server_v6, "MAX_MATERIAL_BYTES", 1024)
+    response = upload_material(client, material_url, headers={"content-length": length})
+    assert response.status_code == status
+    if status == 413:
+        assert response.json()["detail"] == "上传文件超过大小上限（100 MB）。"
+    assert not ok(client.get(material_url))["items"]
+
+
+@pytest.mark.parametrize("declared", [None, "12"])
+def test_materials_limit_actual_stream_even_without_reliable_length(client, material_url, monkeypatch, declared):
+    monkeypatch.setattr(server_v6, "MAX_MATERIAL_BYTES", 1024)
+    headers = {"content-type": "multipart/form-data; boundary=upload", "X-V6-Host-Token": client.headers["X-V6-Host-Token"]}
+    if declared:
+        headers["content-length"] = declared
+
+    async def chunks():
+        yield b"a" * 512
+        yield b"b" * 512
+        yield b"c"
+        pytest.fail("The server kept reading after the first byte over the limit")
+
+    async def post():
+        # TestClient coalesces synchronous chunks. Exercise the ASGI receive loop directly.
+        async with AsyncClient(transport=ASGITransport(app=client.app), base_url="http://localhost") as http:
+            return await http.post(material_url, headers=headers, content=chunks())
+
+    response = asyncio.run(post())
+    assert response.status_code == 413 and response.json()["detail"] == "上传文件超过大小上限（100 MB）。"
+    assert not ok(client.get(material_url))["items"]
+
+
+@pytest.mark.parametrize("auth", ["missing", "wrong", "cross-origin"])
+def test_materials_post_requires_same_origin_and_explicit_host_token(client, material_url, auth):
+    key = ok(upload_material(client, material_url))["id"]
+    if auth == "missing":
+        del client.headers["X-V6-Host-Token"]  # The health cookie is still present.
+    elif auth == "wrong":
+        client.headers["X-V6-Host-Token"] = "wrong"
+    else:
+        client.headers["Origin"] = "https://outside.invalid"
+    assert upload_material(client, material_url, content=b"other").status_code == 403
+    assert client.post(f"{material_url}/{key}/active", json={"active": False}).status_code == 403
+    only, = ok(client.get(material_url))["items"]
+    assert only["id"] == key and only["active"]
+
+
+@pytest.mark.parametrize("dangling", [False, True])
+def test_materials_reject_symlink_withdrawal_flag(client, material_url, tmp_path, dangling):
+    key = ok(upload_material(client, material_url))["id"]
+    target = tmp_path / "external"
+    if not dangling:
+        target.write_bytes(b"unrelated")
+    flag = tmp_path / "projects" / "regional" / "materials" / key / "withdrawn"
+    flag.symlink_to(target)
+    for response in [client.get(material_url), *[
+            client.post(f"{material_url}/{key}/active", json={"active": active}) for active in (False, True)]]:
+        assert response.status_code == 422 and response.json()["detail"] == "资料状态标记必须位于项目内。"
+    assert flag.is_symlink() and (not target.exists() if dangling else target.read_bytes() == b"unrelated")
+
+
+@pytest.mark.parametrize("phase,change", [
+    ("parsing", "delete"), ("parsing", "delete_and_restore"), ("extraction", None), ("extraction", "rename"),
+    ("extraction", "delete"), ("extraction", "delete_and_restore"),
+])
+def test_materials_slow_parse_rechecks_project_and_extraction_does_not_lock_workbench(
+        client, material_url, monkeypatch, phase, change):
+    from pavement_knowledge.agent_v5 import regional_materials, server_uploads
+
+    kept = ok(upload_material(client, material_url, "已有资料.txt", b"previous"))
+    entered, release = Event(), Event()
+    module, function = (server_uploads, "multipart_file") if phase == "parsing" else (regional_materials, "_pages")
+    original = getattr(module, function)
+
+    def pause(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return original(*args, **kwargs)
+
+    def restore(deleted):
+        ok(client.post(PROJECTS + "/regional/restore", json={"expected_version": deleted["management_version"],
+                                                            "display_name": "恢复项目"}))
+
+    monkeypatch.setattr(module, function, pause)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        task = pool.submit(upload_material, client, material_url)
+        try:
+            assert entered.wait(3)
+            projects = ok(pool.submit(client.get, PROJECTS).result(timeout=3))
+            meta = next(m for m in projects["projects"] if m["project_id"] == "regional")
+            edit = {"expected_version": meta["management_version"]}
+            if change == "rename":
+                ok(client.post(PROJECTS + "/regional/rename", json=edit | {"display_name": "新名称"}))
+            elif change:
+                deleted = ok(client.post(PROJECTS + "/regional/delete", json=edit))
+                if change == "delete_and_restore":
+                    restore(deleted)
+        finally:
+            release.set()
+        response = task.result(timeout=5)
+    if change in ("delete", "delete_and_restore"):
+        assert response.status_code == 404 and response.json()["detail"] == "项目不存在或已移至回收站。"
+        if change == "delete":
+            restore(deleted)
+        only, = ok(client.get(material_url))["items"]
+        assert only["id"] == kept["id"] and client.get(f"{material_url}/{kept['id']}").content == b"previous"
+        assert ok(upload_material(client, material_url))["active"]  # The aborted key is available again.
+    else:
+        assert ok(response)["active"]
+
+
+@pytest.mark.parametrize("damage,status", [
+    ("drift", 409), ("missing_digest", 409), ("invalid_digest", 409), ("missing", 404), ("symlink", 404),
+])
+def test_materials_withdraw_even_if_original_unusable_but_verify_download_and_restore(
+        client, material_url, tmp_path, damage, status):
+    content = b"original"
+    item = ok(upload_material(client, material_url, content=content))
+    url = f"{material_url}/{item['id']}"
+    folder = tmp_path / "projects" / "regional" / "materials" / item["id"]
+    source, index = folder / "source.md", folder / "item.json"
+    original_index = index.read_bytes()
+    if damage == "drift":
+        source.write_bytes(b"tampered")
+    elif damage in ("missing_digest", "invalid_digest"):
+        info = json.loads(original_index)
+        del info["sha256"]
+        if damage == "invalid_digest":
+            info["sha256"] = ["not a digest"]
+        index.write_text(json.dumps(info))
+    else:
+        source.unlink()
+        if damage == "symlink":
+            remote = tmp_path / "other-project.md"
+            remote.write_bytes(content)
+            source.symlink_to(remote)
+
+    download = client.get(url)
+    for _ in range(2):
+        assert ok(client.post(url + "/active", json={"active": False})) == {"id": item["id"], "active": False}
+    restore = client.post(url + "/active", json={"active": True})
+    for response in (download, restore):
+        assert response.status_code == status
+        if status == 409:
+            assert response.json()["detail"] == "资料原件校验不一致，无法确认与登记版本一致。"
+        assert str(tmp_path) not in response.text
+    assert (folder / "withdrawn").is_file()
+    assert not ok(client.get(material_url))["items"][0]["active"]
+    adapter = DomainAdapter("workspace", tmp_path / "projects", "regional")
+    assert not adapter.execute("search_project_documents", {"list_only": True}, {}).rows
+    if source.is_symlink():
+        assert remote.read_bytes() == content
+        source.unlink()
+    source.write_bytes(content)
+    index.write_bytes(original_index)
+    assert ok(client.post(url + "/active", json={"active": True}))["active"]
+    assert client.get(url).content == content
+
+
+@pytest.mark.parametrize("phase", ["catalog", "resolve_original", "hash_original"])
+def test_materials_slow_reads_do_not_block_project_listing(client, material_url, monkeypatch, phase):
+    item = ok(upload_material(client, material_url))
+    url = material_url if phase == "catalog" else f"{material_url}/{item['id']}"
+    module, function = {
+        "catalog": (server_v6.regional_materials, "materials"),
+        "resolve_original": (server_v6.regional_materials, "material_file"),
+        "hash_original": (server_v6, "file_digest"),
+    }[phase]
+    entered, release = Event(), Event()
+    original = getattr(module, function)
+
+    def pause(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(module, function, pause)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        read = pool.submit(client.get, url)
+        try:
+            assert entered.wait(3)
+            projects = ok(pool.submit(client.get, PROJECTS).result(timeout=3))
+            assert any(m["project_id"] == "regional" for m in projects["projects"])
+        finally:
+            release.set()
+        response = read.result(timeout=5)
+    if phase == "catalog":
+        assert ok(response)["items"][0]["id"] == item["id"]
+    else:
+        assert response.content == b"site visit"
+
+
 @pytest.mark.parametrize("prompt,expected,kind,metrics,fields", [
     ("盘点项目实测覆盖和缺测状态", "inventory_measured", "inventory",
      "state_counts record_count total_segments", "file sheet rows sha256"),
@@ -439,7 +806,11 @@ def test_paginated_search_keeps_source_index_and_zero_model_calls(client, tmp_pa
     assert expected["year"] == 2025 and expected["artifact_row_index"] == 21
     found = ok(client.get(url, params={"q": expected["fact_id"], "sort_by": "value", "descending": True}))
     assert found["rows"] == [expected]
-    result = ok(client.post(url + "/trace_cell", json={"row_index": found["rows"][0]["artifact_row_index"]}))
+    # The mounted source workbook lacks a default style. Only this known notice is expected on cell reads.
+    with warnings.catch_warnings(record=True) as notices:
+        result = ok(client.post(url + "/trace_cell", json={"row_index": found["rows"][0]["artifact_row_index"]}))
+    assert all(w.category is UserWarning and str(w.message) == "Workbook contains no default style, apply openpyxl's default"
+               for w in notices)
     row = result["rows"][0]
     assert result["verified"] and row["verified"] and row["fact_id"] == expected["fact_id"]
     assert row["raw_value"] == pytest.approx(expected["value"]) and row["file"] and row["sheet"] and row["cell"]

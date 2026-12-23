@@ -361,6 +361,18 @@ class DomainAdapter:
         project = self.store.root / "projects" / self.project_id
         return project if project.exists() else self.store.root / self.project_id
 
+    def material_scope(self, scope):
+        """Resolve unique segment locations for retrieval and citation checks without changing the host scope."""
+        bound = dict(route=scope.get("route"), region=scope.get("section"), segment_id=scope.get("segment_id"))
+        if bound["segment_id"] and (not bound["region"] or not bound["route"]):
+            rows = self._records({"segment_id": bound["segment_id"]})
+            for key, field in (("region", "section"), ("route", "route")):
+                if not bound[key]:
+                    values = {row[field] for row in rows if row.get(field)}
+                    if len(values) == 1:
+                        bound[key] = values.pop()
+        return bound
+
     def execute(self, tool_name: str, args: dict, scope: dict, *, flags=None, progress=None) -> DomainResult:
         self._check_binding()
         if tool_name in {"lookup_normative_clauses", "search_project_documents", "search_historical_cases"}:
@@ -375,9 +387,11 @@ class DomainAdapter:
             if tool_name == "lookup_normative_clauses":
                 return index.lookup_normative_clauses(**params)
             if tool_name == "search_project_documents":
-                if scope.get("route") and params.get("route", scope["route"]) != scope["route"]:
-                    raise ValueError("项目资料不能替换宿主绑定的路线")
-                params.setdefault("route", scope.get("route"))
+                for key, bound in self.material_scope(scope).items():
+                    if bound is not None:
+                        if params.get(key, bound) != bound:
+                            raise ValueError("项目资料不能替换宿主绑定的路线、政区或路段")
+                        params[key] = bound
                 return index.search_project_documents(self.materials_project_dir(), **params)
             for key, bound in (("exclude_route_id", self.exclude_route_id or scope.get("route")),
                                ("exclude_spatial_block_id", self.exclude_spatial_block_id)):

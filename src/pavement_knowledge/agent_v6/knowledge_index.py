@@ -543,11 +543,13 @@ class KnowledgeIndex:
         return DomainResult(rows, metrics, knowledge_kind="normative_evidence", issues=issues)
 
     def search_project_documents(self, project_dir, query="", kind=None, route=None, as_of_year=None,
-                                 include_unknown_availability=False, list_only=False, top_k=5):
+                                 include_unknown_availability=False, list_only=False, top_k=5, *,
+                                 region=None, segment_id=None):
         issues, rows, texts, excluded = [], [], [], 0
         terms = _tokens(query) if query else []
         for item, chunks in _materials(Path(project_dir), list_only):
-            if kind and item["kind"] != kind or route and item.get("route_id") not in (route, None):
+            match = material_scope_match(item, route=route, region=region, segment_id=segment_id)
+            if match is None or kind and item["kind"] != kind:
                 continue
             year = item.get("available_year")
             if as_of_year is not None and any(y is not None and y > as_of_year for y in (year, item.get("source_year"))):
@@ -570,7 +572,8 @@ class KnowledgeIndex:
                 row = dict(doc_id=item["id"], kind=category, source_year=item.get("source_year"), available_year=year,
                            availability_status="known" if year is not None else "unknown",
                            locator=public_locator if not list_only else "目录", ocr=bool(part.get("ocr", item.get("ocr"))),
-                           scope_match="route" if route and item.get("route_id") else "project",
+                           route_id=item.get("route_id"), region=item.get("region"), segment_id=item.get("segment_id"),
+                           scope_match=match,
                            matched_terms=matches, topic_guidance=guidance, knowledge_kind="project_document",
                            filename=item.get("filename"), contextual_prefix=prefix)
                 if not list_only:
@@ -589,6 +592,18 @@ class KnowledgeIndex:
         metrics = dict(eligible_count=total, as_of_year=as_of_year, list_only=list_only,
                        availability_unknown_excluded=excluded, reranked_count=reranked)
         return DomainResult(rows[:top_k], metrics, knowledge_kind="project_document", issues=issues)
+
+
+def material_scope_match(item, *, route, region, segment_id):
+    """Any conflicting bound excludes the material. Report the most specific matching level."""
+    match = "project"
+    for key, bound, level in (("route_id", route, "route"), ("region", region, "region"),
+                              ("segment_id", segment_id, "segment")):
+        if bound and item.get(key) is not None:
+            if item[key] != bound:
+                return None
+            match = level
+    return match
 
 
 _LOCATOR = re.compile(r"(?:第\s*\d{1,8}\s*(?:页|行|段|块)(?:\s*·\s*表格第\s*\d{1,8}\s*行)?|图片|用户说明)")

@@ -43,6 +43,7 @@ function selectInput(entries, selected) {
 }
 
 function dialogContent(dialog, title, subtitle) {
+  dialog.classList?.remove("drawer-materials");
   const content = dialog.querySelector(`#${dialog.id}-content`);
   const head = node("div", null, "dialog-head");
   const heading = node("h2", title);
@@ -493,4 +494,447 @@ export async function openParametersDialog(dialog, projectId, onDone) {
     await onDone();
   });
   content.append(form);
+}
+
+const MATERIAL_ACCEPT = ".docx,.pdf,.md,.txt,.png,.jpg,.jpeg,.webp,.tif,.tiff,.heic";
+const MATERIAL_MAX_BYTES = 100 * 1024 * 1024;
+const MATERIAL_KEY_RE = /^[0-9a-f]{64}$/;
+
+function parseOptionalYear(control, label) {
+  if (control.validity?.badInput) {
+    throw new Error(`${label}须为 1900 至 2100 之间的整数年份。`);
+  }
+  const raw = control.value.trim();
+  if (!raw) return null;
+  if (!/^\d{4}$/.test(raw)) {
+    throw new Error(`${label}须为 1900 至 2100 之间的整数年份。`);
+  }
+  const year = Number(raw);
+  if (!Number.isInteger(year) || year < 1900 || year > 2100) {
+    throw new Error(`${label}须在 1900 至 2100 之间。`);
+  }
+  return year;
+}
+
+function yearInput(placeholder = "例如 2025") {
+  const control = node("input");
+  control.type = "number";
+  control.min = "1900";
+  control.max = "2100";
+  control.step = "1";
+  control.placeholder = placeholder;
+  control.inputMode = "numeric";
+  return control;
+}
+
+function renderDefaultMaterialsNotice(dialog, content) {
+  const panel = node("section", null, "material-readonly-panel");
+  const head = node("div", null, "material-readonly-head");
+  head.append(node("strong", "默认路网只读基线保护"), node("span", "只读示范数据", "badge"));
+  const body = node(
+    "p",
+    "「默认路网」保持七条高速公路实测基线与现行规范语料只读，以保障历史回溯与研究对照结果可复现，不支持直接挂载外部补充资料。",
+  );
+  const guide = node(
+    "p",
+    "如需上传项目级非结构化资料——包括 Word（DOCX，如《养护措施费用.docx》）、PDF、Markdown、TXT 及巡查图片（自动提取正文、表格与 macOS 图像 OCR 文字）——请点击左侧边栏「导入地区数据」创建地区项目，或在「当前项目」中切换至已导入的地区项目。",
+  );
+  const formats = node("div", null, "material-format-list");
+  for (const label of ["DOCX 正文与表格提取", "PDF / Markdown / TXT", "巡查图片 macOS OCR", "登记后当前会话即时检索"]) {
+    formats.append(node("span", label, "material-meta-item"));
+  }
+  panel.append(head, body, guide, formats);
+  const footer = node("div", null, "dialog-actions");
+  footer.append(button("关闭", () => dialog.close()));
+  content.append(panel, footer);
+}
+
+export async function openMaterialsDialog(dialog, projectId) {
+  const builtIn = !projectId || projectId === "road_kg_default";
+  if (builtIn) {
+    const content = dialogContent(dialog, "项目补充资料", "默认路网为只读示范数据，不支持挂载外部补充资料。");
+    renderDefaultMaterialsNotice(dialog, content);
+    return;
+  }
+
+  const content = dialogContent(
+    dialog,
+    "项目补充资料",
+    "上传项目级非结构化资料（Word / PDF / Markdown / TXT / 巡查图片），登记后可按适用范围与可用年份在问答中检索引用并定位原件。",
+  );
+  dialog.classList?.toggle("drawer-materials", true);
+  dialog.addEventListener("close", () => dialog.classList?.remove("drawer-materials"), { once: true });
+
+  const loading = node("p", "正在读取项目补充资料…", "muted material-loading");
+  content.append(loading);
+  const basePath = `projects/${encodeURIComponent(projectId)}/materials`;
+  let data;
+  try {
+    data = await request(basePath);
+  } catch (error) {
+    if (!dialog.open || !loading.isConnected) return;
+    loading.className = "form-error";
+    loading.setAttribute("role", "alert");
+    loading.textContent = error.message || "无法读取项目补充资料，请稍后重试。";
+    const footer = node("div", null, "dialog-actions");
+    footer.append(button("关闭", () => dialog.close()));
+    content.append(footer);
+    return;
+  }
+  if (!dialog.open || !loading.isConnected) return;
+  loading.remove();
+
+  const topics = data.topics || {};
+  const topicEntries = Object.entries(topics);
+  const defaultKind = Object.hasOwn(topics, "maintenance")
+    ? "maintenance"
+    : (topicEntries[0]?.[0] || "other");
+  if (!topicEntries.length) topicEntries.push(["other", "其他地区资料"]);
+
+  // Section 1: Upload and register supporting material.
+  const uploadCard = node("section", null, "material-upload-card");
+  const uploadHead = node("div", null, "material-section-head");
+  uploadHead.append(node("h3", "上传并登记补充资料"), node("span", "按适用范围与可用年份检索", "badge"));
+  const uploadForm = node("form", null, "dialog-form material-form");
+
+  const fileInput = node("input", null, "material-file-input");
+  fileInput.type = "file";
+  fileInput.accept = MATERIAL_ACCEPT;
+  fileInput.required = true;
+  const fileHelp = node(
+    "p",
+    "支持 DOCX、PDF、Markdown、TXT 及常见图片，单次上限 100 MB；DOCX 表格与图片文字将自动提取。",
+    "muted material-file-help",
+  );
+
+  const hasRegions = Boolean(data.regions?.length);
+  const scopeGrid = node("div", null, hasRegions ? "param-grid material-scope-3" : "param-grid");
+  const kindSelect = selectInput(topicEntries, defaultKind);
+  const routeSelect = selectInput(
+    [["", "全项目（不限路线）"], ...(data.routes || []).map((route) => [route, route])],
+    "",
+  );
+  scopeGrid.append(field("资料分类", kindSelect), field("适用路线", routeSelect));
+
+  let regionSelect = null;
+  if (hasRegions) {
+    regionSelect = selectInput(
+      [["", "全项目（不限政区）"], ...data.regions.map((region) => [region, region])],
+      "",
+    );
+    scopeGrid.append(field("适用政区", regionSelect));
+  }
+
+  const yearGrid = node("div", null, "param-grid");
+  const sourceYearInput = yearInput("例如 2025");
+  const availableYearInput = yearInput("例如 2025");
+  yearGrid.append(field("成文年份", sourceYearInput), field("可用年份", availableYearInput));
+
+  const tip = node(
+    "p",
+    "时点提示：填写「可用年份」后，Agent 可在对应及后续年份的问答中直接检索引用；留空则仅作待核线索，系统不会自动推定年份。",
+    "material-tip",
+  );
+
+  const noteInput = node("textarea", null, "material-note");
+  noteInput.rows = 2;
+  noteInput.maxLength = 4000;
+  noteInput.placeholder = "可补充适用桩号、来源口径或图片要点；若 PDF/图片无法识别正文，填写说明仍可保留原件。";
+
+  const uploadError = node("p", "", "form-error");
+  uploadError.setAttribute("role", "alert");
+  const uploadStatus = node("p", "", "material-feedback");
+  uploadStatus.setAttribute("role", "status");
+
+  const submitRow = node("div", null, "material-submit-row");
+  const submitButton = node("button", "上传并登记资料", "action-button");
+  submitButton.type = "submit";
+  submitRow.append(submitButton);
+  const uploadControls = [
+    fileInput,
+    kindSelect,
+    routeSelect,
+    regionSelect,
+    sourceYearInput,
+    availableYearInput,
+    noteInput,
+    submitButton,
+  ].filter(Boolean);
+
+  uploadForm.append(
+    field("选择资料文件", fileInput),
+    fileHelp,
+    scopeGrid,
+    yearGrid,
+    tip,
+    field("资料说明（选填）", noteInput),
+    uploadError,
+    uploadStatus,
+    submitRow,
+  );
+  uploadCard.append(uploadHead, uploadForm);
+
+  // Section 2: Registered materials library with keyword search and toggle controls.
+  const library = node("section", null, "material-library");
+  const libraryHead = node("div", null, "material-library-head");
+  const libraryTitle = node("div", null, "material-title-group");
+  const counts = node("div", null, "material-counts");
+  libraryTitle.append(node("h3", "已登记资料"), counts);
+
+  const searchForm = node("form", null, "material-search-bar");
+  const searchInput = node("input");
+  searchInput.type = "search";
+  searchInput.maxLength = 160;
+  searchInput.placeholder = "检索文件名、正文或表格片段…";
+  searchInput.setAttribute("aria-label", "检索已登记补充资料");
+  const searchButton = node("button", "检索", "action-button secondary compact");
+  searchButton.type = "submit";
+  const resetButton = button("重置", () => {
+    searchInput.value = "";
+    refreshList("");
+  }, "text-button material-search-reset");
+  resetButton.hidden = true;
+  searchForm.append(searchInput, searchButton, resetButton);
+  libraryHead.append(libraryTitle, searchForm);
+
+  const listError = node("p", "", "form-error");
+  listError.setAttribute("role", "alert");
+  const listHost = node("div", null, "material-list");
+  library.append(libraryHead, listError, listHost);
+
+  const footer = node("div", null, "dialog-actions");
+  footer.append(button("关闭", () => dialog.close()));
+  content.append(uploadCard, library, footer);
+
+  let listSeq = 0;
+  let activeQuery = "";
+  let latestItems = [];
+
+  function renderCounts(items, query) {
+    const activeCount = items.filter((item) => item.active).length;
+    const withdrawnCount = items.length - activeCount;
+    const pills = [];
+    if (query) pills.push(node("span", `匹配 ${items.length} 份`, "badge material-count-match"));
+    pills.push(node("span", `已启用 ${activeCount}`, "badge material-count-active"));
+    pills.push(node(
+      "span",
+      `已撤回 ${withdrawnCount}`,
+      withdrawnCount ? "badge warn" : "badge material-count-zero",
+    ));
+    counts.replaceChildren(...pills);
+  }
+
+  function renderMaterials(items, query) {
+    latestItems = items;
+    renderCounts(items, query);
+    listHost.replaceChildren();
+    if (!items.length) {
+      const empty = node("div", null, "material-empty");
+      if (query) {
+        empty.append(
+          node("strong", "未找到匹配片段"),
+          node("p", `未在已登记资料中检出与「${query}」相关的文件名、正文或表格片段，可更换关键词或点击「重置」。`, "muted"),
+        );
+      } else {
+        empty.append(
+          node("strong", "尚未登记补充资料"),
+          node("p", "在上方选择 DOCX、PDF、Markdown、TXT 或现场巡查图片上传登记后，当前会话即可直接检索引用。", "muted"),
+        );
+      }
+      listHost.append(empty);
+      return;
+    }
+
+    for (const item of items) {
+      const card = node("article", null, item.active ? "material-card" : "material-card is-withdrawn");
+
+      const head = node("div", null, "material-card-head");
+      const filename = node("strong", item.filename || "未命名资料", "material-filename");
+      const pills = node("div", null, "material-pills");
+      pills.append(
+        node("span", topics[item.kind] || item.kind || "其他", "badge material-topic-pill"),
+        node(
+          "span",
+          item.active ? "已启用" : "已撤回",
+          item.active ? "badge material-status-active" : "badge material-status-withdrawn",
+        ),
+      );
+      if (item.ocr) pills.append(node("span", "OCR", "badge material-ocr-pill"));
+      head.append(filename, pills);
+
+      const meta = node("div", null, "material-meta");
+      meta.append(node("span", item.route_id ? `路线 ${item.route_id}` : "全项目", "material-meta-item"));
+      if (item.region) meta.append(node("span", `政区 ${item.region}`, "material-meta-item"));
+      if (item.segment_id) meta.append(node("span", `单元 ${item.segment_id}`, "material-meta-item"));
+      meta.append(node("span", `成文 ${item.source_year ?? "未填"}`, "material-meta-item"));
+      if (item.available_year != null) {
+        meta.append(node("span", `可用 ${item.available_year}`, "material-meta-item"));
+      } else {
+        meta.append(node("span", "可用 未指定（仅待核）", "material-meta-item material-meta-warn"));
+      }
+      meta.append(node("span", `${item.blocks ?? 0} 块`, "material-meta-item"));
+      if (item.sha256) {
+        const hash = node("span", item.sha256.slice(0, 8), "material-meta-item material-hash");
+        hash.title = `SHA-256: ${item.sha256}`;
+        meta.append(hash);
+      }
+
+      card.append(head, meta);
+
+      if (item.hits?.length) {
+        const visibleHits = query ? item.hits : item.hits.slice(0, 1);
+        const hitsBox = node("div", null, query ? "material-hits" : "material-hits is-preview");
+        for (const hit of visibleHits) {
+          const hitRow = node("div", null, "material-hit");
+          const hitHead = node("div", null, "material-hit-head");
+          hitHead.append(node("span", hit.locator || (query ? "命中片段" : "正文预览"), "material-hit-locator"));
+          if (hit.ocr) hitHead.append(node("span", "OCR", "material-hit-ocr"));
+          hitRow.append(hitHead, node("p", hit.excerpt || "", "material-hit-excerpt"));
+          hitsBox.append(hitRow);
+        }
+        card.append(hitsBox);
+      }
+
+      const actions = node("div", null, "material-card-actions");
+      const validKey = MATERIAL_KEY_RE.test(item.id || "");
+      if (validKey) {
+        const download = node("a", "下载原件", "action-button secondary compact");
+        download.href = `/api/v6/${basePath}/${item.id}`;
+        download.download = item.filename || "";
+        download.rel = "noopener";
+        actions.append(download);
+
+        const toggle = button(
+          item.active ? "撤回" : "恢复启用",
+          async () => {
+            if (toggle.disabled) return;
+            const nextActive = !item.active;
+            toggle.disabled = true;
+            toggle.textContent = nextActive ? "正在恢复…" : "正在撤回…";
+            listError.textContent = "";
+            try {
+              await request(`${basePath}/${item.id}/active`, { active: nextActive });
+            } catch (error) {
+              if (!dialog.open || !listHost.isConnected) return;
+              toggle.disabled = false;
+              toggle.textContent = item.active ? "撤回" : "恢复启用";
+              listError.textContent = error.message || "资料状态更新失败，请重试。";
+              return;
+            }
+            if (!dialog.open || !listHost.isConnected) return;
+            item.active = nextActive;
+            for (const entry of latestItems) {
+              if (entry.id === item.id) entry.active = nextActive;
+            }
+            const refreshed = await refreshList(activeQuery);
+            if (!dialog.open || !listHost.isConnected) return;
+            if (!refreshed) {
+              renderMaterials(latestItems, activeQuery);
+              listError.textContent = "状态已更新，但列表刷新失败，请点击「检索」或重新打开对话框核对。";
+            }
+          },
+          item.active
+            ? "action-button secondary compact material-toggle-withdraw"
+            : "action-button compact material-toggle-restore",
+        );
+        actions.append(toggle);
+      }
+      if (actions.childElementCount) card.append(actions);
+      listHost.append(card);
+    }
+  }
+
+  async function refreshList(query = activeQuery) {
+    const cleaned = query.trim().slice(0, 160);
+    const seq = ++listSeq;
+    activeQuery = cleaned;
+    resetButton.hidden = !cleaned;
+    listError.textContent = "";
+    listHost.classList?.toggle("is-loading", true);
+    try {
+      const qs = cleaned ? `?${new URLSearchParams({ q: cleaned })}` : "";
+      const fresh = await request(basePath + qs);
+      if (seq !== listSeq || !dialog.open || !listHost.isConnected) return true;
+      renderMaterials(fresh.items || [], cleaned);
+      return true;
+    } catch (error) {
+      if (seq !== listSeq || !dialog.open || !listHost.isConnected) return true;
+      listError.textContent = error.message || "资料列表刷新失败，请重试。";
+      return false;
+    } finally {
+      if (seq === listSeq) listHost.classList?.toggle("is-loading", false);
+    }
+  }
+
+  searchForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    refreshList(searchInput.value);
+  });
+
+  searchInput.addEventListener("search", () => {
+    if (!searchInput.value.trim() && activeQuery) refreshList("");
+  });
+
+  uploadForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submitButton.disabled) return;
+    uploadError.textContent = "";
+    uploadStatus.textContent = "";
+    let body;
+    try {
+      const selectedFile = fileInput.files?.[0];
+      if (!selectedFile) throw new Error("请先选择需要上传的资料文件。");
+      if (selectedFile.size === 0) throw new Error("所选文件为空，请上传非空 PDF、DOCX、TXT、Markdown 或图片文件。");
+      if (selectedFile.size > MATERIAL_MAX_BYTES) throw new Error("上传文件超过大小上限（100 MB）。");
+      const sourceYear = parseOptionalYear(sourceYearInput, "成文年份");
+      const availableYear = parseOptionalYear(availableYearInput, "可用年份");
+      if (sourceYear != null && availableYear != null && availableYear < sourceYear) {
+        throw new Error("资料可用年份不得早于成文年份。");
+      }
+      const scope = {
+        kind: kindSelect.value,
+        route_id: routeSelect.value || null,
+        region: regionSelect ? (regionSelect.value || null) : null,
+        source_year: sourceYear,
+        available_year: availableYear,
+        note: noteInput.value.trim(),
+      };
+      body = new FormData();
+      body.append("file", selectedFile);
+      body.append("scope", JSON.stringify(scope));
+    } catch (error) {
+      uploadError.textContent = error.message;
+      uploadError.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+
+    for (const control of uploadControls) control.disabled = true;
+    submitButton.textContent = "正在解析并登记…";
+    uploadForm.setAttribute("aria-busy", "true");
+    try {
+      const saved = await request(basePath, body);
+      if (!dialog.open || !uploadForm.isConnected) return;
+      fileInput.value = "";
+      noteInput.value = "";
+      const blockSummary = saved.blocks > 0
+        ? `提取 ${saved.blocks} 块`
+        : "提取 0 块，已按资料说明保留原件";
+      const ocrSummary = saved.ocr ? "，含图片 OCR" : "";
+      uploadStatus.textContent = saved.available_year != null
+        ? `已登记「${saved.filename}」（${blockSummary}${ocrSummary}，可用年 ${saved.available_year}），在 ${saved.available_year} 年及后续分析时点的问答中可检索引用。`
+        : `已登记「${saved.filename}」（${blockSummary}${ocrSummary}，未指定可用年份），当前仅保留为待核线索，常规问答默认不直接引用。`;
+      searchInput.value = "";
+      await refreshList("");
+    } catch (error) {
+      if (!dialog.open || !uploadForm.isConnected) return;
+      uploadError.textContent = error.message || "上传并登记失败，请核对文件与填写内容。";
+      uploadError.scrollIntoView?.({ block: "nearest" });
+    } finally {
+      for (const control of uploadControls) control.disabled = false;
+      submitButton.textContent = "上传并登记资料";
+      uploadForm.setAttribute("aria-busy", "false");
+    }
+  });
+
+  renderMaterials(data.items || [], "");
 }

@@ -329,7 +329,7 @@ _KNOWLEDGE_CODES = {
     "clause_number": r"[附录表图条第章节A-Za-z0-9.()（） -]{1,40}", "valid_from": r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
     "review_status": "approved", "relation_type": "CONFLICTS_WITH|EXCLUDES|REQUIRES|DEFINES|REFERENCES",
     "retrieval_channels": "exact|bm25|fts5|dense", "knowledge_kind": "project_document|project_memory",
-    "scope_match": "route|project", "availability_status": "known|unknown", "case_quality_grade": "[A-D]",
+    "scope_match": "segment|region|route|project", "availability_status": "known|unknown", "case_quality_grade": "[A-D]",
     "case_level": "parent_corridor_case|unit_subcase", "pre_pci_band": r"\[[0-9]{1,3},[0-9]{1,3}[)\]]",
     "pre_structure_category": "bridge|tunnel|subgrade|unknown", "truncation_status": r"[a-z][a-z_]{0,63}",
     "status": "proposed|confirmed|rejected|archived|superseded", "metric": "PCI|PQI|RQI|RDI|SRI",

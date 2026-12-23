@@ -609,10 +609,13 @@ class ToolRegistry:
         if not self.flags.tool_enabled(meta.tool_name) or not knowledge_matches(meta, knowledge_scope):
             raise ValueError("知识成果与本轮范围或截止年不符，请按当前范围重新检索")
         if meta.artifact_kind == "project_documents":
-            from .knowledge_index import _materials
+            from .knowledge_index import _materials, material_scope_match
             self.adapter._check_binding()
-            live = {item["id"] for item, _ in _materials(self.adapter.materials_project_dir(), True)}
-            if any(row["doc_id"] not in live for row in self.store.read(self.session_id, meta.artifact_id)):
+            scope = self.adapter.material_scope(knowledge_scope.summary())
+            live = {item["id"] for item, _ in _materials(self.adapter.materials_project_dir(), True)
+                    if material_scope_match(item, **scope) is not None}
+            if any(row.get("doc_id") not in live or material_scope_match(row, **scope) is None
+                   for row in self.store.read(self.session_id, meta.artifact_id)):
                 raise ValueError("项目资料已撤回或不可用，请重新检索当前资料")
         if meta.artifact_kind == "project_memory" and (
                 not self.memory or meta.key_metrics.get("knowledge_version") != self.memory.state().knowledge_version):
