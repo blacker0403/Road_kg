@@ -374,6 +374,8 @@ class AsyncJobManager:
             metrics = []
             for i, strategy in enumerate(scenarios, 1):
                 args = dict(library_years=scope.horizon_years, budget_yuan=scope.budget_yuan, strategy=strategy)
+                if scope.decay_model and self.adapter.supports_decay_model:
+                    args["decay_model"] = scope.decay_model
                 result = self.adapter.execute("generate_maintenance_plan", args, scope.summary())
                 conflicts = (premises.check_plan_against_memory(dict(scope=scope.summary(), allocations=result.rows,
                     as_of_year=job["as_of_year"])) if premises else [])

@@ -389,7 +389,7 @@ def test_materials_activation_updates_live_document_search_and_chat(client, mate
     trace = ok(client.get(f"{BASE}/{sid}/export_trace"))
     verify_trace(trace)
     assert len(server_v6._REGISTRY) == 19
-    assert trace["prefix_sha256"] == "ce5e554818cf209731337fc21786850721d682d75546f3de7def8a5f3a192feb"
+    assert trace["prefix_sha256"] == "18c300256d7e0354b015b6675f4e564db02cac70c63dc9193e31434d5c1efbf2"
     assert not (tmp_path / "state/v6_qwen.sqlite3").exists()
 
 

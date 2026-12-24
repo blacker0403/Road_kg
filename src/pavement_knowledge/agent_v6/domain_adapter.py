@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 import csv
 from dataclasses import dataclass, field
 from datetime import datetime
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 from math import isfinite
 from pathlib import Path
@@ -26,7 +26,7 @@ from ..agent_s03.fields import identity
 from ..agent_s03.store import Store, snapshot
 from ..agent_v5 import MOUNT, ROAD, ROOT, mounted_database
 from ..agent_v5.workspace_manager import WorkspaceManager, json_value, records, select_rows
-from . import supplemental_tables
+from . import plan_summary, supplemental_tables
 from .guardrails import untrusted_source
 from .schemas import ProjectParametersSummary, SupplementalTablesSummary, canonical_treatment_ids
 
@@ -447,12 +447,7 @@ class DomainAdapter:
             # caller supplied ``year``.  It is never allowed to leak a future
             # observation into the feature window.
             origin = scope.get("as_of_year", scope.get("year", self.latest_year))
-            history = {**scope, "as_of_year": origin, "metric": "PCI"}
-            history.pop("year", None)
-            history_rows = self._records(history)
-            cement = {r["segment_id"] for r in history_rows
-                      if r["year"] == origin and r.get("pavement_type") == "cement"}
-            rows = [r for r in history_rows if r["segment_id"] not in cement and r["state"] != "non_asphalt_excluded"]
+            rows, cement = self._analysis_rows(scope, origin)
             series = list(_series(rows, origin))
             if tool_name in {"screen_treatments_and_voi", "generate_maintenance_plan"}:
                 series = [s for s in series if s[2] != "quality_blocked_excluded"]
@@ -913,6 +908,50 @@ class DomainAdapter:
         return DomainResult(rows, metrics, "partial" if any(r["L2"] != "verified" for r in rows) else "complete",
                             "rule_inference")
 
+    def _analysis_rows(self, scope, origin):
+        history = {**scope, "as_of_year": origin, "metric": "PCI"}
+        history.pop("year", None)
+        history_rows = self._records(history)
+        cement = {r["segment_id"] for r in history_rows
+                  if r["year"] == origin and r.get("pavement_type") == "cement"}
+        rows = [r for r in history_rows if r["segment_id"] not in cement and r["state"] != "non_asphalt_excluded"]
+        return rows, cement
+
+    def regional_preview(self, scope, args, current=None):
+        """Use the identical eligible baseline set for previews and human-requested replays."""
+        from ..agent_v5.regional_library import build
+
+        if current is None:
+            rows, _ = self._analysis_rows(scope, self.latest_year)
+            current = {r["segment_id"]: r for r, _, reason in _series(rows, self.latest_year) if not reason}
+        ids = sorted(current)
+        if not ids:
+            raise ValueError("当前范围没有可用于试排的基期单元。")
+
+        class ScopedWorkspace(WorkspaceManager):
+            def units(self, *a, **kw):
+                return select_rows(super().units(*a, **kw), segment_ids=ids)
+
+        overrides = {"decay_model": args["decay_model"]} if args.get("decay_model") else {}
+        with self._regional_read():
+            data, demands = build(ScopedWorkspace(self.manager.projects_root), self.meta,
+                                  args["library_years"], scope.get("route"), investment_yuan=args.get("budget_yuan"),
+                                  strategy=args.get("strategy"), metric=args.get("metric"), **overrides)
+        # Include monitored (non-demand) units in the identity of a scoped plan.
+        data["scope_sha256"] = sha256(json.dumps(ids, ensure_ascii=False).encode()).hexdigest()
+        return data, demands, self.plan_rows(demands, current)
+
+    @staticmethod
+    def plan_rows(demands, current):
+        rows = []
+        for d in demands:
+            row = {k: d.get(k) for k in ("priority_rank", "category", "demand_year", "method_id",
+                   "method", "area_m2", "allocated_yuan", "estimate_yuan", "year", "status", "options",
+                   "comparison_year", "comparable_count", "technical_count", "pending", *plan_summary.ROW)}
+            row.update(_locator(current[d["segment_id"]]), construction_section=d.get("section"))
+            rows.append(json_value(row))
+        return rows
+
     def _plan(self, series, args, scope, origin):
         budget, horizon = args.get("budget_yuan"), args.get("library_years", 5)
         requested_metric = args.get("metric") or (scope.get("metric") if scope.get("metric") in {"PQI", "MQI"} else None)
@@ -937,18 +976,10 @@ class DomainAdapter:
         current = {r["segment_id"]: r for r, _, reason in series if not reason}
         gap = "缺项目单价、宽度及施工连续性资料"
         if self.manager and current and origin == self.latest_year and self.project_id != ROAD:
-            from ..agent_v5.regional_library import build
-
-            class ScopedWorkspace(WorkspaceManager):
-                def units(self, *a, **kw):
-                    return select_rows(super().units(*a, **kw), segment_ids=list(current))
-
-            # build() is the unsaved preview engine. Its public V5 wrapper drops the demand rows.
             try:
-                with self._regional_read():
-                    data, demands = build(ScopedWorkspace(self.manager.projects_root), self.meta, horizon,
-                                          scope.get("route"), investment_yuan=budget, strategy=args.get("strategy"),
-                                          metric=requested_metric if requested_metric in {"PQI", "MQI"} else None)
+                params = args | dict(library_years=horizon,
+                                     metric=requested_metric if requested_metric in {"PQI", "MQI"} else None)
+                data, _, rows = self.regional_preview(scope, params, current)
             except ValueError as exc:
                 gap = untrusted_source(str(exc)[:240], self.data_version, "planning_gap")
             else:
@@ -974,13 +1005,9 @@ class DomainAdapter:
                     metrics.update(selected_available=False, spend_yuan=None)
                     issues.append(dict(code=data.get("issue") or "strategy_unavailable", message="所选策略无可用解，支出待核"))
                 metrics["forecast_backed"] = years > 1 and not unsupported
-                rows = []
-                for d in demands:
-                    row = {k: d.get(k) for k in ("priority_rank", "category", "demand_year", "method_id",
-                           "method", "area_m2", "allocated_yuan", "estimate_yuan", "year", "status", "options",
-                           "comparison_year", "comparable_count", "technical_count", "pending")}
-                    row.update(_locator(current[d["segment_id"]]), construction_section=d.get("section"))
-                    rows.append(json_value(row))
+                metrics.update(plan_summary.summary(data), scope_sha256=data["scope_sha256"])
+                if data.get("is_counterfactual") or data.get("execution_mode") == "counterfactual":
+                    metrics["is_counterfactual"] = True
                 if not rows and data["demand_count"] == 0:
                     ordered = sorted(current.values(), key=lambda r: (r["value"], r["segment_id"]))
                     rows = [dict(**_locator(r), condition_ranking=i, baseline_pci=r["value"], status="monitored")

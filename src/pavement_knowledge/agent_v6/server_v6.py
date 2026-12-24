@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 from collections import Counter
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from functools import lru_cache, partial
 from hashlib import file_digest, sha256
 from html import unescape
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import re
@@ -30,11 +31,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
-from ..agent_v5 import project_management, project_parameters, quality_targets, regional_materials, server_uploads
+from ..agent_v5 import library_store, project_management, project_parameters, quality_targets, regional_materials, server_uploads
 from ..agent_v5.config_v5 import ROAD
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from ..agent_v5.workspace_manager import WorkspaceManager
-from . import supplemental_tables
+from . import plan_summary, supplemental_tables
 from .artifact_store import ArtifactStore, connect, state_path
 from .async_jobs import AsyncJobManager
 from .context_manager import ContextManager
@@ -46,7 +47,7 @@ from .guardrails import horizon_in
 from .hitl_queue import HitlQueue
 from .loop import AgentV6Runtime
 from .project_memory import ProjectMemoryStore
-from .schemas import ARTIFACT_REF, SessionState, Strict, real_request, split_handoff
+from .schemas import ARTIFACT_REF, ScopeBinding, SessionState, Strict, real_request, split_handoff
 from .session_store import SessionStore, verify_trace
 from .skills import SkillLoader
 from .subagents import SubagentManager
@@ -116,6 +117,13 @@ class MemoryDecision(HitlDecision):
 
 class MemoryRollback(Strict):
     knowledge_version: str = Field(pattern=r"^kv_[0-9]{4,}$")
+
+
+class SaveLibrary(Strict):
+    session_id: str = Field(pattern=r"^wb_[0-9a-f]{32}$")
+    artifact_id: str = Field(pattern=r"^art_[0-9a-f]{16}$")
+    expected_data_version: str = Field(min_length=1, max_length=128)
+    expected_parameter_version: str = Field(min_length=1, max_length=128)
 
 
 class MaterialActive(Strict):
@@ -1321,6 +1329,119 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         if meta.backend != "workspace" or meta.project_id != row["project_id"]:
             raise HTTPException(404, "成果归属不符。")
         return meta
+
+    def committed_plan(session_id, artifact_id):
+        meta = checked_artifact(session_id, artifact_id)
+        regional(meta.project_id)
+        history = _SessionHistory(state_root, registry_row(session_id))
+        if (meta.artifact_kind != "plan" or meta.tool_name != "generate_maintenance_plan"
+                or meta.knowledge_kind != "decision_analysis" or meta.status not in {"complete", "partial"}
+                or history.versions != (meta.data_version, meta.parameter_version)):
+            raise HTTPException(422, "仅支持本会话已提交的地区规划预览。")
+        with connect(history.path, read_only=True) as db:
+            turn = db.execute("SELECT result FROM turns WHERE sid=? AND turn=?",
+                              (session_id, meta.created_turn)).fetchone()
+        if not turn or not any(r.get("ok") and r.get("artifact_id") == artifact_id
+                               and r.get("tool_name") == meta.tool_name for r in json.loads(turn[0])["receipts"]):
+            raise HTTPException(422, "该预览没有已提交的会话回执。")
+        return meta, artifacts.read(session_id, artifact_id)
+
+    def csv_response(content, stem):
+        return Response(content, media_type="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="{stem}.csv"'})
+
+    @app.get(API + "/sessions/{session_id}/artifacts/{artifact_id}/export.csv")
+    def export_preview(session_id: str, artifact_id: str):
+        _, rows = committed_plan(session_id, artifact_id)
+        columns = dict(segment_id="单元编号", route="路线", direction="方向", lane="车道", start_m="起点桩号（米）",
+                       end_m="终点桩号（米）", construction_section="施工段", baseline_pci="基期 PCI",
+                       year="列示年份", demand_year="首次需求年")
+        columns.update({k: v for k, v in library_store.COLUMNS.items() if any(k in row for row in rows)})
+        stream = StringIO(newline="")
+        writer = csv.writer(stream)
+        writer.writerow(columns.values())
+        for row in rows:
+            writer.writerow(library_store.csv_cell(row.get(k)) for k in columns)
+        return csv_response(stream.getvalue().encode("utf-8-sig"), "plan-preview")
+
+    @app.get(API + "/projects/{project_id}/libraries")
+    def libraries(project_id: str):
+        with lock:
+            project_meta(regional(project_id))
+            items = library_store.Libraries(manager).index(project_id)
+        return dict(libraries=items, saved_libraries=len(items))
+
+    @app.get(API + "/projects/{project_id}/libraries/{library_id}")
+    def library_page(project_id: str, library_id: str, year: int | None = None,
+                     status: str | None = Query(None, max_length=32),
+                     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
+        with lock:
+            project_meta(regional(project_id))
+            return library_store.Libraries(manager).page(project_id, library_id, year=year, status=status,
+                                                          offset=offset, limit=limit)
+
+    @app.get(API + "/projects/{project_id}/libraries/{library_id}/export.csv")
+    def export_library(project_id: str, library_id: str):
+        with lock:
+            project_meta(regional(project_id))
+            summary, frame = library_store.Libraries(manager).read(project_id, library_id)
+        # Libraries.read accepts only lib_<32 hex> on this fresh, draft-free instance.
+        return csv_response(library_store.export(summary, frame), summary["id"])
+
+    @app.post(API + "/projects/{project_id}/libraries/save_from_artifact")
+    def save_library(project_id: str, body: SaveLibrary, request: Request):
+        project, deletion = begin_material_write(project_id, request)
+        # The shared middleware rejects foreign origins but also accepts originless CLI requests.
+        if not request.headers.get("origin"):
+            raise HTTPException(403, "请从当前工作台确认保存项目库。")
+        meta, rows = committed_plan(body.session_id, body.artifact_id)
+        if meta.project_id != project_id:
+            raise HTTPException(422, "该会话不属于所选项目。")
+        m = meta.key_metrics
+        expected = body.expected_data_version, body.expected_parameter_version
+
+        def check_versions(current):
+            if (expected != (current.data_version, current.parameter_version)
+                    or expected != (meta.data_version, meta.parameter_version)):
+                raise HTTPException(409, "项目数据或参数版本已更新，请新建会话重新试排。")
+
+        check_versions(project)
+        scope = ScopeBinding.model_validate(meta.scope_summary)
+        if (scope.digest != meta.scope_digest or scope.commission()["origin"] != m.get("origin")
+                or any(m.get(k) != value for k, value in scope.constraints("plan").items())
+                or m.get("plan_level") != "L2" or (m.get("scheduled_sections") or 0) <= 0
+                or m.get("selected_available") is False or m.get("is_counterfactual")
+                or m.get("execution_mode") == "counterfactual" or m.get("model") != "regional_library_v2"
+                or m.get("origin") != max(project.years) or m.get("horizon_years") not in (1, 5)
+                or m.get("horizon_years") == 5 and not m.get("forecast_backed")):
+            raise HTTPException(422, "仅能保存有拟安排施工段的 L2 地区规划，初筛、反事实或无解预览不可落库。")
+        args = dict(library_years=m["horizon_years"], metric=m["metric"], strategy=m["strategy"],
+                    decay_model=m["decay_model"], budget_yuan=m.get("requested_budget_yuan"))
+        # Never hold the host lock while forecasting or solving. Recheck deletion and both
+        # versions even when the underlying files changed mid-read.
+        try:
+            adapter = DomainAdapter("workspace", manager, project_id, meta.data_version)
+            data, demands, projected = adapter.regional_preview(meta.scope_summary, args)
+        except (KeyError, ValueError, OSError):
+            check_versions(recheck_material_write(project_id, deletion))
+            raise HTTPException(422, "无法按原范围复算，请核对项目资料后重新试排。") from None
+        check_versions(recheck_material_write(project_id, deletion))
+        if (data["project_id"] != project_id or data["route_id"] != scope.route
+                or data["horizon"] != scope.horizon_years or data["total_yuan"] != scope.budget_yuan
+                or any(data.get(k) != m.get(k) for k in ("scope_sha256", "spend_yuan", "scheduled_sections",
+                       "demand_count", "strategy", "metric", "decay_model", "selected_available"))
+                or any(m.get(k) != value for k, value in plan_summary.summary(data).items())
+                or projected != rows):
+            raise HTTPException(422, "复算范围、金额或明细与预览不一致，请重新试排。")
+        data["preview_scope"] = meta.scope_summary
+        store = library_store.Libraries(manager)
+        draft = store._stage(project_id, data, demands)["summary"]["id"]
+        with lock:
+            check_versions(recheck_material_write(project_id, deletion))
+            saved = store.save(project_id, draft)["summary"]
+        key = saved["id"]
+        return dict(library_id=key, summary=saved,
+                    export_url=f"{API}/projects/{quote(project_id)}/libraries/{key}/export.csv")
 
     @app.get(API + "/sessions/{session_id}/artifacts/{artifact_id}")
     def artifact_page(session_id: str, artifact_id: str, offset: int = Query(0, ge=0),

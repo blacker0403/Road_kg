@@ -1302,13 +1302,15 @@ class ResponseFidelityVerifier:
                         errors.append(_response("scope_drift", "stale_delivery", n, step))
                     if kind in {"forecast", "plan"}:
                         years = state["requested_horizon"] if kind in state["required"] else None
-                        matches = [m for m in matches if all(
-                            y is None or y == m.key_metrics.get("horizon_years") for y in (years, claim.get("horizon_years")))]
+                        matches = [m for m in matches if claim.get("decay_model") in (None, m.key_metrics.get("decay_model"))
+                                   and all(y is None or y == m.key_metrics.get("horizon_years")
+                                           for y in (years, claim.get("horizon_years")))]
                     if kind == "forecast":
                         matches = [m for m in matches if m.key_metrics.get("valid_values", 0) > 0]
                     if kind == "scenario_plan":
                         matches = [m for m in matches if m.key_metrics.get("scenarios")
-                            and all(claim.get("plan_level") in (None, s.get("plan_level"))
+                            and all(claim.get("decay_model") in (None, s.get("decay_model"))
+                                    and claim.get("plan_level") in (None, s.get("plan_level"))
                                     and claim.get("horizon_years") in (None, s.get("horizon_years"))
                                     for s in m.key_metrics["scenarios"])]
                     if kind == "plan" and matches:
@@ -1485,6 +1487,8 @@ def _local_fields(obj):
 
 def _public_shape(value, schema):
     """Check serialized descendants without calling the runtime sanitizer."""
+    if callable(schema):
+        return schema(value)
     if schema is _GRADE_VALUE:
         return value is None or type(value) in (int, float) or isinstance(value, list) and all(
             isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,48}", v) for v in value)

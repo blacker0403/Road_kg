@@ -765,6 +765,99 @@ function renderScenarioCards(root, scenarios) {
   root.append(cards);
 }
 
+const decayNames = { markov: "马尔可夫", modified_s: "修正 S", exponential: "负指数", piecewise: "分段折线" };
+
+function annualPlan(root, m) {
+  if (!Array.isArray(m.years) || !m.years.length) return;
+  const head = el("div", null, "section-head");
+  head.append(el("h3", "分年度规划汇总"), badge(decayNames[m.decay_model] ?? m.decay_model ?? "模型待核"));
+  const pair = (a, b) => `${fmt(a)} / ${fmt(b)}`;
+  const rate = (v) => numeric(v) ? `${fmt(v)}%` : "—";
+  const available = m.selected_available !== false;
+  root.append(head, table(m.years, [
+    ["year", "年份"], ["sections", "施工段"], [(y) => money(available ? y.spend_yuan : null), "拟安排支出"],
+    [(y) => money(y.pv_yuan), "费用现值"], [(y) => fmt(y.carbon_t), "碳排放 (t)"],
+    [(y) => pair(y.reserve, y.pending), "储备 / 待核"],
+    [(y) => pair(y.open_reserve, y.open_pending), "累计未完储备 / 待核"],
+  ], "annual-plan"));
+  if (m.yearly_assessments?.length) {
+    root.append(details("分年度目标达标评估", table(m.yearly_assessments, [
+      ["year", "年份"], ["group", "分组 / 方向"], ["metric", "指标"],
+      [(y) => rate(y.target_percent), "目标路率"], [(y) => rate(y.percent), available ? "实际路率（情景）" : "基线路率"],
+      [(y) => fmt(y.target_mean), "目标均值"], [(y) => fmt(y.mean), available ? "实际均值（情景）" : "基线均值"],
+    ], "annual-plan")));
+  }
+}
+
+function libraryActions(root, snapshot, art, api) {
+  const { project_id: pid, session_id: sid } = snapshot.session || {};
+  if (!pid || !sid) return;
+  const m = metrics(art);
+  const box = el("section", null, "action-card library-actions");
+  box.append(el("h3", "人工确认落库与导出"));
+  root.append(box);
+  if (pid === "road_kg_default") {
+    box.append(el("p", "默认示范路网为只读论文基线，仅支持单期连片试排预览", "muted"));
+    return;
+  }
+  const link = (title, href) => {
+    const a = el("a", title, "action-button secondary compact");
+    a.href = href;
+    a.download = "";
+    return a;
+  };
+  const savedLink = (title, id) => link(title,
+    `/api/v6/projects/${encodeURIComponent(pid)}/libraries/${encodeURIComponent(id)}/export.csv`);
+  const list = el("div");
+  const history = details("已存项目库版本", list);
+  let revision = 0;
+  async function refresh() {
+    const current = ++revision;
+    list.replaceChildren(el("p", "正在读取版本…"));
+    try {
+      const { libraries } = await api.libraries(pid);
+      if (current !== revision) return;
+      list.replaceChildren();
+      if (!libraries.length) list.append(el("p", "暂无已存版本。"));
+      for (const item of libraries) {
+        const row = el("div", null, "library-version");
+        const label = `${item.origin + 1}–${item.origin + item.horizon} · ${status(item.strategy)} · ${money(item.spend_yuan)}`;
+        row.append(el("span", label), savedLink("导出 CSV", item.id), el("code", item.id));
+        list.append(row);
+      }
+    } catch (error) {
+      if (current === revision) list.replaceChildren(notice(error.message));
+    }
+  }
+  history.addEventListener("toggle", () => history.open && refresh());
+  const bar = el("div", null, "library-bar");
+  const message = el("div", null, "library-message");
+  message.setAttribute("role", "status");
+  const save = button("保存为项目库版本", async () => {
+    if (save.disabled) return;
+    save.disabled = true;
+    message.replaceChildren(el("p", "正在核对预览并复算…"));
+    try {
+      const result = await api.libraries(pid, {
+        session_id: sid, artifact_id: art.artifact_id,
+        expected_data_version: m.data_version, expected_parameter_version: m.parameter_version,
+      });
+      message.replaceChildren(el("code", `已保存 ${result.library_id}`), savedLink("导出已存 CSV", result.library_id));
+      if (history.open) await refresh();
+    } catch (error) {
+      save.disabled = error.status === 409 || error.status === 422;
+      message.replaceChildren(notice(error.status === 409 ? "项目版本已更新，请新建会话重新试排。" : error.message));
+    }
+  }, "action-button");
+  save.disabled = Boolean(snapshot.read_only || m.plan_level !== "L2" || !(m.scheduled_sections > 0) ||
+    m.selected_available === false || m.is_counterfactual || m.execution_mode === "counterfactual" ||
+    !m.data_version || !m.parameter_version);
+  if (save.disabled) message.append(el("p", snapshot.read_only ? "历史版本仅供查阅。" : "仅可保存含拟安排施工段的 L2 地区预览。"));
+  bar.append(save, link("导出预览 CSV",
+    `/api/v6/sessions/${encodeURIComponent(sid)}/artifacts/${encodeURIComponent(art.artifact_id)}/export.csv`));
+  box.append(bar, message, history);
+}
+
 function renderPlan(root, snapshot, api) {
   const current = turnArtifacts(selectedTurn(snapshot));
   const plans = current.filter((r) => ["plan", "scenario_plan"].includes(r.artifact_kind));
@@ -801,6 +894,10 @@ function renderPlan(root, snapshot, api) {
     }
     root.append(el("p", [m.model, m.strategy, m.price_basis].filter(Boolean).join(" · "), "muted"));
     for (const issue of art.issues || []) root.append(notice(issue.message));
+    if (art.artifact_kind === "plan") {
+      annualPlan(root, m);
+      libraryActions(root, snapshot, art, api);
+    }
     paged(root, art, api, (host, page) => {
       host.append(el("h3", "连续施工段与 L2 核验缺口"));
       const columns = [
@@ -816,7 +913,12 @@ function renderPlan(root, snapshot, api) {
         [(r) => r.review ?? r.pending ?? status(r.L2), "复核与缺口"],
       ];
       if (scenarios.length) columns.unshift([(r) => status(r.scenario), "情景"]);
-      for (const [field, title] of [["year", "年份"], ["priority_rank", "需求排序"], ["baseline_pci", "基期 PCI"],
+      if (page.some((r) => r.demand_year != null)) columns.unshift(["demand_year", "首次需求年"]);
+      if (page.some((r) => r.year != null)) {
+        columns.splice(page.some((r) => r.demand_year != null) ? 1 : 0, 0,
+          [(r) => r.demand_year != null && r.status !== "拟安排" ? null : r.year, "实施年份"]);
+      }
+      for (const [field, title] of [["priority_rank", "需求排序"], ["baseline_pci", "基期 PCI"],
         ["segment_id", "单元"], ["status", "状态"], ["L3", "施工核验"]]) {
         if (page.some((r) => r[field] != null)) columns.push([field, title]);
       }

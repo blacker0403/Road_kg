@@ -70,6 +70,17 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
     else:
         field = None
     data.pagination = page
+    if data.artifact_kind == "plan" and data.metrics.get("years") and len(data.model_dump_json()) > 2500:
+        # A metric is an indivisible sealed value. Keep every annual row on generation,
+        # then favour unit details on inspection. Large group tables remain in the artifact.
+        keep = {"as_of_year", "non_asphalt_excluded", "quality_blocked_excluded", "monitored_count",
+                "plan_level", "metric", "strategy", "decay_model", "horizon_years", "library_years",
+                "budget_yuan", "effective_budget_yuan", "requested_budget_yuan", "spend_yuan",
+                "scheduled_sections", "demand_count", "selected_available", "forecast_backed", "issue",
+                "counts", "support", "origin", "pv_yuan", "carbon_t", "improvement", "net_benefit_yuan"}
+        if data.tool_name == "generate_maintenance_plan":
+            keep.update(("years", "comparison_summary"))
+        data.metrics = {k: v for k, v in data.metrics.items() if k in keep}
     if field_offset is not None:
         if not field or field_offset >= len(data.preview[0][field]):
             raise ValueError("明细分片越界")
@@ -109,6 +120,23 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
         clipped = True
         if len(data.preview) > 1:
             data.preview.pop()
+        elif data.artifact_kind == "plan" and "years" in data.metrics and data.preview:
+            row = data.preview[0]
+            if "_omitted_fields" not in row:
+                keep = {k: v for k, v in row.items() if k in (
+                    "artifact_row_index", "priority_rank", "demand_year", "year", "status", "allocated_yuan")}
+                data.preview = [keep | {"_omitted_fields": len(row) - len(keep)}]
+                fragment = 0 if field else None
+            elif "comparison_summary" in data.metrics:
+                del data.metrics["comparison_summary"]
+            else:
+                # Very large amounts may cost more digits. Preserve the decision and its issues.
+                optional = ("net_benefit_yuan", "improvement", "carbon_t", "pv_yuan", "support", "counts",
+                            "requested_budget_yuan", "library_years", "budget_yuan")
+                key = next((k for k in optional if k in data.metrics), None)
+                if not key:
+                    raise ValueError("规划摘要超过回执上限")
+                del data.metrics[key]
         elif normative and data.preview and data.preview[0].get("matched_rules"):
             # Keep every condition and its qualifiers together. The next field offset
             # always points at a complete rule, never into a private JSON substring.

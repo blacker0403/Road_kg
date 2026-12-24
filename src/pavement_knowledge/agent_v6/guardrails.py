@@ -88,6 +88,7 @@ class Delivery(CountClaims):
     artifact_ids: list[ArtifactID] = []
     job_ids: list[JobID] = []
     plan_level: Literal["L1", "L2", "L3"] | None = None
+    decay_model: Literal["markov", "modified_s", "exponential", "piecewise"] | None = None
     horizon_years: int | None = Field(None, ge=1, le=5)
     operation: Literal["read_only"] = "read_only"
     approval_status: Literal["unconfirmed", "pending", "approved", "rejected", "expired", "input_received"] | None = None
@@ -511,6 +512,8 @@ class CompletionGate:
             kinds.update(entries[aid].artifact_kind for aid in refs if entries[aid].artifact_kind in timed)
             if not kinds.intersection(timed):
                 return "", "请为交付年限指定预测或方案成果。", False, "missing_artifact"
+        if delivery.decay_model and not kinds.intersection(timed):
+            return "", "衰减模型声明须引用预测或规划成果。", False, "missing_artifact"
         if any(v is not None for v in (delivery.budget_yuan, delivery.strategy, delivery.spend_yuan)) and "plan" not in kinds:
             return "", "预算、策略或支出声明必须对应已验证的 plan 成果。", False, "missing_artifact"
         if delivery.plan_level == "L1" and not kinds.intersection({"plan", "scenario_plan", "readiness", "screening"}):
@@ -604,6 +607,8 @@ class CompletionGate:
                     if any(y is not None and y != r.get("horizon_years") for r in scenarios
                            for y in (requested_years, claimed_years)):
                         return "", "交付年限与各情景实际执行年限不符。", False, "horizon_unsupported"
+                    if delivery.decay_model and any(r.get("decay_model") != delivery.decay_model for r in scenarios):
+                        return "", "衰减模型与情景实际执行结果不符。", False, "missing_artifact"
                     if any(delivery.plan_level and delivery.plan_level != r.get("plan_level")
                            or requires_design and r.get("plan_level") == "L1" for r in scenarios):
                         return "", "交付层级与各情景实际层级不符。", False, "level_mismatch"
@@ -614,7 +619,16 @@ class CompletionGate:
                     requested_years = state.requested_horizon if kind in state.required else None
                     if any(y is not None and y != years for y in (requested_years, claimed_years)):
                         return "", "交付年限与实际执行年限不符。", False, "horizon_unsupported"
+                    if delivery.decay_model and delivery.decay_model != meta.key_metrics.get("decay_model"):
+                        return "", "衰减模型与实际执行结果不符。", False, "missing_artifact"
                     if kind == "plan":
+                        annual = meta.key_metrics.get("years")
+                        if annual:
+                            origin = meta.key_metrics.get("origin")
+                            if (type(origin) is not int or not isinstance(annual, list) or len(annual) != years
+                                    or any(not isinstance(y, dict) or y.get("year") != origin+i
+                                           for i, y in enumerate(annual, 1))):
+                                return "", "规划年度与起报年或执行年限不符。", False, "horizon_unsupported"
                         unsupported = (meta.key_metrics.get("selected_available") is False or
                                        years > 1 and meta.key_metrics.get("forecast_backed") is False)
                         effective_level = "L1" if unsupported else meta.key_metrics.get("plan_level")

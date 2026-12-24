@@ -25,6 +25,7 @@ const tasks = [
   ["stack", "查阅历史案例", "查看历史养护案例"],
   ["filter", "筛查与补测", "筛查工法并给出补测优先级"],
   ["chart", "五年 PCI 预测", "做五年 PCI 预测"],
+  ["route", "五年养护项目库", "生成五年养护规划，逐年列出施工段、支出与待核需求"],
   ["route", "方案与预算", "生成方案和预算比较"],
   ["pin", "记录工程备注", "备注：请现场复核路面排水情况"],
   ["check", "委托证据审校", "委托审校当前证据"],
@@ -474,6 +475,7 @@ function traceCell(artifactId, rowIndex) {
 }
 
 const viewApi = {
+  libraries: (pid, body) => api(`/projects/${encodeURIComponent(pid)}/libraries${body ? "/save_from_artifact" : ""}`, body),
   trace: traceCell,
   artifactPage: (aid, params) => api(`${sessionPath()}/artifacts/${encodeURIComponent(aid)}?${new URLSearchParams(params)}`),
   openArtifact: (turn, aid) => focusTurn(turn, aid),

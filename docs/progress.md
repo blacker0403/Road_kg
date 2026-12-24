@@ -3019,3 +3019,28 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREAD
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl .venv/bin/python -B -m pytest -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim-s02" --tb=short -W error::FutureWarning tests/agent_s02/test_release.py
     ```
   - 链式新增 [mainline_agent_v6_3_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_3_sha256.json)（SHA-256 `06d46b98d1ceb93347f94aec1fa0758355bc1cf1abeaba43323d9a09bac6dcbd`，663 项活跃文件，保留 `mainline_agent_v6_2_sha256.json` 及全部历史清单原封不动）；JS 语法 5/5 通过；联合发布回归 **1,265 passed, 0 failed**（`tests/agent_v6` **1,249/1,249**，含新增 [test_supplemental_tables.py](../tests/agent_v6/test_supplemental_tables.py) 66 项）+ `tests/agent_s02/test_release.py` **6 passed**（`-W error::FutureWarning`）；Phase E `--verify-only` 主线 663 项及历史 9 份 F0 清单 830 项全部 **`drift=[]`**。
+
+<a id="agent-v63-five-year"></a>
+## 2026-12-25　Agent V6.3.1 地区五年养护项目库与 Exp-D3（路线一，已增量封存）
+
+- 地区项目沿用 V5 `regional_library.build`（零改动 `agent_v5` 及全部历史冻结模块），可切换马尔可夫、修正 S、负指数和分段折线四种衰减模型。生成规划、比较情景和异步试排均只读预览、不发布项目库。回执在 2,500 B 预算内优先保留完整五年年度序列，分组目标达标评估和单元明细保存在本地成果。工具仍为 19 个（< 20），默认冻结前缀 SHA-256 为 `18c300256d7e0354b015b6675f4e564db02cac70c63dc9193e31434d5c1efbf2`。
+- 8788 工作台工程师可在五年成果视图中查看 2026—2030 逐年支出、碳排放、安排/储备/待核单元与可折叠分组达标评估，下载预览 CSV 或人工确认保存并查阅已存项目库历史版本。保存接口（`POST /api/v6/projects/{id}/libraries/save_from_artifact`）强制本机回环、显式同源 `Origin`、显式 `X-V6-Host-Token` 及已提交的地区 L2 成果；锁外复算核对单元范围、金额、明细及数据/参数双版本，发布前再次校验删后恢复 ABA 状态（陈旧版本返回 409）。默认路网 `road_kg_default` 保持单期连片试排，五年请求返回 `annual_only`，项目库接口返回 422。
+- [Exp-D3 脚本](../scripts/agent_v6/run_exp_d3_five_year_library.py) 直接运行地区引擎对比 Exp-D3a（4 衰减模型）、Exp-D3b（5 决策策略）与 Exp-D3c（0%–120% 预算前沿）。真实项目输入用 `--project-dir <地区项目根目录或项目目录> --project-id <项目编号>` 替代 `--synthetic`，仅将规划输入只读复制到临时目录。合成数据含 10 个单元、36 组训练配对，未使用真实项目做论文实证。估额按零预算下 6 个可计价储备单元的最低可行窗口估价合计 787,500 元，不含进场费；缺省比较预算取其 80%（630,000 元）。同一 630,000 元预算下，马尔可夫达标优先安排 4 段、支出 573,000 元，排放 42.60 吨，累计改善 56.11 分·公里·年；低碳策略对应 26.55 吨、45.86 分·公里·年。
+- 复验命令在仓库根目录执行，所有状态、评测和实验输出均位于临时目录：
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src PYTHONHASHSEED=42 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/roadkg-mpl
+for f in app/agent_v6/*.js; do node --check "$f" || exit 1; done
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-slim-5yr --tb=short -W error::FutureWarning tests/agent_v6 --ignore=tests/agent_v6/test_v6_release.py
+.venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-slim-v631-rel --tb=short -W error::FutureWarning tests/agent_v6/test_v6_release.py tests/agent_s03/test_release.py tests/agent_v5/test_v55_release.py tests/thesis_evaluation_v3/test_release_integrity.py tests/agent_v6/test_five_year_planning_integration.py
+.venv/bin/python -B -m pytest -p no:cacheprovider --basetemp=/private/tmp/roadkg-slim-v631-s02 --tb=short -W error::FutureWarning tests/agent_s02/test_release.py
+.venv/bin/python -B scripts/agent_v6/run_eval.py --suite all --mode offline --seed 42 --output-dir /private/tmp/roadkg-5yr-eval-42
+.venv/bin/python -B scripts/agent_v6/run_eval.py --suite all --mode offline --seed 71 --output-dir /private/tmp/roadkg-5yr-eval-71
+.venv/bin/python -B scripts/agent_v6/run_exp_d3_five_year_library.py --synthetic --output-dir /private/tmp/roadkg-exp-d3-smoke
+```
+
+- **验收与封存结果**：
+  - 前端与视图：JavaScript 语法全通过，零 `innerHTML` 与零内联样式；WebKit 离线临时项目实测通过 2026—2030 年度表、可折叠达标评估表、人工确认保存、历史列表及预览与已存 CSV 下载；异步双策略试排保留指定修正 S 模型且未发布项目库。
+  - 离线基准与 Exp-D3：112 题全量离线基准在 `seed=42` 与 `seed=71` 均严格通过 **112/112（100.00%）**，虚假完成 `0.00%`、隐私违规 `0`、基础设施错误 `0`、前缀稳定率 `100.00%`；Exp-D3 覆盖 14 个情景、70 条年度记录，4 份 CSV、JSON、中文报告与 2 组 600 DPI PNG+SVG 论文图表重跑逐字节一致。
+  - 联合回归与主线增量封存：链式新增 [mainline_agent_v6_3_1_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_3_1_sha256.json)（SHA-256 `5ade83ad8103bcc2a9e312aefaf86db7e7214281cc4237db39e0e217ff97894e`，**667 项活跃文件**，保留 `mainline_agent_v6_3_sha256.json` 及全部历史清单原封不动）；`tests/agent_v6`（不含 `test_v6_release.py`）**1,208 passed, 0 failed**（含 [五年集成测试](../tests/agent_v6/test_five_year_planning_integration.py) 14 项），联合发布与五年集成回归 **90 passed, 0 failed**，`tests/agent_s02/test_release.py` **6 passed, 0 failed**（`-W error::FutureWarning`）；Phase E `--verify-only` 主线 667 项及 9 份历史 F0 清单 830 项全部 **`drift=[]`**。

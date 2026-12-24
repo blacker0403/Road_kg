@@ -357,7 +357,7 @@ def test_annual_append_rejoins_sources_inventory_trace_screen_and_forecast(tmp_p
     unsupported = [r for r in reg.store.read("test", forecast.artifact_id) if r["reason"]]
     assert [(r["segment_id"], r["reason"]) for r in unsupported] == [("A11", "no_model_support")]
     assert len(_REGISTRY) == 19
-    assert ContextManager().prefix_sha256 == "ce5e554818cf209731337fc21786850721d682d75546f3de7def8a5f3a192feb"
+    assert ContextManager().prefix_sha256 == "18c300256d7e0354b015b6675f4e564db02cac70c63dc9193e31434d5c1efbf2"
 
 
 def test_append_withdrawal_removes_inactive_columns_and_restores_order(tmp_path):

@@ -3720,3 +3720,46 @@ a.action-button:active {
     scroll-behavior: auto !important;
   }
 }
+
+/* Five-year planning and explicit local publication. */
+.annual-plan td {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.annual-plan td:first-child {
+  font-weight: 650;
+  color: var(--brand);
+  background: var(--surface-subtle);
+}
+
+.library-actions .library-bar, .library-message, .library-version {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.library-actions .library-bar, .library-message:not(:empty) {
+  margin-top: 10px;
+}
+
+.library-actions code {
+  color: var(--teal);
+  font: 12px/1.6 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.library-actions .detail-block {
+  margin-bottom: 0;
+}
+
+.library-version {
+  justify-content: space-between;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.library-version code {
+  flex-basis: 100%;
+}

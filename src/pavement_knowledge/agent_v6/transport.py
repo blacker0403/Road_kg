@@ -16,6 +16,7 @@ from unicodedata import normalize
 from ..agent_v5.orchestration_v5_4.privacy import PRIVATE_KEYS, _CREDENTIAL, _PATH, _PII, _RAW, private_payload
 from ..agent_v5.orchestration_v5_5 import private_qwen as qwen
 from ..agent_v5.orchestration_v5_5.private_qwen import Endpoint, InferenceError, MODEL, PrivateQwen, database
+from . import plan_summary
 from .guardrails import KNOWLEDGE_TIERS, continue_forecast, horizon_in, requested, view_only
 from .observability import CallUsage
 from .schemas import (TREATMENT_CODE, FieldSlice, ProjectParametersSummary, SupplementalTablesSummary,
@@ -216,7 +217,7 @@ _METRICS = {
         project_parameters_summary=_PROJECT_PARAMETERS),
     "forecast": _GENERAL | _fields("availability decay_model forecastable_segments horizon_years missing_baseline_segments "
                                  "model valid_values traffic_scenarios"),
-    "plan": _GENERAL | _PLAN | dict(counts=_fields("储备 待核 拟安排"), support=_fields("projected_units score_units")),
+    "plan": _GENERAL | _PLAN | plan_summary.PUBLIC | dict(counts=_fields("储备 待核 拟安排"), support=_fields("projected_units score_units")),
     "screening": _GENERAL | _fields("candidate_count treatment_id voi_budget_yuan voi_objective spent_yuan") | dict(
         triage=_fields("rehab_review_queue preventive_candidate verify_baseline routine_monitoring")),
     "comparison": _fields("scenario_count"),
@@ -259,7 +260,7 @@ _PREVIEW = {
                neighbors=(_fields("clause_id clause_number anchor_verified"),)),
     "readiness": _LOC | _fields("adjacent_pairs baseline_available reason"),
     "forecast": _LOC | _fields("as_of_year knowledge_kind adjacent_pairs reason") | dict(yearly=(_ITEMS["forecast"],)),
-    "plan": _LOC | _fields("L2 L3 allocated_yuan area_m2 category comparable_count comparison_year condition_ranking "
+    "plan": _LOC | plan_summary.ROW | _fields("L2 L3 allocated_yuan area_m2 category comparable_count comparison_year condition_ranking "
         "construction_section demand_year estimate_yuan level method method_id priority_rank status technical_count year")
         | dict(options=(_ITEMS["plan"],), pending=(), orders=(_PACKAGES,), selected_packages=(_PACKAGES,)),
     "screening": _LOC | _fields("L1 L2 L3 candidate_state") | dict(
@@ -305,6 +306,8 @@ def receipt_fields(receipt):
 
 
 def _project(value, fields):
+    if callable(fields):
+        return value if fields(value) else None
     if fields is _GRADE_VALUE:
         if isinstance(value, list):
             return [v for v in value if isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,48}", v)]

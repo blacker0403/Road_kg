@@ -221,7 +221,7 @@ class ScopeBinding(Filters):
             "origin": self.as_of_year or self.year}
 
     def constraints(self, kind):
-        fields = ("strategy", "budget_yuan") if kind == "plan" else ("decay_model",)
+        fields = ("strategy", "budget_yuan", "decay_model") if kind == "plan" else ("decay_model",)
         return {k: getattr(self, k) for k in ("metric", "horizon_years", *fields)}
 
     @property

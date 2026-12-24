@@ -119,6 +119,7 @@ class Forecast(Scoped):
 
 
 class Plan(Scoped):
+    decay_model: Literal["markov", "modified_s", "exponential", "piecewise"] | None = None
     scope: BasePlanFilters = Field(default_factory=BasePlanFilters)
     library_years: Literal[1, 5] | None = None
     budget_yuan: Money | None = None
@@ -690,6 +691,7 @@ class ToolRegistry:
                 return self._workflow(name, parsed, active, turn, position)
             if isinstance(parsed, Scoped):
                 prior_strategy = active.strategy
+                prior_decay = active.decay_model
                 if not hasattr(self.store, "shared"):
                     if not isinstance(parsed, Plan) and active.strategy:
                         # Planning objectives do not become observation columns on the next turn.
@@ -718,6 +720,8 @@ class ToolRegistry:
             if isinstance(parsed, Plan):
                 years = parsed.library_years or (active.horizon_years if prior_strategy and active.horizon_years in (1, 5) else 5)
                 params["library_years"] = years
+                if prior_decay and prior_strategy and not parsed.decay_model:
+                    params["decay_model"] = prior_decay
                 if not parsed.strategy and prior_strategy and prior_strategy not in {"condition_ranking", "mandatory_preempt"}:
                     params["strategy"] = prior_strategy
                 active = active.merge(horizon_years=years)
@@ -800,7 +804,8 @@ class ToolRegistry:
                 if parents:
                     metrics["parent_job_ids"] = sorted(parents)
                 if isinstance(parsed, Plan):
-                    active = active.merge(**{k: metrics[k] for k in ("horizon_years", "metric", "strategy", "budget_yuan")})
+                    active = active.merge(decay_model=metrics.get("decay_model"), **{
+                        k: metrics[k] for k in ("horizon_years", "metric", "strategy", "budget_yuan")})
                     if self.memory and metrics.get("selected_available") is not False:
                         checks = self.memory.state().check_plan_against_memory(
                             dict(scope=active.summary(), allocations=result.rows))
