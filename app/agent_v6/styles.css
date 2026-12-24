@@ -1977,19 +1977,6 @@ progress {
   white-space: nowrap;
 }
 
-.multi-metric-table :is(th, td) {
-  white-space: nowrap;
-}
-
-.multi-metric-table :is(th, td):not(:first-child) {
-  text-align: right;
-}
-
-.multi-metric-table td:first-child {
-  font-weight: 650;
-  color: var(--brand-deep);
-}
-
 /* ==========================================================================
    Forecast SVG Chart Card & Legend
    ========================================================================== */

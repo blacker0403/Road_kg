@@ -8,8 +8,8 @@ from typing import Literal, get_args
 
 from pydantic import Field, ValidationError
 
-from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, EventReceipt, GateCode, JobCard, JobID, Metric, RequestID,
-                      ReviewCard, ScopeBinding, Strict, ToolError, ToolReceipt, canonical, escape_untrusted)
+from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, EventReceipt, GateCode, JobCard, JobID, RequestID, ReviewCard, Strict,
+                      ToolError, ToolReceipt, canonical, escape_untrusted)
 
 
 def untrusted_source(text, source_id, kind):
@@ -128,29 +128,12 @@ def empty_lookup(meta, required):
             and not any(meta.key_metrics.get(k) for k in ("count", "record_count", "verified_anchors", "cohort_total")))
 
 
-def empty_inventory(meta, *, open_chat, turn):
-    """Only an explicitly cited, current, scoped lookup can attest to zero hits."""
-    return (open_chat and meta.created_turn == turn and meta.artifact_kind == "inventory"
-            and meta.tool_name == "inspect_project_inventory" and meta.backend == "workspace"
-            and meta.knowledge_kind == "observed_summary" and meta.status == "empty" and meta.row_count == 0
-            and "subagent_binding_digest" not in meta.key_metrics and valid_read_basis(meta)
-            and all(type(meta.key_metrics.get(k)) is int and meta.key_metrics[k] == 0
-                    for k in ("record_count", "total_segments", "raw_observed_count"))
-            and not meta.key_metrics.get("years"))
-
-
 def valid_read_basis(meta):
     """Old sessions may contain PCI results labelled as PQI or inventories read without a cutoff."""
     if meta.artifact_kind == "readiness":
         return meta.scope_summary.get("metric", "PCI") == "PCI"
-    if meta.artifact_kind == "cell_trace" and "as_of_year" in meta.key_metrics:
-        cutoff = meta.key_metrics["as_of_year"]
-        origin = meta.scope_summary.get("as_of_year") or meta.scope_summary.get("year")
-        return type(cutoff) is int and origin in (None, cutoff)
     if meta.artifact_kind != "inventory":
         return True
-    if meta.backend == "closed_scenario":
-        return meta.row_count == 0
     cutoff = meta.key_metrics.get("as_of_year")
     origin = meta.scope_summary.get("as_of_year") or meta.scope_summary.get("year")
     years = meta.key_metrics.get("years", [])
@@ -167,107 +150,43 @@ def inventory_matches(actual, active, metrics, *, exact=False):
     return actual.commission() == active.commission()
 
 
-def spatial_subset(actual, outer):
-    if any(getattr(outer, k) not in (None, getattr(actual, k)) for k in SPATIAL if k not in {"start_m", "end_m"}):
-        return False
-    return ((outer.start_m is None or actual.start_m is not None and actual.start_m >= outer.start_m)
-            and (outer.end_m is None or actual.end_m is not None and actual.end_m <= outer.end_m))
-
-
-def inventory_citation(meta, active, turn):
-    """Discovery is evidence about its own scope, never implicit coverage of the commission."""
-    cutoff = active.as_of_year or active.year
-    read_at = meta.key_metrics.get("as_of_year")
-    source = ScopeBinding.model_validate(meta.scope_summary)
-    return (meta.created_turn == turn and meta.artifact_kind == "inventory"
-            and meta.tool_name == "inspect_project_inventory"
-            and (spatial_subset(source, active) or spatial_subset(active, source))
-            and "subagent_binding_digest" not in meta.key_metrics and valid_read_basis(meta)
-            and type(read_at) is int and (cutoff is None or read_at <= cutoff))
-
-
-def measured_read_scope(actual, active, metrics):
-    """Give a later reviewer the original read bound, never the reviewer's choice of year."""
-    year = (metrics or {}).get("as_of_year")
-    if active.as_of_year is not None and type(year) is int:
-        return actual.with_default_cutoff(year)
-    return actual
-
-
-def measured_matches(actual, active, *, explore=False, metrics=None):
+def measured_matches(actual, active, *, explore=False):
     """A cited local read may change the indicator or narrow time, never lift a spatial or causal limit."""
-    cutoff = active.as_of_year or active.year
-    read_at = (metrics or {}).get("as_of_year")
-    if read_at is not None:
-        if (type(read_at) is not int or cutoff is not None and read_at > cutoff
-                or (actual.as_of_year or actual.year) not in (None, read_at)):
-            return False
-        actual = measured_read_scope(actual, active, metrics)
     if active.all_segments and not actual.all_segments:
         return False
     if not explore:
         # Exact-year reads can record the same year twice to document availability.
-        indicators = (metrics or {}).get("metrics") or []
-        same_metric = active.metric in indicators if len(indicators) > 1 else actual.metric == active.metric
-        return (same_metric and all(getattr(actual, k) == getattr(active, k) for k in (*SPATIAL, "year"))
+        return (all(getattr(actual, k) == getattr(active, k) for k in (*SPATIAL, "year", "metric"))
                 and (actual.as_of_year == active.as_of_year
                      or active.as_of_year is None and actual.as_of_year == active.year))
-    if not spatial_subset(actual, active):
+    if any(getattr(active, k) not in (None, getattr(actual, k)) for k in SPATIAL):
         return False
     if active.as_of_year is not None and actual.as_of_year is None:
         return False
+    cutoff = active.as_of_year or active.year
     years = [y for y in (actual.year, actual.as_of_year) if y is not None]
     return cutoff is None or bool(years) and max(years) <= cutoff
 
 
-def measured_target_hit(metrics, metric):
-    """Requesting a column does not prove that any row survived that column's filters."""
-    if "by_metric" not in metrics and len(metrics.get("metrics", ())) < 2:
-        return True
-    total = metrics.get("by_metric", {}).get(metric, {}).get("total")
-    return type(total) is int and total > 0
-
-
-def mean_target(metas, active_metric):
-    """One unambiguous cited indicator owns bare labels, even in an exploratory read."""
-    indicators = {m for meta in metas if meta.artifact_kind == "measured_query" and meta.row_count
-                  for m in (meta.key_metrics.get("metrics") or [meta.scope_summary.get("metric", "PCI")])}
-    return next(iter(indicators)) if len(indicators) == 1 else active_metric
-
-
-def mean_key(key, default):
-    indicator, sep, version = key.partition(":")
-    return (indicator, version) if sep and indicator in get_args(Metric) else (default, key)
-
-
-def supported_mean_versions(claims, meta, rows, *, metric=None):
+def supported_mean_versions(claims, meta, rows):
     """Only an observed mean for the named scoring version supports a numeric claim."""
     if not claims or meta.artifact_kind != "measured_query" or not rows:
         return set()
     metrics = meta.key_metrics
-    source_metric = meta.scope_summary.get("metric", "PCI")
-    metric = metric or source_metric
-    by_metric = metrics.get("by_metric", {source_metric: metrics})
-    versions = {}
-    for row in rows:
-        versions.setdefault(row.get("metric"), set()).add(row.get("score_version"))
-    supported = set()
-    for key, claimed in claims.items():
-        indicator, version = mean_key(key, metric)
-        stats = by_metric.get(indicator)
-        if not stats or version not in versions.get(indicator, ()):
-            continue
-        if "by_score_version" in stats:
-            values = stats["by_score_version"].get(version)
-        elif versions[indicator] == {version} and stats.get("score_version", version) == version:
-            values = stats
-        else:
-            continue
-        if (isinstance(values, dict) and type(values.get("count")) is int and values["count"] > 0
-                and type(values.get("mean")) in (int, float)
-                and isclose(claimed, values["mean"], rel_tol=0, abs_tol=1e-4)):
-            supported.add(key)
-    return supported
+    stats = metrics.get("by_score_version")
+    if stats is None:
+        # Single-version receipts keep the version on the sealed rows, not the public aggregate.
+        versions = {row.get("score_version", metrics.get("score_version")) for row in rows}
+        if len(versions) != 1 or None in versions or "score_version" in metrics and metrics["score_version"] not in versions:
+            return set()
+        stats = {versions.pop(): metrics}
+    if not isinstance(stats, dict):
+        return set()
+    return {version for version, claimed in claims.items()
+            if isinstance(values := stats.get(version), dict)
+            and type(values.get("count")) is int and values["count"] > 0
+            and type(values.get("mean")) in (int, float)
+            and isclose(claimed, values["mean"], rel_tol=0, abs_tol=1e-4)}
 
 
 def lookup_counts_match(delivery, evidence):
@@ -641,7 +560,7 @@ class CompletionGate:
             return issue
         evidence, report_sources = {}, set()
         has_empty = False
-        mean_sources = []
+        missing_means = set(delivery.score_version_means or {})
         try:
             for aid in sorted(refs):
                 rows = self.artifacts.read(state.session_id, aid)
@@ -661,27 +580,22 @@ class CompletionGate:
                     # Verified specialist facts may be narrower than the parent commission.
                     # They are citations for that report, never independent delivery candidates.
                     report_sources.update(f["artifact_id"] for f in rows[0]["verified_facts"])
-                if kind in primary or kind in EMPTY_DELIVERABLE_KINDS or kind == "inventory" and status == "empty":
+                if kind in primary or kind in EMPTY_DELIVERABLE_KINDS:
                     if kind != meta.artifact_kind or not supports_delivery(kind, meta.knowledge_kind):
                         return "", "成果证据类型与交付要求不符。", False, "missing_artifact"
                     if not knowledge_matches(meta, state.active_scope):
                         return "", "知识成果与本轮范围或截止年不符。", False, "missing_artifact"
                     if status == "empty":
-                        absence = aid in explicit and empty_inventory(meta, turn=state.turn,
-                            open_chat=not state.scope_bound and not state.required)
-                        if rows or not (absence or empty_lookup(meta, state.required)):
+                        if rows or not empty_lookup(meta, state.required):
                             return "", "空查询回执不能证明本轮要求的成果。", False, "missing_artifact"
                         has_empty = True
                 if kind in EMPTY_DELIVERABLE_KINDS:
                     partial |= status == "partial"
-                    if kind == "measured_query" and delivery.score_version_means and entries[aid].scope_match:
-                        mean_sources.append((meta, rows))
+                    if missing_means and entries[aid].scope_match:
+                        missing_means.difference_update(supported_mean_versions(delivery.score_version_means, meta, rows))
                 # Auxiliary trials must be intact, but the claim describes the active delivery.
                 if kind in primary and primary[kind] != aid:
                     continue
-                if (kind == "measured_query" and kind in state.required
-                        and not measured_target_hit(meta.key_metrics, state.active_scope.metric)):
-                    return "", "目标指标没有命中记录，请核对筛选条件。", False, "missing_artifact"
                 if kind == "scenario_plan" and kind in primary:
                     scenarios = meta.key_metrics.get("scenarios") or []
                     if not scenarios or len(scenarios) != meta.key_metrics.get("scenario_count"):
@@ -715,12 +629,8 @@ class CompletionGate:
         if any(m.artifact_kind in {"measured_query", "inventory"} and not entries[aid].scope_match and aid not in report_sources
                for aid, m in evidence.items()):
             return "", "实测查询或项目盘点与本轮范围或截止年不符。", False, "missing_artifact"
-        if means := delivery.score_version_means:
-            target = mean_target((meta for meta, _ in mean_sources), state.active_scope.metric)
-            supported = set().union(*(supported_mean_versions(means, meta, rows, metric=target)
-                                      for meta, rows in mean_sources))
-            if set(means) != supported:
-                return "", "分版均值与实测回执的有效样本或评分版本不符。", False, "missing_artifact"
+        if missing_means:
+            return "", "分版均值与实测回执的有效样本或评分版本不符。", False, "missing_artifact"
         if has_empty and not lookup_counts_match(delivery, evidence):
             return "", "数值声明与空查询回执不符，请按实际命中情况说明。", False, "missing_artifact"
         state.validated_artifact_ids = sorted(refs)
@@ -762,19 +672,13 @@ def knowledge_matches(meta, scope):
     else:
         year = meta.key_metrics.get("as_of_year")
         if meta.artifact_kind == "project_memory":
+            if cutoff is not None and year != cutoff:
+                return False
             if any(meta.scope_summary.get(k) != getattr(scope, k) for k in SPATIAL):
                 return False
-            if cutoff is not None and year != cutoff:
-                counts = ("confirmed_count", "proposed_count", "conflict_count", "stale_count")
-                return (year is None and meta.row_count == 0
-                        and all(type(meta.key_metrics.get(k)) is int and meta.key_metrics[k] == 0 for k in counts))
         elif meta.artifact_kind == "project_documents":
             if any(getattr(scope, k) is not None and meta.scope_summary.get(k) != getattr(scope, k) for k in SPATIAL):
                 return False
-            if cutoff is not None and year is None:
-                latest = meta.key_metrics.get("max_doc_year")
-                return meta.row_count == 0 or meta.row_count > 0 and (
-                    latest is None or type(latest) is int and latest <= cutoff)
         elif scope.route and scope.route != meta.scope_summary.get("route"):
             return False
     return cutoff is None or year is not None and year <= cutoff

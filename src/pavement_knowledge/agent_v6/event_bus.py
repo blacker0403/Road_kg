@@ -14,7 +14,7 @@ from .schemas import ArtifactID, Strict, Text, canonical
 
 
 def thread_key(backend, project_id, session_id):
-    if backend not in ("workspace", "s03", "closed_scenario") or not project_id or ":" in project_id:
+    if backend not in ("workspace", "s03") or not project_id or ":" in project_id:
         raise ValueError("无效事件租户")
     return f"{backend}:{project_id}:{session_key(session_id)}"
 
@@ -100,7 +100,7 @@ class EventEnvelope(_EventView):
     event_id: EventID = Field(default_factory=lambda: "evt_" + uuid4().hex)
     source: EventSource
     dedupe_key: Text
-    thread: str = Field(pattern=r"^(s03|workspace|closed_scenario):[^:\s]+:[A-Za-z0-9_-]{1,96}$")
+    thread: str = Field(pattern=r"^(s03|workspace):[^:\s]+:[A-Za-z0-9_-]{1,96}$")
     occurred_at: float = Field(default_factory=time)
     expires_at: float | None = None
 

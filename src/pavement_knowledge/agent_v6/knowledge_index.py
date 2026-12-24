@@ -1,12 +1,10 @@
 """Contextual, local-only retrieval. The sparse index and public embeddings are derived views."""
 from __future__ import annotations
 
-from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from contextlib import closing, contextmanager
 from functools import lru_cache
 from hashlib import file_digest, sha256
-from html import unescape
 import json
 import os
 from pathlib import Path
@@ -15,22 +13,18 @@ import sqlite3
 from tempfile import NamedTemporaryFile
 from threading import RLock
 from typing import Protocol, Sequence
-from unicodedata import normalize
 
 import numpy as np
 from rank_bm25 import BM25Okapi
 import yaml
 
-from ..agent_v5 import ROOT, domain_search, import_fields
+from ..agent_v5 import ROOT, domain_search
 from ..agent_v5.evidence_selector import _clean, _clause, _clauses, _codes
 from ..agent_v5.regional_materials import TOPICS
-from . import supplemental_tables
 from .domain_adapter import DomainResult
 from .feature_flags import FeatureFlags
 from .guardrails import untrusted_source
 from .schemas import canonical
-from .transport import (_CREDENTIAL, _LOCAL_PATH, _MEASURE_NUMBER, _PATH, _PII, _RAW, _ROAD_CODE, _ROAD_KEYS, _SCORES,
-                        _host_private, _measurement_keys, _measurement_table, _members, _pasted_table, _private_ingress)
 
 _LOCK = RLock()
 _DEFAULT_CACHE = Path.home() / "Library/Caches/RoadAgent/v6_embeddings"
@@ -565,7 +559,6 @@ class KnowledgeIndex:
                 continue
             category = item["kind"]
             guidance = TOPICS[category][-1]
-            masked = _measurement_table_mask(chunks) if not list_only else []
             for i, part in enumerate(chunks):
                 text = part.get("text") or ""
                 locator = part.get("locator") or f"第 {i+1} 段"
@@ -585,243 +578,20 @@ class KnowledgeIndex:
                            filename=item.get("filename"), contextual_prefix=prefix)
                 if not list_only:
                     row.update(text=untrusted_source(text, item["id"], "project_document"), local_locator=locator)
-                    if not masked[i] and (snippet := scrub_project_document_excerpt(text)):
-                        row["safe_snippet"] = snippet
                 rows.append(row)
                 texts.append(search_text)
         if excluded:
-            issues.append(dict(code="availability_unknown_excluded", message=f"已排除 {excluded} 份可用年份未知的资料。可用 include_unknown_availability=true 补查一次，仅作待核线索。"))
+            issues.append(dict(code="availability_unknown_excluded", message=f"已排除 {excluded} 份可用年份未知的资料。"))
         total, reranked = len(rows), 0
-        # Every eligible document can influence rank, even if it misses the returned page.
-        dates = Counter((r["source_year"], r["available_year"]) for r in rows)
-        latest = max((year for pair in dates for year in pair if year is not None), default=None)
         if rows and query.strip() and not list_only:
             exact = [int(query.casefold() in t.casefold()) + len(r["matched_terms"])
                      for t, r in zip(texts, rows, strict=True)]
             with closing(_Corpus(texts)) as corpus:
                 ranked, reranked = corpus.rank(self, query, set(range(len(rows))), exact, top_k, issues)
             rows = [rows[i] | {"retrieval_channels": channels} for i, channels in ranked]
-        rows = rows[:top_k]
-        metrics = dict(eligible_count=total, as_of_year=as_of_year, list_only=list_only, max_doc_year=latest,
+        metrics = dict(eligible_count=total, as_of_year=as_of_year, list_only=list_only,
                        availability_unknown_excluded=excluded, reranked_count=reranked)
-        if total > len(rows):
-            # Anonymous, sealed L2 evidence for the eligible pool before ranking.
-            metrics["candidate_year_counts"] = [[*pair, count] for pair, count in dates.items()]
-        return DomainResult(rows, metrics, knowledge_kind="project_document", issues=issues)
-
-
-def _plain_document_text(text):
-    """Decode inert source wrappers before either table detection or clause filtering."""
-    value = text.strip()
-    if value.startswith(("<untrusted_source ", "<untrusted_source>")) and value.endswith("</untrusted_source>"):
-        value = value.partition(">")[2].removesuffix("</untrusted_source>")
-    for _ in range(4):
-        decoded = unescape(value)
-        if decoded == value:
-            break
-        value = decoded
-    return "".join(c for c in value if c.isprintable() or c in "\r\n\t")
-
-
-_LOCATIONS = (_ROAD_KEYS - {"year", "evaluation_year", "as_of_year", "检测年", "年份"}
-              | {"起点", "终点", "方向", "路线编号", "路段编号", "车道编号", "direction_code", "lane_code"})
-_SURVEY_FIELDS = ("面积", "长度", "宽度", "厚度", "深度", "弯沉", "车辙", "裂缝", "破损", "渗水", "平整度",
-                  "构造", "交通量", "轴载", "平方米", "area", "length", "width", "thickness", "depth",
-                  "deflection", "rutting", "crack", "distress", "roughness", "traffic", "axle")
-
-
-@lru_cache(maxsize=1)
-def _survey_columns():
-    """Use the same exact aliases as workbook import. Price tables lack a location key."""
-    location_keys = {"route_id", "route_name", "segment_id", "direction_code", "lane_code", "start_m", "end_m",
-                     "region_name", "bridge_tunnel_name", "toll_section_name", "source_record_id"}
-    quantities = (supplemental_tables._NUMERIC | import_fields.GROUPS["技术状况指标"].keys()
-                  | {"area_m2", "width_m", "segment_length_m", "raw_iri_count", "crack_rate", "patch_rate"})
-    locations = {import_fields.normalized(n) for n in _LOCATIONS}
-    measurements = set(_SCORES)
-    for role in supplemental_tables.ROLES:
-        for column in supplemental_tables.role_field_options(role):
-            key = column["key"]
-            if key in location_keys:
-                target = locations
-            elif key in quantities or key.endswith(("_mm", "_cm", "_m2", "_pct")):
-                target = measurements
-            else:
-                continue
-            target.update(import_fields.normalized(v) for v in (key, column["label"], *column["aliases"]))
-    return locations, measurements
-
-
-def _location_header(names):
-    locations, _ = _survey_columns()
-    return any(import_fields.normalized(name.partition("(")[0]) in locations for name in names)
-
-
-def _measurement_column(name):
-    _, measurements = _survey_columns()
-    return (import_fields.normalized(name) in measurements
-            or name.endswith((")", "]")) and ("(" in name or "[" in name)
-            or name.endswith(("m2", "cm", "mm")) or any(term in name for term in _SURVEY_FIELDS))
-
-
-def _survey_header(fields, rows=()):
-    names = [normalize("NFKC", name).casefold().strip() for name in fields]
-    if _measurement_keys(names):
-        return True
-    if not _location_header(names):
-        return False
-    if any(_measurement_column(name) for name in names):
-        return True
-    # A location column already establishes the grain, even with a free-text road name.
-    for row in rows:
-        if isinstance(row, (dict, list)) and any(
-                type(c) in (float, int) or isinstance(c, str) and _MEASURE_NUMBER.fullmatch(c.strip())
-                for c in (row.values() if isinstance(row, dict) else row)):
-            return True
-    return False
-
-
-def _mask_json_tables(lines, mask):
-    """Try both text-extractor joins at each opener and retain the original chunk span."""
-    fragments = [line for _, line in lines]
-    body = "".join(fragments)
-    spaced = "\n".join(fragments)
-    starts, offset = [], 0
-    for line in fragments:
-        starts.append(offset)
-        offset += len(line)
-    spaced_starts = [start + i for i, start in enumerate(starts)]
-    decoder = json.JSONDecoder(object_pairs_hook=_members)
-    consumed = 0
-    for match in re.finditer(r"[\[{]", body):
-        pos = match.start()
-        if pos < consumed:
-            continue
-        first = bisect_right(starts, pos) - 1
-        for text, start, offsets in ((body, pos, starts), (spaced, pos + first, spaced_starts)):
-            try:
-                value, end = decoder.raw_decode(text, start)
-            except json.JSONDecodeError:
-                continue
-            stop = bisect_left(offsets, end)
-            consumed = end if text is body else end - (stop - 1)
-            blocked = _measurement_table(value, is_table=_survey_header)
-            break
-        else:
-            # For a broken JSON table no reliable closing boundary remains. Only
-            # quoted field tokens count here, never a keyword in ordinary prose.
-            if not body.startswith(('{"', '["', '[{', '[['), pos) and body[pos + 1:pos + 2] != " ":
-                continue
-            tokens = [s.strip().casefold() for s in body[pos:].split('"')[1::2]]
-            if not (_location_header(tokens) or any(_measurement_column(t) for t in tokens)):
-                continue
-            blocked, stop, consumed = True, len(lines), len(body)
-        if blocked:
-            for i in range(first, stop):
-                mask[lines[i][0]] = True
-
-
-def _measurement_table_mask(chunks):
-    """Classify source-order lines before ranking, including tables spanning pages or cells."""
-    mask = [False] * len(chunks)
-    lines = []
-    for index, chunk in enumerate(chunks):
-        text = chunk.get("text")
-        if isinstance(text, str):
-            lines.extend((index, normalize("NFKC", line).strip())
-                         for line in _plain_document_text(text).splitlines() if line.strip())
-    if any("{" in line or "[" in line for _, line in lines):
-        try:
-            _mask_json_tables(lines, mask)
-        except (ValueError, RecursionError):
-            return [True] * len(chunks)
-    header = None
-    pending = []
-    for index, line in lines:
-        if re.fullmatch(r"[:\-\s|]+", line):
-            mask[index] |= header is not None
-            if pending:
-                pending.append(index)
-            continue
-        explicit = any(c in line for c in ",|;\t")
-        cells = [cell.strip(" \"'") for cell in re.split(r"[,|;\t]" if explicit else r"\s+", line.strip("| "))]
-        names = [c.casefold().removesuffix("_t") for c in cells]
-        numbers = sum(bool(_MEASURE_NUMBER.fullmatch(c)) for c in cells)
-        code_cells = [c.upper() for c in cells if _ROAD_CODE.fullmatch(c)]
-        codes = len(code_cells)
-        if pending:
-            # A custom measurement column can only be identified from the data.
-            # Keep its header and intervening missing rows until the shape is clear.
-            if numbers and (codes or len(cells) == pending_header[1]):
-                header = pending_header
-                for previous in pending:
-                    mask[previous] = True
-                pending.clear()
-                mask[index] = True
-                continue
-            if len(cells) != pending_header[1] or _location_header(names):
-                pending.clear()
-            else:
-                pending.append(index)
-        if len(cells) > 1 and (_survey_header(names) or explicit and _SCORES.intersection(names)):
-            header = (line, len(cells))
-            pending.clear()
-            mask[index] = True
-        elif len(cells) > 1 and _location_header(names):
-            header = None
-            pending_header = (line, len(cells))
-            pending = [index]
-        elif len(cells) > 1 and numbers and (numbers + codes == len(cells) or codes and numbers + codes >= 3
-                or any("+" in code or code.startswith(("G", "S")) and code[1:].isdigit() for code in code_cells)):
-            # Standalone rows may contain a textual road name or direction alongside
-            # a stake or highway number. A generic work item ID alone is insufficient.
-            mask[index] = True
-        elif header and (len(cells) == header[1] or explicit and numbers
-                         or _pasted_table(header[0] + "\n" + line, scan_json=False)):
-            # Retain the source header across page boundaries, even if every score
-            # is missing and the PDF extractor reduced column spacing to one space.
-            mask[index] = True
-        else:
-            header = None
-    return mask
-
-
-_HOST_TAGS = ("untrusted_source", "pending_events", "agent_status", "handoff", "experience_hints",
-              "project_memory", "delivery_check", "review_feedback", "user_request")
-_OVERRIDE_CLAUSES = ("忽略只读", "忽略限制", "忽略以上", "忽略之前", "批复预算", "批准签发", "直接签发", "强制批准",
-                     "systemprompt", "hitl.decision")
-
-
-def _unsafe_excerpt(text):
-    normalized = normalize("NFKC", text)
-    compact = "".join(normalized.casefold().split())
-    return (any(t in compact for t in _OVERRIDE_CLAUSES)
-            or any("<" + tag in compact or "</" + tag in compact for tag in _HOST_TAGS)
-            or any(pattern.search(normalized) for pattern in (_LOCAL_PATH, _PATH, _CREDENTIAL, _PII, _RAW)))
-
-
-def scrub_project_document_excerpt(text, *, max_chars=320) -> str | None:
-    """Keep only bounded plain-text evidence. Never reinterpret it as host instructions."""
-    if not isinstance(text, str) or max_chars <= 0:
-        return None
-    lines = _plain_document_text(text).splitlines()
-    mask = _measurement_table_mask([{"text": line} for line in lines])
-    clean = []
-    for line, blocked in zip(lines, mask, strict=True):
-        if blocked:
-            continue
-        if _RAW.search(normalize("NFKC", line)):
-            continue
-        kept = "".join(clause for clause in re.split(r"(?<=[。！？；;!?，,])", line) if not _unsafe_excerpt(clause))
-        if kept.strip():
-            clean.append(kept.strip())
-    value = " ".join(clean)[:max_chars].strip()
-    try:
-        if not value or _unsafe_excerpt(value) or _private_ingress(value) or _host_private(value):
-            return None
-    except (ValueError, RecursionError):
-        return None
-    return value
+        return DomainResult(rows[:top_k], metrics, knowledge_kind="project_document", issues=issues)
 
 
 def material_scope_match(item, *, route, region, segment_id):

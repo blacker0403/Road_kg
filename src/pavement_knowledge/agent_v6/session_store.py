@@ -81,8 +81,6 @@ class SessionStore:
               CREATE TABLE IF NOT EXISTS wire(seq INTEGER PRIMARY KEY,sid TEXT,turn INTEGER,step INTEGER,
                                                kind TEXT,body BLOB,digest TEXT);
               CREATE TABLE IF NOT EXISTS request_prefix(seq INTEGER PRIMARY KEY,digest TEXT);
-              CREATE TABLE IF NOT EXISTS document_excerpts(
-                  sid TEXT,doc_id TEXT,snippet TEXT,metadata TEXT,PRIMARY KEY(sid,doc_id,snippet));
               CREATE TABLE IF NOT EXISTS turns(sid TEXT,turn INTEGER,result BLOB,messages BLOB,
                                                PRIMARY KEY(sid,turn));
             """)
@@ -103,22 +101,13 @@ class SessionStore:
                 raise RuntimeError("session_busy") from None
             yield
 
-    def document_excerpts(self):
-        """A local replay index. It is never part of SessionState, a handoff or a trace export."""
-        with connect(self.path, read_only=True) as db:
-            return {(doc_id, text): json.loads(meta) for doc_id, text, meta in db.execute(
-                "SELECT doc_id,snippet,metadata FROM document_excerpts WHERE sid=?", (self.sid,))}
-
-    def append(self, turn, step, kind, body, *, prefix_sha256=None, excerpts=None):
+    def append(self, turn, step, kind, body, *, prefix_sha256=None):
         blob = wire_bytes(body)
         with connect(self.path) as db:
             row = db.execute("INSERT INTO wire(sid,turn,step,kind,body,digest) VALUES(?,?,?,?,?,?)",
                              (self.sid, turn, step, kind, blob, sha256(blob).hexdigest()))
             if kind == "request" and prefix_sha256:
                 db.execute("INSERT INTO request_prefix VALUES(?,?)", (row.lastrowid, prefix_sha256))
-            if kind == "request" and excerpts:
-                db.executemany("INSERT OR IGNORE INTO document_excerpts VALUES(?,?,?,?)",
-                    [(self.sid, doc, text, canonical(metadata)) for (doc, text), metadata in excerpts.items()])
 
     def checkpoint(self, result, messages, *, batch=None):
         with connect(self.path) as db:

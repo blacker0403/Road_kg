@@ -99,15 +99,13 @@ def _interactive():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--backend", choices=("s03", "workspace", "closed_scenario"), required=True)
-    parser.add_argument("--project-id")
+    parser.add_argument("--backend", choices=("s03", "workspace"), required=True)
+    parser.add_argument("--project-id", required=True)
     parser.add_argument("--data-version")
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, help="S03 原目录或 V5 projects_root，缺省沿用各工具默认目录")
     parser.add_argument("--session-id", default=None)
     parser.add_argument("--mode", choices=("offline", "qwen"), default="offline")
-    parser.add_argument("--allow-intranet-document-excerpts", action="store_true",
-                        help="仅对内网 Qwen 开放已脱敏的项目资料短摘录")
     parser.add_argument("--flags-json", help="会话特性 JSON 对象或文件路径")
     parser.add_argument("--langsmith", action="store_true", help="仅在线模式按环境配置发送脱敏追踪")
     parser.add_argument("--surge", action="store_true", help="明确允许本地 Surge 固定解析")
@@ -134,12 +132,6 @@ def main(argv=None):
     parser.add_argument("--reviewer", default="local_host")
     parser.add_argument("--reason", default="")
     args = parser.parse_args(argv)
-    if args.allow_intranet_document_excerpts and args.mode != "qwen":
-        parser.error("--allow-intranet-document-excerpts 仅适用于 --mode qwen")
-    if args.backend == "closed_scenario":
-        args.project_id = args.project_id or "closed_scenario"
-    elif not args.project_id:
-        parser.error("s03 和 workspace 需要 --project-id")
     manage = any(v for k, v in vars(args).items() if k.startswith(("memory_", "hitl_", "job_", "jobs_", "subagent_", "subagents_")))
     if manage and (args.replay_file or args.trace_file):
         parser.error("宿主管理不能同时进行轨迹回放或导出")
@@ -167,8 +159,7 @@ def main(argv=None):
     source = args.source_dir
     if args.backend == "s03" and source is None:
         source = Path.home() / "Library/Application Support/RoadAgent/S03"
-    adapter = (DomainAdapter.closed_scenario(args.project_id, args.data_version)
-               if args.backend == "closed_scenario" else DomainAdapter(args.backend, source, args.project_id, args.data_version))
+    adapter = DomainAdapter(args.backend, source, args.project_id, args.data_version)
     adapter.check_output(args.state_dir)
     if args.jobs_list or args.job_cancel:
         with AsyncJobManager(args.state_dir, adapter, session_id=session_id) as jobs:
@@ -228,8 +219,7 @@ def main(argv=None):
     flags = FeatureFlags.parse(args.flags_json, langsmith=args.langsmith)
     transport = (OfflineMockTransport(flags=flags) if args.mode == "offline" else
                  IntranetQwenTransport(args.state_dir, session_id=session_id, max_calls=args.max_calls,
-                                       surge=args.surge, flags=flags,
-                                       allow_intranet_document_excerpts=args.allow_intranet_document_excerpts))
+                                       surge=args.surge, flags=flags))
     runtime = AgentV6Runtime(adapter, args.state_dir, transport, session_id=session_id, flags=flags)
     try:
         for entry in batch["turns"] if batch is not None else _interactive():

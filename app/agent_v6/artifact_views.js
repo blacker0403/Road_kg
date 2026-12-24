@@ -285,7 +285,7 @@ function renderMeasuredRows(host, rows, artifactId, api) {
   ], "measured-table"));
 }
 
-export function groupedColumns(groupBy, rows = []) {
+export function groupedColumns(groupBy) {
   const labels = {
     route: "路线", section: "管理区段", direction: "方向", lane: "车道", year: "年份",
     segment_id: "路段", state: "状态", metric: "指标", score_version: "评分口径",
@@ -294,62 +294,10 @@ export function groupedColumns(groupBy, rows = []) {
   const columns = keys.map((key) => [(row) => status(row[key]), labels[key] || key]);
   const counts = (row) => Object.entries(row.state_counts || {})
     .map(([key, n]) => `${status(key)} ${fmt(n)}`).join(" · ");
-  const hasField = (field) => !rows.length || rows.some((row) =>
-    row != null && typeof row === "object" && Object.hasOwn(row, field) && row[field] !== undefined);
-  const stats = [[(r) => fmt(r.mean, 4), "均值"]];
-  if (hasField("median")) stats.push([(r) => fmt(r.median, 4), "中位数"]);
-  if (hasField("weighted_mean")) stats.push([(r) => fmt(r.weighted_mean, 4), "长度加权均值"]);
-  stats.push([(r) => fmt(r.min), "最小值"], [(r) => fmt(r.max), "最大值"]);
-  if (hasField("effective_length_km")) stats.push([(r) => fmt(r.effective_length_km, 3), "有效长度(km)"]);
   return [
     ...columns, ["count", "有效数"], ["total", "总数"], ["missing", "缺测数"],
-    ...stats, [counts, "状态分布"],
-  ];
-}
-
-function multiMetricRows(measuredMetrics) {
-  const byMetric = measuredMetrics?.by_metric;
-  if (!byMetric || typeof byMetric !== "object" || Array.isArray(byMetric)) return [];
-  const ordered = [];
-  const seen = new Set();
-  for (const name of Array.isArray(measuredMetrics.metrics) ? measuredMetrics.metrics : []) {
-    if (Object.hasOwn(byMetric, name) && !seen.has(name)) {
-      seen.add(name);
-      ordered.push([name, byMetric[name]]);
-    }
-  }
-  for (const [name, stats] of Object.entries(byMetric)) {
-    if (!seen.has(name)) ordered.push([name, stats]);
-  }
-  const rows = [];
-  for (const [metric, stats] of ordered) {
-    if (!stats || typeof stats !== "object") continue;
-    const versions = stats.by_score_version && typeof stats.by_score_version === "object" && !Array.isArray(stats.by_score_version)
-      ? Object.entries(stats.by_score_version)
-      : [];
-    if (stats.mean == null && versions.length > 1) {
-      for (const [version, versionStats] of versions) {
-        if (!versionStats || typeof versionStats !== "object") continue;
-        rows.push({ metric: version ? `${metric} (${version})` : metric, ...versionStats });
-      }
-    } else {
-      rows.push({ metric, ...stats });
-    }
-  }
-  return rows;
-}
-
-function multiMetricColumns() {
-  return [
-    ["metric", "指标"],
-    [(r) => fmt(r.count, 0), "有效数"],
-    [(r) => fmt(r.missing, 0), "缺测数"],
-    [(r) => fmt(r.mean, 4), "均值"],
-    [(r) => fmt(r.median, 4), "中位数"],
-    [(r) => fmt(r.weighted_mean, 4), "长度加权均值"],
-    [(r) => fmt(r.min), "最小值"],
-    [(r) => fmt(r.max), "最大值"],
-    [(r) => fmt(r.effective_length_km, 3), "有效长度(km)"],
+    [(r) => fmt(r.mean, 4), "均值"], [(r) => fmt(r.min), "最小值"], [(r) => fmt(r.max), "最大值"],
+    [counts, "状态分布"],
   ];
 }
 
@@ -361,42 +309,15 @@ function renderInventory(root, snapshot, api) {
   const sourceFirst = inventory && (!measured || focus === inventory.artifact_id);
   const m = metrics(sourceFirst ? inventory : measured || inventory);
   const counts = m.state_counts || {};
-  const measuredFocused = Boolean(!sourceFirst && measured);
-  const byMetric = measuredFocused && m.by_metric && typeof m.by_metric === "object" && !Array.isArray(m.by_metric)
-    ? m.by_metric
-    : null;
-  const metricCount = Math.max(
-    byMetric ? Object.keys(byMetric).length : 0,
-    measuredFocused && Array.isArray(m.metrics) ? new Set(m.metrics).size : 0,
-  );
   root.append(heading("实测覆盖与原格核验", "按检测年份和原始粒度核对。空项、实测零和质量隔离分别统计。"));
-  const kpiItems = [];
   if (m.record_count != null) {
-    const summaryTile = m.total_segments != null
-      ? ["路段总数", fmt(m.total_segments)]
-      : (m.mean == null && metricCount > 1
-        ? ["查询指标", `${fmt(metricCount, 0)} 项`, Array.isArray(m.metrics) && m.metrics.length ? list(m.metrics) : undefined]
-        : ["有效均值", fmt(m.mean)]);
-    kpiItems.push(
+    root.append(kpis([
       ["记录总数", fmt(m.record_count)], ["已观测", fmt(counts.observed)], ["实测零", fmt(counts.observed_zero)],
       ["未检测", fmt(counts.missing_not_tested)], ["未提供", fmt(counts.not_provided)], ["冲突", fmt(counts.conflict)],
       ["质量隔离", fmt(counts.quality_blocked_excluded)], ["排除非沥青", fmt(counts.non_asphalt_excluded)],
-      summaryTile,
-    );
+      m.total_segments != null ? ["路段总数", fmt(m.total_segments)] : ["有效均值", fmt(m.mean)],
+    ]));
   }
-  if (measuredFocused) {
-    if (m.median != null) kpiItems.push(["中位数", fmt(m.median)]);
-    if (m.weighted_mean != null) kpiItems.push(["长度加权均值", fmt(m.weighted_mean)]);
-    if (metricCount > 1) {
-      if (m.total_length_km != null) {
-        kpiItems.push(["去重覆盖长度", `${fmt(m.total_length_km, 3)} km`, "按检测单元去重"]);
-      }
-    } else if (m.effective_length_km != null) {
-      const lengthNote = m.total_length_km != null ? `总长度 ${fmt(m.total_length_km, 3)} km` : undefined;
-      kpiItems.push(["有效长度(km)", fmt(m.effective_length_km, 3), lengthNote]);
-    }
-  }
-  if (kpiItems.length) root.append(kpis(kpiItems));
   const st = m.supplemental_tables || metrics(inventory).supplemental_tables;
   if (st && ((st.active_table_count || 0) > 0 || (st.appended_source_count || 0) > 0)) {
     const box = el("section", null, "supplemental-summary");
@@ -446,33 +367,12 @@ function renderInventory(root, snapshot, api) {
   }
   if (sourceFirst) files();
   if (measured) {
-    const measuredMetrics = metrics(measured);
-    const groups = measuredMetrics.group_by || [];
+    const groups = metrics(measured).group_by || [];
     if (groups.length) {
       root.append(el("h3", "实测分组统计"), el("p", "按指标和评分口径分别汇总，有效数包含实测零。", "muted"));
-      paged(root, measured, api, (host, rows) => host.append(table(rows, groupedColumns(groups, rows))), {
-        sort: [
-          ["count", "有效数"],
-          ["mean", "均值"],
-          ["median", "中位数"],
-          ["weighted_mean", "长度加权均值"],
-          ["min", "最小值"],
-          ["max", "最大值"],
-          ["effective_length_km", "有效长度(km)"],
-        ],
-      });
+      paged(root, measured, api, (host, rows) => host.append(table(rows, groupedColumns(groups))),
+        { sort: [["count", "有效数"], ["mean", "均值"], ["min", "最小值"], ["max", "最大值"]] });
     } else {
-      const summaryRows = multiMetricRows(measuredMetrics);
-      if (summaryRows.length) {
-        const indicatorCount = Object.keys(measuredMetrics.by_metric).length;
-        const head = el("div", null, "section-head");
-        head.append(el("h3", "多指标汇总统计"), badge(`${fmt(indicatorCount, 0)} 个指标`));
-        root.append(
-          head,
-          el("p", "各指标独立统计，有效数包含实测零；如含多个评分口径将分口径列示。", "muted"),
-          table(summaryRows, multiMetricColumns(), "multi-metric-table"),
-        );
-      }
       root.append(el("h3", "实测明细"));
       paged(root, measured, api, (host, rows) => renderMeasuredRows(host, rows, measured.artifact_id, api),
         { sort: [["value", "指标"], ["year", "年份"]] });

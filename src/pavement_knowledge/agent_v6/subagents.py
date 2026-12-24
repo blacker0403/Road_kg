@@ -19,7 +19,7 @@ from pydantic import ConfigDict, Field, ValidationError, model_validator
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from .artifact_store import ArtifactStore, connect, state_path
 from .event_bus import EventEnvelope, EventSource, thread_key
-from .guardrails import Delivery, failure, measured_matches, spatial_subset
+from .guardrails import Delivery, failure, measured_matches
 from .observability import CallUsage
 from .reviewer_loop import (Category, ReviewFinding, ReviewVerdict, candidate_key, offline_review,
                             validate_review, verified_references)
@@ -63,7 +63,7 @@ def _unique(pairs):
 
 class VersionBinding(Strict):
     model_config = ConfigDict(frozen=True)
-    backend: Literal["workspace", "s03", "closed_scenario"]
+    backend: Literal["workspace", "s03"]
     project_id: Text
     data_version: Text
     parameter_version: Text
@@ -111,9 +111,7 @@ class SubagentTaskSpec(Strict):
                 not self.review_scopes.keys() <= set(self.input_artifact_ids) or
                 any(s.commission() != self.scope.commission() and not (
                     self.candidate_delivery and aid in self.candidate_delivery.references()
-                    # Registration also verifies the sealed kind, turn and read cutoff.
-                    and (measured_matches(s, self.scope, explore=True)
-                         or "inventory" in self.candidate_delivery.deliverables and spatial_subset(self.scope, s)))
+                    and measured_matches(s, self.scope, explore=True))
                     for aid, s in self.review_scopes.items())):
             raise ValueError("subagent_scope_forbidden")
         if self.role != "delivery_reviewer" and self.candidate_delivery is not None:
@@ -282,8 +280,7 @@ class SubagentBudget:
 
     def complete(self, client, messages, tools, *, on_dispatch=None, on_usage=None):
         # One UTF-8 byte per input token is a conservative bound for byte fallback.
-        output_limit = client.max_tokens if isinstance(client, IntranetQwenTransport) else 4096
-        reserve = len(wire_bytes([messages, tools])) + output_limit
+        reserve = len(wire_bytes([messages, tools])) + 4096
         with self._lock:
             if self.calls >= self.max_calls or self.tokens + self._reserved + reserve > self.max_tokens:
                 raise InferenceError("quota")
@@ -492,7 +489,6 @@ class _Run:
     budget: SubagentBudget | None = None
     accounting: Lock = field(default_factory=Lock)
     pending_call: float | None = None
-    client: object = None
 
     def log(self, **entry):
         with (self.folder / "messages.jsonl").open("ab") as out:
@@ -525,7 +521,6 @@ class SubagentManager:
         self.parent_prefix_sha256 = parent_prefix_sha256 or "0"*64
         self.canary_guid = canary_guid or str(uuid4())
         self.transport_factory = transport_factory
-        self.documents = None
         self.budget = budget or SubagentBudget()
         self.cancellation_tree = CancellationTree()
         self.turn = 1
@@ -665,12 +660,6 @@ class SubagentManager:
                                                        execution_scope=spec.execution_scope,
                                                        review_scope=spec.review_scopes.get(aid), review_turn=turn)
                 self.artifacts.read(self.session_id, aid)
-            client = None
-            if self.documents and self.documents.issued:
-                # A factory is not itself an authorized recipient. Resolve its
-                # client from a private-data-free task, then bind the actual wire.
-                client = self._client(self.documents.handoff(spec, None))
-                spec = self.documents.handoff(spec, client)
             sid = _identifier("sub_" + ROLE_SHORT[spec.role] + "_")
             prefix = _prefix(spec.role, self.registry.flags)
             initial = {"role": "user", "content": "<user_request>" + escape(canonical(spec.handoff())) + "</user_request>"}
@@ -680,7 +669,7 @@ class SubagentManager:
                 raise ValueError("privacy_rejected") from None
             usage = SubagentUsage(prefix_sha256=sha256(prefix).hexdigest())
             prepared.append((_Run(sid, gid, spec, self.state_dir / "subagents" / sid, prefix,
-                                  usage, turn, position, client=client), initial))
+                                  usage, turn, position), initial))
         # A restarted host may have opened the ledger during the cancellation grace period.
         self.replay_cancel_intents()
         with connect(self.path) as db:
@@ -810,7 +799,7 @@ class SubagentManager:
 
     def _react(self, run):
         spec = run.spec
-        client = run.client if run.client is not None else self._client(spec)
+        client = self._client(spec)
         registry = copy(self.registry)
         registry.store = run.store = _ScratchStore(run.folder, self.artifacts, spec)
         system, tools = json.loads(run.prefix)
@@ -818,8 +807,6 @@ class SubagentManager:
         visible, checked = set(spec.input_artifact_ids), set()
         for step in range(1, spec.max_steps+1):
             self._checkpoint(run)
-            if self.documents and self.documents.issued and self.documents.handoff(spec, client) != spec:
-                raise InferenceError("privacy")
             self._guard(messages, spec, client)
             if sha256(wire_bytes([messages[0], tools])).hexdigest() != run.usage.prefix_sha256:
                 run.usage.prefix_stable = False

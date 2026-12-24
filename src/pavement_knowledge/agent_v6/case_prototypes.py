@@ -10,7 +10,6 @@ from .domain_adapter import DomainResult
 from .guardrails import untrusted_source
 
 _DATABASE = Path(__file__).resolve().parents[3] / "databases/pavement_knowledge.duckdb"
-_CASE_SNAPSHOT = Path(__file__).resolve().parents[3] / "data/processed/maintenance_cases.parquet"
 _QUANTILES = ("pre_pci_standard", "observed_pci_delta", "observed_pqi_delta")
 _LOCAL = ("route_display_name", "direction_code", "lane_code", "start_stake_m", "end_stake_m",
           "primary_source_record_id", "primary_source_locator", "source_record_ids_json", "summary_text")
@@ -31,7 +30,7 @@ def _representative(row):
     return row
 
 
-def search_historical_cases(*, duckdb_path=None, case_snapshot=False, treatment_id=None, pavement_type="asphalt",
+def search_historical_cases(*, duckdb_path=None, treatment_id=None, pavement_type="asphalt",
                             structure_category=None, pre_pci_min=None, pre_pci_max=None,
                             case_level="parent_corridor_case", as_of_year=None, exclude_route_id=None,
                             exclude_spatial_block_id=None, include_lower_grade=False, top_k=5):
@@ -49,12 +48,7 @@ def search_historical_cases(*, duckdb_path=None, case_snapshot=False, treatment_
     if not 1 <= top_k <= 15 or (pre_pci_min is not None and pre_pci_max is not None and pre_pci_min > pre_pci_max):
         raise ValueError("请核对样本数与 PCI 范围")
     try:
-        # The closed scenario has no connection to the inspection database.
-        # Its sole relation is the standalone, read-only historical case snapshot.
-        with closing(duckdb.connect(":memory:") if case_snapshot else
-                     duckdb.connect(str(duckdb_path or _DATABASE), read_only=True)) as db:
-            if case_snapshot:
-                db.read_parquet(str(_CASE_SNAPSHOT)).create_view("maintenance_cases")
+        with closing(duckdb.connect(str(duckdb_path or _DATABASE), read_only=True)) as db:
             columns = {r[0] for r in db.execute("DESCRIBE maintenance_cases").fetchall()}
             if not include_lower_grade:
                 conditions.append("case_quality_grade = 'B'")
@@ -107,10 +101,6 @@ def search_historical_cases(*, duckdb_path=None, case_snapshot=False, treatment_
                                 [*trunc_params, *params, qs[0][1] if qs[0] else None, top_k])
             keys = [col[0] for col in result.description]
             rows = [_representative(dict(zip(keys, r, strict=True))) for r in result.fetchall()]
-            if case_snapshot:
-                for row in rows:
-                    for key in (*_LOCAL, "route_id", "spatial_eval_block_id", "source_case_id"):
-                        row.pop(key, None)
     except duckdb.Error as exc:
         raise ValueError("历史案例只读库不可用或字段不完整") from exc
 

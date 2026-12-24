@@ -679,17 +679,14 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         with lock:
             return runtime_locks.setdefault(session_id, RLock())
 
-    def _session_context(session_id):
-        # Creation and history checks must render the same pinned overlay without opening a transport.
+    def _freeze(session_id, meta, mode):
+        # Mirror the sealed runtime's prefix and binding without opening any model transport.
+        # Its base policy is implicit in SessionStore. The workbench records all four versions.
         flags = FeatureFlags()
         policy = session_policy(state_root, session_id, evolution_db, policy_version)
         skills = SkillLoader(overlay_dir=policy.overlay_dir, enable_experience=flags.enable_experience_bank,
                              enable_patches=flags.enable_evolution_overlay)
-        return policy, ContextManager(skills=skills, flags=flags, overlay_dir=policy.overlay_dir)
-
-    def _freeze(session_id, meta, mode):
-        policy, context = _session_context(session_id)
-        flags = context.flags
+        context = ContextManager(skills=skills, flags=flags, overlay_dir=policy.overlay_dir)
         binding = dict(project_id=meta.project_id, data_version=meta.data_version,
                        parameter_version=meta.parameter_version or "not_provided", backend="workspace",
                        offline=mode == "offline")
@@ -718,17 +715,6 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             reason = "项目数据或参数已更新，本会话仅供查阅。请新建会话继续分析。"
         elif policy_version is not None and policy_version != pinned[0]:
             reason = "当前策略版本已变更，本会话仅供查阅。请新建会话继续分析。"
-        else:
-            try:
-                policy, context = _session_context(history.sid)
-                if (policy.policy_version, policy.experience_version) != pinned or (
-                        history.binding.get("policy_digest", policy.digest) != policy.digest):
-                    reason = "当前策略版本已变更，本会话仅供查阅。请新建会话继续分析。"
-                elif (context.prefix_sha256 != history.snapshot["prefix_sha256"]
-                      or context.flags.flags_sha256 != history.snapshot["flags_sha256"]):
-                    reason = "系统提示或工具契约已升级，本会话仅供查阅。请新建会话继续分析。"
-            except (OSError, ValueError, sqlite3.Error):
-                reason = "原会话策略或工具契约不可用，本会话仅供查阅。请新建会话继续分析。"
         project = meta or {"project_id": history.tenant[1]}
         if reason and saved:
             project = json.loads(saved[4])
@@ -755,8 +741,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         else:
             try:
                 transport = IntranetQwenTransport(state_root, session_id=session_id, max_calls=max_calls,
-                                                  surge=surge, flags=flags, ledger_scope="agent-v6-workbench",
-                                                  allow_intranet_document_excerpts=True)
+                                                  surge=surge, flags=flags, ledger_scope="agent-v6-workbench")
             except (ValueError, OSError):
                 raise HTTPException(503, "内网 Qwen4 配置或额度不可用，请检查配置或新建离线会话。") from None
         runtime = AgentV6Runtime(adapter, state_root, transport, session_id=session_id, flags=flags,

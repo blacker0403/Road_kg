@@ -170,40 +170,6 @@ JobID = Annotated[str, Field(pattern=r"^job_[0-9a-f]{32}$")]
 RequestID = Annotated[str, Field(pattern=r"^hitl_[0-9a-f]{32}$")]
 
 
-def route_alias(label, routes):
-    """Prefer exact IDs. A Chinese section label can qualify one terminal highway code."""
-    if label and label not in routes and (match := re.fullmatch(r"([\u3400-\u9fff]+)\s*([GS]\d+)", label.strip())):
-        return match[2], match[1]
-    return label, None
-
-
-def lane_alias(label):
-    if isinstance(label, str) and (match := re.fullmatch(r"([A-Za-z])车道|第?(\d+)车道", label.strip())):
-        return match[1] or match[2]
-    return label
-
-
-def route_section(prefix, sections):
-    return next((s for s in (prefix, prefix + "段") if s in sections), None)
-
-
-def location_selection(rows, scope):
-    """Resolve aliases against visible survey labels, retaining distinct exact lane IDs."""
-    prefix = None
-    if scope.get("route"):
-        route, prefix = route_alias(scope["route"], {r["route"] for r in rows})
-        rows = [r for r in rows if r["route"] == route]
-    if prefix:
-        sections = {r["section"] for r in rows}
-        section = route_section(prefix, sections)
-        if section:
-            rows = [r for r in rows if r["section"] == section]
-    if lane := scope.get("lane"):
-        exact = [r for r in rows if r["lane"] == lane]
-        rows = exact or [r for r in rows if lane_alias(r["lane"]) == lane_alias(lane)]
-    return rows
-
-
 class Filters(Strict):
     route: Text | None = None
     section: Text | None = None
@@ -348,7 +314,7 @@ class ProvenanceRef(Strict):
 
 class ArtifactMeta(Strict):
     artifact_id: str
-    backend: Literal["workspace", "s03", "closed_scenario"] | None = None
+    backend: Literal["workspace", "s03"] | None = None
     session_id: str
     created_turn: int
     tool_name: str
@@ -412,8 +378,6 @@ ExperienceIDs = Annotated[
 
 
 class SessionState(Strict):
-    backend: Literal["workspace", "s03", "closed_scenario"] | None = Field(
-        None, frozen=True, exclude_if=lambda value: value is None)
     policy_version: str = Field("pol_0000", pattern=r"^pol_[0-9]{4,}$", frozen=True)
     experience_version: str = Field("ev_0000", pattern=r"^ev_[0-9]{4,}$", frozen=True)
     activated_experience_ids: ExperienceIDs = Field((), frozen=True)
