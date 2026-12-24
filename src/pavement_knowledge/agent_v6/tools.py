@@ -11,10 +11,10 @@ from .domain_adapter import DomainResult
 from .event_bus import EventBus, thread_key
 from .feature_flags import FeatureFlags
 from .guardrails import (Delivery, KNOWLEDGE_TIERS, failure, inventory_matches, knowledge_matches, measured_matches,
-                         schema_error, supports_delivery, valid_read_basis)
+                         measured_read_scope, schema_error, supports_delivery, valid_read_basis)
 from .hitl_queue import Fallback, HitlKind, HitlQueue
 from .project_memory import MemoryProposal, MemoryQuery, ProjectMemoryStore, Year, check_ingress
-from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, Filters, PlanFilters as BasePlanFilters, ScopeBinding, Strict, Text, ToolReceipt, ToolSpec,
+from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, Filters, Metric, PlanFilters as BasePlanFilters, ScopeBinding, Strict, Text, ToolReceipt, ToolSpec,
                       canonical, IssueItem, JobID, ProvenanceRef, RequestID)
 from .skills import SkillLoader
 from .reviewer_loop import ReviewerLoop, candidate_key
@@ -36,6 +36,7 @@ class Paged(Strict):
 
 
 class Measured(Scoped, Paged):
+    metrics: list[Metric] | None = Field(None, min_length=1, max_length=8)
     min_value: float | None = None
     max_value: float | None = None
     group_by: list[Literal["route", "section", "direction", "lane", "year", "segment_id", "state"]] = []
@@ -44,6 +45,12 @@ class Measured(Scoped, Paged):
     def bounds(self):
         if self.min_value is not None and self.max_value is not None and self.min_value > self.max_value:
             raise ValueError("指标上下限颠倒")
+        if self.metrics:
+            self.metrics = list(dict.fromkeys(self.metrics))
+            if self.scope.metric and self.scope.metric not in self.metrics:
+                raise ValueError("scope.metric 须包含在 metrics 中")
+            if len(self.metrics) == 1 and self.scope.metric is None:
+                self.scope = self.scope.model_copy(update={"metric": self.metrics[0]})
         return self
 
 
@@ -230,7 +237,7 @@ class Confirmation(Strict):
 # Insertion order is part of the prompt cache contract.
 _REGISTRY = {
     "inspect_project_inventory": (Scoped, "inventory", "盘点原表、版本、覆盖与缺项，查看项目参数、预算和单价配置概览", "规划判断或预测", {}),
-    "query_measured_records": (Measured, "measured_query", "筛选原实测、分组或分页", "预测或核验原格",
+    "query_measured_records": (Measured, "measured_query", "筛选、分组或分页查询实测，metrics 可一次查多指标，程序按指标和口径计算 median、weighted_mean、effective_length_km", "预测或核验原格",
                                {"scope": {"year": 2025, "metric": "PCI"}, "max_value": 80}),
     "trace_source_cells": (Trace, "cell_trace", "原行原格核验，最多50条，行索引从0开始", "全表统计或规范/资料/案例/记忆等非实测成果",
                            {"artifact_id": "art_0123456789abcdef", "row_indices": [0]}),
@@ -249,7 +256,7 @@ _REGISTRY = {
                          {"artifact_id": "art_0123456789abcdef", "offset": 0, "limit": 10}),
     "load_skill": (LoadSkill, None, "按需读取技能正文或指定参考文件", "查工程事实",
                    {"skill_id": "data_inventory_audit"}),
-    "search_project_documents": (ProjectDocuments, "project_documents", "查本项目补充资料目录或段落（已自动排除撤回与跨项目资料；默认仅含可用期已知资料，仅需单列待核线索时设include_unknown_availability=true）",
+    "search_project_documents": (ProjectDocuments, "project_documents", "查项目资料目录、工单或段落。availability_unknown_excluded > 0 时可用 include_unknown_availability=true 补查一次，仅列为可用时间待核的线索",
                                  "认定国家规范或更改预算", {"query": "车辙", "kind": "inspection"}),
     "search_historical_cases": (HistoricalCases, "historical_cases", "按条件统计全队列分布并附代表案例（top_k仅限代表案例条数，不影响全队列统计）",
                                 "推断因果效果或规范适用性", {"as_of_year": 2024, "case_level": "all"}),
@@ -336,6 +343,19 @@ class ToolRegistry:
         self.subagents = (SubagentManager(root, registry=self, artifact_store=store, event_bus=self.bus,
                           backend=self.backend, project_id=adapter.project_id, session_id=session_id,
                           binding=self._subagent_binding) if self.flags.enable_subagents else None)
+
+    def live_document_ids(self, scope=None, *, cutoff=None):
+        """Read the current pinned project catalog, never a cached search result."""
+        from .knowledge_index import _materials, material_scope_match
+        try:
+            project = self.adapter.materials_project_dir()
+            if project is None:
+                return set()
+            return {item["id"] for item, _ in _materials(project, True)
+                    if (scope is None or material_scope_match(item, **scope) is not None)
+                    and (cutoff is None or all((item.get(k) or 0) <= cutoff for k in ("source_year", "available_year")))}
+        except (OSError, ValueError):
+            return set()
 
     def _subagent_binding(self, active):
         data, parameter = self.adapter.current_versions()
@@ -429,8 +449,9 @@ class ToolRegistry:
             if (meta.tool_name != "query_measured_records" or meta.created_turn != review_turn
                     or "subagent_binding_digest" in meta.key_metrics or execution_scope is not None
                     or not supports_delivery(meta.artifact_kind, meta.knowledge_kind)
-                    or source.digest != review_scope.digest or source.digest != meta.scope_digest
-                    or not measured_matches(source, active, explore=True)):
+                    or source.digest != meta.scope_digest
+                    or measured_read_scope(source, active, meta.key_metrics).digest != review_scope.digest
+                    or not measured_matches(source, active, explore=True, metrics=meta.key_metrics)):
                 raise ValueError("stale_version_conflict")
             self.validate_knowledge(meta, active)
             return
@@ -453,7 +474,19 @@ class ToolRegistry:
         if meta.artifact_kind in {"forecast", "readiness", "screening", "plan",
                                   "scenario_plan", "comparison", "preflight_audit"}:
             expected = expected.with_default_cutoff(self.adapter.latest_year)
-        if meta.backend != self.backend or source.commission() != expected.commission():
+        if meta.backend != self.backend:
+            raise ValueError("stale_version_conflict")
+        if meta.artifact_kind == "measured_query":
+            target = expected.merge(metric="PCI") if expected.strategy else expected
+            if (source.all_segments != target.all_segments
+                    or not measured_matches(source, target, metrics=meta.key_metrics)):
+                raise ValueError("stale_version_conflict")
+            self.validate_knowledge(meta, active)
+            return
+        if (meta.artifact_kind in {"project_documents", "project_memory"} and source.commission()["origin"] is None
+                and knowledge_matches(meta, expected)):
+            source = source.with_default_cutoff(expected.commission()["origin"])
+        if source.commission() != expected.commission():
             raise ValueError("stale_version_conflict")
         if review_scope is not None:
             if meta.artifact_kind not in {"plan", "forecast"} or review_scope.digest != meta.scope_digest:
@@ -463,10 +496,6 @@ class ToolRegistry:
                 getattr(source, k) != getattr(expected, k)
                 for k in ("horizon_years", "budget_yuan", "strategy", "metric", "decay_model")):
             raise ValueError("stale_version_conflict")
-        if meta.artifact_kind == "measured_query":
-            target = expected.merge(metric="PCI") if expected.strategy else expected
-            if not measured_matches(source, target):
-                raise ValueError("stale_version_conflict")
         if meta.artifact_kind == "cell_trace":
             # An exact survey year and a cumulative cutoff select different rows.
             if (source.year, source.as_of_year, source.metric) != (
@@ -543,7 +572,8 @@ class ToolRegistry:
         explicit = candidate.references()
         for meta in inputs:
             if meta.artifact_id in cited_reads and meta.artifact_id in explicit and meta.artifact_kind == "measured_query":
-                scopes[meta.artifact_id] = ScopeBinding.model_validate(meta.scope_summary)
+                source = ScopeBinding.model_validate(meta.scope_summary)
+                scopes[meta.artifact_id] = measured_read_scope(source, active, meta.key_metrics)
         return self._delegate(task, active, turn, 0, review_scopes=scopes)
 
     def _validate_report(self, meta, active):
@@ -588,9 +618,10 @@ class ToolRegistry:
         if (not valid_read_basis(meta) or (meta.backend, meta.project_id) != (self.adapter.backend, self.adapter.project_id)
                 or (meta.data_version, meta.parameter_version) != self.adapter.current_versions()):
             raise ValueError("stale_version_conflict")
-        if meta.artifact_kind == "inventory":
+        if meta.artifact_kind in {"inventory", "measured_query", "cell_trace"}:
             cutoff = active.as_of_year or active.year
-            if cutoff is not None and meta.key_metrics["as_of_year"] > cutoff:
+            read_at = meta.key_metrics.get("as_of_year")
+            if cutoff is not None and read_at is not None and read_at > cutoff:
                 raise ValueError("stale_version_conflict")
         digest = meta.key_metrics.get("subagent_binding_digest")
         if digest is not None and self._subagent_binding(active).digest != digest:
@@ -609,12 +640,19 @@ class ToolRegistry:
         if not self.flags.tool_enabled(meta.tool_name) or not knowledge_matches(meta, knowledge_scope):
             raise ValueError("知识成果与本轮范围或截止年不符，请按当前范围重新检索")
         if meta.artifact_kind == "project_documents":
-            from .knowledge_index import _materials, material_scope_match
+            from .knowledge_index import material_scope_match
             self.adapter._check_binding()
+            project = self.adapter.materials_project_dir()
+            if project is None:
+                if (self.backend != "closed_scenario" or meta.row_count
+                        or self.store.read(self.session_id, meta.artifact_id)):
+                    raise ValueError("当前项目未挂载资料")
+                return
             scope = self.adapter.material_scope(knowledge_scope.summary())
-            live = {item["id"] for item, _ in _materials(self.adapter.materials_project_dir(), True)
-                    if material_scope_match(item, **scope) is not None}
+            cutoff = knowledge_scope.as_of_year or knowledge_scope.year
+            live = self.live_document_ids(scope, cutoff=cutoff)
             if any(row.get("doc_id") not in live or material_scope_match(row, **scope) is None
+                   or cutoff and any((row.get(k) or 0) > cutoff for k in ("source_year", "available_year"))
                    for row in self.store.read(self.session_id, meta.artifact_id)):
                 raise ValueError("项目资料已撤回或不可用，请重新检索当前资料")
         if meta.artifact_kind == "project_memory" and (
@@ -690,12 +728,17 @@ class ToolRegistry:
                 return self._workflow(name, parsed, active, turn, position)
             if isinstance(parsed, Scoped):
                 prior_strategy = active.strategy
+                if (hasattr(self.store, "shared") and isinstance(parsed, Measured)
+                        and parsed.metrics and active.metric not in parsed.metrics):
+                    raise ValueError("subagent_scope_forbidden")
                 if not hasattr(self.store, "shared"):
                     if not isinstance(parsed, Plan) and active.strategy:
                         # Planning objectives do not become observation columns on the next turn.
                         active = active.merge(metric="PCI", strategy=None, budget_yuan=None)
                     changes = parsed.scope.model_dump(exclude_unset=True)
                     if isinstance(parsed, Measured):
+                        if parsed.metrics and not parsed.scope.metric and active.metric not in parsed.metrics:
+                            changes["metric"] = parsed.metrics[0]
                         # A parallel readiness check may not have established the origin yet.
                         # Bind availability before reading any exact-year measurements.
                         if parsed.scope.year is not None:
@@ -766,11 +809,14 @@ class ToolRegistry:
                         parents.update(job_lineage(parent))
                     result, active = self._compare(parsed.artifact_ids, parsed.sensitivity_parameter)
                 else:
+                    trace_cutoff = None
                     if isinstance(parsed, Trace) and parsed.artifact_id:
                         target = self._meta(parsed.artifact_id)
                         self.validate_knowledge(target, active)
                         parents.update(job_lineage(target))
                         active = ScopeBinding(**target.scope_summary)
+                        if target.artifact_kind == "measured_query":
+                            trace_cutoff = target.key_metrics.get("as_of_year")
                         original = self.store.read(self.session_id, parsed.artifact_id)
                         if max(parsed.row_indices) >= len(original):
                             raise ValueError("成果行索引超界")
@@ -783,6 +829,8 @@ class ToolRegistry:
                             keys = row.get("fact_ids") or [row.get("fact_id")]
                             if not isinstance(keys, list) or not all(isinstance(k, str) and k for k in keys):
                                 raise ValueError("所选行没有可核验的实测事实 ID")
+                            if target.artifact_kind == "measured_query" and target.key_metrics.get("metrics"):
+                                indicators.setdefault(row["metric"], {}).update(dict.fromkeys(keys))
                             ids.update(dict.fromkeys(keys))
                             if len(ids) > 50:
                                 raise ValueError("分组展开后超过 50 条事实，请缩小所选行范围")
@@ -795,7 +843,12 @@ class ToolRegistry:
                     if isinstance(parsed, (Normative, ProjectDocuments, HistoricalCases, MemoryQuery, MemoryProposal)):
                         result = self._knowledge(name, params, active, turn)
                     else:
-                        result = self.adapter.execute(name, params, active.summary())
+                        # The physical source read is time-bounded. Its commission stays
+                        # identical to the cited query for downstream review and replay.
+                        read = active.with_default_cutoff(trace_cutoff)
+                        result = self.adapter.execute(name, params, read.summary())
+                        if trace_cutoff is not None:
+                            result.metrics["as_of_year"] = trace_cutoff
                 metrics = result.metrics
                 if parents:
                     metrics["parent_job_ids"] = sorted(parents)
@@ -819,10 +872,22 @@ class ToolRegistry:
             if meta.artifact_kind == "cell_trace":
                 provenance = [ProvenanceRef(**{k: v for k, v in rows[0].items()
                                                if k in ProvenanceRef.model_fields})] if rows else []
+            view = meta.key_metrics
+            if meta.artifact_kind == "project_documents":
+                view = {k: v for k, v in view.items() if k != "candidate_year_counts"}
+            if (isinstance(parsed, Inspect) and meta.artifact_kind == "measured_query"
+                    and "by_metric" in view and "metric" in parsed.filters):
+                indicator = parsed.filters["metric"]
+                if indicator not in view["by_metric"]:
+                    raise ValueError("该成果未查询此指标")
+                # The filter selects a sealed summary, never a statistic of just this preview page.
+                stat = view["by_metric"][indicator]
+                view = {k: view[k] for k in ("group_by", "as_of_year") if k in view}
+                view.update(metrics=[indicator], record_count=stat["total"], by_metric={indicator: stat})
             receipt = ToolReceipt(ok=True, tool_name=name, artifact_id=meta.artifact_id,
                                   artifact_kind=meta.artifact_kind, status=meta.status,
                                   summary=f"{meta.artifact_kind} · {total} 行 · {meta.status}",
-                                  metrics=meta.key_metrics, preview=rows, issues=issues, provenance=provenance)
+                                  metrics=view, preview=rows, issues=issues, provenance=provenance)
             if meta.artifact_kind in REPORT_KINDS or meta.artifact_kind in {"screening", "plan"} or (
                     meta.artifact_kind == "measured_query" and meta.key_metrics.get("group_by")):
                 receipt = sanitize_receipt_for_egress(receipt)

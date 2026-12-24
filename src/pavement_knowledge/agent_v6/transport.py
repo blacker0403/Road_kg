@@ -7,10 +7,11 @@ from hashlib import sha256
 from html import unescape
 from http.client import HTTPException
 import json
+from math import isfinite
 from pathlib import Path
 import re
 from time import monotonic
-from typing import Protocol
+from typing import Protocol, get_args
 from unicodedata import normalize
 
 from ..agent_v5.orchestration_v5_4.privacy import PRIVATE_KEYS, _CREDENTIAL, _PATH, _PII, _RAW, private_payload
@@ -18,7 +19,7 @@ from ..agent_v5.orchestration_v5_5 import private_qwen as qwen
 from ..agent_v5.orchestration_v5_5.private_qwen import Endpoint, InferenceError, MODEL, PrivateQwen, database
 from .guardrails import KNOWLEDGE_TIERS, continue_forecast, horizon_in, requested, view_only
 from .observability import CallUsage
-from .schemas import (TREATMENT_CODE, FieldSlice, ProjectParametersSummary, SupplementalTablesSummary,
+from .schemas import (TREATMENT_CODE, FieldSlice, Metric, ProjectParametersSummary, SupplementalTablesSummary,
                       ToolReceipt, real_request, split_handoff, split_host_cards)
 
 
@@ -36,7 +37,7 @@ class ModelTransport(Protocol):
 _LOCAL = {"source_record_id", "source_locator", "source_file", "source_id", "source_sheet", "source_row",
           "file", "file_path", "storage_path", "relative_path", "sheet", "sheet_name", "cell", "column",
           "header", "headers", "raw_value", "raw_values_json", "raw_text", "raw_clause", "verbatim_text",
-          "excerpt", "row_json", "fact_ids", "fact_id", "row_key", "detail_id", "derived_chunk"}
+          "excerpt", "safe_snippet", "row_json", "fact_ids", "fact_id", "row_key", "detail_id", "derived_chunk"}
 _LOCAL |= {key + "s" for key in _LOCAL}
 _PRIVATE_FIELDS = PRIVATE_KEYS | _LOCAL
 _ROAD_KEYS = {"route", "route_id", "route_display_name", "section", "year", "evaluation_year", "as_of_year",
@@ -51,22 +52,29 @@ def _measurement_keys(fields):
     return len(scores) > 1 or bool(keys & _ROAD_KEYS and (scores or {"metric", "value"} <= keys))
 
 
-def _measurement_table(value):
+def _measurement_table(value, *, is_table=None):
+    """Preserve row context for document classifiers, including split columnar JSON."""
+    def matches(fields, rows):
+        return is_table(fields, rows) if is_table else _measurement_keys(fields)
+
     if isinstance(value, dict):
-        if _measurement_keys(value):
+        if matches(value, (value,)):
             return True
         # A list of indicator names alone is a valid request or verification set.
-        if any(value.get(k) for k in ("data", "rows", "values", "records")):
+        for key in ("data", "rows", "values", "records"):
+            if not (rows := value.get(key)):
+                continue
             for k in ("columns", "headers", "fields"):
                 names = value.get(k)
-                if isinstance(names, list) and all(isinstance(v, str) for v in names) and _measurement_keys(names):
+                if (isinstance(names, list) and all(isinstance(v, str) for v in names)
+                        and matches(names, rows if isinstance(rows, list) else (rows,))):
                     return True
-        return any(_measurement_table(v) for v in value.values())
+        return any(_measurement_table(v, is_table=is_table) for v in value.values())
     if isinstance(value, list):
         if (len(value) > 1 and isinstance(value[0], list) and isinstance(value[1], list)
-                and all(isinstance(v, str) for v in value[0]) and _measurement_keys(value[0])):
+                and all(isinstance(v, str) for v in value[0]) and matches(value[0], value[1:])):
             return True
-        return any(_measurement_table(v) for v in value)
+        return any(_measurement_table(v, is_table=is_table) for v in value)
     return False
 
 
@@ -175,8 +183,15 @@ def _fields(names):
 
 _COUNTS = _fields("observed observed_zero missing_not_tested not_provided blank conflict not_available_at_origin "
                   "non_asphalt_excluded quality_blocked_excluded unavailable missing invalid")
-_STATS = _fields("count mean min max total observed missing missing_count raw_observed_count quality_blocked_excluded")
-_STATS["state_counts"] = _COUNTS
+# Measurement summaries are partial views. A count is an integer, a moment or
+# length may be null, and no numeric slot can be used to transport free text.
+_LENGTH = object()
+_STATS = (dict.fromkeys(("count", "total", "observed", "missing", "missing_count", "raw_observed_count",
+                         "quality_blocked_excluded", "length_covered_count"), int)
+          | dict.fromkeys(("mean", "min", "max", "median", "weighted_mean"), float)
+          | dict.fromkeys(("effective_length_m", "effective_length_km", "total_length_km"), _LENGTH)
+          | {"state_counts": dict.fromkeys(_COUNTS, int)})
+_INDICATORS = get_args(Metric)
 _LOC = _fields("route section direction lane start_m end_m segment_id source_year")
 _GENERAL = _fields("as_of_year total_segments non_asphalt_excluded quality_blocked_excluded")
 _PROJECT_PARAMETERS = dict.fromkeys(ProjectParametersSummary.model_fields) | {"custom_rate_methods": ()}
@@ -207,10 +222,12 @@ _METRICS = {
         "record_count scoped_exclusions") | dict(state_counts=_COUNTS, years=(), versions=(), directions=(),
                                                 lanes=(), routes=(), sections=(), project_parameters_summary=_PROJECT_PARAMETERS,
                                                 supplemental_tables=_SUPPLEMENTAL_TABLES),
-    "measured_query": _STATS | dict(record_count=None, group_by=(), by_score_version={"*": _STATS}),
+    "measured_query": _STATS | dict(record_count=int, group_by=(), as_of_year=int, metrics=(),
+                                   by_score_version={"*": _STATS},
+                                   by_metric={"*": _STATS | dict(by_score_version={"*": _STATS})}),
     "normative_refs": _fields("verified_anchors as_of_year reranked_count"),
-    "project_documents": _fields("eligible_count as_of_year list_only availability_unknown_excluded reranked_count"),
-    "cell_trace": _fields("verified_count"),
+    "project_documents": _fields("eligible_count as_of_year max_doc_year list_only availability_unknown_excluded reranked_count"),
+    "cell_trace": _fields("verified_count") | dict(as_of_year=int),
     "readiness": _GENERAL | _fields("adjacent_pairs baseline_segments") | dict(
         levels=_fields("L1 L2 L3"), missing=(), parameter_status=_fields("budget_available width_m project_unit_prices"),
         project_parameters_summary=_PROJECT_PARAMETERS),
@@ -280,7 +297,7 @@ for _report in ("subagent_report", "review_report"):
 for _kind, _items in _ITEMS.items():
     _PREVIEW[_kind]["field_slice"] = dict(field=None, offset=None, total=None, items=(_items,))
 
-_ISSUES = set("branch_incomplete stale_job_result job_not_deliverable cancelled_job_result memory_conflict stale_project_memory budget_exceeded rejected_treatment "
+_ISSUES = set("metrics_summary_truncated tool_budget_exceeded branch_incomplete stale_job_result job_not_deliverable cancelled_job_result memory_conflict stale_project_memory budget_exceeded rejected_treatment "
               "dense_model_unavailable reranker_unavailable availability_unknown_excluded standard_quarantined "
               "small_sample_cohort lineage_unavailable quality_blocked_excluded missing_baseline ambiguous_baseline not_available_at_origin "
               "no_model_support no_adjacent_pair original_unavailable annual_only metric_mismatch strategy_mismatch "
@@ -290,6 +307,18 @@ _ISSUES = set("branch_incomplete stale_job_result job_not_deliverable cancelled_
 def receipt_fields(receipt):
     kind = receipt.artifact_kind
     metrics = _METRICS.get(kind, {})
+    if kind == "measured_query":
+        # Materialize the wildcard only for supported indicators. Version labels
+        # below each indicator still use the original per-version projection.
+        metrics = metrics | {"by_metric": dict.fromkeys(_INDICATORS, metrics["by_metric"]["*"])}
+        names = receipt.metrics.get("metrics")
+        if (not isinstance(names, list) or not 1 <= len(names) <= len(_INDICATORS)
+                or any(m not in _INDICATORS for m in names) or len(set(names)) != len(names)):
+            metrics.pop("metrics")
+        if "as_of_year" in receipt.metrics:
+            year = receipt.metrics["as_of_year"]
+            if type(year) is not int or not 1900 <= year <= 2200:
+                metrics.pop("as_of_year")
     if kind == "inventory" and "supplemental_tables" in receipt.metrics:
         try:
             SupplementalTablesSummary.model_validate(receipt.metrics["supplemental_tables"])
@@ -314,8 +343,19 @@ def _project(value, fields):
     if isinstance(fields, dict):
         if not isinstance(value, dict):
             return {}
-        return {k: _project(v, fields.get(k, fields.get("*"))) for k, v in value.items()
-                if k in fields or "*" in fields and k.casefold() not in _PRIVATE_FIELDS}
+        result = {}
+        for k, v in value.items():
+            if k not in fields and ("*" not in fields or not isinstance(k, str) or k.casefold() in _PRIVATE_FIELDS):
+                continue
+            slot = fields.get(k, fields.get("*"))
+            if slot is int and (type(v) is not int or v < 0):
+                continue
+            if (slot is float or slot is _LENGTH) and v is not None:
+                if (type(v) not in (float, int) or type(v) is float and not isfinite(v)
+                        or slot is _LENGTH and v < 0):
+                    continue
+            result[k] = _project(v, slot)
+        return result
     return None if isinstance(value, (dict, list)) else value
 
 
@@ -421,7 +461,15 @@ def _workflow_view(row, kind):
     return view
 
 
-def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
+def _safe_document_snippet(value, secret=None):
+    from .knowledge_index import scrub_project_document_excerpt
+    return (isinstance(value, str) and 0 < len(value) <= 320 and not (secret and secret in value)
+            and scrub_project_document_excerpt(value) == value
+            and not _private_ingress(value) and not _host_private(value))
+
+
+def sanitize_receipt_for_egress(receipt: ToolReceipt, *, allow_intranet_document_excerpts: bool = False,
+                                secret=None) -> ToolReceipt:
     """Idempotent public view. The local artifact retains the original records and locators."""
     metrics, preview = receipt_fields(receipt)
     rows = [_project(row, preview) for row in receipt.preview]
@@ -457,7 +505,16 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
             code = code if code in _ISSUES else "tool_error"
             data["error"] = dict(code=code, message=code, retryable=False)
     if receipt.artifact_kind in KNOWLEDGE_TIERS:
-        data["preview"] = [r for r in _knowledge_values(data["preview"]) if r]
+        rows = _knowledge_values(rows)
+        # The ordinary preview allowlist (also used for filters and auditing)
+        # never grants access to prose. This capability is restricted to one tier.
+        if (allow_intranet_document_excerpts is True and receipt.artifact_kind == "project_documents"
+                and not receipt.metrics.get("list_only")):
+            for original, row in zip(receipt.preview, rows, strict=True):
+                snippet = original.get("safe_snippet")
+                if _safe_document_snippet(snippet, secret):
+                    row["safe_snippet"] = snippet
+        data["preview"] = [r for r in rows if r]
         data["metrics"] = _knowledge_values(data["metrics"])
         data["summary"] = f"{receipt.artifact_kind} · {receipt.status}"
         if page := data["pagination"]:
@@ -558,10 +615,12 @@ def private_tool_arguments(reply, secret=None):
 SPECIALIST_INTRO = "你是道路养护只读专家 {role}。"
 
 
-def _check_egress(messages, secret=None):
+def _check_egress(messages, secret=None, *, allow_intranet_document_excerpts: bool = False,
+                  live_document_ids=None):
     """Apply the same projection at the wire boundary, including restored conversations."""
     if secret and secret.encode() in wire_bytes(messages):
         raise InferenceError("privacy")
+    live = None
     for position, msg in enumerate(messages):
         content = msg.get("content") or ""
         if msg["role"] == "user":
@@ -590,7 +649,20 @@ def _check_egress(messages, secret=None):
                     raise InferenceError("privacy")
                 if value != {"ok": True}:
                     receipt = ToolReceipt.model_validate(value)
-                    if sanitize_receipt_for_egress(receipt) != receipt:
+                    for row in receipt.preview:
+                        if "safe_snippet" not in row:
+                            continue
+                        if (allow_intranet_document_excerpts is not True
+                                or receipt.artifact_kind != "project_documents" or receipt.metrics.get("list_only")
+                                or not _safe_document_snippet(row["safe_snippet"], secret)):
+                            raise InferenceError("privacy")
+                        if live_document_ids is not None:
+                            if live is None:
+                                live = live_document_ids()
+                            if not isinstance(row.get("doc_id"), str) or row["doc_id"] not in live:
+                                raise InferenceError("privacy")
+                    if sanitize_receipt_for_egress(receipt, secret=secret,
+                            allow_intranet_document_excerpts=allow_intranet_document_excerpts) != receipt:
                         raise InferenceError("privacy")
             except (ValueError, RecursionError):
                 raise InferenceError("privacy") from None
@@ -632,7 +704,15 @@ class IntranetQwenTransport(PrivateQwen):
     """One atomic reservation per physical request, including timeouts and invalid replies."""
 
     def __init__(self, state_dir, *, session_id="cli", max_calls=12, surge=False, thinking=True, endpoint=None,
-                 flags=None, ledger_scope="agent-v6-stage1"):
+                 flags=None, ledger_scope="agent-v6-stage1", allow_intranet_document_excerpts: bool = False,
+                 max_tokens: int = 12288):
+        if type(max_tokens) is not int or not 1 <= max_tokens <= 32768:
+            raise ValueError("max_tokens 须为 1 到 32768 之间的整数")
+        self.max_tokens = max_tokens
+        if type(allow_intranet_document_excerpts) is not bool:
+            raise ValueError("内网资料摘录开关须为布尔值")
+        self.allow_intranet_document_excerpts = allow_intranet_document_excerpts
+        self.live_document_ids = self.document_view = None
         super().__init__(Path(state_dir) / "v6_qwen.sqlite3", endpoint or Endpoint.load(surge=surge),
                          max_calls=max_calls, scope=ledger_scope)
         self.session_hash = sha256(session_id.encode()).hexdigest()
@@ -643,12 +723,16 @@ class IntranetQwenTransport(PrivateQwen):
         self.physical_calls = 0
 
     def check_egress(self, messages):
-        _check_egress(messages, self.endpoint.secret)
+        _check_egress(messages, self.endpoint.secret,
+                      allow_intranet_document_excerpts=self.allow_intranet_document_excerpts,
+                      live_document_ids=self.live_document_ids)
+        if self.document_view and self.document_view(messages) != messages:
+            raise InferenceError("privacy")
 
     def complete(self, messages, tools):
         self.last_usage = CallUsage(model=MODEL)
         self.check_egress(messages)
-        body = wire_bytes(dict(model=MODEL, stream=False, temperature=0, max_tokens=4096,
+        body = wire_bytes(dict(model=MODEL, stream=False, temperature=0, max_tokens=self.max_tokens,
                                thinking={"type": "enabled" if self.thinking else "disabled"},
                                reasoning_effort="medium" if self.thinking else "none",
                                chat_template_kwargs={"preserve_reasoning": True},
@@ -702,6 +786,7 @@ class IntranetQwenTransport(PrivateQwen):
 
 class DeepSeekTransport:
     """Optional, host-supplied native chat client. No default endpoint or credentials."""
+    allow_intranet_document_excerpts = False
 
     def __init__(self, client=None, *, secret=None):
         self.client = client
@@ -710,7 +795,7 @@ class DeepSeekTransport:
             self._secret = self._secret.get_secret_value()
 
     def check_egress(self, messages):
-        _check_egress(messages, self._secret)
+        _check_egress(messages, self._secret, allow_intranet_document_excerpts=False)
 
     def complete(self, messages, tools):
         if self.client is None:
@@ -721,6 +806,7 @@ class DeepSeekTransport:
 
 class OfflineMockTransport:
     """Replay scripted assistant messages or run a deterministic local S01 demonstration."""
+    allow_intranet_document_excerpts = False
 
     def __init__(self, script=None, *, private=False, flags=None):
         self.script = _demo if script is None else script if callable(script) else iter(script)
@@ -732,7 +818,21 @@ class OfflineMockTransport:
 
     def check_egress(self, messages):
         if self.private:
-            _check_egress(messages)
+            return _check_egress(messages, allow_intranet_document_excerpts=False)
+
+        def local_fields(pairs):
+            # Local replay may contain raw cell evidence, but never an intranet-only excerpt.
+            if any(key == "safe_snippet" for key, _ in pairs):
+                raise InferenceError("privacy")
+            return qwen._unique(pairs)
+
+        decoder = json.JSONDecoder(object_pairs_hook=local_fields)
+        for message in messages:
+            if message.get("role") == "tool":
+                try:
+                    decoder.raw_decode(message["content"])
+                except (ValueError, RecursionError):
+                    raise InferenceError("privacy") from None
 
     def complete(self, messages, tools):
         start = monotonic()

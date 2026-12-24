@@ -21,6 +21,7 @@ V6_WB2 = "configs/thesis_evaluation_v3/mainline_agent_v6_workbench_v2_sha256.jso
 V6_1 = "configs/thesis_evaluation_v3/mainline_agent_v6_1_sha256.json"
 V6_2 = "configs/thesis_evaluation_v3/mainline_agent_v6_2_sha256.json"
 V6_3 = "configs/thesis_evaluation_v3/mainline_agent_v6_3_sha256.json"
+V6_4 = "configs/thesis_evaluation_v3/mainline_agent_v6_4_sha256.json"
 S03_SHA256 = "7a03b51847291147958ffdab213008b224af2ed9996b52249b935527f5dd6a3c"
 V6_S2_SHA256 = "fc3a869bda98ef69382bef6520c2816d935864882742a6113782b75ec4066061"
 V6_S3_SHA256 = "f7e357bfb68ceb58d55690fc657120f1a34a82f6131b48f930c9e2a1f5a59cc6"
@@ -31,6 +32,7 @@ V6_WB_SHA256 = "af9c09bb3e37a50202d8d1204d3d468bd1687cd6a281f6e39cae7f6fb46a4c23
 V6_WB2_SHA256 = "a0a941600d8a83df5f8ac9d16245057b3dc03d9622cb049c17bb3ced6976ce99"
 V6_1_SHA256 = "128f9c82860e0b4a0c8370d9632f445b712ee23481ce27f58eb612ca39eeba3d"
 V6_2_SHA256 = "264c18fe037d5a988eb7986e310babec2d10bb7dfaf51d5ad219f9c247ea0301"
+V6_3_SHA256 = "06d46b98d1ceb93347f94aec1fa0758355bc1cf1abeaba43323d9a09bac6dcbd"
 V6_ROOTS = (
     "src/pavement_knowledge/agent_v6/",
     "configs/agent_v6/",
@@ -563,6 +565,81 @@ def test_v6_3_manifest_pins_v6_2_and_registers_supplemental_tables_cleanly():
             assert current["active"][name] == manifests.sha256(ROOT / name)
 
 
+def test_v6_4_manifest_pins_v6_3_and_registers_three_directions_cleanly():
+    base = json.loads((ROOT / BASE).read_text(encoding="utf-8"))
+    s03 = json.loads((ROOT / S03).read_text(encoding="utf-8"))
+    v6_3 = json.loads((ROOT / V6_3).read_text(encoding="utf-8"))
+    active = manifests.mainline_lock(ROOT)
+    assert manifests.sha256(ROOT / V6_3) == V6_3_SHA256
+    if manifests.LOCK != V6_4:
+        assert active["active"][V6_4] == manifests.sha256(ROOT / V6_4)
+    current = json.loads((ROOT / V6_4).read_text(encoding="utf-8"))
+
+    assert manifests.sha256(ROOT / V6_3) == V6_3_SHA256 == current["active"][V6_3]
+    assert manifests.sha256(ROOT / V6_2) == V6_2_SHA256 == current["active"][V6_2]
+    assert manifests.sha256(ROOT / V6_1) == V6_1_SHA256 == current["active"][V6_1]
+    assert manifests.sha256(ROOT / V6_WB2) == V6_WB2_SHA256 == current["active"][V6_WB2]
+    assert manifests.sha256(ROOT / V6_WB) == V6_WB_SHA256 == current["active"][V6_WB]
+    assert manifests.sha256(ROOT / V6_S6) == V6_S6_SHA256 == current["active"][V6_S6]
+    assert manifests.sha256(ROOT / V6_S5) == V6_S5_SHA256 == current["active"][V6_S5]
+    assert manifests.sha256(ROOT / V6_S4) == V6_S4_SHA256 == current["active"][V6_S4]
+    assert manifests.sha256(ROOT / V6_S3) == V6_S3_SHA256 == current["active"][V6_S3]
+    assert manifests.sha256(ROOT / V6_S2) == V6_S2_SHA256 == current["active"][V6_S2]
+    assert manifests.sha256(ROOT / S03) == S03_SHA256 == current["active"][S03]
+    assert current["active"][S02] == s03["active"][S02] == manifests.sha256(ROOT / S02)
+    assert base["active"].items() <= current["active"].items()
+    assert {k: v for k, v in v6_3.items() if k != "active"} == {
+        k: v for k, v in current.items() if k != "active"
+    }
+
+    expected_added = {
+        "src/pavement_knowledge/agent_v6/document_excerpts.py",
+        "tests/agent_v6/test_v6_4_audit.py",
+        "tests/agent_v6/test_v6_4_improvements.py",
+    }
+    allowed_changed = {
+        "app/agent_v6/artifact_views.js",
+        "app/agent_v6/styles.css",
+        "configs/agent_v6/system_prompt.md",
+        "scripts/agent_v6/run_cli.py",
+        "src/pavement_knowledge/agent_v6/async_jobs.py",
+        "src/pavement_knowledge/agent_v6/case_prototypes.py",
+        "src/pavement_knowledge/agent_v6/context_manager.py",
+        "src/pavement_knowledge/agent_v6/domain_adapter.py",
+        "src/pavement_knowledge/agent_v6/event_bus.py",
+        "src/pavement_knowledge/agent_v6/guardrails.py",
+        "src/pavement_knowledge/agent_v6/knowledge_index.py",
+        "src/pavement_knowledge/agent_v6/loop.py",
+        "src/pavement_knowledge/agent_v6/observability.py",
+        "src/pavement_knowledge/agent_v6/schemas.py",
+        "src/pavement_knowledge/agent_v6/server_v6.py",
+        "src/pavement_knowledge/agent_v6/session_store.py",
+        "src/pavement_knowledge/agent_v6/status_bar.py",
+        "src/pavement_knowledge/agent_v6/subagents.py",
+        "src/pavement_knowledge/agent_v6/tools.py",
+        "src/pavement_knowledge/agent_v6/transport.py",
+        "src/pavement_knowledge/agent_v6/verifiers.py",
+        "tests/agent_v6/test_experience_bank.py",
+        "tests/agent_v6/test_server_v6.py",
+        "tests/agent_v6/test_supplemental_tables.py",
+        "tests/agent_v6/test_v6_release.py",
+    }
+    for name, digest in v6_3["active"].items():
+        if name not in allowed_changed:
+            assert current["active"][name] == digest
+
+    added = current["active"].keys() - v6_3["active"].keys() - {V6_3}
+    changed = {
+        name for name in current["active"].keys() & v6_3["active"].keys()
+        if current["active"][name] != v6_3["active"][name]
+    }
+    assert added == expected_added
+    assert changed <= allowed_changed
+    if manifests.LOCK == V6_4:
+        for name in added | changed:
+            assert current["active"][name] == manifests.sha256(ROOT / name)
+
+
 @pytest.mark.parametrize(
     "name",
     [
@@ -576,10 +653,12 @@ def test_v6_3_manifest_pins_v6_2_and_registers_supplemental_tables_cleanly():
         V6_WB2,
         V6_1,
         V6_2,
+        V6_3,
         "src/pavement_knowledge/agent_v6/loop.py",
         "src/pavement_knowledge/agent_v6/verifiers.py",
         "src/pavement_knowledge/agent_v6/guardrails.py",
         "src/pavement_knowledge/agent_v6/domain_adapter.py",
+        "src/pavement_knowledge/agent_v6/document_excerpts.py",
         "src/pavement_knowledge/agent_v6/supplemental_tables.py",
         "src/pavement_knowledge/agent_v6/observability.py",
         "src/pavement_knowledge/agent_v6/eval_harness.py",
@@ -605,6 +684,8 @@ def test_v6_3_manifest_pins_v6_2_and_registers_supplemental_tables_cleanly():
         "scripts/agent_v6/run_server.py",
         "tests/agent_v6/test_inquiry_and_params_fixes.py",
         "tests/agent_v6/test_supplemental_tables.py",
+        "tests/agent_v6/test_v6_4_improvements.py",
+        "tests/agent_v6/test_v6_4_audit.py",
         "app/agent_v6/index.html",
         "app/agent_v6/styles.css",
         "app/agent_v6/app.js",

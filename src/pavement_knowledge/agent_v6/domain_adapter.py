@@ -12,7 +12,7 @@ from math import isfinite
 from pathlib import Path
 import re
 import sqlite3
-from statistics import fmean
+from statistics import fmean, median
 from tempfile import TemporaryDirectory
 
 import duckdb
@@ -143,6 +143,7 @@ def _s03_rows(facts, metric, cutoff=None):
         location = {k: fact[k] for k in _LOCATION}
         row = dict(**location, segment_id=identity(location, fact.get("score_version"))[:24],
                    fact_id=fact["id"], row_key=source["id"], year=fact["year"],
+                   survey_date=fact.get("survey_date"), batch=fact.get("batch"),
                    score_version=fact.get("score_version"), metric=metric, value=value,
                    state=_state(state, value), source_row=source["row"], cell=score.get("cell"),
                    source_id=source["file_id"], available_year=available)
@@ -195,12 +196,20 @@ class RoadMount:
 def _mounted_frame(metric, database=None):
     # Read at the original inspection grain. Never assign a direction-level MQI to each lane.
     field = "pci_standard" if metric == "PCI" else metric.lower()
+    alias = _FIELDS[metric]
     with duckdb.connect(str(database or mounted_database()), read_only=True) as db:
+        columns = {row[0] for row in db.execute("DESCRIBE inspections").fetchall()}
+        # Older publications omit some indicators and/or the explicit survey length.
+        # An absent score column is 'not_provided', distinct from a blank cell.
+        projection = [f"i.{name}" for name in ("length_m", "segment_length_m") if name in columns]
+        if field in columns:
+            projection.append(f"i.{field} AS {alias}")
+        optional = "".join(f"{item}," for item in projection)
         return db.execute(f"""
             SELECT i.route_id,r.project_name AS management_unit,i.direction_code,i.lane_code,
                    i.start_stake_m AS start_m,i.end_stake_m AS end_m,i.pavement_type,
                    i.evaluation_year AS as_of_year,i.inspection_id,i.source_record_id,
-                   i.{field} AS {_FIELDS[metric]},s.relative_path AS source_file,s.sheet_name AS source_sheet,
+                   {optional}s.relative_path AS source_file,s.sheet_name AS source_sheet,
                    s.row_number AS source_row,s.file_sha256, m.segment_id, c.record_id IS NOT NULL AS conflict
             FROM inspections i JOIN routes r USING(route_id)
             JOIN source_records s ON i.source_record_id=s.source_record_id
@@ -244,6 +253,10 @@ def _series(rows, origin):
 
 
 class DomainAdapter:
+    @classmethod
+    def closed_scenario(cls, project_id="closed_scenario", data_version=None, **options):
+        return cls("closed_scenario", None, project_id, data_version, **options)
+
     def __init__(self, backend, source, project_id: str, data_version: str | None = None, *, mount: RoadMount | None = None,
                  duckdb_path=None, dense_provider=None, reranker_provider=None, standards=None, exclude_route_id=None,
                  exclude_spatial_block_id=None):
@@ -253,7 +266,14 @@ class DomainAdapter:
         self.exclude_route_id, self.exclude_spatial_block_id = exclude_route_id, exclude_spatial_block_id
         self.backend, self.project_id = backend, project_id
         self.meta = self.manager = self.store = None
-        if backend == "s03":
+        if backend == "closed_scenario":
+            self.source = self.mount = self.duckdb_path = None
+            self.project_id = project_id or "closed_scenario"
+            self.data_version = data_version or "closed_scenario_v1"
+            self.parameter_version = "not_provided"
+            self.latest_year = None
+            self.versions = [self.data_version]
+        elif backend == "s03":
             self.store = _PublishedStore(source)
             with self.store.transaction() as db:
                 self.versions = [r[0] for r in db.execute(
@@ -287,6 +307,8 @@ class DomainAdapter:
             raise ValueError("未知工程数据源")
 
     def check_output(self, path):
+        if self.backend == "closed_scenario":
+            return
         root = self.store.root if self.store else self.manager.projects_root
         if Path(path).expanduser().resolve().is_relative_to(root.resolve()):
             raise ValueError("会话和导出目录必须独立于原始项目")
@@ -312,6 +334,8 @@ class DomainAdapter:
 
     def current_versions(self):
         """A review needs the live publication, even when a historic release is mounted."""
+        if self.backend == "closed_scenario":
+            return self.data_version, self.parameter_version
         if self.store:
             with self.store.transaction() as db:
                 latest, = db.execute("SELECT max(version) FROM versions WHERE project=?", (self.project_id,)).fetchone()
@@ -334,6 +358,8 @@ class DomainAdapter:
         return frame, mapped, missing
 
     def _records(self, scope, *, trace=False):
+        if self.backend == "closed_scenario":
+            return []
         metric = scope.get("metric", "PCI")
         if self.store:
             candidates = _target_details(self.data["facts"], metric, scope.get("as_of_year"))
@@ -373,6 +399,9 @@ class DomainAdapter:
                        metric=metric, value=value, state=_state(state, value), fact_id=fid, row_key=fid,
                        source_row=r.get("source_row"), source_id=r.get("source_record_id"))
             row["pavement_type"] = r.get("pavement_type")
+            length = r.get("length_m") or r.get("segment_length_m")
+            if _finite_number(length) and length > 0:
+                row["length_m"] = length
             if trace and self.project_id != ROAD:
                 row.update({k: r.get(k) for k in ("source_file", "source_sheet", "source_locator")})
             if self.project_id == ROAD:
@@ -382,6 +411,8 @@ class DomainAdapter:
         return result
 
     def materials_project_dir(self):
+        if self.backend == "closed_scenario":
+            return None
         if self.manager:
             return self.manager.project_dir(self.project_id)
         if not re.fullmatch(r"[\w-][\w.-]{0,95}", self.project_id):
@@ -416,6 +447,10 @@ class DomainAdapter:
             if tool_name == "lookup_normative_clauses":
                 return index.lookup_normative_clauses(**params)
             if tool_name == "search_project_documents":
+                if self.backend == "closed_scenario":
+                    return DomainResult([], dict(eligible_count=0, as_of_year=params.get("as_of_year"),
+                        list_only=params.get("list_only", False), max_doc_year=None,
+                        availability_unknown_excluded=0, reranked_count=0), knowledge_kind="project_document")
                 for key, bound in self.material_scope(scope).items():
                     if bound is not None:
                         if params.get(key, bound) != bound:
@@ -428,18 +463,28 @@ class DomainAdapter:
                     if params.get(key, bound) != bound:
                         raise ValueError("不得替换宿主绑定的案例排除范围")
                     params[key] = bound
+            if self.backend == "closed_scenario":
+                return search_historical_cases(case_snapshot=True, **params)
             return search_historical_cases(duckdb_path=self.duckdb_path, **params)
         if tool_name == "trace_source_cells":
             result = self._trace(args, scope)
         elif tool_name in {"inspect_project_inventory", "query_measured_records"}:
             # Bound the read before resolving late observations or overlapping survey rows.
-            # The inventory's effective cutoff does not change the caller's selection.
+            # A later derived step may bind the session to this same read cutoff.
             cutoff = scope.get("as_of_year") or scope.get("year")
-            if tool_name == "inspect_project_inventory" or cutoff is not None:
-                scope = scope | {"as_of_year": cutoff or self.latest_year}
-            rows = self._records(scope)
-            result = self._inventory(rows, scope) if tool_name == "inspect_project_inventory" else _query(rows, args)
+            scope = scope | {"as_of_year": cutoff or self.latest_year}
+            if tool_name == "inspect_project_inventory":
+                rows = self._records(scope)
+                result = self._inventory(rows, scope)
+            else:
+                requested = args.get("metrics") or [scope.get("metric", "PCI")]
+                rows = [row for metric in requested for row in self._records(scope | {"metric": metric})]
+                result = _query(rows, args)
+                if self.latest_year is not None:
+                    result.metrics["as_of_year"] = scope["as_of_year"]
         else:
+            if self.backend == "closed_scenario":
+                return self._empty_scenario_result(tool_name, args, scope)
             if (tool_name in {"assess_planning_readiness", "run_performance_forecast"}
                     and scope.get("metric", "PCI") != "PCI"):
                 raise ValueError("当前预测与规划就绪评估只支持标准 PCI")
@@ -472,6 +517,22 @@ class DomainAdapter:
         self._check_binding()
         return result
 
+    def _empty_scenario_result(self, tool_name, args, scope):
+        """No survey series, screening engine or project planner is mounted in this mode."""
+        origin = scope.get("as_of_year") or scope.get("year")
+        if tool_name == "assess_planning_readiness":
+            return self._readiness([], args, origin)
+        if tool_name == "run_performance_forecast":
+            return self._forecast([], args, origin)
+        if tool_name == "screen_treatments_and_voi":
+            return DomainResult([], dict(as_of_year=origin, total_segments=0, candidate_count=0),
+                                knowledge_kind="rule_inference")
+        if tool_name == "generate_maintenance_plan":
+            return DomainResult([], dict(as_of_year=origin, selected_available=False, spend_yuan=None,
+                plan_level="L1", horizon_years=args.get("library_years", 5), metric=scope.get("metric", "PCI"),
+                strategy=args.get("strategy"), budget_yuan=args.get("budget_yuan")), knowledge_kind="decision_analysis")
+        raise ValueError("未知领域工具")
+
     def _project_parameters_summary(self):
         """Read only the bound snapshot. Count explicit caps before the planner fills missing years."""
         params = self.meta.parameters if self.meta and self.project_id != ROAD else None
@@ -496,7 +557,9 @@ class DomainAdapter:
         counts = _state_counts(rows)
         extra = {}
         summary = SupplementalTablesSummary().model_dump()
-        if self.store:
+        if self.backend == "closed_scenario":
+            sheets = []
+        elif self.store:
             sheets = [dict(file=s["name"], sheet=s.get("sheet_name") or "CSV", rows=s["rows"],
                            headers=s["columns"], sha256=s["sha256"], selected=s["selected"]) for s in self.data["sheets"]]
             excluded = self.excluded
@@ -693,7 +756,10 @@ class DomainAdapter:
             except Problem as exc:
                 raise ValueError("原件缺失、摘要变化或原格与发布版本不符") from exc
         else:
-            for r in self._records({"metric": metric}, trace=True):
+            selection = {"metric": metric}
+            if cutoff := scope.get("as_of_year") or scope.get("year"):
+                selection["as_of_year"] = cutoff
+            for r in self._records(selection, trace=True):
                 if r["fact_id"] in ids:
                     rows.append(self._workspace_cell(r))
             if len(rows) != len(ids):
@@ -1078,19 +1144,66 @@ def _raw_observed(rows):
     return sum(r["state"] in ("observed", "observed_zero") for r in rows)
 
 
-def _statistics(rows, *, moments=True):
+def _finite_number(value):
+    return type(value) in (int, float) and isfinite(value)
+
+
+def _row_length_m(row):
+    length = row.get("length_m")
+    if _finite_number(length) and length > 0:
+        return length
+    start, end = row.get("start_m"), row.get("end_m")
+    if _finite_number(start) and _finite_number(end) and end > start and isfinite(end - start):
+        return end - start
+    return None
+
+
+def _statistics(rows, *, moments=True, multi_metric=False):
     """Use the same valid sample for counts, means and extrema, including observed zeros."""
     states = _state_counts(rows)
-    observed = [r["value"] for r in rows if r["value"] is not None and not r.get("quality_blocked")]
+    observed, weighted = [], []
+    total_length = 0
+    measured_grains = set()
+    for row in rows:
+        weight = _row_length_m(row)
+        if multi_metric and weight is not None:
+            grain = tuple(row.get(k) for k in ("segment_id", *_LOCATION, "year", "survey_date", "batch", "score_version"))
+            if grain not in measured_grains:
+                total_length += weight
+                measured_grains.add(grain)
+        elif not multi_metric:
+            total_length += weight or 0
+        value = row["value"]
+        if (row["state"] in {"observed", "observed_zero"} and not row.get("quality_blocked")
+                and _finite_number(value)):
+            observed.append(value)
+            if weight is not None and not multi_metric:
+                weighted.append((value, weight))
+    length = sum(w for _, w in weighted)
     missing = sum(n for state, n in states.items() if state not in {
         "observed", "observed_zero", "conflict", "non_asphalt_excluded", "quality_blocked_excluded",
         "not_available_at_origin"})
     stats = dict(total=len(rows), count=len(observed), observed=len(observed), missing=missing,
                  raw_observed_count=_raw_observed(rows), state_counts=states,
-                 quality_blocked_excluded=states["quality_blocked_excluded"])
+                 quality_blocked_excluded=states["quality_blocked_excluded"],
+                 total_length_km=round(total_length / 1000., 6) if total_length else None)
+    if multi_metric:
+        return stats  # A physical survey can have different valid coverage for each indicator.
+    stats.update(length_covered_count=len(weighted), effective_length_m=round(length, 6) if weighted else None,
+                 effective_length_km=round(length / 1000., 6) if weighted else None)
     if moments:
         stats.update(mean=fmean(observed) if observed else None,
+                     median=median(observed) if observed else None,
+                     weighted_mean=sum(v * w for v, w in weighted) / length if weighted else None,
                      min=min(observed, default=None), max=max(observed, default=None))
+    return stats
+
+
+def _versioned_statistics(rows):
+    versions = _groups(rows, ["score_version"])
+    stats = _statistics(rows, moments=len(versions) <= 1)
+    if len(versions) > 1:
+        stats["by_score_version"] = {v or "": _statistics(items) for (v,), items in versions.items()}
     return stats
 
 
@@ -1099,11 +1212,14 @@ def _query(rows, args):
         if args.get(bound) is not None:
             rows = [r for r in rows if r["value"] is not None and
                     (r["value"] >= args[bound] if lower else r["value"] <= args[bound])]
-    versions = _groups(rows, ["score_version"])
-    metrics = dict(record_count=len(rows), group_by=args.get("group_by", []),
-                   **_statistics(rows, moments=len(versions) <= 1))
-    if len(versions) > 1:
-        metrics["by_score_version"] = {v or "": _statistics(items) for (v,), items in versions.items()}
+    requested = args.get("metrics") or []
+    metrics = dict(record_count=len(rows), group_by=args.get("group_by", []))
+    if len(requested) > 1:
+        by_metric = _groups(rows, ["metric"])
+        metrics.update(_statistics(rows, moments=False, multi_metric=True), metrics=requested,
+                       by_metric={m: _versioned_statistics(by_metric[m,]) for m in requested})
+    else:
+        metrics.update(_versioned_statistics(rows))
     gaps = metrics["state_counts"].get("not_available_at_origin", 0)
     issues = [dict(code="not_available_at_origin", message=f"{gaps} 条记录在起报年尚不可用")] if gaps else []
     if args.get("group_by"):

@@ -3,7 +3,7 @@ from html import escape
 from hashlib import sha256
 
 from .guardrails import (KNOWLEDGE_TIERS, empty_lookup, inventory_matches, knowledge_matches, measured_matches,
-                         supports_delivery, valid_read_basis)
+                         measured_target_hit, supports_delivery, valid_read_basis)
 from .schemas import LedgerEntry, ScopeBinding, SessionState
 
 
@@ -28,10 +28,10 @@ def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState
         elif kind in KNOWLEDGE_TIERS:
             match = knowledge_matches(item, scope)
         elif kind == "measured_query":
-            match = measured_matches(actual, scope)
+            match = measured_matches(actual, scope, metrics=item.key_metrics)
             if (not match and not state.scope_bound and kind not in state.required and item.created_turn == state.turn
                     and item.tool_name == "query_measured_records" and "subagent_binding_digest" not in item.key_metrics):
-                citation_only = match = measured_matches(actual, scope, explore=True)
+                citation_only = match = measured_matches(actual, scope, explore=True, metrics=item.key_metrics)
         elif kind == "inventory":
             match = inventory_matches(actual, scope, item.key_metrics)
         elif kind in {"forecast", "plan", "screening", "readiness"}:
@@ -49,6 +49,8 @@ def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState
         valid = (item.row_count > 0 and status in ("complete", "partial")
                  and supports_delivery(kind, item.knowledge_kind)) or empty_lookup(item, state.required)
         metrics = item.key_metrics
+        if kind == "measured_query" and kind in state.required:
+            valid &= measured_target_hit(metrics, scope.metric)
         if kind == "forecast":
             valid = (valid and item.knowledge_kind == "model_prediction"
                      and metrics.get("valid_values", 0) > 0)
@@ -79,9 +81,14 @@ def _short(text, limit=22):
     return value if len(value.encode()) <= limit else "#" + sha256(value.encode()).hexdigest()[:10]
 
 
-def render_status(state: SessionState) -> str:
+def render_status(state: SessionState, *, finalize=False) -> str:
     """220 UTF-8 bytes also bounds token count for byte-fallback Qwen/DeepSeek."""
     scope = state.active_scope
+    signals = []
+    if finalize or state.step >= state.max_steps - 1 or state.max_tool_calls_per_turn - state.tool_calls <= 2:
+        signals.append("FINALIZE")
+    if state.backend == "closed_scenario":
+        signals.append("SCENARIO")
     version = "/".join(_short(v) for v in (state.project_id, state.data_version, state.parameter_version))
     flags = f"RO {version} t{state.turn} step={state.step}/{state.max_steps} calls={state.tool_calls}/{state.max_tool_calls_per_turn}"
     inherit = scope.inherited_from_turn
@@ -101,7 +108,7 @@ def render_status(state: SessionState) -> str:
         counts.append(f"rev={state.active_review_round}")
     parts.extend(counts)
     def xml():
-        return "<agent_status>" + " ".join(parts) + "</agent_status>"
+        return "<agent_status>" + " ".join([*parts, *signals]) + "</agent_status>"
     if len(xml().encode()) > 220:
         parts = [f"RO {_short(version, 10)} t{state.turn} step={state.step} calls={state.tool_calls}",
                  f"scope={scope.digest[:8]}@{inherit or 0} need={_short(gaps)} skills={_short(skills)}", *counts]

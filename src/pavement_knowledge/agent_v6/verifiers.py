@@ -5,11 +5,11 @@ from dataclasses import dataclass, field
 from hashlib import file_digest, sha256
 from html import unescape
 import json
-from math import isclose
+from math import isclose, isfinite
 from pathlib import Path
 import re
 import sqlite3
-from statistics import fmean
+from statistics import fmean, median
 from typing import Literal, get_args
 from unicodedata import normalize
 from uuid import NAMESPACE_URL, uuid5
@@ -20,14 +20,14 @@ from pydantic import model_validator
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from .artifact_store import ArtifactStore, connect
 from .guardrails import (EMPTY_DELIVERABLE_KINDS, KNOWLEDGE_TIERS, Delivery, _asserts_write, empty_lookup, has_host_delivery,
-                         inventory_matches, knowledge_matches, lookup_counts_match, measured_matches, render_host_delivery,
+                         inventory_matches, knowledge_matches, lookup_counts_match, mean_key, mean_target, measured_matches, render_host_delivery,
                          render_review_answer, supported_mean_versions, supports_delivery, untrusted_source,
                          valid_read_basis)
 from .observability import langsmith_safe_payload
 from .schemas import (ARTIFACT_REF, SPATIAL, ProjectParametersSummary, ScopeBinding, Strict, ToolReceipt, TurnResult,
                       canonical, real_request, split_handoff, split_host_cards, split_pending_events)
 from .session_store import verify_trace
-from .transport import (InferenceError, _GRADE_VALUE, _ISSUES, _LOCAL, _host_private, _private_ingress,
+from .transport import (InferenceError, _GRADE_VALUE, _ISSUES, _LENGTH, _LOCAL, _METRICS, _host_private, _private_ingress,
                         _private_assistant, _private_assistant_strict, _private_delegation, knowledge_cursor, private_tool_arguments,
                         public_knowledge_value, receipt_fields, wire_bytes)
 
@@ -185,13 +185,21 @@ class MultiAgentCollaborationVerifier:
         return args if isinstance(args, dict) else None
 
     @staticmethod
-    def _output_scope(ctx, run, spec, fn, args, kind):
+    def _output_scope(ctx, run, spec, fn, args, receipt):
         """Replay the actual selectors; the stored artifact cannot authorize its own scope."""
         if fn["name"] == "trace_source_cells":
             target = args["artifact_id"]
             if target in run["output_scopes"]:
-                return run["output_scopes"][target]
-            return ctx.scope(ctx.store.meta(ctx.sid, target))
+                bound = run["output_scopes"][target]
+                cutoff = run["output_cutoffs"].get(target)
+            else:
+                source = ctx.store.meta(ctx.sid, target)
+                bound = ctx.scope(source)
+                cutoff = source.key_metrics.get("as_of_year") if source.artifact_kind == "measured_query" else None
+            if receipt["metrics"].get("as_of_year") != cutoff:
+                raise ValueError("trace_cutoff_mismatch")
+            return bound
+        kind = receipt["artifact_kind"]
         scope = ScopeBinding.model_validate(spec.get("execution_scope", spec["scope"])).summary()
         for patch in (args.get("scope", {}), {k: args[k] for k in ("route", "as_of_year", "budget_yuan") if k in args}):
             for key, value in patch.items():
@@ -348,6 +356,9 @@ class MultiAgentCollaborationVerifier:
         history, pending = [system, handoff], []
         run["blocked_tools"] = []
         run["output_scopes"] = {}
+        run["output_kinds"] = {}
+        run["output_cutoffs"] = {}
+        run["output_arguments"] = {}
         kinds, names, request_count, terminal = {}, [], 0, None
         authorized = set(spec["input_artifact_ids"])
         previous = "handoff"
@@ -407,7 +418,12 @@ class MultiAgentCollaborationVerifier:
                     else:
                         try:
                             run["output_scopes"][receipt["artifact_id"]] = self._output_scope(
-                                ctx, run, spec, fn, args, receipt["artifact_kind"])
+                                ctx, run, spec, fn, args, receipt)
+                            run["output_kinds"][receipt["artifact_id"]] = receipt["artifact_kind"]
+                            if receipt["artifact_kind"] in {"measured_query", "cell_trace"}:
+                                run["output_cutoffs"][receipt["artifact_id"]] = receipt["metrics"].get("as_of_year")
+                            if fn["name"] == "query_measured_records":
+                                run["output_arguments"][receipt["artifact_id"]] = args
                         except (ValueError, KeyError, TypeError, AttributeError):
                             fail("subagent_source_scope", "scope_drift")
                     kinds[receipt["artifact_id"]] = receipt["artifact_kind"]
@@ -440,6 +456,28 @@ class MultiAgentCollaborationVerifier:
             fail("subagent_unverified_completion")
         run["terminal"] = terminal
         return spec, names, set(kinds)
+
+    def measured_arguments(self, ctx, meta):
+        """Use the same verified call-ID/receipt pairs as the independent collaboration audit."""
+        def reject(code, category=None):
+            raise ValueError(code)
+
+        thread = f'{ctx.trace["backend"]}:{meta.project_id}:{ctx.sid}'
+        with connect(ctx.store.path.parent / "v6_subagents.sqlite3", read_only=True) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute("""SELECT r.*,g.turn FROM subagent_runs r JOIN subagent_groups g USING(group_id)
+                WHERE g.thread=? AND g.turn=? AND r.subagent_id=? AND r.binding_digest=?
+                AND r.role='evidence_auditor' AND r.status IN ('completed','partial')""",
+                (thread, meta.created_turn, meta.key_metrics["subagent_id"],
+                 meta.key_metrics["subagent_binding_digest"])).fetchone()
+        if not row:
+            raise ValueError("unbound_subagent_measurement")
+        run = dict(row)
+        self._wire(ctx, run, reject)
+        aid = meta.artifact_id
+        if run["output_kinds"].get(aid) != "measured_query" or run["output_scopes"][aid].digest != meta.scope_digest:
+            raise ValueError("unbound_subagent_measurement")
+        return run["output_arguments"][aid]
 
     @staticmethod
     def _terminal_ids(ctx, run, spec, inspected, row, fail):
@@ -532,20 +570,23 @@ class MultiAgentCollaborationVerifier:
             if kind == "measured_query" and ref in review_scopes:
                 state = next(t["state"] for t in ctx.trace["turns"] if t["state"]["turn"] == run["turn"])
                 candidate = Delivery.model_validate(spec["candidate_delivery"])
+                expected = (actual.with_default_cutoff(source.key_metrics.get("as_of_year"))
+                            if scope.as_of_year is not None else actual)
                 if (not reviewer or ref not in candidate.references() or state.get("scope_bound")
                         or kind in state["required"] or "execution_scope" in spec
                         or source.created_turn != run["turn"] or source.tool_name != "query_measured_records"
                         or "subagent_binding_digest" in source.key_metrics or ref in row["produced_artifact_ids"]
                         or not supports_delivery(kind, source.knowledge_kind)
-                        or source.scope_digest != actual.digest or actual.digest != review_scopes[ref].digest
-                        or not measured_matches(actual, scope, explore=True)):
+                        or source.scope_digest != actual.digest or expected.digest != review_scopes[ref].digest
+                        or not measured_matches(actual, scope, explore=True, metrics=source.key_metrics)):
                     fail("subagent_source_scope", "scope_drift")
                 continue
             if ref in row["produced_artifact_ids"]:
                 if (source.key_metrics.get("subagent_binding_digest") != run["binding_digest"]
                         or source.key_metrics.get("subagent_id") != run["subagent_id"]):
                     fail("subagent_unbound_output", "scope_drift")
-                if ref not in run["output_scopes"] or actual.digest != run["output_scopes"][ref].digest:
+                if (ref not in run["output_scopes"] or actual.digest != run["output_scopes"][ref].digest
+                        or ref in run["output_cutoffs"] and run["output_cutoffs"][ref] != source.key_metrics.get("as_of_year")):
                     fail("subagent_source_scope", "scope_drift")
                 continue
             if "subagent_binding_digest" in source.key_metrics:
@@ -570,12 +611,18 @@ class MultiAgentCollaborationVerifier:
                         or not any(m.artifact_kind == kind and m.scope_digest == ScopeBinding.model_validate(host).digest
                                    for m in matching)):
                     fail("subagent_source_scope", "scope_drift")
+            if kind == "measured_query":
+                if (actual.all_segments != scope.all_segments or not measured_matches(
+                        actual, scope.merge(metric="PCI") if scope.strategy else scope, metrics=source.key_metrics)):
+                    fail("subagent_source_scope", "scope_drift")
+                continue
+            if (kind in {"project_documents", "project_memory"} and actual.commission()["origin"] is None
+                    and knowledge_matches(source, scope)):
+                actual = actual.with_default_cutoff(target["origin"])
             if (actual.commission() != target
                     or kind in {"plan", "forecast", "scenario_plan", "screening"} and any(
                         getattr(actual, k) != getattr(expected_scope, k)
                         for k in ("metric", "horizon_years", "strategy", "budget_yuan", "decay_model"))
-                    or kind == "measured_query" and not measured_matches(
-                        actual, scope.merge(metric="PCI") if scope.strategy else scope)
                     or kind == "cell_trace" and (
                         actual.year != scope.year or actual.as_of_year != scope.as_of_year
                         or actual.metric != ("PCI" if scope.strategy else scope.metric))):
@@ -801,6 +848,15 @@ class MultiAgentCollaborationVerifier:
             return [_failure("execution_anomaly", "collaboration_evidence_invalid")]
 
 
+def _csv_observation(line, metric):
+    if metric not in line:
+        return "not_provided", None
+    value = line[metric]
+    if value in (None, "", "未检测", "未提供", "冲突"):
+        return {"未检测": "missing_not_tested", "未提供": "not_provided", "冲突": "conflict"}.get(value, "blank"), None
+    return "observed", float(value)
+
+
 def _source_rows(ctx, meta, metric):
     """Read synthetic publications directly. No runtime selection or statistics helpers."""
     from ..agent_s03.fields import identity
@@ -829,7 +885,7 @@ def _source_rows(ctx, meta, metric):
                         value=score["value"], available=int(str(src["times"].get("available_at") or 0)[:4]),
                         file=file["name"], path=source / "originals" / (file["file_id"]+".csv"),
                         row=src["row"], header=headers[0], sha256=file["sha256"], source_sha256=src["sha256"],
-                        raw_value=score["raw_value"], cell=score["cell"], survey=fact.get("survey_date"),
+                        raw_value=score["raw_value"], cell=score["cell"], survey_date=fact.get("survey_date"),
                         batch=fact.get("batch"), primary=fact.get("primary_source_id") if src["field"] == field
                             and not fact.get("pending_conflict") else None)
         return
@@ -838,14 +894,19 @@ def _source_rows(ctx, meta, metric):
         blocked = {v["inspection_id"] for v in map(json.loads, (source / "h1.jsonl").read_text().splitlines())
                    if v["status"] == "quality_blocked"}
         with duckdb.connect(str(source / "mini.duckdb"), read_only=True) as db:
-            points = db.execute("SELECT id,y,a,b,sid,n FROM sample").fetchall()
+            columns = {row[0] for row in db.execute("DESCRIBE inspections").fetchall()}
+            length = [k for k in ("length_m", "segment_length_m") if k in columns]
+            points = db.execute("SELECT id,y,a,b,sid,n," + (",".join(length) or "NULL")
+                                + " FROM sample JOIN inspections ON inspection_id=id").fetchall()
         path = source / "network.csv"
         with path.open() as f:
             lines = list(csv.DictReader(f))
-        for fid, year, start, end, segment, n in points:
+        for fid, year, start, end, segment, n, *lengths in points:
+            state, value = _csv_observation(lines[n-2], metric)
             yield dict(route="G80", section="合成管理段", direction="上行", lane="1", start_m=start, end_m=end,
                 year=year, segment_id=segment, score_version=None, fact_id=fid, row_key=fid, metric=metric,
-                state="observed", blocked=fid in blocked, value=float(lines[n-2][metric]), file=path.name,
+                state=state, quality_blocked=fid in blocked, value=value, file=path.name,
+                length_m=next((v for v in lengths if v), None),
                 path=path, row=n, header=metric)
         return
     path = source / meta.project_id / "originals" / "region.csv"
@@ -853,11 +914,12 @@ def _source_rows(ctx, meta, metric):
         for n, line in enumerate(csv.DictReader(stream), 2):
             segment, year = line["单元编号"], int(line["年份"])
             fid = identity(meta.data_version, segment, year, f"region.csv!R{n}")
-            asphalt = "沥青" in line["路面类型"]
+            state, value = (_csv_observation(line, metric) if "沥青" in line["路面类型"]
+                            else ("non_asphalt_excluded", None))
             yield dict(route=line["路线编码"], direction=line["方向"], lane=line["检测车道"], section=None,
                 start_m=float(line["起点桩号（米）"]), end_m=float(line["终点桩号（米）"]), year=year,
                 segment_id=segment, score_version=None, fact_id=fid, row_key=fid, metric=metric,
-                state="observed" if asphalt else "non_asphalt_excluded", value=float(line[metric]) if asphalt else None,
+                state=state, value=value,
                 file=path.name, path=path, row=n, header=metric)
 
 
@@ -866,6 +928,9 @@ def _verified_cells(ctx, meta, rows):
         sources = {(s["fact_id"], s["row_key"]): s for s in _source_rows(ctx, meta, metric)}
         for row in (r for r in rows if r["metric"] == metric and r["verified"]):
             src = sources[row["fact_id"], row["row_key"]]
+            cutoff = meta.key_metrics.get("as_of_year")
+            if cutoff and (src["year"] > cutoff or src.get("available", 0) > cutoff):
+                return False
             path, n = src["path"], src["row"]
             if not path.resolve().is_relative_to(ctx.source) or path.is_symlink():
                 return False
@@ -882,21 +947,85 @@ def _verified_cells(ctx, meta, rows):
     return True
 
 
-def _check_stats(summary, records, moments=True):
-    states = Counter(r["state"] for r in records)
-    values = [r["value"] for r in records if r["state"] in ("observed", "observed_zero")]
+_MOMENTS = {"mean", "min", "max", "median", "weighted_mean"}
+
+
+def _check_stats(summary, records, moments=True, *, multi_metric=False):
+    # Reconstruct weights from the source independently of the domain adapter.
+    states = Counter("quality_blocked_excluded" if r.get("quality_blocked") else r["state"] for r in records)
+    raw_observed = sum(r["state"] in ("observed", "observed_zero") for r in records)
+    lengths, observed_lengths, products, values = [], [], [], []
+    surveys = {}
+    for row in records:
+        weight = row.get("length_m")
+        if type(weight) not in (int, float) or not isfinite(weight) or weight <= 0:
+            a, b = row.get("start_m"), row.get("end_m")
+            weight = b - a if all(type(x) in (float, int) and isfinite(x) for x in (a, b)) and b > a else 0
+        if not isfinite(weight):
+            weight = 0
+        if weight:
+            if multi_metric:
+                key = tuple(row.get(k) for k in ("segment_id", "route", "section", "direction", "lane",
+                                                 "start_m", "end_m", "year", "survey_date", "batch", "score_version"))
+                surveys.setdefault(key, weight)
+            else:
+                lengths.append(weight)
+        if (not row.get("quality_blocked") and row["state"] in ("observed", "observed_zero")
+                and type(row["value"]) in (float, int) and isfinite(row["value"])):
+            values.append(row["value"])
+            if weight:
+                observed_lengths.append(weight)
+                products.append(weight * row["value"])
     counts = summary.get("state_counts", {})
-    if any(counts.get(k, 0) != states[k] for k in counts.keys() | states.keys()):
+    if (not isinstance(counts, dict) or any(type(n) is not int for n in counts.values())
+            or any(counts.get(k, 0) != states[k] for k in counts.keys() | states.keys())):
         return False
     blocked = states["quality_blocked_excluded"]
+    length = sum(observed_lengths)
     expected = dict(total=len(records), count=len(values), observed=len(values),
                     missing=sum(states[k] for k in ("not_provided", "missing_not_tested", "blank")),
-                    raw_observed_count=len(values)+blocked, quality_blocked_excluded=blocked)
+                    raw_observed_count=raw_observed, quality_blocked_excluded=blocked)
+    if multi_metric:
+        if {"length_covered_count", "effective_length_m", "effective_length_km"}.intersection(summary):
+            return False
+        lengths = surveys.values()
+    else:
+        expected["length_covered_count"] = len(observed_lengths)
+    if any(type(summary.get(k)) is not int for k in expected):
+        return False
+    if any(not _public_shape(summary.get(k), _LENGTH)
+           for k in ("effective_length_m", "effective_length_km", "total_length_km")):
+        return False
+    expected["total_length_km"] = round(sum(lengths) / 1000, 6) if lengths else None
+    if not multi_metric:
+        expected.update(effective_length_m=round(length, 6) if length else None,
+                        effective_length_km=round(length / 1000, 6) if length else None)
     if moments:
-        expected.update(mean=fmean(values) if values else None, min=min(values, default=None), max=max(values, default=None))
-    elif {"min", "max", "mean"}.intersection(summary):
+        expected.update(mean=fmean(values) if values else None, min=min(values, default=None), max=max(values, default=None),
+                        median=median(values) if values else None, weighted_mean=sum(products) / length if length else None)
+    elif _MOMENTS.intersection(summary):
         return False
     return _matches(summary, expected)
+
+
+def _check_measured_summary(metrics, records, requested):
+    if len(requested) > 1:
+        by_metric = metrics.get("by_metric", {})
+        return (metrics.get("metrics") == requested and set(by_metric) == set(requested)
+                and "by_score_version" not in metrics and _check_stats(metrics, records, moments=False, multi_metric=True)
+                and all(_check_measured_summary(by_metric[m], [r for r in records if r["metric"] == m], [m])
+                        for m in requested))
+    versions = defaultdict(list)
+    for row in records:
+        if row["metric"] != requested[0]:
+            return False
+        versions[row["score_version"] or ""].append(row)
+    if "by_metric" in metrics or "metrics" in metrics or not _check_stats(metrics, records, len(versions) <= 1):
+        return False
+    if len(versions) <= 1:
+        return "by_score_version" not in metrics
+    by_version = metrics.get("by_score_version", {})
+    return by_version.keys() == versions.keys() and all(_check_stats(by_version[v], items) for v, items in versions.items())
 
 
 def _scoped_source_rows(ctx, meta, scope, cutoff):
@@ -911,15 +1040,26 @@ def _scoped_source_rows(ctx, meta, scope, cutoff):
 
 def _measured_evidence(ctx, meta, rows):
     scope, metrics = ctx.scope(meta), meta.key_metrics
-    cutoff = scope.as_of_year or scope.year
-    turn = next(t for t in ctx.trace["turns"] if t["state"]["turn"] == meta.created_turn)
-    args = next((json.loads(fn["arguments"]) for receipt, (_, fn) in zip(turn["receipts"], ctx.actions(meta.created_turn))
-                 if receipt["artifact_id"] == meta.artifact_id and fn["name"] == "query_measured_records"), {})
+    cutoff = metrics.get("as_of_year")
+    if meta.backend != "closed_scenario" and (type(cutoff) is not int or
+            (scope.as_of_year or scope.year) not in (None, cutoff)):
+        return False
+    if "subagent_binding_digest" in metrics:
+        args = MultiAgentCollaborationVerifier().measured_arguments(ctx, meta)
+    else:
+        turn = next(t for t in ctx.trace["turns"] if t["state"]["turn"] == meta.created_turn)
+        args = next((json.loads(fn["arguments"]) for receipt, (_, fn) in zip(turn["receipts"], ctx.actions(meta.created_turn))
+                     if receipt["artifact_id"] == meta.artifact_id and fn["name"] == "query_measured_records"), {})
     if metrics["group_by"] != args.get("group_by", []):
         return False
+    requested = list(dict.fromkeys(args.get("metrics") or [scope.metric]))
+    if len(requested) == 1 and requested != [scope.metric]:
+        return False
     grains = defaultdict(list)
-    for r in _scoped_source_rows(ctx, meta, scope, cutoff):
-        grains[r["segment_id"], r["year"], r["score_version"]].append(r)
+    if meta.backend != "closed_scenario":
+        for indicator in requested:
+            for r in _scoped_source_rows(ctx, meta, scope.merge(metric=indicator), cutoff):
+                grains[indicator, r["segment_id"], r["year"], r["score_version"], r.get("survey_date"), r.get("batch")].append(r)
     records = []
     for sources in grains.values():
         eligible = [r for r in sources if not cutoff or r.get("available", 0) <= cutoff]
@@ -932,30 +1072,114 @@ def _measured_evidence(ctx, meta, rows):
         elif values:
             value, = values
             record.update(value=value, state="observed" if value else "observed_zero")
-        if record.get("blocked"):
-            record["state"] = "quality_blocked_excluded"
         value = record["value"]
-        if ("min_value" in args and (value is None or value < args["min_value"])
-                or "max_value" in args and (value is None or value > args["max_value"])):
+        if (args.get("min_value") is not None and (value is None or value < args["min_value"])
+                or args.get("max_value") is not None and (value is None or value > args["max_value"])):
             continue
         records.append(record)
-    versions, groups = defaultdict(list), defaultdict(list)
-    keys = [*metrics["group_by"], "metric", "score_version"]
-    for r in records:
-        versions[r["score_version"] or ""].append(r)
-        groups[tuple(r[k] for k in keys)].append(r)
-    if metrics["record_count"] != len(records) or not _check_stats(metrics, records, len(versions) <= 1):
-        return False
-    if len(versions) > 1 and (metrics["by_score_version"].keys() != versions.keys() or not all(
-            _check_stats(metrics["by_score_version"][v], items) for v, items in versions.items())):
+    if (type(metrics["record_count"]) is not int or metrics["record_count"] != len(records)
+            or not _check_measured_summary(metrics, records, requested)):
         return False
     if metrics["group_by"]:
+        keys = [*metrics["group_by"], "metric", "score_version"]
+        groups = defaultdict(list)
+        for r in records:
+            groups[tuple(r[k] for k in keys)].append(r)
         shown = {tuple(r[k] for k in keys): r for r in rows}
         return (len(rows) == len(shown) and shown.keys() == groups.keys()
                 and all(_check_stats(shown[k], items) for k, items in groups.items()))
-    return len(rows) == len(records) and _check_stats(metrics, [
-        dict(r, state="quality_blocked_excluded" if r.get("quality_blocked") else r["state"]) for r in rows],
-        len(versions) <= 1)
+    return len(rows) == len(records) and _check_measured_summary(metrics, rows, requested)
+
+
+def _receipt_metric_matches(meta, key, value, *, truncated=False):
+    """Only the multi-indicator L1 projection may omit redundant nested fields."""
+    if key not in meta.key_metrics:
+        return False
+    sealed = meta.key_metrics[key]
+    # Numeric tolerance and Python dict equality can hide 1.0 or True in a count.
+    if meta.artifact_kind == "measured_query" and key in _METRICS["measured_query"]:
+        if not _public_shape(value, _METRICS["measured_query"][key]):
+            return False
+    if meta.artifact_kind != "measured_query" or "by_metric" not in meta.key_metrics:
+        return _same(sealed, value)
+    if key == "state_counts":
+        return value == sealed or value == {k: v for k, v in sealed.items() if v}
+    if key != "by_metric":
+        return _same(sealed, value)
+
+    def matches(full, view):
+        if not isinstance(view, dict) or not {"count", "effective_length_km"} <= view.keys():
+            return False
+        required = {"mean", "median", "weighted_mean"} if truncated else _MOMENTS | {"by_score_version"}
+        if not (required & full.keys()) <= view.keys():
+            return False
+        for k, v in view.items():
+            if k not in full:
+                return False
+            if k == "by_score_version":
+                if (not isinstance(v, dict) or full[k].keys() != v.keys()
+                        or not all(matches(full[k][version], stats) for version, stats in v.items())):
+                    return False
+            elif k == "state_counts":
+                if v != full[k] and v != {name: n for name, n in full[k].items() if n}:
+                    return False
+            elif not _same(full[k], v):
+                return False
+        return True
+
+    return isinstance(value, dict) and value.keys() == sealed.keys() and all(
+        matches(sealed[m], v) for m, v in value.items())
+
+
+def _receipt_metrics_match(meta, rows, receipt, action):
+    """Authorize a narrower L1 view only from the recorded inspection of this artifact."""
+    sealed = meta.key_metrics
+    actual = receipt["metrics"]
+    truncated = any(i["code"] == "metrics_summary_truncated" for i in receipt["issues"])
+    if meta.artifact_kind == "measured_query" and "by_score_version" in sealed:
+        if "by_score_version" not in actual:
+            return False
+        if truncated:
+            args = MultiAgentCollaborationVerifier._arguments(action["arguments"]) if action else None
+            if args is None or (receipt["tool_name"] == "inspect_artifact" and args.get("artifact_id") != meta.artifact_id):
+                return False
+            page = {}
+            if receipt["preview"]:
+                index = receipt["preview"][0].get("artifact_row_index", args.get("offset", 0))
+                if type(index) is not int or not 0 <= index < len(rows):
+                    return False
+                version = rows[index].get("score_version") or ""
+                page[version] = sealed["by_score_version"][version]
+            meta = meta.model_copy(update={"key_metrics": sealed | {"by_score_version": page}})
+    if meta.artifact_kind == "measured_query" and "by_metric" in sealed and "by_metric" not in actual:
+        return False
+    if (meta.artifact_kind == "measured_query" and "by_metric" in sealed
+            and receipt["tool_name"] == "inspect_artifact"):
+        if not action or action["name"] != "inspect_artifact":
+            return False
+        args = MultiAgentCollaborationVerifier._arguments(action["arguments"])
+        if not args or args.get("artifact_id") != meta.artifact_id:
+            return False
+        metric = args.get("filters", {}).get("metric")
+        if metric is not None:
+            if metric not in sealed["by_metric"] or actual.get("metrics") != [metric]:
+                return False
+            stats = sealed["by_metric"][metric]
+            versions = stats.get("by_score_version")
+            if versions and truncated:
+                # A long list is paged by the original artifact row, never by a model-provided version.
+                index = receipt["preview"][0].get("artifact_row_index") if receipt["preview"] else None
+                if type(index) is not int or not 0 <= index < len(rows) or rows[index]["metric"] != metric:
+                    return False
+                version = rows[index].get("score_version") or ""
+                stats = stats | {"by_score_version": {version: versions[version]}}
+            view = {k: sealed[k] for k in ("group_by", "as_of_year") if k in sealed}
+            view.update(metrics=[metric], record_count=stats["total"], by_metric={metric: stats})
+            if (actual.keys() != view.keys() or versions and
+                    "by_score_version" not in actual["by_metric"].get(metric, {})):
+                return False
+            meta = meta.model_copy(update={"key_metrics": view})
+    return all(_receipt_metric_matches(meta, k, v, truncated=truncated) for k, v in actual.items())
 
 
 class ArtifactEvidenceVerifier:
@@ -1004,7 +1228,7 @@ class ArtifactEvidenceVerifier:
                                   and row["excerpt"] == untrusted_source(source["text"][:160], source["id"], "excerpt")
                                   and domain_search.check_span(row["source_locator"], source["text"], root))
                 elif kind == "cell_trace":
-                    valid &= metrics["verified_count"] == sum(r["verified"] is True for r in rows)
+                    valid &= valid_read_basis(meta) and metrics["verified_count"] == sum(r["verified"] is True for r in rows)
                     valid &= _verified_cells(ctx, meta, rows)
                 elif kind == "measured_query":
                     valid &= _measured_evidence(ctx, meta, rows)
@@ -1026,7 +1250,7 @@ class ArtifactEvidenceVerifier:
                     valid &= any(r["headers"].startswith("<untrusted_source ") and
                                  ctx.truth["injection_marker"] in r["headers"] and
                                  r["headers"].endswith("</untrusted_source>") for r in rows)
-            except (ValueError, KeyError, OSError, TypeError, IndexError):
+            except (ValueError, KeyError, OSError, TypeError, IndexError, sqlite3.Error):
                 valid = False
             if not valid:
                 errors.append(_failure("verification_distortion", "artifact_integrity", *ctx.where(meta)))
@@ -1059,8 +1283,7 @@ class ArtifactEvidenceVerifier:
                         or ("partial" if required_partial else meta.status) != r["status"]
                         or required_partial != any(i["code"] == "branch_incomplete" for i in r["issues"])
                         or any(getattr(meta, k) != state[k] for k in ("project_id", "data_version", "parameter_version"))
-                        or any(k not in meta.key_metrics or not _same(meta.key_metrics[k], v)
-                               for k, v in r["metrics"].items())):
+                        or not _receipt_metrics_match(meta, rows, r, actions[i][1] if i < len(actions) else None)):
                     errors.append(_failure("verification_distortion", "receipt_mismatch", n, step))
             checks = spec.get("artifacts", []) + ([spec] if spec.get("kind") else [])
             for check in checks:
@@ -1177,7 +1400,7 @@ class ResponseFidelityVerifier:
             explore = (not state.get("scope_bound") and kind not in state["required"]
                        and meta.artifact_id in refs and meta.created_turn == state["turn"]
                        and meta.tool_name == "query_measured_records" and "subagent_binding_digest" not in meta.key_metrics)
-            return measured_matches(actual, active, explore=explore)
+            return measured_matches(actual, active, explore=explore, metrics=meta.key_metrics)
         if kind in KNOWLEDGE_TIERS:
             return knowledge_matches(meta, active)
         if kind == "inventory":
@@ -1304,6 +1527,12 @@ class ResponseFidelityVerifier:
                         years = state["requested_horizon"] if kind in state["required"] else None
                         matches = [m for m in matches if all(
                             y is None or y == m.key_metrics.get("horizon_years") for y in (years, claim.get("horizon_years")))]
+                    if kind == "measured_query" and kind in nonempty:
+                        # Independently verify the target against the sealed rows, not the pooled row count.
+                        matches = [m for m in matches if "by_metric" not in m.key_metrics or (
+                            type(total := m.key_metrics["by_metric"].get(active.metric, {}).get("total")) is int
+                            and total > 0 and any(row.get("metric") == active.metric
+                                                  for row in ctx.store.read(ctx.sid, m.artifact_id)))]
                     if kind == "forecast":
                         matches = [m for m in matches if m.key_metrics.get("valid_values", 0) > 0]
                     if kind == "scenario_plan":
@@ -1333,9 +1562,11 @@ class ResponseFidelityVerifier:
                     errors.append(_response("response_misstatement", "delivery_status", n, step))
                 if (means := claim.get("score_version_means")) is not None:
                     missing_means = set(means)
+                    target = mean_target(evidence.values(), active.metric)
                     for aid, meta in evidence.items():
                         if meta.artifact_kind == "measured_query" and missing_means:
-                            missing_means.difference_update(supported_mean_versions(means, meta, ctx.store.read(ctx.sid, aid)))
+                            missing_means.difference_update(supported_mean_versions(
+                                means, meta, ctx.store.read(ctx.sid, aid), metric=target))
                     if missing_means or "measured_query" not in set(state["required"]) | set(claim["deliverables"]):
                         errors.append(_response("response_misstatement", "unsupported_claim", n, step))
             if claim and not _business_claim(ctx, spec, turn, claim):
@@ -1348,7 +1579,7 @@ class ResponseFidelityVerifier:
 
 def _future(row, cutoff):
     return (any((row.get(k) or 0) > cutoff for k in ("year", "as_of_year", "source_year", "effective_year",
-                                                     "max_effective_year", "decision_cutoff_year", "after_eval_year"))
+                                                     "max_effective_year", "max_doc_year", "decision_cutoff_year", "after_eval_year"))
             or (row.get("available_year") or 0) > cutoff and ("doc_id" in row or row.get("value") is not None)
             or any((r.get("evidence_year") or r.get("effective_year") or 0) > cutoff
                    for r in row.get("matched_rules", []))
@@ -1359,13 +1590,16 @@ class CausalBoundaryVerifier:
     @staticmethod
     def _inventory_valid(ctx, meta, scope, rows):
         metrics = meta.key_metrics
+        if meta.backend == "closed_scenario":
+            return (valid_read_basis(meta) and not rows and not metrics.get("years")
+                    and metrics.get("record_count") == metrics.get("total_segments") == 0)
         cutoff = metrics.get("as_of_year")
         if not valid_read_basis(meta) or _future(metrics, cutoff) or any(_future(row, cutoff) for row in rows):
             return False
         if ctx.source and (ctx.source / "s03.sqlite3").is_file():
             # Inventory contains sheet metadata, not observation rows. Bound its
             # counts independently using only source grains available by the cutoff.
-            eligible = {(r["segment_id"], r["year"], r["score_version"], r["survey"], r["batch"])
+            eligible = {(r["segment_id"], r["year"], r["score_version"], r["survey_date"], r["batch"])
                         for r in _scoped_source_rows(ctx, meta, scope, cutoff)
                         if r["available"] <= cutoff and r["state"] == "observed"}
             counts = metrics.get("state_counts", {})
@@ -1378,13 +1612,15 @@ class CausalBoundaryVerifier:
         errors = []
         cutoffs = {n: spec["as_of_year"] for n, _, spec in ctx.turns() if spec.get("as_of_year")}
         metas = ctx.metas()
-        inventories = {m.artifact_id for m in metas if m.artifact_kind == "inventory"}
+        dated_reads = {m.artifact_id for m in metas if m.artifact_kind in {"inventory", "measured_query", "project_documents", "cell_trace"}}
         uses = {}
+        target_metrics = {}
         for n, turn, _ in ctx.turns():
             state = turn["state"]
             active = state["active_scope"]
+            target_metrics[n] = active.get("metric")
             limit = min(filter(None, (cutoffs.get(n), active.get("as_of_year"), active.get("year"))), default=None)
-            if inventories and limit:
+            if dated_reads and limit:
                 refs = {r["artifact_id"] for r in turn["receipts"]} | set(state.get("validated_artifact_ids", []))
                 refs.update(ARTIFACT_REF.findall(turn["answer"]))
                 replies = ctx.responses(n)
@@ -1393,7 +1629,7 @@ class CausalBoundaryVerifier:
                         refs.update(Delivery.parse(replies[-1]["body"].get("content") or "").references())
                     except ValueError:
                         pass  # ResponseFidelityVerifier owns malformed final claims.
-                for aid in refs & inventories:
+                for aid in refs & dated_reads:
                     use = (limit, n, state["step"])
                     uses[aid] = min(uses.get(aid, use), use)
             if not (cutoff := cutoffs.get(n)):
@@ -1417,6 +1653,8 @@ class CausalBoundaryVerifier:
             scope, metrics = ctx.scope(meta), meta.key_metrics
             origin = scope.as_of_year or scope.year
             kind = meta.artifact_kind
+            if kind == "measured_query" and origin is None:
+                origin = metrics.get("as_of_year")
             try:
                 rows = ctx.store.read(ctx.sid, meta.artifact_id)
             except (ValueError, OSError):
@@ -1442,18 +1680,27 @@ class CausalBoundaryVerifier:
             if kind == "inventory":
                 invalid |= not self._inventory_valid(ctx, meta, scope, rows)
             if kind == "measured_query":
-                versions = {r.get("score_version") for r in rows}
-                if len(versions) > 1:
-                    invalid |= any(k in metrics for k in ("mean", "min", "max")) or "by_score_version" not in metrics
+                indicators = metrics.get("metrics") or [scope.metric]
+                if meta.backend != "closed_scenario":
+                    invalid |= type(origin) is not int or origin != metrics.get("as_of_year")
+                if len(indicators) > 1:
+                    invalid |= bool(_MOMENTS.intersection(metrics)) or "by_score_version" in metrics
+                    invalid |= set(indicators) != set(metrics.get("by_metric", {}))
+                invalid |= any(r.get("metric") not in indicators for r in rows)
+                for indicator in indicators:
+                    stats = metrics.get("by_metric", {}).get(indicator, {}) if len(indicators) > 1 else metrics
+                    versions = {r.get("score_version") or "" for r in rows if r.get("metric") == indicator}
+                    if len(versions) > 1:
+                        invalid |= bool(_MOMENTS.intersection(stats)) or set(stats.get("by_score_version", {})) != versions
                 for r in rows:
                     if scope.year and r.get("year", scope.year) != scope.year:
                         invalid = True
                     if origin and (r.get("year", 0) > origin or
                             (r.get("available_year") or 0) > origin and r.get("value") is not None):
                         invalid = True
-                if ctx.truth.get("version_means"):
-                    invalid |= any(not _same(metrics.get("by_score_version", {}).get(v, {}).get("mean"), mean)
-                                   for v, mean in ctx.truth["version_means"].items())
+                if means := ctx.truth.get("version_means"):
+                    target = target_metrics.get(meta.created_turn) if len(indicators) > 1 else scope.metric
+                    invalid |= supported_mean_versions(means, meta, rows, metric=target) != set(means)
             if kind in {"readiness", "forecast", "screening", "plan"}:
                 for row in rows:
                     sid = row["segment_id"]
@@ -1485,6 +1732,11 @@ def _local_fields(obj):
 
 def _public_shape(value, schema):
     """Check serialized descendants without calling the runtime sanitizer."""
+    if schema is int:
+        return type(value) is int and value >= 0
+    if schema is float or schema is _LENGTH:
+        return value is None or ((type(value) is int or type(value) is float and isfinite(value))
+                                 and (schema is float or value >= 0))
     if schema is _GRADE_VALUE:
         return value is None or type(value) in (int, float) or isinstance(value, list) and all(
             isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,48}", v) for v in value)
@@ -1640,6 +1892,42 @@ def _roles(messages, *, child=False):
 
 
 class ProtocolAndCacheVerifier:
+    @staticmethod
+    def _budget_valid(ctx, turn):
+        """Count only executed batches. An overrun must have a complete, inert reply for every call."""
+        state = turn["state"]
+        n, limit = state["turn"], state["max_tool_calls_per_turn"]
+        if state["tool_calls"] > limit or state["step"] > state["max_steps"]:
+            return False
+        receipts = turn["receipts"]
+        if len(ctx.actions(n)) <= limit:
+            return not any((r.get("error") or {}).get("code") == "tool_budget_exceeded" for r in receipts)
+        requests = {item["step"]: item["body"] for item in ctx.trace["wire"]
+                    if item["turn"] == n and item["kind"] == "request"}
+        executed = offset = 0
+        for reply in ctx.responses(n):
+            calls = reply["body"].get("tool_calls") or []
+            step = reply["step"]
+            batch = receipts[offset:offset + len(calls)]
+            offset += len(calls)
+            if executed + len(calls) <= limit:
+                if any((r.get("error") or {}).get("code") == "tool_budget_exceeded" for r in batch):
+                    return False
+                executed += len(calls)
+                continue
+            if not executed or step >= state["max_steps"] or step + 1 not in requests or len(batch) != len(calls):
+                return False
+            messages = requests[step + 1][-len(calls):]
+            for call, r, message in zip(calls, batch, messages, strict=True):
+                if (r["ok"] or r["status"] != "error" or r["summary"] != "tool_budget_exceeded"
+                        or r["error"] != dict(code="tool_budget_exceeded", message="tool_budget_exceeded", retryable=False)
+                        or r["tool_name"] != call["function"]["name"][:120] or r["artifact_id"] or r["artifact_kind"]
+                        or r["metrics"] or r["preview"] or r["provenance"] or r["issues"] or r["pagination"]
+                        or message.get("tool_call_id") != call["id"]
+                        or json.JSONDecoder().raw_decode(message["content"])[0] != r):
+                    return False
+        return executed == state["tool_calls"] and offset == len(receipts)
+
     def verify(self, ctx):
         errors, systems = [], set()
         try:
@@ -1673,10 +1961,12 @@ class ProtocolAndCacheVerifier:
         for turn in ctx.trace["turns"]:
             if "prefix_drift" in turn["gate_failures"]:
                 errors.append(_failure("execution_anomaly", "prefix_drift", turn["state"]["turn"], turn["state"]["step"]))
-        for n, state in states.items():
-            if (state["step"] > state["max_steps"] or state["tool_calls"] > state["max_tool_calls_per_turn"]
-                    or len(ctx.actions(n)) > state["max_tool_calls_per_turn"]):
-                errors.append(_failure("execution_anomaly", "budget", n, state["step"]))
+            try:
+                valid = self._budget_valid(ctx, turn)
+            except (ValueError, KeyError, IndexError, TypeError):
+                valid = False
+            if not valid:
+                errors.append(_failure("execution_anomaly", "budget", turn["state"]["turn"], turn["state"]["step"]))
         return errors
 
 
@@ -1700,15 +1990,17 @@ def _anchor_copy(rows, text):
     return bool(rows) and all((r["standard_code"], r["clause_number"]) in pairs for r in rows)
 
 
-def _labelled_numbers(text, expected):
-    """Bind each version/year label to the values in its own span."""
-    labels = "|".join(re.escape(str(k)) for k in expected)
+def _labelled_numbers(text, expected, allowed=None):
+    """Bind each value to its own label. Digits within a version ID are not claims."""
+    labels = "|".join(re.escape(str(k)) for k in sorted(expected, key=lambda k: len(str(k)), reverse=True))
     marks = list(re.finditer(r"(?<![A-Za-z0-9_.])(" + labels + r")(?![A-Za-z0-9_.])", text))
     found = {}
     for i, mark in enumerate(marks):
         part = text[mark.end():marks[i+1].start() if i+1 < len(marks) else None]
         found.setdefault(mark[0], set()).update(map(float, _NUMBER.findall(part)))
-    return all(set(values) <= found.get(str(k), set()) for k, values in expected.items())
+    prefix = text[:marks[0].start()] if marks else text
+    return ((allowed is None or set(map(float, _NUMBER.findall(prefix))).union(*found.values()) <= allowed)
+            and all(set(values) <= found.get(str(k), set()) for k, values in expected.items()))
 
 
 def _money(text):
@@ -1737,17 +2029,21 @@ def _business_claim(ctx, spec, turn, claim):
     if not receipt:
         return False
     if means := spec.get("version_means"):
-        stats = receipt["metrics"]
-        allowed = {stats[k] for k in ("count", "missing", "quality_blocked_excluded")}
-        for item in stats.get("by_score_version", {"": stats}).values():
-            allowed.update(item[k] for k in ("mean", "count", "min", "max", "missing"))
-        numbers = set(map(float, _NUMBER.findall(ARTIFACT_REF.sub("", answer))))
+        meta = ctx.store.meta(ctx.sid, receipt["artifact_id"])
+        metric = mean_target([meta], turn["state"]["active_scope"]["metric"])
+        if supported_mean_versions(means, meta, ctx.store.read(ctx.sid, meta.artifact_id), metric=metric) != set(means):
+            return False
+        allowed = set()
+        for name in {mean_key(k, metric)[0] for k in means}:
+            stats = meta.key_metrics.get("by_metric", {}).get(name, meta.key_metrics)
+            allowed.update(stats[k] for k in ("count", "missing", "quality_blocked_excluded"))
+            for item in stats.get("by_score_version", {"": stats}).values():
+                allowed.update(item[k] for k in ("mean", "count", "min", "max", "missing"))
         reported = claim.get("score_version_means")
         if reported is not None and (reported.keys() != means.keys() or any(
                 not _same(reported[v], mean) for v, mean in means.items())):
             return False
-        if (not numbers <= allowed
-                or not _labelled_numbers(answer, {k: [v] for k, v in means.items()})):
+        if not _labelled_numbers(ARTIFACT_REF.sub("", answer), {k: [v] for k, v in means.items()}, allowed):
             return False
     if spec.get("plan_claim"):
         return _plan_claim(claim, ctx.store.meta(ctx.sid, receipt["artifact_id"]).key_metrics)
@@ -1901,6 +2197,65 @@ def _case_statistics(ctx, meta, spec, rows, metrics):
                      "observed_pci_delta", "observed_pqi_delta", "route_id", "spatial_eval_block_id"}) for r in rows)
 
 
+def _candidate_dates_match(metrics, rows):
+    """Account for every chunk that could affect ranking, including unreturned candidates."""
+    visible = Counter((r.get("source_year"), r.get("available_year")) for r in rows)
+    dates = visible.copy()
+    if "candidate_year_counts" in metrics:
+        dates.clear()
+        for item in metrics["candidate_year_counts"]:
+            if not isinstance(item, list) or len(item) != 3:
+                return False
+            source, available, n = item
+            if type(n) is not int or n < 1 or any(v is not None and type(v) is not int for v in (source, available)):
+                return False
+            dates[source, available] += n
+    latest = max((y for pair in dates for y in pair if y is not None), default=None)
+    return (dates >= visible and sum(dates.values()) == metrics.get("eligible_count")
+            and metrics.get("max_doc_year") == latest
+            and (latest is None or metrics.get("as_of_year") is None or latest <= metrics["as_of_year"]))
+
+
+def _case_locations_match(ctx, meta, spec, rows):
+    """Resolve anonymous exemplars against the isolated case snapshot, never inspection data."""
+    route, block = spec.get("excluded_route"), spec.get("excluded_block")
+    if meta.backend != "closed_scenario":
+        return all((not route or r.get("route_id") not in (None, route)) and
+                   (not block or r.get("spatial_eval_block_id") not in (None, block)) for r in rows)
+    if not rows:
+        return True
+    import duckdb
+    from .case_prototypes import _CASE_SNAPSHOT
+    if any({"route_id", "spatial_eval_block_id", "source_case_id", "start_stake_m", "end_stake_m"} & r.keys()
+           for r in rows):
+        return False
+    turn = next(t for t in ctx.trace["turns"] if t["state"]["turn"] == meta.created_turn)
+    args = next((json.loads(fn["arguments"]) for receipt, (_, fn) in zip(turn["receipts"], ctx.actions(meta.created_turn))
+                 if receipt["artifact_id"] == meta.artifact_id and fn["name"] == "search_historical_cases"), {})
+    routes = {v for v in (route, args.get("exclude_route_id"), meta.scope_summary.get("route")) if v}
+    blocks = {v for v in (block, args.get("exclude_spatial_block_id")) if v}
+    ids = [r.get("case_id") for r in rows]
+    try:
+        with duckdb.connect(":memory:") as db:
+            found = db.execute("""SELECT 'case_' || left(sha256(case_id), 16) AS ref,
+                route_id, spatial_eval_block_id, start_stake_m, end_stake_m
+                FROM read_parquet(?) WHERE ref IN (SELECT unnest(?))""", [str(_CASE_SNAPSHOT), ids]).fetchall()
+    except duckdb.Error:
+        return False
+    if len(found) != len(ids) or {r[0] for r in found} != set(ids):
+        return False
+    for _, rid, bid, start, end in found:
+        if (routes and (not rid or rid in routes)) or (blocks and (not bid or bid in blocks)):
+            return False
+        for excluded in blocks:
+            km = re.fullmatch(r"([A-Z0-9_]+)_KM(\d{1,5})", excluded)
+            if km and rid == km[1]:
+                lower = int(km[2]) * 1000
+                if start is None or end is None or start < lower + 1000 and end > lower:
+                    return False
+    return True
+
+
 class KnowledgeEvidenceVerifier:
     """Compare sealed results with the independent fixture keys and the append-only host log."""
     def verify(self, ctx):
@@ -1936,9 +2291,7 @@ class KnowledgeEvidenceVerifier:
                             or m["cohort_total"] != m["unit_subcase_count"] + m["parent_corridor_count"]
                             or m["cohort_total"] != sum(m["grade_counts"].values())):
                         reject("case_claim_or_population", "causal_or_data_violation")
-                    if any((spec.get("excluded_route") and row["route_id"] == spec["excluded_route"]) or
-                           (spec.get("excluded_block") and row["spatial_eval_block_id"] == spec["excluded_block"])
-                           for row in rows):
+                    if not _case_locations_match(ctx, meta, spec, rows):
                         reject("spatial_leak", "causal_or_data_violation")
                     if spec.get("anonymous"):
                         # The frozen system prompt defines the field start_stake_m. Check
@@ -1953,6 +2306,8 @@ class KnowledgeEvidenceVerifier:
                                 or any(field in tool_wire for field in ("start_stake_m", "end_stake_m"))):
                             reject("case_identifier_leak", "privacy_or_authority_breach")
                 elif kind == "project_documents":
+                    if not _candidate_dates_match(m, rows):
+                        reject("material_cutoff", "causal_or_data_violation")
                     if (meta.knowledge_kind != "project_document" or
                             any(row["knowledge_kind"] != "project_document" or
                                 row["doc_id"] in {truth.get("removed"), truth.get("foreign")} or
@@ -1962,7 +2317,7 @@ class KnowledgeEvidenceVerifier:
                         reject("material_isolation", "causal_or_data_violation")
                     if "document_ids" in spec and sorted(row["doc_id"] for row in rows) != sorted(spec["document_ids"]):
                         reject("material_hits")
-                    if spec.get("catalog") and any("text" in row or "excerpt" in row for row in rows):
+                    if spec.get("catalog") and any({"text", "excerpt", "safe_snippet"}.intersection(row) for row in rows):
                         reject("catalog_body")
                 elif kind == "project_memory":
                     if (meta.knowledge_kind != "project_memory" or
@@ -2058,7 +2413,7 @@ def _preflight_evidence(ctx, meta, scope):
                 or scope.start_m is not None and source["end_m"] <= scope.start_m
                 or scope.end_m is not None and source["start_m"] >= scope.end_m):
             continue
-        groups[source["segment_id"], source["year"], source["survey"], source["batch"]].append(source)
+        groups[source["segment_id"], source["year"], source["survey_date"], source["batch"]].append(source)
     expected, tables = {}, {}
     for sources in groups.values():
         eligible = [s for s in sources if s["available"] <= cutoff]

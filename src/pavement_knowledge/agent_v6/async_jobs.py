@@ -231,6 +231,8 @@ class AsyncJobManager:
 
     def submit(self, job_type, *, scope=None, turn=1, position=0, scenarios=None):
         options = JobOptions(job_type=job_type, scenarios=scenarios)
+        if self.backend == "closed_scenario":
+            raise ValueError("封闭情景未挂载实测项目，无法提交项目计算作业")
         if job_type == "s03_preflight_audit" and self.backend != "s03":
             raise ValueError("预检审计仅用于 S03 已发布资料")
         self._check_binding()

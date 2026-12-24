@@ -9,6 +9,7 @@ import langsmith
 
 from .artifact_store import ArtifactStore
 from .context_manager import ContextBudgetError, ContextManager, strip_noise
+from .document_excerpts import DocumentExcerpts, permits_excerpts
 from .feature_flags import FeatureFlags
 from .experience_bank import render_experience_hints, session_policy
 from .skills import child_requests, visible_skills
@@ -35,7 +36,7 @@ class AgentV6Runtime:
     _session_policy = staticmethod(session_policy)
 
     def __init__(self, adapter, state_dir, transport: ModelTransport, *, session_id="test",
-                 max_steps=8, max_tool_calls_per_turn=12, token_budget=65536, max_concurrent_jobs=2,
+                 max_steps=10, max_tool_calls_per_turn=18, token_budget=65536, max_concurrent_jobs=2,
                  flags: FeatureFlags | None = None, emitter: TraceEmitter | None = None,
                  reviewer_transport=None, subagent_transport_factory=None, canary_guid=None, subagent_budget=None,
                  evolution_db=None, policy_version=None):
@@ -67,7 +68,8 @@ class AgentV6Runtime:
             manager.transport_factory = subagent_transport_factory
             manager.canary_guid = canary_guid or manager.canary_guid
         offline = isinstance(transport, OfflineMockTransport)
-        binding = self.registry.binding | {"backend": adapter.backend, "offline": offline}
+        self._state_binding = self.registry.binding | {"backend": adapter.backend}
+        binding = self._state_binding | {"offline": offline}
         if self.policy.overlay_dir:
             binding.update(self._versions, policy_digest=self.policy.digest,
                            enable_experience_bank=self.flags.enable_experience_bank,
@@ -82,8 +84,23 @@ class AgentV6Runtime:
         latest, messages = self.sessions.latest()
         self.interrupted = set(self.sessions.interrupted_turns())
         self.messages = messages or [self.context.system]
-        self.state = latest.state if latest else SessionState(session_id=session_id, **self.registry.binding, **self._versions)
+        self.state = self._restore_state(latest)
+        self.documents = DocumentExcerpts(self.registry, self.sessions)
+        self.documents.restore(legacy=bool(latest) and not offline)
+        if isinstance(transport, IntranetQwenTransport):
+            transport.live_document_ids = lambda: self.documents.live_ids(self.state.active_scope)
+            transport.document_view = self._current_document_view
+        if manager:
+            manager.documents = self.documents
         self.max_steps, self.max_calls = max_steps, max_tool_calls_per_turn
+
+    def _restore_state(self, latest):
+        if not latest:
+            return SessionState(session_id=self.sessions.sid, **self._state_binding, **self._versions)
+        state = latest.state
+        if state.backend not in (None, self.registry.backend):
+            raise ValueError("会话后端绑定不一致")
+        return state.model_copy(update={"backend": self.registry.backend})
 
     def cancel_tree(self):
         if self.registry.subagents:
@@ -297,9 +314,18 @@ class AgentV6Runtime:
             if actual.commission() == state.active_scope.commission():
                 state.active_scopes[kind] = actual
         self._refresh()
+        return results, self._observations(calls, results, state)
+
+    def _observations(self, calls, results, state):
         pairs = [(call["id"], r) for call, r in zip(calls, results, strict=True)]
-        observations = self.context.observations(pairs, state, private=getattr(self.transport, "private", True))
-        return results, observations
+        excerpts = permits_excerpts(self.transport)
+        return self.context.observations(pairs, state, private=getattr(self.transport, "private", True),
+            allow_intranet_document_excerpts=excerpts, secret=self.transport.endpoint.secret if excerpts else None)
+
+    def _current_document_view(self, messages):
+        if not self.documents.issued and not isinstance(self.transport, IntranetQwenTransport):
+            return messages
+        return self.documents.project(messages, self.state.active_scope, self.transport)
 
     def _blocked(self, prior, clean, code="privacy"):
         # Keep a turn number for audit and resume, without retaining even a fragment
@@ -330,8 +356,9 @@ class AgentV6Runtime:
             latest, messages = self.sessions.latest()
             self.interrupted = set(self.sessions.interrupted_turns())
             if latest or self.interrupted:
-                self.state = latest.state if latest else SessionState(session_id=self.sessions.sid, **self.registry.binding, **self._versions)
+                self.state = self._restore_state(latest)
                 self.messages = messages or [self.context.system]
+                self.documents.restore()
             if any(getattr(self.state, k) != v for k, v in self._versions.items()):
                 raise ValueError("会话策略版本不一致")
             if self.flags != self.context.flags or self.flags.flags_sha256 != self.sessions.snapshot["flags_sha256"]:
@@ -364,9 +391,11 @@ class AgentV6Runtime:
         if frozen is not None:
             messages, saved, manifest = json.loads(frozen)
             state = SessionState.model_validate(saved)
+            if state.backend is None:  # A pre-binding checkpoint inherits the actual host adapter.
+                state = state.model_copy(update={"backend": self.registry.backend})
             if (prior.turn or state.session_id != prior.session_id or
                     any(getattr(state, k) != v for k, v in self._versions.items()) or
-                    any(getattr(state, k) != v for k, v in self.registry.binding.items()) or
+                    any(getattr(state, k) != v for k, v in self._state_binding.items()) or
                     manifest != [m.model_dump(mode="json") for m in self.gate.artifacts.list(state.session_id)]):
                 raise ValueError("决策快照绑定不符")
             # A frozen fork is an input, not a trusted source of host cards.
@@ -408,7 +437,7 @@ class AgentV6Runtime:
                 pending = [dict(m, content=m["content"].partition("\n<agent_status>")[0])
                            if m["role"] in {"tool", "user"} else m for m in pending]
         else:
-            needs = requested(text) if required is None else required
+            needs = ([] if self.registry.backend == "closed_scenario" else requested(text)) if required is None else required
             explicit_scope = bool(scope)
             main = prior.main_commission or Commission(turn=prior.turn, active_scope=prior.active_scope,
                                                        active_scopes=prior.active_scopes)
@@ -435,7 +464,7 @@ class AgentV6Runtime:
                 if experience_card:
                     hints, _ = split_experience_hints(experience_card + "\n<user_request></user_request>")
                     activated = [item["entry_id"] for item in hints["items"]]
-            self.state = state = SessionState(session_id=prior.session_id, **self.registry.binding,
+            self.state = state = SessionState(session_id=prior.session_id, **self._state_binding,
                 **self._versions, activated_experience_ids=activated,
                 turn=turn, active_scope=active, scope_bound=explicit_scope,
                 active_scopes=main.active_scopes, loaded_skills=prior.loaded_skills,
@@ -479,7 +508,8 @@ class AgentV6Runtime:
         for state.step in range(1, self.max_steps + 1):
             started = perf_counter()
             try:
-                candidate = pending if frozen is not None else self.context.compact(pending, state)
+                current = self._current_document_view(pending)
+                candidate = current if frozen is not None else self.context.compact(current, state)
                 self.transport.check_egress(candidate)
             except ContextBudgetError:
                 return self._blocked(prior, clean, "context_budget")
@@ -496,7 +526,9 @@ class AgentV6Runtime:
             self.messages = pending = candidate
             if self.policy.entries and self.flags.enable_experience_bank:
                 references_seen.update(a.get("reference") for a in visible_skills(candidate, self.registry.skills))
-            self.sessions.append(state.turn, state.step, "request", candidate, prefix_sha256=actual_prefix)
+            excerpts = self.documents.new_bindings(candidate) if permits_excerpts(self.transport) else {}
+            self.sessions.append(state.turn, state.step, "request", candidate, prefix_sha256=actual_prefix, excerpts=excerpts)
+            self.documents.issued.update(excerpts)
             replaying = prefix is not None and state.step <= len(prefix)
             started = perf_counter()
             try:
@@ -542,13 +574,21 @@ class AgentV6Runtime:
                     rejections.append("原生工具调用结构无效")
                     break
                 if state.tool_calls + len(calls) > self.max_calls:
-                    rejections.append("本轮工具调用预算不足")
-                    break
-                if frozen is not None:
+                    if state.tool_calls == 0 or state.step >= self.max_steps or frozen is not None or prefix is not None:
+                        rejections.append("本轮工具调用预算不足")
+                        break
+                    # No call in this batch executes. Close every native call ID so the
+                    # model can deliver from prior evidence without spending tool quota.
+                    batch = [failure(c["function"]["name"], "tool_budget_exceeded", "tool_budget_exceeded")
+                             for c in calls]
+                    observations = self._observations(calls, batch, state)
+                elif frozen is not None:
                     # The target is the decision itself. No result from its tools is available for grading.
                     break
-                batch, observations = self._batch(calls, breaker, scope, inferred=required is None)
+                else:
+                    batch, observations = self._batch(calls, breaker, scope, inferred=required is None)
                 try:
+                    observations = self._current_document_view(observations)
                     self.transport.check_egress(observations)
                 except InferenceError:
                     return self._blocked(prior, clean)

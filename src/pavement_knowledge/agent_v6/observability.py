@@ -91,7 +91,7 @@ _HASHES = {"session_hash", "project_hash", "prefix_sha256", "flags_sha256", "pro
 _COUNTS = {"turn", "step", "row_count", "prompt_tokens", "completion_tokens", "total_tokens",
            "cached_input_tokens", "reasoning_tokens"}
 _ENUMS = {
-    "backend": {"s03", "workspace"},
+    "backend": {"s03", "workspace", "closed_scenario"},
     "outcome": {"ok", "privacy_blocked", "error", "context_budget"},
     "delivery_status": {"complete", "partial", "incomplete"},
     "status": {"ok", "complete", "partial", "empty", "error", "blocked", "accepted", "rejected", "disabled"},

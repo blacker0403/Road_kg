@@ -3,7 +3,7 @@ from functools import partial
 from html import unescape
 import json
 
-from .schemas import (ARTIFACT_REF, FieldSlice, PaginationInfo, ToolReceipt, canonical, escape_untrusted, real_request,
+from .schemas import (ARTIFACT_REF, FieldSlice, IssueItem, PaginationInfo, ToolReceipt, canonical, escape_untrusted, real_request,
                       split_handoff, split_host_cards)
 from .feature_flags import FeatureFlags, render_prompt_snapshot
 from .guardrails import KNOWLEDGE_TIERS
@@ -37,11 +37,64 @@ def _normative_preview(row):
     return view
 
 
+def _version_page(data, stat, first_version):
+    versions = stat["by_score_version"]
+    stat["by_score_version"] = {first_version: versions[first_version]} if first_version in versions else {}
+    code = "metrics_summary_truncated"
+    data.issues.append(IssueItem(code=code, message=code))
+    data.summary += " · 按 next_args 续查各评分版本" if first_version in versions else " · 从 offset=0 查阅各评分版本"
+
+
+def _compact_measurements(data, first_version):
+    """Drop redundant detail in stages, retaining every indicator and its own moments."""
+    metrics = data.metrics
+    if "by_score_version" in metrics:
+        # A single indicator has no by_metric wrapper. Its existing row cursor
+        # gives every version a full page without pooling different scores.
+        _version_page(data, metrics, first_version)
+        yield
+        return
+    summaries = [metrics, *metrics["by_metric"].values()]
+    summaries += [version for stat in summaries for version in stat.get("by_score_version", {}).values()]
+    for stat in summaries:
+        if "state_counts" in stat:
+            stat["state_counts"] = {k: n for k, n in stat["state_counts"].items() if n}
+    yield
+    # The sealed L2 statistics always keep all fields. Repeated counts and the
+    # duplicate length unit have lower priority than the per-indicator values.
+    for fields in (("observed", "raw_observed_count", "quality_blocked_excluded", "state_counts"),
+                   ("total", "effective_length_m", "total_length_km", "missing")):
+        for stat in summaries[1:]:
+            for key in fields:
+                stat.pop(key, None)
+        yield
+    if len(metrics["by_metric"]) == 1:
+        stat, = metrics["by_metric"].values()
+        if stat.get("by_score_version"):
+            _version_page(data, stat, first_version)
+            yield
+            return
+    issue = "metrics_summary_truncated"
+    data.issues.append(IssueItem(code=issue, message=issue))
+    data.summary += " · 用 inspect_artifact 的 filters.metric 分指标查阅"
+    for stat in summaries[1:]:
+        for key in ("min", "max", "length_covered_count"):
+            stat.pop(key, None)
+    yield
+    for stat in metrics["by_metric"].values():
+        stat.pop("by_score_version", None)
+    yield
+
+
 def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=None, row_char_offset=None,
                     field_offset=None):
     """L1. Move the cursor by rows actually shown, not by the requested page size."""
     data = receipt.model_copy(deep=True)
     data.preview = data.preview[:15]
+    multi = data.artifact_kind == "measured_query" and bool(
+        data.metrics.get("by_metric") or data.metrics.get("by_score_version"))
+    first_version = (data.preview[0].get("score_version") or "") if data.preview else None
+    compact = _compact_measurements(data, first_version) if multi else None
     normative = data.artifact_kind == "normative_refs" and row_char_offset is None
     rule_offset = 0
     if normative:
@@ -104,11 +157,25 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
         if fragment is not None:
             page.next_args = dict(artifact_id=data.artifact_id, offset=offset, limit=1, **(options or {}))
             page.next_args["field_offset" if field or normative else "row_char_offset"] = fragment
-        if len(data.model_dump_json()) <= 2500:
+        serialized = data.model_dump_json()
+        if len(serialized.encode() if multi else serialized) <= 2500:
             return data
         clipped = True
         if len(data.preview) > 1:
             data.preview.pop()
+        elif (multi and data.preview and row_char_offset is None and "_omitted_fields" not in data.preview[0]
+              and len(wire_bytes(data.preview[0])) > 600):
+            # One long survey name must not evict eight summaries. Keep a working
+            # cursor into the original L2 row, including on a subsequent inspection.
+            row = data.preview[0]
+            view = {k: row[k] for k in ("artifact_row_index", "metric", "year") if k in row}
+            data.preview = [view | {"_omitted_fields": len(row) - len(view)}]
+            fragment = 0
+        elif compact is not None:
+            try:
+                next(compact)
+            except StopIteration:
+                compact = None
         elif normative and data.preview and data.preview[0].get("matched_rules"):
             # Keep every condition and its qualifiers together. The next field offset
             # always points at a complete rule, never into a private JSON substring.
@@ -132,17 +199,27 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
             knowledge = data.artifact_kind in KNOWLEDGE_TIERS
             fields = sanitize_receipt_for_egress(data).preview if knowledge else data.preview
             reduced = {"artifact_row_index": row["artifact_row_index"]} if "artifact_row_index" in row else {}
+            if data.artifact_kind == "project_documents" and "safe_snippet" in row:
+                # Still a local receipt. The selected transport determines the wire projection later.
+                reduced["safe_snippet"] = row["safe_snippet"]
             for k, v in (fields[0] if fields else {}).items():
                 if k != field and len(canonical(reduced | {k: v})) <= 900:
                     reduced[k] = v
             data.preview = [reduced | {"_omitted_fields": len(row) - len(reduced)}]
             fragment = None if knowledge else 0
-        elif len(canonical(data.metrics)) > 650:
+        elif multi and data.preview and row_char_offset is not None and len(data.preview[0]["row_json"]) > 1:
+            row = data.preview[0]
+            row["row_json"] = row["row_json"][:len(row["row_json"]) // 2]
+            fragment = row_char_offset + len(row["row_json"])
+        elif multi and "state_counts" in data.metrics:
+            for key in ("state_counts", "observed", "total", "raw_observed_count", "effective_length_m"):
+                data.metrics.pop(key, None)
+        elif not multi and len(canonical(data.metrics)) > 650:
             data.metrics = {k: v for k, v in data.metrics.items() if len(canonical(v)) < 100}
             while len(canonical(data.metrics)) > 650:
                 data.metrics.popitem()
-        elif data.issues:
-            data.issues.pop()
+        elif any(i.code != "metrics_summary_truncated" for i in data.issues):
+            data.issues.remove(next(i for i in reversed(data.issues) if i.code != "metrics_summary_truncated"))
         elif data.provenance:
             data.provenance.pop()
         else:
@@ -253,14 +330,19 @@ class ContextManager:
                 + ("\n" + events if events else "") + suffix}
 
     @staticmethod
-    def observations(pairs, state, *, private=False, status=True):
+    def observations(pairs, state, *, private=False, status=True, allow_intranet_document_excerpts: bool = False,
+                     secret=None):
         messages = []
+        finalize = False
         for cid, receipt in pairs:
-            if private:
-                receipt = sanitize_receipt_for_egress(receipt)
+            if receipt.error and receipt.error.code == "tool_budget_exceeded":
+                finalize = True
+            if private or receipt.artifact_kind == "project_documents":
+                receipt = sanitize_receipt_for_egress(receipt, secret=secret,
+                    allow_intranet_document_excerpts=allow_intranet_document_excerpts)
             messages.append(dict(role="tool", tool_call_id=cid, content=receipt.model_dump_json()))
         if status:
-            messages[-1]["content"] += "\n" + render_status(state)
+            messages[-1]["content"] += "\n" + render_status(state, finalize=finalize)
         return messages
 
     @staticmethod

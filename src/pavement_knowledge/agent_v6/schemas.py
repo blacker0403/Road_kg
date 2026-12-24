@@ -314,7 +314,7 @@ class ProvenanceRef(Strict):
 
 class ArtifactMeta(Strict):
     artifact_id: str
-    backend: Literal["workspace", "s03"] | None = None
+    backend: Literal["workspace", "s03", "closed_scenario"] | None = None
     session_id: str
     created_turn: int
     tool_name: str
@@ -378,6 +378,8 @@ ExperienceIDs = Annotated[
 
 
 class SessionState(Strict):
+    backend: Literal["workspace", "s03", "closed_scenario"] | None = Field(
+        None, frozen=True, exclude_if=lambda value: value is None)
     policy_version: str = Field("pol_0000", pattern=r"^pol_[0-9]{4,}$", frozen=True)
     experience_version: str = Field("ev_0000", pattern=r"^ev_[0-9]{4,}$", frozen=True)
     activated_experience_ids: ExperienceIDs = Field((), frozen=True)
