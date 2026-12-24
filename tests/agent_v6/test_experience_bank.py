@@ -135,7 +135,7 @@ def test_overlay_is_additive_bounded_and_does_not_redirect_references(tmp_path):
     from pavement_knowledge.agent_v6.tools import export_openai_tools
     flags, base, tools = FeatureFlags(), SkillLoader(), export_openai_tools()
     original = render_prompt_snapshot(flags, base, tools)
-    assert original.prefix_sha256 == "3d4b7109244c7b98b8aa7a4336ea3b1e0d265a99bf2ca6b9d7e13d25cd75228e"
+    assert original.prefix_sha256 == "149a8e84fc05a150bc78add297594d109026207cd919615250576c0e7040472b"
     assert render_prompt_snapshot(flags, base, tools, overlay_dir=tmp_path).prefix_bytes == original.prefix_bytes
     skill = "data_inventory_audit"
     patch = tmp_path / "skills" / skill / "SKILL.md"

@@ -8,8 +8,8 @@ from typing import Literal, get_args
 
 from pydantic import Field, ValidationError
 
-from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, EventReceipt, GateCode, JobCard, JobID, Metric, RequestID, ReviewCard, Strict,
-                      ToolError, ToolReceipt, canonical, escape_untrusted)
+from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, EventReceipt, GateCode, JobCard, JobID, Metric, RequestID,
+                      ReviewCard, ScopeBinding, Strict, ToolError, ToolReceipt, canonical, escape_untrusted)
 
 
 def untrusted_source(text, source_id, kind):
@@ -128,6 +128,17 @@ def empty_lookup(meta, required):
             and not any(meta.key_metrics.get(k) for k in ("count", "record_count", "verified_anchors", "cohort_total")))
 
 
+def empty_inventory(meta, *, open_chat, turn):
+    """Only an explicitly cited, current, scoped lookup can attest to zero hits."""
+    return (open_chat and meta.created_turn == turn and meta.artifact_kind == "inventory"
+            and meta.tool_name == "inspect_project_inventory" and meta.backend == "workspace"
+            and meta.knowledge_kind == "observed_summary" and meta.status == "empty" and meta.row_count == 0
+            and "subagent_binding_digest" not in meta.key_metrics and valid_read_basis(meta)
+            and all(type(meta.key_metrics.get(k)) is int and meta.key_metrics[k] == 0
+                    for k in ("record_count", "total_segments", "raw_observed_count"))
+            and not meta.key_metrics.get("years"))
+
+
 def valid_read_basis(meta):
     """Old sessions may contain PCI results labelled as PQI or inventories read without a cutoff."""
     if meta.artifact_kind == "readiness":
@@ -156,6 +167,25 @@ def inventory_matches(actual, active, metrics, *, exact=False):
     return actual.commission() == active.commission()
 
 
+def spatial_subset(actual, outer):
+    if any(getattr(outer, k) not in (None, getattr(actual, k)) for k in SPATIAL if k not in {"start_m", "end_m"}):
+        return False
+    return ((outer.start_m is None or actual.start_m is not None and actual.start_m >= outer.start_m)
+            and (outer.end_m is None or actual.end_m is not None and actual.end_m <= outer.end_m))
+
+
+def inventory_citation(meta, active, turn):
+    """Discovery is evidence about its own scope, never implicit coverage of the commission."""
+    cutoff = active.as_of_year or active.year
+    read_at = meta.key_metrics.get("as_of_year")
+    source = ScopeBinding.model_validate(meta.scope_summary)
+    return (meta.created_turn == turn and meta.artifact_kind == "inventory"
+            and meta.tool_name == "inspect_project_inventory"
+            and (spatial_subset(source, active) or spatial_subset(active, source))
+            and "subagent_binding_digest" not in meta.key_metrics and valid_read_basis(meta)
+            and type(read_at) is int and (cutoff is None or read_at <= cutoff))
+
+
 def measured_read_scope(actual, active, metrics):
     """Give a later reviewer the original read bound, never the reviewer's choice of year."""
     year = (metrics or {}).get("as_of_year")
@@ -182,7 +212,7 @@ def measured_matches(actual, active, *, explore=False, metrics=None):
         return (same_metric and all(getattr(actual, k) == getattr(active, k) for k in (*SPATIAL, "year"))
                 and (actual.as_of_year == active.as_of_year
                      or active.as_of_year is None and actual.as_of_year == active.year))
-    if any(getattr(active, k) not in (None, getattr(actual, k)) for k in SPATIAL):
+    if not spatial_subset(actual, active):
         return False
     if active.as_of_year is not None and actual.as_of_year is None:
         return False
@@ -631,13 +661,15 @@ class CompletionGate:
                     # Verified specialist facts may be narrower than the parent commission.
                     # They are citations for that report, never independent delivery candidates.
                     report_sources.update(f["artifact_id"] for f in rows[0]["verified_facts"])
-                if kind in primary or kind in EMPTY_DELIVERABLE_KINDS:
+                if kind in primary or kind in EMPTY_DELIVERABLE_KINDS or kind == "inventory" and status == "empty":
                     if kind != meta.artifact_kind or not supports_delivery(kind, meta.knowledge_kind):
                         return "", "成果证据类型与交付要求不符。", False, "missing_artifact"
                     if not knowledge_matches(meta, state.active_scope):
                         return "", "知识成果与本轮范围或截止年不符。", False, "missing_artifact"
                     if status == "empty":
-                        if rows or not empty_lookup(meta, state.required):
+                        absence = aid in explicit and empty_inventory(meta, turn=state.turn,
+                            open_chat=not state.scope_bound and not state.required)
+                        if rows or not (absence or empty_lookup(meta, state.required)):
                             return "", "空查询回执不能证明本轮要求的成果。", False, "missing_artifact"
                         has_empty = True
                 if kind in EMPTY_DELIVERABLE_KINDS:

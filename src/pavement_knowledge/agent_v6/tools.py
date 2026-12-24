@@ -10,7 +10,7 @@ from .context_manager import bounded_receipt
 from .domain_adapter import DomainResult
 from .event_bus import EventBus, thread_key
 from .feature_flags import FeatureFlags
-from .guardrails import (Delivery, KNOWLEDGE_TIERS, failure, inventory_matches, knowledge_matches, measured_matches,
+from .guardrails import (Delivery, KNOWLEDGE_TIERS, failure, inventory_citation, inventory_matches, knowledge_matches, measured_matches,
                          measured_read_scope, schema_error, supports_delivery, valid_read_basis)
 from .hitl_queue import Fallback, HitlKind, HitlQueue
 from .project_memory import MemoryProposal, MemoryQuery, ProjectMemoryStore, Year, check_ingress
@@ -36,6 +36,7 @@ class Paged(Strict):
 
 
 class Measured(Scoped, Paged):
+    pavement_type: Literal["asphalt", "cement", "all"] | None = None
     metrics: list[Metric] | None = Field(None, min_length=1, max_length=8)
     min_value: float | None = None
     max_value: float | None = None
@@ -468,7 +469,12 @@ class ToolRegistry:
             return
         if meta.artifact_kind == "inventory":
             self.validate_knowledge(meta, active)
-            if review_scope is not None or not inventory_matches(source, expected, meta.key_metrics, exact=True):
+            if review_scope is not None:
+                if (execution_scope is not None or meta.scope_digest != source.digest
+                        or not inventory_citation(meta, active, review_turn)
+                        or measured_read_scope(source, active, meta.key_metrics).digest != review_scope.digest):
+                    raise ValueError("stale_version_conflict")
+            elif not inventory_matches(source, expected, meta.key_metrics, exact=True):
                 raise ValueError("stale_version_conflict")
             return
         if meta.artifact_kind in {"forecast", "readiness", "screening", "plan",
@@ -571,7 +577,7 @@ class ToolRegistry:
                   if m.artifact_kind in primary and m.scope_digest != active.digest}
         explicit = candidate.references()
         for meta in inputs:
-            if meta.artifact_id in cited_reads and meta.artifact_id in explicit and meta.artifact_kind == "measured_query":
+            if meta.artifact_id in cited_reads and meta.artifact_id in explicit and meta.artifact_kind in {"measured_query", "inventory"}:
                 source = ScopeBinding.model_validate(meta.scope_summary)
                 scopes[meta.artifact_id] = measured_read_scope(source, active, meta.key_metrics)
         return self._delegate(task, active, turn, 0, review_scopes=scopes)
@@ -882,7 +888,7 @@ class ToolRegistry:
                     raise ValueError("该成果未查询此指标")
                 # The filter selects a sealed summary, never a statistic of just this preview page.
                 stat = view["by_metric"][indicator]
-                view = {k: view[k] for k in ("group_by", "as_of_year") if k in view}
+                view = {k: view[k] for k in ("group_by", "as_of_year", "pavement_type") if k in view}
                 view.update(metrics=[indicator], record_count=stat["total"], by_metric={indicator: stat})
             receipt = ToolReceipt(ok=True, tool_name=name, artifact_id=meta.artifact_id,
                                   artifact_kind=meta.artifact_kind, status=meta.status,

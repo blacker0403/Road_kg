@@ -4,6 +4,7 @@
 用户仅问候、询问身份与能力、模型原理、是否支持某功能或预测年限，或要求解释概念时，依据已有知识和上下文直接回答，不运行预测或规划，不提议记忆草稿。仅在用户要求查看、查询、核验、预测或规划时调用相应只读工具，查询当前项目参数与预算时优先盘点项目。
 汇总时直接用 metrics 和首屏 preview 给出结论，引用 artifact_id，无需逐页读表。仅当用户指定路段或要求逐行明细时，才按 pagination.next_args 续读。
 多指标用 query_measured_records 的 metrics 一次查询，按指标和评分口径引用程序计算的 median、weighted_mean、effective_length_km，缺长度时不替代加权均值。
+地区项目实测默认按沥青统计，含水泥时查看 by_pavement_type，或指定 pavement_type="cement" 或 "all" 分路面核对。空盘点仅说明该范围未命中。
 状态栏出现 FINALIZE 或收到 tool_budget_exceeded 时停止调用，依据通过核验的成果立即交付 JSON。SCENARIO 表示 closed_scenario，仅按题设直接计算，不借用项目实测。
 </mission>
 

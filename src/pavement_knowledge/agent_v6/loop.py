@@ -256,6 +256,12 @@ class AgentV6Runtime:
                         continue
                     state.required.remove(kind)
                     state.required_job_ids.append(job["job_id"])
+                # A background lookup seals the latest year for the worker only.
+                # Concurrent inventory and the next turn retain the undated selection.
+                if (kind is None and expected.commission()["origin"] is None
+                        and actual.digest == expected.with_default_cutoff(self.registry.adapter.latest_year).digest
+                        and not json.loads(call["function"]["arguments"]).get("scope", {}).get("as_of_year")):
+                    continue
                 state.active_scope = actual
                 if job["job_type"] == "full_forecast":
                     state.active_scopes["forecast"] = actual
@@ -291,6 +297,14 @@ class AgentV6Runtime:
                 # Parallel calls all read the pre-batch selection. A later inventory
                 # must not overwrite the origin or constraints a foreground tool just set.
                 if kind == "inventory" and derived_scope_set:
+                    continue
+                if (not state.scope_bound and not state.required
+                        and (kind == "inventory" or kind == "readiness" and meta.status == "empty")):
+                    # Neither exploratory filters nor a failed section lookup bind the
+                    # next read. Preserve any explicit historical availability limit.
+                    cutoff = json.loads(call["function"]["arguments"]).get("scope", {}).get("as_of_year")
+                    if cutoff is not None and state.active_scope.commission()["origin"] is None:
+                        state.active_scope = state.active_scope.merge(as_of_year=cutoff)
                     continue
                 if kind in {"forecast", "plan", "screening", "readiness"}:
                     derived_scope_set = True

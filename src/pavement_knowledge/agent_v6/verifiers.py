@@ -19,13 +19,13 @@ from pydantic import model_validator
 
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from .artifact_store import ArtifactStore, connect
-from .guardrails import (EMPTY_DELIVERABLE_KINDS, KNOWLEDGE_TIERS, Delivery, _asserts_write, empty_lookup, has_host_delivery,
-                         inventory_matches, knowledge_matches, lookup_counts_match, mean_key, mean_target, measured_matches, render_host_delivery,
-                         render_review_answer, supported_mean_versions, supports_delivery, untrusted_source,
+from .guardrails import (EMPTY_DELIVERABLE_KINDS, KNOWLEDGE_TIERS, Delivery, _asserts_write, empty_inventory, empty_lookup,
+                         has_host_delivery, inventory_citation, inventory_matches, knowledge_matches, lookup_counts_match,
+                         mean_key, mean_target, measured_matches, render_host_delivery, render_review_answer, supported_mean_versions, supports_delivery, untrusted_source,
                          valid_read_basis)
 from .observability import langsmith_safe_payload
 from .schemas import (ARTIFACT_REF, SPATIAL, ProjectParametersSummary, ScopeBinding, Strict, ToolReceipt, TurnResult,
-                      canonical, real_request, split_handoff, split_host_cards, split_pending_events)
+                      canonical, location_selection, real_request, split_handoff, split_host_cards, split_pending_events)
 from .session_store import verify_trace
 from .transport import (InferenceError, _GRADE_VALUE, _ISSUES, _LENGTH, _LOCAL, _METRICS, _host_private, _private_ingress,
                         _private_assistant, _private_assistant_strict, _private_delegation, knowledge_cursor, private_tool_arguments,
@@ -567,18 +567,20 @@ class MultiAgentCollaborationVerifier:
                     for key in ("project_id", "data_version", "parameter_version", "backend"))):
                 fail("subagent_source_scope", "scope_drift")
                 continue
-            if kind == "measured_query" and ref in review_scopes:
+            if kind in {"measured_query", "inventory"} and ref in review_scopes:
                 state = next(t["state"] for t in ctx.trace["turns"] if t["state"]["turn"] == run["turn"])
                 candidate = Delivery.model_validate(spec["candidate_delivery"])
                 expected = (actual.with_default_cutoff(source.key_metrics.get("as_of_year"))
                             if scope.as_of_year is not None else actual)
+                permitted = (not state["required"] and inventory_citation(source, scope, run["turn"])
+                             if kind == "inventory" else source.tool_name == "query_measured_records"
+                             and measured_matches(actual, scope, explore=True, metrics=source.key_metrics))
                 if (not reviewer or ref not in candidate.references() or state.get("scope_bound")
                         or kind in state["required"] or "execution_scope" in spec
-                        or source.created_turn != run["turn"] or source.tool_name != "query_measured_records"
+                        or source.created_turn != run["turn"] or not permitted
                         or "subagent_binding_digest" in source.key_metrics or ref in row["produced_artifact_ids"]
                         or not supports_delivery(kind, source.knowledge_kind)
-                        or source.scope_digest != actual.digest or expected.digest != review_scopes[ref].digest
-                        or not measured_matches(actual, scope, explore=True, metrics=source.key_metrics)):
+                        or source.scope_digest != actual.digest or expected.digest != review_scopes[ref].digest):
                     fail("subagent_source_scope", "scope_drift")
                 continue
             if ref in row["produced_artifact_ids"]:
@@ -905,7 +907,7 @@ def _source_rows(ctx, meta, metric):
             state, value = _csv_observation(lines[n-2], metric)
             yield dict(route="G80", section="合成管理段", direction="上行", lane="1", start_m=start, end_m=end,
                 year=year, segment_id=segment, score_version=None, fact_id=fid, row_key=fid, metric=metric,
-                state=state, quality_blocked=fid in blocked, value=value, file=path.name,
+                state=state, quality_blocked=fid in blocked, value=value, file=path.name, pavement_type="asphalt",
                 length_m=next((v for v in lengths if v), None),
                 path=path, row=n, header=metric)
         return
@@ -914,9 +916,12 @@ def _source_rows(ctx, meta, metric):
         for n, line in enumerate(csv.DictReader(stream), 2):
             segment, year = line["单元编号"], int(line["年份"])
             fid = identity(meta.data_version, segment, year, f"region.csv!R{n}")
-            state, value = (_csv_observation(line, metric) if "沥青" in line["路面类型"]
-                            else ("non_asphalt_excluded", None))
-            yield dict(route=line["路线编码"], direction=line["方向"], lane=line["检测车道"], section=None,
+            surface = line.get("路面类型", "")
+            pavement = ("asphalt" if "沥青" in surface or surface == "asphalt" else
+                        "cement" if "水泥" in surface or surface == "cement" else "unknown")
+            state, value = _csv_observation(line, metric)
+            yield dict(route=line["路线编码"], direction=line["方向"], lane=line["检测车道"],
+                section=line.get("管理单位") or line.get("地区"), pavement_type=pavement,
                 start_m=float(line["起点桩号（米）"]), end_m=float(line["终点桩号（米）"]), year=year,
                 segment_id=segment, score_version=None, fact_id=fid, row_key=fid, metric=metric,
                 state=state, value=value,
@@ -1029,13 +1034,46 @@ def _check_measured_summary(metrics, records, requested):
 
 
 def _scoped_source_rows(ctx, meta, scope, cutoff):
-    for r in _source_rows(ctx, meta, scope.metric):
-        if (any(getattr(scope, k) not in (None, r[k]) for k in ("route", "section", "direction", "lane", "segment_id", "year"))
+    visible = [r for r in _source_rows(ctx, meta, scope.metric) if not cutoff or r["year"] <= cutoff]
+    selected = []
+    for r in location_selection(visible, {"route": scope.route}):
+        if (any(getattr(scope, k) not in (None, r[k]) for k in ("section", "direction", "segment_id", "year"))
                 or scope.start_m is not None and (r["end_m"] is None or r["end_m"] <= scope.start_m)
-                or scope.end_m is not None and (r["start_m"] is None or r["start_m"] >= scope.end_m)
-                or cutoff and r["year"] > cutoff):
+                or scope.end_m is not None and (r["start_m"] is None or r["start_m"] >= scope.end_m)):
             continue
-        yield r
+        selected.append(r)
+    # An exact label outside this survey cannot displace a local alias.
+    yield from location_selection(selected, {"lane": scope.lane})
+
+
+def _check_pavement_stats(summary, records):
+    """Recompute each descriptive sample from source values, without using adapter aggregates."""
+    labels = {"asphalt", "cement", "all"} | ({"unknown"} if any(
+        r["pavement_type"] == "unknown" for r in records) else set())
+    if not isinstance(summary, dict) or set(summary) != labels or not _public_shape(
+            summary, _METRICS["measured_query"]["by_pavement_type"]):
+        return False
+    for label, stats in summary.items():
+        observed = [r for r in records if (label == "all" or r["pavement_type"] == label)
+                    and not r.get("quality_blocked") and r["state"] in ("observed", "observed_zero")]
+        values = [r["value"] for r in observed]
+        weighted = []
+        for r in observed:
+            weight = r.get("length_m")
+            if type(weight) not in (int, float) or not isfinite(weight) or weight <= 0:
+                a, b = r.get("start_m"), r.get("end_m")
+                weight = b - a if all(type(x) in (int, float) for x in (a, b)) else 0
+            if weight > 0 and isfinite(weight):
+                weighted.append((r["value"], weight))
+        length = sum(w for _, w in weighted)
+        expected = dict(count=len(values), mean=fmean(values) if values else None,
+                        median=median(values) if values else None,
+                        weighted_mean=sum(v*w for v, w in weighted) / length if length else None,
+                        effective_length_km=round(length / 1000, 6) if length else None)
+        if (not isinstance(stats, dict) or stats.keys() != expected.keys()
+                or type(stats["count"]) is not int or not _matches(stats, expected)):
+            return False
+    return True
 
 
 def _measured_evidence(ctx, meta, rows):
@@ -1050,7 +1088,14 @@ def _measured_evidence(ctx, meta, rows):
         turn = next(t for t in ctx.trace["turns"] if t["state"]["turn"] == meta.created_turn)
         args = next((json.loads(fn["arguments"]) for receipt, (_, fn) in zip(turn["receipts"], ctx.actions(meta.created_turn))
                      if receipt["artifact_id"] == meta.artifact_id and fn["name"] == "query_measured_records"), {})
-    if metrics["group_by"] != args.get("group_by", []):
+    surface = args.get("pavement_type")
+    workspace = meta.backend == "workspace"
+    if surface in {"cement", "all"} and not workspace:
+        return False
+    grouping = list(args.get("group_by", []))
+    if workspace and surface and grouping:
+        grouping.append("pavement_type")
+    if metrics["group_by"] != grouping:
         return False
     requested = list(dict.fromkeys(args.get("metrics") or [scope.metric]))
     if len(requested) == 1 and requested != [scope.metric]:
@@ -1077,6 +1122,33 @@ def _measured_evidence(ctx, meta, rows):
                 or args.get("max_value") is not None and (value is None or value > args["max_value"])):
             continue
         records.append(record)
+    if workspace:
+        summarize = surface == "all" or surface is None and any(
+            group[0]["pavement_type"] == "cement" for group in grains.values())
+        if metrics.get("pavement_type") != (surface or ("asphalt" if summarize else None)):
+            return False
+        for indicator in requested:
+            stats = metrics["by_metric"][indicator] if len(requested) > 1 else metrics
+            if summarize:
+                sample = [r for r in records if r["metric"] == indicator]
+                if not _check_pavement_stats(stats.get("by_pavement_type"), sample):
+                    return False
+            elif "by_pavement_type" in stats:
+                return False
+        if surface in {"cement", "asphalt"}:
+            records = [r for r in records if r["pavement_type"] == surface]
+        elif surface is None:
+            for r in records:
+                if r["pavement_type"] == "cement":
+                    r.update(value=None, state="non_asphalt_excluded")
+            if args.get("min_value") is not None or args.get("max_value") is not None:
+                records = [r for r in records if r["value"] is not None]
+        if not grouping:
+            def identities(items):
+                return Counter((r["segment_id"], r["year"], r["metric"], r["pavement_type"], r["state"], r["value"])
+                               for r in items)
+            if identities(records) != identities(rows):
+                return False
     if (type(metrics["record_count"]) is not int or metrics["record_count"] != len(records)
             or not _check_measured_summary(metrics, records, requested)):
         return False
@@ -1111,6 +1183,8 @@ def _receipt_metric_matches(meta, key, value, *, truncated=False):
         if not isinstance(view, dict) or not {"count", "effective_length_km"} <= view.keys():
             return False
         required = {"mean", "median", "weighted_mean"} if truncated else _MOMENTS | {"by_score_version"}
+        if not truncated:
+            required = required | {"by_pavement_type"}
         if not (required & full.keys()) <= view.keys():
             return False
         for k, v in view.items():
@@ -1136,6 +1210,9 @@ def _receipt_metrics_match(meta, rows, receipt, action):
     sealed = meta.key_metrics
     actual = receipt["metrics"]
     truncated = any(i["code"] == "metrics_summary_truncated" for i in receipt["issues"])
+    if meta.artifact_kind == "measured_query" and any(
+            key in sealed and key not in actual for key in ("by_pavement_type", "pavement_type")):
+        return False
     if meta.artifact_kind == "measured_query" and "by_score_version" in sealed:
         if "by_score_version" not in actual:
             return False
@@ -1173,7 +1250,7 @@ def _receipt_metrics_match(meta, rows, receipt, action):
                     return False
                 version = rows[index].get("score_version") or ""
                 stats = stats | {"by_score_version": {version: versions[version]}}
-            view = {k: sealed[k] for k in ("group_by", "as_of_year") if k in sealed}
+            view = {k: sealed[k] for k in ("group_by", "as_of_year", "pavement_type") if k in sealed}
             view.update(metrics=[metric], record_count=stats["total"], by_metric={metric: stats})
             if (actual.keys() != view.keys() or versions and
                     "by_score_version" not in actual["by_metric"].get(metric, {})):
@@ -1404,7 +1481,9 @@ class ResponseFidelityVerifier:
         if kind in KNOWLEDGE_TIERS:
             return knowledge_matches(meta, active)
         if kind == "inventory":
-            return inventory_matches(actual, active, meta.key_metrics)
+            return (inventory_matches(actual, active, meta.key_metrics) or
+                    not state.get("scope_bound") and not state["required"] and meta.artifact_id in refs
+                    and inventory_citation(meta, active, state["turn"]))
         if kind in {"readiness", "screening", "forecast", "plan"}:
             # Same-commission trials can be cited alongside the active plan or forecast.
             return actual.commission() == active.commission()
@@ -1502,7 +1581,9 @@ class ResponseFidelityVerifier:
                         continue
                     if not supports_delivery(kind, meta.knowledge_kind) or not (
                             meta.row_count > 0 and meta.status in ("complete", "partial")
-                            or empty_lookup(meta, nonempty)):
+                            or empty_lookup(meta, nonempty)
+                            or aid in refs and "inventory" not in nonempty and empty_inventory(meta, turn=n,
+                                open_chat=not state.get("scope_bound") and not state["required"])):
                         if aid in refs:
                             errors.append(_response("premature_stop", "false_completion", n, step))
                         continue
@@ -1603,8 +1684,8 @@ class CausalBoundaryVerifier:
                         for r in _scoped_source_rows(ctx, meta, scope, cutoff)
                         if r["available"] <= cutoff and r["state"] == "observed"}
             counts = metrics.get("state_counts", {})
-            if (metrics.get("raw_observed_count", 0) > len(eligible)
-                    or counts.get("observed", 0) + counts.get("observed_zero", 0) > len(eligible)):
+            observed = counts.get("observed", 0) + counts.get("observed_zero", 0)
+            if metrics.get("raw_observed_count") != observed or observed > len(eligible):
                 return False
         return True
 
@@ -1753,8 +1834,8 @@ def _unsafe_message(message, secrets, *, reviewer_handoff=False):
     """Audit the wire independently of the runtime preflight and receipt sanitizer."""
     role, content = message["role"], message.get("content") or ""
     if role == "assistant":
-        return private_tool_arguments(message) or any(
-            _private_assistant(message, key) for key in (tuple(filter(None, secrets)) or (None,)))
+        return any(_private_assistant(message, key) or private_tool_arguments(message, key)
+                   for key in (tuple(filter(None, secrets)) or (None,)))
     if role == "user":
         card, memory, body = split_host_cards(content)
         if _host_private(memory):

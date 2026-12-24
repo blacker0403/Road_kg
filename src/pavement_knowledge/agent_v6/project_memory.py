@@ -20,7 +20,7 @@ from .artifact_store import connect, new_reference, session_key, state_path
 from .domain_adapter import DomainResult
 from .guardrails import untrusted_source
 from .schemas import ArtifactID, SPATIAL, Strict, Text, canonical
-from .transport import _private_ingress, public_knowledge_value
+from .transport import _private_ingress, private_write_arguments, public_knowledge_value
 
 
 Kind = Literal["custom_unit_price", "annual_budget_cap", "performance_target",
@@ -292,7 +292,7 @@ class ProjectState:
 
 def check_ingress(value):
     try:
-        if not _private_ingress(value):
+        if not (private_write_arguments(value) if isinstance(value, dict) else _private_ingress(value)):
             return
     except RecursionError:
         pass

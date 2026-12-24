@@ -2,8 +2,8 @@
 from html import escape
 from hashlib import sha256
 
-from .guardrails import (KNOWLEDGE_TIERS, empty_lookup, inventory_matches, knowledge_matches, measured_matches,
-                         measured_target_hit, supports_delivery, valid_read_basis)
+from .guardrails import (KNOWLEDGE_TIERS, empty_inventory, empty_lookup, inventory_citation, inventory_matches,
+                         knowledge_matches, measured_matches, measured_target_hit, supports_delivery, valid_read_basis)
 from .schemas import LedgerEntry, ScopeBinding, SessionState
 
 
@@ -34,6 +34,8 @@ def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState
                 citation_only = match = measured_matches(actual, scope, explore=True, metrics=item.key_metrics)
         elif kind == "inventory":
             match = inventory_matches(actual, scope, item.key_metrics)
+            if not state.scope_bound and not state.required and (not match or item.status == "empty"):
+                citation_only = match = inventory_citation(item, scope, state.turn)
         elif kind in {"forecast", "plan", "screening", "readiness"}:
             match = actual.commission() == scope.commission()
             if kind in {"forecast", "plan"}:
@@ -48,6 +50,8 @@ def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState
         status = item.status
         valid = (item.row_count > 0 and status in ("complete", "partial")
                  and supports_delivery(kind, item.knowledge_kind)) or empty_lookup(item, state.required)
+        if kind == "inventory" and citation_only:
+            valid |= empty_inventory(item, open_chat=True, turn=state.turn)
         metrics = item.key_metrics
         if kind == "measured_query" and kind in state.required:
             valid &= measured_target_hit(metrics, scope.metric)

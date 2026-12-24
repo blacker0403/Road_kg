@@ -28,7 +28,8 @@ from ..agent_v5 import MOUNT, ROAD, ROOT, mounted_database
 from ..agent_v5.workspace_manager import WorkspaceManager, json_value, records, select_rows
 from . import supplemental_tables
 from .guardrails import untrusted_source
-from .schemas import ProjectParametersSummary, SupplementalTablesSummary, canonical_treatment_ids
+from .schemas import (ProjectParametersSummary, SupplementalTablesSummary, canonical_treatment_ids,
+                      lane_alias, location_selection, route_alias, route_section)
 
 _LOCATION = ("route", "section", "direction", "lane", "start_m", "end_m")
 _FIELDS = {"PCI": "pci_standard_t", **{k: k.lower() + "_t" for k in ("PQI", "RQI", "RDI", "SRI", "PBI", "PWI")},
@@ -83,7 +84,11 @@ def _state(state, value):
 
 
 def _matches(row, scope):
-    for key in ("route", "section", "direction", "lane", "segment_id", "year"):
+    if scope.get("route") and route_alias(scope["route"], (row["route"],))[0] != row["route"]:
+        return False
+    if scope.get("lane") and lane_alias(scope["lane"]) != lane_alias(row["lane"]):
+        return False
+    for key in ("section", "direction", "segment_id", "year"):
         if scope.get(key) is not None and scope[key] != row[key]:
             return False
     if "start_m" in scope and (row["end_m"] is None or row["end_m"] <= scope["start_m"]):
@@ -357,22 +362,37 @@ class DomainAdapter:
         mapped = {key: set(mapping.values()) for key, mapping in supplemental_tables.source_mappings(sources).items()}
         return frame, mapped, missing
 
-    def _records(self, scope, *, trace=False):
+    def _records(self, scope, *, trace=False, descriptive=False):
         if self.backend == "closed_scenario":
             return []
         metric = scope.get("metric", "PCI")
         if self.store:
             candidates = _target_details(self.data["facts"], metric, scope.get("as_of_year"))
-            return [row for row in candidates if _matches(row, scope)]
+            routed = location_selection(candidates, {"route": scope.get("route")})
+            return location_selection([row for row in routed if _matches(row, scope)], {"lane": scope.get("lane")})
         if self.project_id == ROAD:
             frame = _mounted_frame(metric, self.mount.database) if self.mount else _mounted_frame(metric)
             mapped, missing = {}, {}
         else:
             frame, mapped, missing = self._regional_observations()
-        frame = select_rows(frame, [scope["route"]] if scope.get("route") else None,
-                            [scope["segment_id"]] if scope.get("segment_id") else None)
         if scope.get("as_of_year"):
             frame = frame[frame.as_of_year.le(scope["as_of_year"])]
+        route, prefix = route_alias(scope.get("route"), frame.route_id.values)
+        frame = select_rows(frame, [route] if route else None)
+        if prefix:
+            # Resolve the qualifier before other filters can hide a known section.
+            columns = ["management_unit", "region_name", "management_unit_from_section"]
+            sections = {supplemental_tables.measured_section(r)
+                        for r in records(frame[frame.columns.intersection(columns)].drop_duplicates())}
+            section = route_section(prefix, sections)
+            if section and scope.get("section") not in (None, section):
+                return []
+            if section:
+                scope = scope | {"section": section}
+        if scope.get("segment_id"):
+            frame = select_rows(frame, segment_ids=[scope["segment_id"]])
+        # Prefer exact lanes within the chosen survey and stake range, after filtering.
+        scope = scope | {"route": route}
         result = []
         key = _FIELDS[metric]
         for r in records(frame):
@@ -386,7 +406,7 @@ class DomainAdapter:
                 else:
                     raw = missing.get((r.get("source_locator"), key, str(r["as_of_year"])))
                     state = _STATES.get(raw, state)
-            if r.get("pavement_type") == "cement":
+            if not descriptive and r.get("pavement_type") == "cement":
                 state, value = "non_asphalt_excluded", None
             elif r.get("conflict"):
                 state, value = "conflict", None
@@ -398,7 +418,8 @@ class DomainAdapter:
                        end_m=r.get("end_m"), segment_id=sid, year=r["as_of_year"], score_version=None,
                        metric=metric, value=value, state=_state(state, value), fact_id=fid, row_key=fid,
                        source_row=r.get("source_row"), source_id=r.get("source_record_id"))
-            row["pavement_type"] = r.get("pavement_type")
+            surface = r.get("pavement_type")
+            row["pavement_type"] = surface if surface in {"asphalt", "cement"} else "unknown"
             length = r.get("length_m") or r.get("segment_length_m")
             if _finite_number(length) and length > 0:
                 row["length_m"] = length
@@ -408,7 +429,7 @@ class DomainAdapter:
                 row["quality_blocked"] = (fid, row["year"]) in self.blocked
             if _matches(row, scope):
                 result.append(row)
-        return result
+        return location_selection(result, {"lane": scope.get("lane")})
 
     def materials_project_dir(self):
         if self.backend == "closed_scenario":
@@ -478,8 +499,11 @@ class DomainAdapter:
                 result = self._inventory(rows, scope)
             else:
                 requested = args.get("metrics") or [scope.get("metric", "PCI")]
-                rows = [row for metric in requested for row in self._records(scope | {"metric": metric})]
-                result = _query(rows, args)
+                if self.backend != "workspace" and args.get("pavement_type") in {"cement", "all"}:
+                    raise ValueError("仅工作区实测支持水泥与全路面统计")
+                rows = [row for metric in requested for row in self._records(
+                    scope | {"metric": metric}, descriptive=self.backend == "workspace")]
+                result = _query(rows, args, workspace=self.backend == "workspace")
                 if self.latest_year is not None:
                     result.metrics["as_of_year"] = scope["as_of_year"]
         else:
@@ -497,7 +521,8 @@ class DomainAdapter:
             history_rows = self._records(history)
             cement = {r["segment_id"] for r in history_rows
                       if r["year"] == origin and r.get("pavement_type") == "cement"}
-            rows = [r for r in history_rows if r["segment_id"] not in cement and r["state"] != "non_asphalt_excluded"]
+            rows = [r for r in history_rows if r["segment_id"] not in cement and r["state"] != "non_asphalt_excluded"
+                    and (self.store or r["pavement_type"] == "asphalt")]
             series = list(_series(rows, origin))
             if tool_name in {"screen_treatments_and_voi", "generate_maintenance_plan"}:
                 series = [s for s in series if s[2] != "quality_blocked_excluded"]
@@ -577,7 +602,14 @@ class DomainAdapter:
                      GROUP BY ALL ORDER BY file,sheet""").df())
         else:
             with self._regional_read():
-                sources, summary = supplemental_tables.inventory(self.manager, self.meta, scope, rows)
+                # Rows already encode the exact resolved route/lane selection. Reapplying
+                # the surface labels as Parquet predicates would discard those hits.
+                selected = {k: v for k, v in scope.items() if k not in ("route", "lane")}
+                for key in ("route", "lane"):
+                    labels = {r[key] for r in rows}
+                    if scope.get(key) and len(labels) == 1:
+                        selected[key] = next(iter(labels))
+                sources, summary = supplemental_tables.inventory(self.manager, self.meta, selected, rows)
             sheets = []
             for source in sources:
                 for spec in source["sheets"] or [source]:
@@ -1013,7 +1045,8 @@ class DomainAdapter:
             try:
                 with self._regional_read():
                     data, demands = build(ScopedWorkspace(self.manager.projects_root), self.meta, horizon,
-                                          scope.get("route"), investment_yuan=budget, strategy=args.get("strategy"),
+                                          next(iter(current.values()))["route"] if scope.get("route") else None,
+                                          investment_yuan=budget, strategy=args.get("strategy"),
                                           metric=requested_metric if requested_metric in {"PQI", "MQI"} else None)
             except ValueError as exc:
                 gap = untrusted_source(str(exc)[:240], self.data_version, "planning_gap")
@@ -1207,23 +1240,58 @@ def _versioned_statistics(rows):
     return stats
 
 
-def _query(rows, args):
+def _pavement_stats(rows):
+    groups = _groups(rows, ["pavement_type"])
+    fields = ("count", "mean", "median", "weighted_mean", "effective_length_km")
+    result = {}
+    for label in ("asphalt", "cement", "unknown", "all"):
+        if label == "unknown" and (label,) not in groups:
+            continue
+        stats = _statistics(rows if label == "all" else groups[label,])
+        result[label] = {key: stats[key] for key in fields}
+    return result
+
+
+def _query(rows, args, *, workspace=False):
+    surface = args.get("pavement_type")
+    summarize = workspace and (surface == "all" or surface is None and any(
+        r["pavement_type"] == "cement" for r in rows))
+    if surface in {"asphalt", "cement"} and workspace:
+        rows = [r for r in rows if r["pavement_type"] == surface]
     for bound, lower in (("min_value", True), ("max_value", False)):
         if args.get(bound) is not None:
             rows = [r for r in rows if r["value"] is not None and
                     (r["value"] >= args[bound] if lower else r["value"] <= args[bound])]
+    descriptive = rows
+    if workspace and surface is None and summarize:
+        # Preserve legacy null placeholders unless a value filter would remove them.
+        filtered = args.get("min_value") is not None or args.get("max_value") is not None
+        rows = [dict(r, state="non_asphalt_excluded", value=None) if r["pavement_type"] == "cement" else r
+                for r in rows if not filtered or r["pavement_type"] != "cement"]
     requested = args.get("metrics") or []
-    metrics = dict(record_count=len(rows), group_by=args.get("group_by", []))
+    group_by = list(args.get("group_by", []))
+    if workspace and surface and group_by:
+        group_by.append("pavement_type")
+    metrics = dict(record_count=len(rows), group_by=group_by)
     if len(requested) > 1:
         by_metric = _groups(rows, ["metric"])
         metrics.update(_statistics(rows, moments=False, multi_metric=True), metrics=requested,
                        by_metric={m: _versioned_statistics(by_metric[m,]) for m in requested})
     else:
         metrics.update(_versioned_statistics(rows))
+    if workspace and (surface or summarize):
+        metrics["pavement_type"] = surface or "asphalt"
+    if summarize:
+        if len(requested) > 1:
+            raw = _groups(descriptive, ["metric"])
+            for metric, stats in metrics["by_metric"].items():
+                stats["by_pavement_type"] = _pavement_stats(raw[metric,])
+        else:
+            metrics["by_pavement_type"] = _pavement_stats(descriptive)
     gaps = metrics["state_counts"].get("not_available_at_origin", 0)
     issues = [dict(code="not_available_at_origin", message=f"{gaps} 条记录在起报年尚不可用")] if gaps else []
     if args.get("group_by"):
-        keys = list(dict.fromkeys([*args["group_by"], "metric", "score_version"]))
+        keys = list(dict.fromkeys([*group_by, "metric", "score_version"]))
         grouped = []
         for key, items in _groups(rows, keys).items():
             grouped.append(dict(zip(keys, key)) | dict(**_statistics(items),

@@ -84,6 +84,11 @@ def _compact_measurements(data, first_version):
     for stat in metrics["by_metric"].values():
         stat.pop("by_score_version", None)
     yield
+    # Large mixed-surface batches retain the first indicator's breakdown.
+    # Every other sealed breakdown is available through filters.metric.
+    for stat in reversed(list(metrics["by_metric"].values())[1:]):
+        if stat.pop("by_pavement_type", None) is not None:
+            yield
 
 
 def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=None, row_char_offset=None,

@@ -19,7 +19,7 @@ from ..agent_v5.orchestration_v5_5 import private_qwen as qwen
 from ..agent_v5.orchestration_v5_5.private_qwen import Endpoint, InferenceError, MODEL, PrivateQwen, database
 from .guardrails import KNOWLEDGE_TIERS, continue_forecast, horizon_in, requested, view_only
 from .observability import CallUsage
-from .schemas import (TREATMENT_CODE, FieldSlice, Metric, ProjectParametersSummary, SupplementalTablesSummary,
+from .schemas import (ARTIFACT_REF, TREATMENT_CODE, FieldSlice, Metric, ProjectParametersSummary, SupplementalTablesSummary,
                       ToolReceipt, real_request, split_handoff, split_host_cards)
 
 
@@ -191,6 +191,8 @@ _STATS = (dict.fromkeys(("count", "total", "observed", "missing", "missing_count
           | dict.fromkeys(("mean", "min", "max", "median", "weighted_mean"), float)
           | dict.fromkeys(("effective_length_m", "effective_length_km", "total_length_km"), _LENGTH)
           | {"state_counts": dict.fromkeys(_COUNTS, int)})
+_PAVEMENT_STATS = dict.fromkeys(("asphalt", "cement", "unknown", "all"),
+    {k: _STATS[k] for k in ("count", "mean", "median", "weighted_mean", "effective_length_km")})
 _INDICATORS = get_args(Metric)
 _LOC = _fields("route section direction lane start_m end_m segment_id source_year")
 _GENERAL = _fields("as_of_year total_segments non_asphalt_excluded quality_blocked_excluded")
@@ -223,8 +225,9 @@ _METRICS = {
                                                 lanes=(), routes=(), sections=(), project_parameters_summary=_PROJECT_PARAMETERS,
                                                 supplemental_tables=_SUPPLEMENTAL_TABLES),
     "measured_query": _STATS | dict(record_count=int, group_by=(), as_of_year=int, metrics=(),
-                                   by_score_version={"*": _STATS},
-                                   by_metric={"*": _STATS | dict(by_score_version={"*": _STATS})}),
+                                   pavement_type=None, by_pavement_type=_PAVEMENT_STATS, by_score_version={"*": _STATS},
+                                   by_metric={"*": _STATS | dict(by_score_version={"*": _STATS},
+                                                                  by_pavement_type=_PAVEMENT_STATS)}),
     "normative_refs": _fields("verified_anchors as_of_year reranked_count"),
     "project_documents": _fields("eligible_count as_of_year max_doc_year list_only availability_unknown_excluded reranked_count"),
     "cell_trace": _fields("verified_count") | dict(as_of_year=int),
@@ -268,7 +271,7 @@ _PREVIEW = {
     "historical_cases": _fields("case_id case_level treatment_id decision_cutoff_year after_eval_year "
         "pre_structure_category pre_pci_band observed_pci_delta case_quality_grade truncation_status"),
     "inventory": _fields("rows selected record_count total_segments") | dict(years=(), routes=(), state_counts=_COUNTS),
-    "measured_query": _STATS | _fields("route section direction lane year segment_id state metric score_version"),
+    "measured_query": _STATS | _fields("route section direction lane year segment_id state metric score_version pavement_type"),
     "cell_trace": _fields("index verified status mismatch_reason count"),
     "normative_refs": _fields("standard_code clause_id clause_number clause_title review_status anchor_verified valid_from kind "
         "effective_year parent_clause_id prev_clause_id next_clause_id")
@@ -311,6 +314,8 @@ def receipt_fields(receipt):
         # Materialize the wildcard only for supported indicators. Version labels
         # below each indicator still use the original per-version projection.
         metrics = metrics | {"by_metric": dict.fromkeys(_INDICATORS, metrics["by_metric"]["*"])}
+        if receipt.metrics.get("pavement_type") not in ("asphalt", "cement", "all"):
+            metrics.pop("pavement_type")
         names = receipt.metrics.get("metrics")
         if (not isinstance(names, list) or not 1 <= len(names) <= len(_INDICATORS)
                 or any(m not in _INDICATORS for m in names) or len(set(names)) != len(names)):
@@ -541,30 +546,111 @@ def _host_private(value):
     return private_payload(value)
 
 
+_TRACE_LOCATORS = frozenset({"fact_id", "fact_ids", "row_key", "row_keys"})
+_HOST_TAG = re.compile(r"<\s*/?\s*(?:pending_events|agent_status|project_memory|experience_hints|handoff|"
+                       r"user_request|delivery_check|review_feedback|system)\b", re.I)
+
+
+def _assistant_pii(text, strict):
+    text = _HOST_ID.sub("ID", text)
+    for match in _PII.finditer(text):
+        # A contiguous fractional part of a decimal statistic is not a phone token.
+        i = match.start()
+        if (not strict and i >= 2 and text[i-1] == "." and text[i-2].isdecimal()
+                and len(match[0]) == 11 and match[0].isdecimal()):
+            continue
+        return True
+    return False
+
+
+def private_write_arguments(value):
+    """Check memory/confirmation input. Only schema-bound references may look like phones."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value, object_pairs_hook=qwen._unique)
+        except json.JSONDecodeError:
+            return _private_ingress(value)
+    if not isinstance(value, dict):
+        return _private_ingress(value)
+    args = dict(value)
+    for key in ("source_artifact_ids", "evidence_artifact_ids"):
+        ids = args.get(key)
+        if isinstance(ids, list) and all(isinstance(v, str) and ARTIFACT_REF.fullmatch(v) for v in ids):
+            del args[key]
+    for key, prefix in (("memory_event_id", "mem_"), ("request_id", "hitl_")):
+        ref = args.get(key)
+        if isinstance(ref, str) and ref.startswith(prefix) and _HOST_ID.fullmatch(ref):
+            del args[key]
+    return _private_ingress(args)
+
+
+def _private_trace_arguments(raw, secret):
+    """Only the native locator names are public. Values retain the untrusted-input boundary."""
+    try:
+        args = json.loads(raw, object_pairs_hook=qwen._unique)
+    except (TypeError, ValueError, RecursionError):
+        return True
+    if not isinstance(args, dict):
+        return True
+    for key in _TRACE_LOCATORS.intersection(args):
+        values = args.pop(key)
+        if values is None:
+            continue
+        locators = values if isinstance(values, list) else [values]
+        for value in locators:
+            if (not isinstance(value, str) or _private_assistant_strict(value, secret)
+                    or not _HOST_ID.fullmatch(value) and _private_ingress(value)):
+                return True
+        if len(locators) > 1 and _pasted_table("\n".join(locators), scan_json=False):
+            return True
+    if _private_assistant_strict(args, secret):
+        return True
+    if isinstance(args.get("artifact_id"), str) and ARTIFACT_REF.fullmatch(args["artifact_id"]):
+        del args["artifact_id"]
+    return _private_ingress(args)
+
+
 def _private_assistant(value, secret, *, strict=False):
+    """Interpret the protocol only at the message root, never inside quoted JSON."""
+    calls = value.get("tool_calls") if isinstance(value, dict) else None
+    if isinstance(calls, list):
+        screened = []
+        for call in calls:
+            fn = call.get("function") if isinstance(call, dict) else None
+            if isinstance(fn, dict) and fn.get("name") == "trace_source_cells" and call.get("type") == "function":
+                if _private_trace_arguments(fn.get("arguments"), secret):
+                    return True
+                call = dict(call, function={k: v for k, v in fn.items() if k != "arguments"})
+            screened.append(call)
+        value = dict(value, tool_calls=screened)
+    return _assistant_payload(value, secret, strict=strict)
+
+
+def _assistant_payload(value, secret, *, strict=False):
     """Model summaries may use tables and citations. Secrets and source fields stay local."""
     if isinstance(value, dict):
         return any(not isinstance(k, str) or normalize("NFKC", k).casefold() in _PRIVATE_FIELDS
                    or strict and k == "missing_evidence" and _private_ingress(v)
-                   or _private_assistant(k, secret, strict=strict)
-                   or _private_assistant(v, secret, strict=strict) for k, v in value.items())
+                   or _assistant_payload(k, secret, strict=strict)
+                   or _assistant_payload(v, secret, strict=strict) for k, v in value.items())
     if isinstance(value, (list, tuple)):
-        return any(_private_assistant(item, secret, strict=strict) for item in value)
+        return any(_assistant_payload(item, secret, strict=strict) for item in value)
     if type(value) is int:
         return bool(_PII.search(str(value)))
     if not isinstance(value, str):
         return False
     text = normalize("NFKC", unescape(value) if strict else value)
-    if ((secret and (secret in value or secret in text)) or _PII.search(_HOST_ID.sub("ID", text))
-            or "<pending_events" in text.casefold() or "</pending_events" in text.casefold()
+    if ((secret and (secret in value or secret in text)) or _assistant_pii(text, strict)
+            or _HOST_TAG.search(text)
             or any(p.search(text) for p in (_CREDENTIAL, _PATH, _RAW))):
         return True
     if strict:
         fields = re.findall(r"""(?<![a-z0-9_])([a-z][a-z0-9_]*)['"]?\s*[:=]""", text.casefold())
         if _PRIVATE_FIELDS.intersection(fields) or _pasted_table(text, scan_json=False):
             return True
-    scan = _private_assistant_strict if strict else _private_assistant
-    return bool(_LOCAL_PATH.search(text) or any(scan(obj, secret) for obj in _fragments(value)))
+    return bool(_LOCAL_PATH.search(text) or any(
+        strict and _measurement_table(obj) or _assistant_payload(obj, secret, strict=strict)
+        for obj in _fragments(value)))
 
 
 def _private_assistant_strict(value, secret):
@@ -598,14 +684,21 @@ def _private_delegation(value, secret=None):
 
 
 def private_tool_arguments(reply, secret=None):
-    """Screen the decoded write payload before any copy enters the durable assistant log."""
+    """Screen trace locators and writes before any copy enters the durable assistant log."""
     calls = reply.get("tool_calls")
     for call in calls if isinstance(calls, list) else ():
         fn = call.get("function") if isinstance(call, dict) else None
+        if isinstance(fn, dict) and fn.get("name") == "trace_source_cells":
+            try:
+                if _private_trace_arguments(fn.get("arguments"), secret):
+                    return True
+            except RecursionError:
+                return True
         if isinstance(fn, dict) and fn.get("name") in {"propose_project_memory", "request_human_confirmation", "delegate_subagent"}:
             try:
                 args = fn.get("arguments")
-                if (_private_delegation(args, secret) if fn["name"] == "delegate_subagent" else _private_ingress(args)):
+                if (_private_delegation(args, secret) if fn["name"] == "delegate_subagent"
+                        else private_write_arguments(args)):
                     return True
             except (RecursionError, ValueError):
                 return True

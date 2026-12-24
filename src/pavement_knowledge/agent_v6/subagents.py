@@ -19,7 +19,7 @@ from pydantic import ConfigDict, Field, ValidationError, model_validator
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from .artifact_store import ArtifactStore, connect, state_path
 from .event_bus import EventEnvelope, EventSource, thread_key
-from .guardrails import Delivery, failure, measured_matches
+from .guardrails import Delivery, failure, measured_matches, spatial_subset
 from .observability import CallUsage
 from .reviewer_loop import (Category, ReviewFinding, ReviewVerdict, candidate_key, offline_review,
                             validate_review, verified_references)
@@ -111,7 +111,9 @@ class SubagentTaskSpec(Strict):
                 not self.review_scopes.keys() <= set(self.input_artifact_ids) or
                 any(s.commission() != self.scope.commission() and not (
                     self.candidate_delivery and aid in self.candidate_delivery.references()
-                    and measured_matches(s, self.scope, explore=True))
+                    # Registration also verifies the sealed kind, turn and read cutoff.
+                    and (measured_matches(s, self.scope, explore=True)
+                         or "inventory" in self.candidate_delivery.deliverables and spatial_subset(self.scope, s)))
                     for aid, s in self.review_scopes.items())):
             raise ValueError("subagent_scope_forbidden")
         if self.role != "delivery_reviewer" and self.candidate_delivery is not None:
