@@ -19,7 +19,7 @@ from rank_bm25 import BM25Okapi
 import yaml
 
 from ..agent_v5 import ROOT, domain_search
-from ..agent_v5.evidence_selector import _clean, _clause, _clauses, _codes
+from ..agent_v5.evidence_selector import _clean, _clause as _legacy_clause, _clauses as _legacy_clauses, _codes
 from ..agent_v5.regional_materials import TOPICS
 from .domain_adapter import DomainResult
 from .feature_flags import FeatureFlags
@@ -281,18 +281,58 @@ def _verified(rule, root):
                for s in [rule, *rule.get("source_spans", [])])
 
 
+def _searchable_v42(row, include_pending):
+    code = row["standard_code"]
+    if code in {"JTG 5211-2024", "GD-ADMIN-MEASURES", "GD-APPENDIX-A-COST"}:
+        return False
+    if row.get("verbatim_check_status") != "matched":
+        return False
+    if code in {"JTG 5210-2018", "JTG/T 5521-2019"}:
+        return (include_pending and row["review_status"] == "pending_review"
+                and row.get("retrieval_tier") == "verbatim_verified_pending_human_signoff")
+    return row["review_status"] == "approved" and row.get("retrieval_tier") == "approved_normative"
+
+
 class _Standards:
-    def __init__(self, root=ROOT):
+    def __init__(self, root=ROOT, *, corpus_version: str = "v4_1", corpus_path: Path | None = None,
+                 include_verbatim_verified_pending: bool = False):
         self.root = root
-        with (root / "data/processed/clauses.jsonl").open(encoding="utf-8") as stream:
-            rows = list(map(json.loads, stream))
-        self.quarantine = {r["id"]: r["standard_code"] for r in rows if r["review_status"] != "approved"}
-        self.rows = [r for r in rows if r["review_status"] == "approved"]
+        paths = {"v4_1": "data/processed/clauses.jsonl",
+                 "v4_2": "data/knowledge_v4_2/normative_corpus_v4_2.jsonl"}
+        if corpus_version not in paths:
+            raise ValueError(f"Unknown corpus version: {corpus_version}")
+        if (type(include_verbatim_verified_pending) is not bool
+                or include_verbatim_verified_pending and corpus_version != "v4_2"):
+            raise ValueError("include_verbatim_verified_pending requires a boolean and v4_2 for opt-in")
+        self.include_verbatim_verified_pending = include_verbatim_verified_pending
+        self.corpus_version = corpus_version
+        self.corpus_path = root / (corpus_path or paths[corpus_version])
+        self.legacy = (root == ROOT and corpus_version == "v4_1"
+                       and self.corpus_path.resolve() == (ROOT / paths["v4_1"]).resolve())
+        content = self.corpus_path.read_bytes()
+        self.corpus_sha256 = sha256(content).hexdigest()
+        rows = list(map(json.loads, content.splitlines()))
+        self.rows, self.quarantine = [], {}
+        for row in rows:
+            searchable = (_searchable_v42(row, include_verbatim_verified_pending) if corpus_version == "v4_2"
+                          else row["review_status"] == "approved")
+            if searchable:
+                self.rows.append(row)
+            else:
+                self.quarantine[row["id"]] = row["standard_code"]
         self.by_id = {r["id"]: r for r in self.rows}
-        self.cards = domain_search._index(False)[0] if root == ROOT else {
+        if (len(self.by_id) != len(self.rows) or self.by_id.keys() & self.quarantine.keys()
+                or any(r["standard_code"] in {"JTG 5211-2024", "GD-ADMIN-MEASURES"} for r in self.rows)):
+            raise ValueError("Ambiguous or quarantined normative corpus")
+        self.normalized_ids = {_clean(key): key for key in (*self.by_id, *self.quarantine)}
+        self.cards = domain_search._index(False)[0] if self.legacy else {
             c["id"]: dict(id=c["id"], standard=c["standard_code"], clause_number=c["clause_number"],
-                          review_status=c["review_status"], valid_from=c["valid_from"], text=c["raw_text"],
+                          review_status=c["review_status"], valid_from=c["valid_from"],
+                          text=c.get("verbatim_text", c["raw_text"]),
                           source_locator=c["page_or_location"]) for c in self.rows}
+        if corpus_version == "v4_2":
+            for key, card in self.cards.items():
+                card.update(retrieval_tier=self.by_id[key]["retrieval_tier"], verbatim_verified=True)
         self.edges, self.rules = defaultdict(list), defaultdict(list)
         self.source_years = {row["page_or_location"].partition("#")[0]: row["effective_year"] for row in self.rows}
         with (root / "ontology/clause_edge_reviews_v4.jsonl").open(encoding="utf-8") as stream:
@@ -305,20 +345,36 @@ class _Standards:
         for rule in yaml.safe_load(path.read_text(encoding="utf-8"))["rules"]:
             key = rule["source_clause_id"]
             c = self.by_id.get(key)
-            if (c and rule["review_status"] == "active" and not rule["synthetic"]
+            if (c and c["review_status"] == "approved" and rule["review_status"] == "active" and not rule["synthetic"]
                     and rule["standard_version"] == c["standard_code"] and rule["effective_year"] == c["effective_year"]
                     and rule["source_clause_number"] == c["clause_number"] and rule["raw_source_excerpt"] == c["raw_text"]
                     and _verified(rule, root)):
                 self.rules[key].append(rule)
         self.inventory = dict(Counter(r["review_status"] for r in rows),
                               rules=sum(map(len, self.rules.values())), edges=sum(map(len, self.edges.values())))
+        if corpus_version == "v4_2":
+            self.inventory["searchable"] = len(self.rows)
         texts = []
         self.footnotes = {}
         for row in self.rows:
             key, parent = row["id"], self.by_id.get(row["parent_clause_id"], {})
+            if not self.legacy and corpus_version == "v4_1" and "start_line" in row:
+                # Mounted legacy exports include page labels and blank separators in
+                # their locators. Retain only the lines occupied by the quoted text.
+                card = self.cards[key]
+                path = row["page_or_location"].partition("#")[0]
+                start, text = row["start_line"], card["text"]
+                stop = start + text.count("\n")
+                locator = f"{path}#L{start}-L{stop}"
+                card["source_locator"] = locator
+                if domain_search.check_span(locator, text + "  ", root):
+                    card["text"] = text + "  "
             row["contextual_prefix"] = _prefix(row, parent.get("section_title") or parent.get("clause_number") or "")
             # A table's note may be a separate verified Markdown span outside its own line range.
             notes = {s: self.cards[key]["source_locator"] for s in row["table_footnotes"] if s in row["raw_text"]}
+            for span in row.get("supplemental_spans", []):
+                if span["kind"] == "table_note":
+                    notes[span["raw_source_excerpt"]] = span["source_locator"]
             terms = []
             for rule in self.rules.get(key, []):
                 terms.extend([rule["treatment_id"], *_aliases().get(rule["treatment_id"], ()), rule["deontic_level"]])
@@ -331,6 +387,12 @@ class _Standards:
             self.footnotes[key] = notes
             texts.append("\n".join([row["contextual_prefix"], row["clean_text"], *notes, " ".join(dict.fromkeys(terms))]))
         self.corpus = _Corpus(texts, public=root == ROOT)
+        if self.corpus.digest:
+            # Bind both the exact source file and the contextual rendering to the cache.
+            identity = [corpus_version, self.corpus_sha256, self.corpus.digest]
+            if corpus_version == "v4_2":
+                identity.append(include_verbatim_verified_pending)
+            self.corpus.digest = sha256(canonical(identity).encode()).hexdigest()
 
     def _edge_span(self, span):
         locator, text = span["source_locator"], span["raw_source_excerpt"]
@@ -389,7 +451,9 @@ class _Standards:
 
     def _anchor(self, key):
         card = self.cards.get(key)
-        if (card and card.get("review_status") == "approved" and card.get("standard")
+        if (card and card.get("standard") and (card.get("review_status") == "approved"
+                or self.include_verbatim_verified_pending and card.get("review_status") == "pending_review"
+                and card.get("verbatim_verified") is True)
                 and domain_search.check_span(card["source_locator"], card["text"], self.root)):
             return card
 
@@ -400,7 +464,9 @@ class _Standards:
             return None
         answer = dict(clause_id=key, standard_code=row["standard_code"], clause_number=row["clause_number"],
                       clause_title=row["section_title"], effective_year=row["effective_year"], anchor_verified=True,
-                      review_status="approved", retrieval_channels=channels, table_headers=row["table_headers"])
+                      review_status=card["review_status"], retrieval_channels=channels, table_headers=row["table_headers"])
+        if self.corpus_version == "v4_2":
+            answer.update(verbatim_verified=True, retrieval_tier=card["retrieval_tier"])
         links = ("parent_clause_id", "prev_clause_id", "next_clause_id")
         neighbors = []
         for name in links:
@@ -424,6 +490,11 @@ class _Standards:
                                         source_locator=c["source_locator"],
                                         text=untrusted_source(c["text"], k, "verbatim_clause"))
                                    for k in neighbors if (c := self._anchor(k))]
+            if self.corpus_version == "v4_2":
+                for neighbor in answer["neighbors"]:
+                    source = self.cards[neighbor["clause_id"]]
+                    neighbor.update(review_status=source["review_status"], verbatim_verified=True,
+                                    retrieval_tier=source["retrieval_tier"])
         notes = {note: loc for note, loc in self.footnotes[key].items()
                  if (loc == card["source_locator"] and note in card["text"])
                  or domain_search.check_span(loc, note, self.root)}
@@ -436,18 +507,41 @@ class _Standards:
         return answer
 
 
-@lru_cache(maxsize=1)
-def _standards():
-    return _Standards()
+@lru_cache(maxsize=3, typed=True)
+def _standards(corpus_version="v4_1", include_verbatim_verified_pending=False):
+    return _Standards(corpus_version=corpus_version,
+                      include_verbatim_verified_pending=include_verbatim_verified_pending)
 
 
 def _compact_code(code):
     return re.sub(r"\s+", "", _clean(code))
 
 
+# Typed formula/table identifiers retain the sub-number and appendix prefix.
+_SUBCLAUSE = re.compile(r"(式|表)\(?((?:\d+|[A-Z])(?:\.\d+)+(?:-\d+)?|\d{3})\)?(?![.\d-])")
+
+
+def _clauses(query):
+    """Keep explicit equation and table numbers separate from their parent clauses."""
+    return {prefix + number for prefix, number in _SUBCLAUSE.findall(_compact_code(query))}
+
+
+def _clause(row):
+    match = _SUBCLAUSE.fullmatch(_compact_code(row["clause_number"] or ""))
+    return "".join(match.groups()) if match else None
+
+
 class KnowledgeIndex:
     def __init__(self, *, flags=None, dense_provider: DenseProvider | None = None,
-                 reranker_provider: RerankerProvider | None = None, standards=None):
+                 reranker_provider: RerankerProvider | None = None, standards=None,
+                 corpus_version: str = "v4_1", corpus_path: Path | None = None,
+                 include_verbatim_verified_pending: bool = False):
+        if corpus_version != "v4_1" or corpus_path is not None or include_verbatim_verified_pending is not False:
+            if standards is not None:
+                raise ValueError("Cannot select both an injected index and a corpus")
+            standards = (_standards(corpus_version, include_verbatim_verified_pending) if corpus_path is None else
+                         _Standards(corpus_version=corpus_version, corpus_path=corpus_path,
+                                    include_verbatim_verified_pending=include_verbatim_verified_pending))
         self.standards = standards
         self.flags = flags or FeatureFlags()
         self.dense_provider = dense_provider
@@ -462,7 +556,7 @@ class KnowledgeIndex:
         """Stage 1 lexical seeds, sharing the same edition, tenant and anchor checks."""
         from ..agent_v5.evidence_selector import search
         candidates = {corpus.rows[i]["id"]: corpus.rows[i] for i in sorted(allowed)}
-        if corpus.root == ROOT:
+        if corpus.legacy:
             seeds = [r["id"] for r in search(query, max(limit * 5, 25), 6000, include_cases=False)["cards"]]
         else:
             # A mounted snapshot must never fall through to the production corpus.
@@ -493,11 +587,15 @@ class KnowledgeIndex:
         if not query:
             raise ValueError("请提供检索词")
         normalized = _compact_code(query)
-        codes, numbers = _codes(query), _clauses(query)
+        codes = _codes(query)
+        subclauses = _clauses(query) if corpus.corpus_version == "v4_2" else set()
+        numbers = subclauses or _legacy_clauses(query)
         if re.fullmatch(r"\d+(?:\.\d+)*", normalized):
             numbers.add(normalized)
         standard = _compact_code(standard_code) if standard_code else None
-        ids = set(re.findall(r"CLS_[A-Z0-9_]+", _clean(query)))
+        # A promoted NORM_…_CLS_… ID must not collapse to its quarantined legacy suffix.
+        ids = {corpus.normalized_ids.get(key, key)
+               for key in re.findall(r"(?:NORM_[0-9A-F]+_)?CLS_[A-Z0-9_]+", _clean(query))}
         issues = []
         quarantined = {_compact_code(c) for c in corpus.quarantine.values()}
         if (any(k in corpus.quarantine for k in ids) or standard in quarantined or
@@ -514,8 +612,15 @@ class KnowledgeIndex:
         allowed, exact = set(), {}
         for i, row in enumerate(corpus.rows):
             key, code = row["id"], _compact_code(row["standard_code"])
+            # Formula-restored snapshots store the equation separately from its heading.
+            if subclauses:
+                number = _clause(row)
+            else:
+                number = _legacy_clause(row) if numbers else None
+                if numbers and corpus.corpus_version == "v4_2" and row.get("clause_type") == "formula":
+                    number = number.removeprefix("式(").removesuffix(")")
             if (not corpus.eligible(key, as_of_year) or ids and key not in ids or standard and standard != code
-                    or codes and code not in codes or numbers and _clause(row) not in numbers):
+                    or codes and code not in codes or numbers and number not in numbers):
                 continue
             treatments = {r["treatment_id"] for r in corpus.rules.get(key, ())}
             if treatment_id and treatment_id not in treatments:

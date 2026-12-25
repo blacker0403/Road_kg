@@ -24,8 +24,8 @@ ARCHIVED_SEALS = (
 MARKOV_SHA256 = "e40a91f24ee2d68e8a4359b4f0a2b121c9db23a9fcea697b0742ff8da4e57b7d"
 
 
-LOCK = "configs/thesis_evaluation_v3/mainline_agent_v6_3_1_sha256.json"
-LOCK_SHA256 = "5ade83ad8103bcc2a9e312aefaf86db7e7214281cc4237db39e0e217ff97894e"
+LOCK = "configs/thesis_evaluation_v3/mainline_knowledge_v4_2_sha256.json"
+LOCK_SHA256 = "6cf5662646f8b1ca9ccaa5442474ea1ce715d484e81492dc4f3d82e90b6a7db3"
 
 
 def mainline_lock(root):

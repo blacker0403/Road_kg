@@ -1,0 +1,274 @@
+{
+  "queries": [
+    {
+      "query_id": "CORP-01",
+      "query": "依据 JTG 5210-2018，表4.0.2 将路面结构强度指数 PSSI 评为优的分界值是多少？",
+      "standard_code": "JTG 5210-2018",
+      "expected_clause_number": "表4.0.2",
+      "expected_clause_ids": [
+        "NORM_4a41426a578ed15d_CLS_JTG_5210_2018_0019_4_0_2"
+      ],
+      "source_locator": "data/standard/JTG 5210-2018 公路技术状况评定标准.md#L203-L215"
+    },
+    {
+      "query_id": "CORP-02",
+      "query": "依据 JTG 5210-2018，第7.4.3条中，路面技术状况指数 PQI 由哪些分项加权计算？",
+      "standard_code": "JTG 5210-2018",
+      "expected_clause_number": "式(7.4.3)",
+      "expected_clause_ids": [
+        "NORM_4a41426a578ed15d_CLS_JTG_5210_2018_0113_7_4_3"
+      ],
+      "source_locator": "data/standard/JTG 5210-2018 公路技术状况评定标准.md#L598-L614"
+    },
+    {
+      "query_id": "CORP-03",
+      "query": "依据 JTG 5210-2018，按表7.4.3，高速公路沥青路面 PQI 的各分项指标权重如何取值？",
+      "standard_code": "JTG 5210-2018",
+      "expected_clause_number": "表7.4.3",
+      "expected_clause_ids": [
+        "NORM_4a41426a578ed15d_CLS_JTG_5210_2018_0114_7_4_3"
+      ],
+      "source_locator": "data/standard/JTG 5210-2018 公路技术状况评定标准.md#L616-L626"
+    },
+    {
+      "query_id": "CORP-04",
+      "query": "依据 JTG 5210-2018，第7.4.5条规定的路面损坏状况指数 PCI 与路面破损率 DR 有什么计算关系？",
+      "standard_code": "JTG 5210-2018",
+      "expected_clause_number": "式(7.4.5-1)",
+      "expected_clause_ids": [
+        "NORM_4a41426a578ed15d_CLS_JTG_5210_2018_0117_7_4_5_1"
+      ],
+      "source_locator": "data/standard/JTG 5210-2018 公路技术状况评定标准.md#L632-L634"
+    },
+    {
+      "query_id": "CORP-05",
+      "query": "依据 JTG 5210-2018，第7.4.8条如何根据车辙深度 RD 分段计算 RDI，两个深度参数分别是多少？",
+      "standard_code": "JTG 5210-2018",
+      "expected_clause_number": "式(7.4.8)",
+      "expected_clause_ids": [
+        "NORM_4a41426a578ed15d_CLS_JTG_5210_2018_0126_7_4_8"
+      ],
+      "source_locator": "data/standard/JTG 5210-2018 公路技术状况评定标准.md#L706-L718"
+    },
+    {
+      "query_id": "CORP-06",
+      "query": "依据 JTG 5210-2018，第7.4.12条中路面结构强度指数 PSSI 与结构强度系数 SSR 的关系式是什么？",
+      "standard_code": "JTG 5210-2018",
+      "expected_clause_number": "式(7.4.12-1)",
+      "expected_clause_ids": [
+        "NORM_4a41426a578ed15d_CLS_JTG_5210_2018_0136_7_4_12_1"
+      ],
+      "source_locator": "data/standard/JTG 5210-2018 公路技术状况评定标准.md#L782-L784"
+    },
+    {
+      "query_id": "CORP-07",
+      "query": "依据 JTG 5220-2020，统计法评定混凝土抗压强度时，式 D.0.3-1 如何使用判定系数与标准差？",
+      "standard_code": "JTG 5220-2020",
+      "expected_clause_number": "式(D.0.3-1)",
+      "expected_clause_ids": [
+        "CLS_JTG_5220_2020_0559_D_0_3_1"
+      ],
+      "source_locator": "data/standard/JTG 5220-2020 公路养护工程质量检验评定标准 第一册 土建工程.md#L4474-L4480"
+    },
+    {
+      "query_id": "CORP-08",
+      "query": "依据 JTG 5220-2020，按式 G.0.3，半刚性基层试件的平均强度应满足什么条件？",
+      "standard_code": "JTG 5220-2020",
+      "expected_clause_number": "式(G.0.3)",
+      "expected_clause_ids": [
+        "CLS_JTG_5220_2020_0581_G_0_3"
+      ],
+      "source_locator": "data/standard/JTG 5220-2020 公路养护工程质量检验评定标准 第一册 土建工程.md#L4590-L4600"
+    },
+    {
+      "query_id": "CORP-09",
+      "query": "依据 JTG 5220-2020，式 J.0.3-1 怎样由弯沉测量值计算弯沉代表值？",
+      "standard_code": "JTG 5220-2020",
+      "expected_clause_number": "式(J.0.3-1)",
+      "expected_clause_ids": [
+        "CLS_JTG_5220_2020_0595_J_0_3_1"
+      ],
+      "source_locator": "data/standard/JTG 5220-2020 公路养护工程质量检验评定标准 第一册 土建工程.md#L4634-L4640"
+    },
+    {
+      "query_id": "CORP-10",
+      "query": "依据 JTG 5220-2020，表 J.0.3 中高速公路的目标可靠度和目标可靠指标 β 如何取值？",
+      "standard_code": "JTG 5220-2020",
+      "expected_clause_number": "表J.0.3",
+      "expected_clause_ids": [
+        "CLS_JTG_5220_2020_0597_J_0_3"
+      ],
+      "source_locator": "data/standard/JTG 5220-2020 公路养护工程质量检验评定标准 第一册 土建工程.md#L4664-L4669"
+    },
+    {
+      "query_id": "CORP-11",
+      "query": "依据 JTG 5220-2020，横向力系数 SFC 代表值怎样按式 L.0.3 计算？",
+      "standard_code": "JTG 5220-2020",
+      "expected_clause_number": "式(L.0.3)",
+      "expected_clause_ids": [
+        "CLS_JTG_5220_2020_0626_L_0_3"
+      ],
+      "source_locator": "data/standard/JTG 5220-2020 公路养护工程质量检验评定标准 第一册 土建工程.md#L5159-L5165"
+    },
+    {
+      "query_id": "CORP-12",
+      "query": "依据 JTG 5220-2020，正拉黏结强度试验中，式 N.0.9 如何使用拉力与受拉面积？",
+      "standard_code": "JTG 5220-2020",
+      "expected_clause_number": "式(N.0.9)",
+      "expected_clause_ids": [
+        "CLS_JTG_5220_2020_0651_N_0_9"
+      ],
+      "source_locator": "data/standard/JTG 5220-2020 公路养护工程质量检验评定标准 第一册 土建工程.md#L5266-L5272"
+    },
+    {
+      "query_id": "CORP-13",
+      "query": "依据 JTG/T 5521-2019，再生施工遇到雨天、强风或路面潮湿时，现场作业分别有哪些限制？",
+      "standard_code": "JTG/T 5521-2019",
+      "expected_clause_number": "3.0.11",
+      "expected_clause_ids": [
+        "CLS_JTGT_5521_2019_3_0_11"
+      ],
+      "source_locator": "data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L9-L17"
+    },
+    {
+      "query_id": "CORP-14",
+      "query": "依据 JTG/T 5521-2019，不同公路等级的表面层、中面层和下面层能否采用就地热再生？请查表4.2.1-2。",
+      "standard_code": "JTG/T 5521-2019",
+      "expected_clause_number": "表4.2.1-2",
+      "expected_clause_ids": [
+        "CLS_JTGT_5521_2019_4_2_1_2_TABLE"
+      ],
+      "source_locator": "data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L43-L51"
+    },
+    {
+      "query_id": "CORP-15",
+      "query": "依据 JTG/T 5521-2019，含 SBS 改性沥青的回收料能否用于厂拌热再生？其他改性剂有什么附加要求？",
+      "standard_code": "JTG/T 5521-2019",
+      "expected_clause_number": "4.2.2",
+      "expected_clause_ids": [
+        "CLS_JTGT_5521_2019_4_2_2"
+      ],
+      "source_locator": "data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L99-L99"
+    },
+    {
+      "query_id": "CORP-16",
+      "query": "依据 JTG/T 5521-2019，就地热再生要求怎样的 PSSI、原路面沥青层厚度、针入度和沥青含量？",
+      "standard_code": "JTG/T 5521-2019",
+      "expected_clause_number": "表4.2.3",
+      "expected_clause_ids": [
+        "CLS_JTGT_5521_2019_4_2_3_TABLE"
+      ],
+      "source_locator": "data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L107-L115"
+    },
+    {
+      "query_id": "CORP-17",
+      "query": "依据 JTG/T 5521-2019，微表处或稀浆封层路面做就地热再生时，若级配和加热温度无法满足要求应怎样处理？",
+      "standard_code": "JTG/T 5521-2019",
+      "expected_clause_number": "4.2.4",
+      "expected_clause_ids": [
+        "CLS_JTGT_5521_2019_4_2_4"
+      ],
+      "source_locator": "data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L129-L129"
+    },
+    {
+      "query_id": "CORP-18",
+      "query": "依据 JTG/T 5521-2019，请查表4.2.5，就地冷再生对 PCI、PSSI 和下承层强度有哪些要求？",
+      "standard_code": "JTG/T 5521-2019",
+      "expected_clause_number": "表4.2.5",
+      "expected_clause_ids": [
+        "CLS_JTGT_5521_2019_4_2_5_TABLE"
+      ],
+      "source_locator": "data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L137-L144"
+    },
+    {
+      "query_id": "CORP-19",
+      "query": "依据 JTG/T 5521-2019，全深式冷再生对应的路面结构强度指数和损坏状况指数适用范围是什么？",
+      "standard_code": "JTG/T 5521-2019",
+      "expected_clause_number": "表4.2.6",
+      "expected_clause_ids": [
+        "CLS_JTGT_5521_2019_4_2_6_TABLE"
+      ],
+      "source_locator": "data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L148-L155"
+    },
+    {
+      "query_id": "CORP-20",
+      "query": "依据 JTG/T 5521-2019，就地热再生深度超过 60 mm 时，加热翻松工艺应怎样调整？",
+      "standard_code": "JTG/T 5521-2019",
+      "expected_clause_number": "4.3.1",
+      "expected_clause_ids": [
+        "CLS_JTGT_5521_2019_4_3_1"
+      ],
+      "source_locator": "data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L159-L159"
+    },
+    {
+      "query_id": "CORP-21",
+      "query": "依据 JTG/T 5521-2019，表5.8.2 中就地热再生的 RAP 需要检测哪些项目，分别采用什么试验方法？",
+      "standard_code": "JTG/T 5521-2019",
+      "expected_clause_number": "表5.8.2",
+      "expected_clause_ids": [
+        "CLS_JTGT_5521_2019_5_8_2_TABLE"
+      ],
+      "source_locator": "data/standard/JTG_T 5521-2019 公路沥青路面再生技术规范_节选核验.md#L171-L185"
+    },
+    {
+      "query_id": "CORP-22",
+      "query": "依据 JTG 5142-2019，桥面沥青铺装采用封层或功能性罩面前，需要通过哪项荷载验算？",
+      "standard_code": "JTG 5142-2019",
+      "expected_clause_number": "12.1.4",
+      "expected_clause_ids": [
+        "CLS_JTG_5142_2019_0390_12_1_4"
+      ],
+      "source_locator": "data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L2089-L2089"
+    },
+    {
+      "query_id": "CORP-23",
+      "query": "依据 JTG 5142-2019，隧道沥青铺装采用功能性罩面、铣刨重铺时，净空应满足怎样的要求？",
+      "standard_code": "JTG 5142-2019",
+      "expected_clause_number": "12.1.4",
+      "expected_clause_ids": [
+        "CLS_JTG_5142_2019_0390_12_1_4"
+      ],
+      "source_locator": "data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L2089-L2089"
+    },
+    {
+      "query_id": "CORP-24",
+      "query": "依据 JTG 5421-2018，龟裂病害专项调查应在哪里分别取芯，怎样比较两个取芯位置的路面结构差异？",
+      "standard_code": "JTG 5421-2018",
+      "expected_clause_number": "A.2.7",
+      "expected_clause_ids": [
+        "CLS_JTG_5421_2018_0197_A_2_7"
+      ],
+      "source_locator": "data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L961-L961"
+    }
+  ],
+  "quarantine_probes": [
+    {
+      "query_id": "QUAR-01",
+      "query": "请查 JTG 5211-2024 的公路技术状况评定依据。",
+      "standard_code": "JTG 5211-2024",
+      "expected_clause_ids": [],
+      "expected_issue": "standard_quarantined"
+    },
+    {
+      "query_id": "QUAR-02",
+      "query": "JTG 5211—2024 表4.0.2 中优良等级如何划分？",
+      "standard_code": "JTG 5211-2024",
+      "expected_clause_ids": [],
+      "expected_issue": "standard_quarantined"
+    },
+    {
+      "query_id": "QUAR-03",
+      "query": "按 JTG 5211-2024 第7.4.8条，RDI 应怎样计算？",
+      "standard_code": "JTG 5211-2024",
+      "expected_clause_ids": [],
+      "expected_issue": "standard_quarantined"
+    },
+    {
+      "query_id": "QUAR-04",
+      "query": "请查 GD-APPENDIX-A-COST 养护措施成本依据。",
+      "standard_code": "GD-APPENDIX-A-COST",
+      "expected_clause_ids": [],
+      "expected_issue": "standard_quarantined"
+    }
+  ]
+}

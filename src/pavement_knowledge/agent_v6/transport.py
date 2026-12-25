@@ -255,9 +255,9 @@ _PREVIEW = {
     "measured_query": _STATS | _fields("route section direction lane year segment_id state metric score_version"),
     "cell_trace": _fields("index verified status mismatch_reason count"),
     "normative_refs": _fields("standard_code clause_id clause_number clause_title review_status anchor_verified valid_from kind "
-        "effective_year parent_clause_id prev_clause_id next_clause_id")
+        "effective_year parent_clause_id prev_clause_id next_clause_id verbatim_verified retrieval_tier")
         | dict(tags=(), table_headers=(), related_edges=(_EDGE,), matched_rules=(_RULE,), retrieval_channels=(),
-               neighbors=(_fields("clause_id clause_number anchor_verified"),)),
+               neighbors=(_fields("clause_id clause_number anchor_verified review_status verbatim_verified retrieval_tier"),)),
     "readiness": _LOC | _fields("adjacent_pairs baseline_available reason"),
     "forecast": _LOC | _fields("as_of_year knowledge_kind adjacent_pairs reason") | dict(yearly=(_ITEMS["forecast"],)),
     "plan": _LOC | plan_summary.ROW | _fields("L2 L3 allocated_yuan area_m2 category comparable_count comparison_year condition_ranking "
@@ -340,8 +340,12 @@ _KNOWLEDGE_CODES = {
     "doc_id": r"[a-f0-9]{64}", "case_id": r"case_[a-f0-9]{16}", "event_id": r"mem_[a-f0-9]{32}",
     "knowledge_version": r"kv_[0-9]{4,}", "treatment_id": TREATMENT_CODE,
     "standard_code": r"(?:JTG|GB|DB[0-9]*)(?:/T)? ?[A-Z0-9.-]{3,24}|SYNTH",
-    "clause_number": r"[附录表图条第章节A-Za-z0-9.()（） -]{1,40}", "valid_from": r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
-    "review_status": "approved", "relation_type": "CONFLICTS_WITH|EXCLUDES|REQUIRES|DEFINES|REFERENCES",
+    "clause_number": (r"[附录表图条第章节A-Za-z0-9.()（） -]{1,40}|式[0-9]{3}|"
+                      r"式 ?[(（]?(?:[A-Z]|[0-9]{1,3})(?:\.[0-9]{1,3}){1,5}(?:-[0-9]{1,3})?[)）]?"),
+    "valid_from": r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
+    "review_status": "approved|pending_review",
+    "retrieval_tier": "approved_normative|verbatim_verified_pending_human_signoff",
+    "relation_type": "CONFLICTS_WITH|EXCLUDES|REQUIRES|DEFINES|REFERENCES",
     "retrieval_channels": "exact|bm25|fts5|dense", "knowledge_kind": "project_document|project_memory",
     "scope_match": "segment|region|route|project", "availability_status": "known|unknown", "case_quality_grade": "[A-D]",
     "case_level": "parent_corridor_case|unit_subcase", "pre_pci_band": r"\[[0-9]{1,3},[0-9]{1,3}[)\]]",
@@ -357,7 +361,7 @@ _KNOWLEDGE_CODES = {
 }
 for _key in ("clause_id", "source_clause_id", "from_clause_id", "to_id", "parent_clause_id", "prev_clause_id",
              "next_clause_id"):
-    _KNOWLEDGE_CODES[_key] = r"CLS_[A-Za-z0-9_]{1,100}"
+    _KNOWLEDGE_CODES[_key] = r"(?:NORM_[a-fA-F0-9]{16}_)?CLS_[A-Za-z0-9_]{1,100}"
 for _key in ("rule_id", "edge_id", "deontic_level", "rule_modality", "referenced_indicators", "field",
              "pretreatment_code", "resolved_by", "highway_grade", "treatment_application_mode", "supersedes_codes",
              "tags", "threshold", "value", "expressway", "class_1", "class_2", "class_3", "class_4"):

@@ -1,0 +1,169 @@
+transform_version: knowledge_v4_2
+anchors:
+  - id: JTG 5142-2019 §12.1.4
+    review_status: pending_review
+    authority_tier: mandatory_normative_rule
+    rule_scope: bridge_seal_or_overlay_load_and_tunnel_overlay_or_milling_clearance
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L2089
+    raw_source_excerpt: |-
+      12.1.4 桥梁沥青铺装采取铣刨重铺养护工程措施时,其厚度不宜大于原沥青铺装层厚度;采取封层、功能性罩面等养护工程措施时,应通过桥梁荷载验算。隧道沥青铺装采取功能性罩面、铣刨重铺等养护工程措施时,应计算隧道净空,使其满足使用要求。
+  - id: JTG 5142-2019 §12.2.2(3)
+    review_status: pending_review
+    authority_tier: mandatory_normative_rule
+    rule_scope: bridge_milled_concrete_deck_bond_and_waterproofing
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L2107
+    raw_source_excerpt: |-
+      3 采用封层应按本规范第8章的有关规定执行,采用功能性罩面应按本规范第9章和第12.1.4条的有关规定执行,采用铣刨重铺应做好桥面水泥混凝土铺装层与沥青铺装层间的黏结防水。
+  - id: JTG 5142-2019 §12.4.2(3)
+    review_status: pending_review
+    authority_tier: mandatory_normative_rule
+    rule_scope: tunnel_milled_pavement_interface
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L2175
+    raw_source_excerpt: |-
+      3 采用封层应按本规范第 8 章的有关规定执行,采用功能性罩面应按本规范第 9 章和第 12.1.4 条的有关规定执行,采用铣刨重铺应做好隧道路面与沥青铺装层间处理。
+  - id: JTG 5142-2019 §12.4.5
+    review_status: pending_review
+    authority_tier: advisory_normative_rule
+    rule_scope: tunnel_flame_retardant_or_warm_mix
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L2181
+    raw_source_excerpt: |-
+      12.4.5 隧道路面沥青铺装养护工程所用的原材料、混合料配合比设计与性能检验、施工工艺、设备要求与质量控制应按现行《公路沥青路面施工技术规范》(JTG F40)等的有关规定执行,其沥青混合料宜采取添加阻燃剂、温拌剂等技术措施。
+  - id: JTG 5142-2019 §13.0.5
+    review_status: pending_review
+    authority_tier: advisory_normative_rule
+    rule_scope: direct_overlay_on_old_concrete_thickness_recommendations
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L2197-L2203
+    raw_source_excerpt: |-
+      13.0.5 水泥混凝土路面旧路病害处治后直接沥青铺装,采取养护工程措施应符合下列规定:
+
+      1 对于沥青铺装厚度不大于 12cm,由原水泥混凝土路面板缝反射、层间黏结不良和沥青铺装层引起的严重反射裂缝与坑槽、车辙、波浪拥包、脱层等病害,宜采取铣刨重铺等养护工程措施。
+
+      2 对于沥青铺装厚度大于 12cm,由沥青铺装层引起的严重坑槽、车辙、波浪拥包等病害,宜采取封层、功能性罩面、就地热再生、铣刨重铺等养护工程措施。
+
+      3 采用封层应按本规范第8章的有关规定执行;采用功能性罩面应按本规范第9章的有关规定执行;铣刨重铺时,原水泥混凝土路面与沥青铺装层间宜采用高黏高弹改性沥青、橡胶改性沥青等作为胶结料的应力吸收层。
+  - id: JTG 5142-2019 §13.0.5(2)–13.0.7
+    review_status: pending_review
+    authority_tier: reference_only
+    rule_scope: cross_clause_span_no_independent_gate
+    source_locator: data/standard/JTG 5142-2019 公路沥青路面养护技术规范.md#L2201-L2207
+    raw_source_excerpt: |-
+      2 对于沥青铺装厚度大于 12cm,由沥青铺装层引起的严重坑槽、车辙、波浪拥包等病害,宜采取封层、功能性罩面、就地热再生、铣刨重铺等养护工程措施。
+
+      3 采用封层应按本规范第8章的有关规定执行;采用功能性罩面应按本规范第9章的有关规定执行;铣刨重铺时,原水泥混凝土路面与沥青铺装层间宜采用高黏高弹改性沥青、橡胶改性沥青等作为胶结料的应力吸收层。
+
+      13.0.6 水泥混凝土路面旧路破碎再生处理后沥青铺装,由沥青铺装层、路面结构局部强度不足和整体强度不足引起的严重裂缝、坑槽、车辙、波浪拥包等病害,宜采取病害处治后封层或功能性罩面、铣刨重铺等养护工程措施。
+
+      13.0.7 水泥混凝土路面沥青铺装养护工程所用的原材料、混合料设计与性能检验、施工工艺、设备要求与质量控制应按现行《公路沥青路面施工技术规范》(JTG F40)、《公路沥青路面再生技术规范》(JTG F41)等的有关规定执行。
+  - id: JTG 5421-2018 §4.2.3
+    review_status: pending_review
+    authority_tier: mandatory_normative_rule
+    rule_scope: traffic_history_and_axle_spectrum_survey
+    source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L292
+    raw_source_excerpt: |-
+      4.2.3 交通量和交通组成数据应至少包含最近3年的交通量观测资料。轴载谱数据应采用专用轴载调查设备进行连续检测,若条件不具备时可进行抽样调查。轴载谱数据调查及分析方法应符合现行《公路沥青路面设计规范》(JTG D50)的相关规定。
+  - id: JTG 5421-2018 §4.3.1
+    review_status: pending_review
+    authority_tier: mandatory_normative_rule
+    rule_scope: design_condition_survey_within_six_months
+    source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L296
+    raw_source_excerpt: |-
+      4.3.1 养护设计时应采用检测时间不超过6个月的路面技术状况数据,否则应按现行《公路技术状况评定标准》(JTG H20)的相关规定重新检测。
+  - id: JTG 5421-2018 §5.4.5
+    review_status: pending_review
+    authority_tier: advisory_normative_rule
+    rule_scope: table_diagnostic_hypotheses_require_site_confirmation
+    source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L556-L565
+    raw_source_excerpt: |-
+      5.4.5 路面病害原因诊断结果应与路况和专项调查结果相互匹配,病因诊断分析可参考表5.4.5。
+
+      表5.4.5 路面病害原因诊断
+
+      | 序号 | 病害原因类型 | 典型病害类型 | 病害位置专项调查结果 | 主要原因分析 |
+      | --- | --- | --- | --- | --- |
+      | 1 | 路基结构不稳定 | 变形、沉陷;严重纵向裂缝;唧浆等 | 1. 路表面破坏严重,纵向裂缝较长;2. 路基土含水率大,土质不均匀;3. 路基土强度不足 | 1. 温度应力导致路基拼接缝开裂;2. 路基土质不良导致不均匀沉陷;3. 软土地基结构承载能力不足 |
+      | 2 | 基层结构破坏 | 龟裂、块裂;横向裂缝;纵向裂缝;严重车辙;唧浆等 | 1. 病害发展至基层;2. 基层松散破坏;3. 路面结构强度不足;4. 基层材料无侧限抗压强度偏低;5. 裂缝发展形态为下宽上窄 | 1. 基层结构疲劳破坏;2. 温度应力导致基层开裂;3. 水分渗入基层产生水损坏 |
+      | 3 | 沥青面层结构破坏 | 龟裂、块裂;横向裂缝;纵向裂缝;车辙;推移;坑槽等 | 1. 基层结构完整;2. 沥青面层整体开裂;3. 结构层厚度及空隙率变化较大;4. 面层与基层脱离;5. 面层沥青混合料劈裂强度偏低;6. 裂缝发展形态为上宽下细;7. 渗水系数偏大 | 1. 沥青面层温度应力裂缝;2. 沥青面层疲劳裂缝;3. 沥青面层抗剪强度不足;4. 层间黏结不良;5. 沥青面层材料压密或流动变形;6. 水损坏 |
+      | 4 | 沥青表面层性能衰减 | 抗滑不良;泛油;松散;轻微车辙;细微裂缝等 | 1. 构造深度不足;2. 石料磨光值不足;3. 表面层混合料空隙率变小 | 1. 表面层材料压密变形;2. 表面层石料磨光;3. 表面层沥青黏附性下降;4. 表面层沥青老化变质 |
+  - id: JTG 5421-2018 表5.5.2-2
+    review_status: pending_review
+    authority_tier: advisory_normative_rule
+    rule_scope: preventive_treatment_by_grade_and_load
+    source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L586-L601
+    raw_source_excerpt: |-
+      表 5.5.2-2 预防养护措施应用条件
+
+      表格说明: 预防养护措施
+      | 公路等级 | 交通荷载等级 | 含砂雾封层 | 稀浆封层 | 微表处 | 碎石封层 | 纤维封层 | 复合封层 | 超薄磨耗层 | 薄层罩面 |
+      | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+      | 高速公路、一级公路 | 重及以上 | $\Delta$ | × | ★ | × | × | ★ | ★ | ★ |
+      | 高速公路、一级公路 | 中及以下 | ★ | × | ★ | $\Delta$ | $\Delta$ | ★ | ★ | ★ |
+      | 二级及以下公路 | 重及以上 | $\Delta$ | $\Delta$ | ★ | $\Delta$ | $\Delta$ | ★ | ★ | ★ |
+      | 二级及以下公路 | 中及以下 | ★ | ★ | ★ | ★ | ★ | ★ | ★ | ★ |
+
+      表格行: 公路等级=高速公路、一级公路; 交通荷载等级=重及以上; 含砂雾封层=$\Delta$; 稀浆封层=×; 微表处=★; 碎石封层=×; 纤维封层=×; 复合封层=★; 超薄磨耗层=★; 薄层罩面=★
+      表格行: 公路等级=高速公路、一级公路; 交通荷载等级=中及以下; 含砂雾封层=★; 稀浆封层=×; 微表处=★; 碎石封层=$\Delta$; 纤维封层=$\Delta$; 复合封层=★; 超薄磨耗层=★; 薄层罩面=★
+      表格行: 公路等级=二级及以下公路; 交通荷载等级=重及以上; 含砂雾封层=$\Delta$; 稀浆封层=$\Delta$; 微表处=★; 碎石封层=$\Delta$; 纤维封层=$\Delta$; 复合封层=★; 超薄磨耗层=★; 薄层罩面=★
+      表格行: 公路等级=二级及以下公路; 交通荷载等级=中及以下; 含砂雾封层=★; 稀浆封层=★; 微表处=★; 碎石封层=★; 纤维封层=★; 复合封层=★; 超薄磨耗层=★; 薄层罩面=★
+
+      注:★-推荐,△-谨慎推荐,×-不推荐。
+  - id: JTG 5421-2018 §5.5.3
+    review_status: pending_review
+    authority_tier: mandatory_normative_rule
+    rule_scope: repair_existing_distress_before_preventive_treatment
+    source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L603
+    raw_source_excerpt: |-
+      5.5.3 开展预防养护工程前,应先修复既有路面病害。
+  - id: JTG 5421-2018 §5.6.2
+    review_status: pending_review
+    authority_tier: advisory_normative_rule
+    rule_scope: repair_strategy_reference_scope
+    source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L609
+    raw_source_excerpt: |-
+      5.6.2 路面修复养护类型划分及养护对策选择可参照表 5.6.2 进行。
+  - id: JTG 5421-2018 §5.6.3
+    review_status: pending_review
+    authority_tier: mandatory_normative_rule
+    rule_scope: distress_investigation_before_repair
+    source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L611
+    raw_source_excerpt: |-
+      5.6.3 开展修复养护工程前,应综合病害类型、分布范围、病害层位及产生原因等因素,合理确定既有路面病害的处治措施。
+  - id: JTG 5421-2018 表5.6.2
+    review_status: pending_review
+    authority_tier: advisory_normative_rule
+    rule_scope: functional_repair_reference_for_surface_only_review
+    source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L618-L623
+    raw_source_excerpt: |-
+      | 功能性修复 | 表面层性能衰减 | 基层及中下面层保持完好多数病害未贯穿表面层结构 | 满足 | 直接加铺罩面直接加铺碎石封层+罩面 |
+      | 功能性修复 | 表面层性能衰减 | 基层及中下面层保持完好表面层发生较大面积损坏 | 满足 | 表面层铣刨重铺 |
+      | 结构性修复 | 表面层性能衰减 | 基层及面层保持完好多数病害未贯穿表面层结构 | 不足 | 直接加铺补强 |
+      | 结构性修复 | 面层结构破坏 | 基层保持完好面层整体发生较大面积损坏 | 满足 | 沥青面层铣刨重铺 |
+      | 结构性修复 | 面层结构破坏 | 基层保持完好面层整体发生较大面积损坏 | 不足 | 面层铣刨,基层补强 |
+      | 结构性修复 | 路基结构不稳定基层结构破坏 | 基层或底基层发生较大面积破坏 | 不足 | 路基、路面结构重建 |
+  - id: JTG 5421-2018 §A.2.7
+    review_status: pending_review
+    authority_tier: mandatory_normative_rule
+    rule_scope: alligator_crack_dual_point_coring_and_comparison
+    source_locator: data/standard/JTG 5421-2018 公路沥青路面养护设计规范.md#L961
+    raw_source_excerpt: |-
+      A.2.7 对龟裂病害,应在破坏位置及附近路面完好位置分别取芯,确定裂缝发展层位及下部基层结构完整性,并对两个取芯位置路面结构差异性进行比较分析。
+  - id: JTG 5210-2018 §7.4.8
+    review_status: pending_review
+    authority_tier: reference_only
+    rule_scope: RDI_mean_rut_depth_equation_only
+    source_locator: data/standard/JTG 5210-2018 公路技术状况评定标准.md#L704-L718
+    raw_source_excerpt: |-
+      7.4.8路面车辙深度指数 RDI应按式（7.4.8）计算：
+
+      $$
+      \mathrm{RDI}=\begin{cases}100-a_0\mathrm{RD} & (\mathrm{RD}\leq\mathrm{RD}_a) \\ 90-a_1(\mathrm{RD}-\mathrm{RD}_a) & (\mathrm{RD}_a<\mathrm{RD}\leq\mathrm{RD}_b) \\ 0 & (\mathrm{RD}>\mathrm{RD}_b)\end{cases}\tag{7.4.8}
+      $$
+
+      式中：RD- -车辙深度（mm）；
+
+      $\mathbf { R D _ { a } }$ 车辙深度参数，采用10.0;
+
+      $\mathbf { R D _ { b } }$ 车辙深度参数，采用40.0；
+
+      ${ \pmb a } _ { \mathbf { 0 } }$ 模型参数，采用1.0;
+
+      ${ \pmb a } _ { 1 }$ 模型参数，采用3.0。

@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 from statistics import fmean
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 from unicodedata import normalize
 from uuid import NAMESPACE_URL, uuid5
 
@@ -30,6 +30,9 @@ from .session_store import verify_trace
 from .transport import (InferenceError, _GRADE_VALUE, _ISSUES, _LOCAL, _host_private, _private_ingress,
                         _private_assistant, _private_assistant_strict, _private_delegation, knowledge_cursor, private_tool_arguments,
                         public_knowledge_value, receipt_fields, wire_bytes)
+
+if TYPE_CHECKING:
+    from .knowledge_index import _Standards
 
 
 Category = Literal["scope_drift", "process_omission", "tool_call_error", "verification_distortion",
@@ -92,6 +95,7 @@ class VerificationContext:
     secrets: tuple = ()
     decision_scope: dict | None = None
     evolution_db: Path | None = None
+    standards: "_Standards | None" = None  # Host-injected, never selected by the artifact.
 
     @property
     def sid(self):
@@ -989,15 +993,26 @@ class ArtifactEvidenceVerifier:
                     valid &= len({r["clause_id"] for r in rows}) == len(rows) == metrics["verified_anchors"]
                     for row in rows:
                         synthetic = ctx.truth.get("synthetic_clause")
+                        pending = False
                         if synthetic:
                             source = dict(synthetic, standard=synthetic["standard_code"], text=synthetic["raw_text"],
                                           source_locator=synthetic["page_or_location"])
                             root = ctx.source
+                        elif (standards := getattr(ctx, "standards", None)) is not None:
+                            source = standards.cards[row["clause_id"]]
+                            root = standards.root
+                            if standards.corpus_version == "v4_2":
+                                valid &= (row.get("retrieval_tier") == source["retrieval_tier"]
+                                          and row.get("verbatim_verified") is source["verbatim_verified"] is True)
+                                pending = (standards.include_verbatim_verified_pending
+                                           and source["retrieval_tier"] == "verbatim_verified_pending_human_signoff"
+                                           and source["review_status"] == "pending_review" and not row.get("matched_rules"))
                         else:
                             source = domain_search._index(False)[0][row["clause_id"]]
                             root = domain_search.ROOT
                         valid &= (meta.knowledge_kind == "normative_evidence" and source["id"] == row["clause_id"]
-                                  and row["anchor_verified"] is True and source["review_status"] == row["review_status"] == "approved"
+                                  and row["anchor_verified"] is True and source["review_status"] == row["review_status"]
+                                  and (source["review_status"] == "approved" or pending)
                                   and source["standard"] == row["standard_code"] and source["clause_number"] == row["clause_number"]
                                   and source["source_locator"] == row["source_locator"]
                                   and row["text"] == untrusted_source(source["text"], source["id"], "verbatim_clause")
