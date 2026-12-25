@@ -1,8 +1,8 @@
 # 项目进度
 
-## 阶段总览与快速索引（截至 2026-12-21）
+## 阶段总览与快速索引（截至 2026-12-25）
 
-> **阅读提示**　按时间正序追加。最新记录见 [S03 沥青检测资料与版本回执](#agent-s03-workbench)，此前为 [S02 只读查询与真实步骤](#agent-s02-workbench)、[S01 交互评审](#agent-s01-review) 和 [V5.5 多表导入与交互编排](#agent-v55-multisource)。上一批评测见 [R21](#agent-v55-r21)，此前为 [V5.5 第十八批随机样本](#v55-r182026-12-20)，另见 [V5.5 各批对照](agent_v5_5.md#开发测评记录) 和 [V5.5 第七批随机样本](#agent-v55-r07-20261220)，此前为 [V5.5 第六批随机样本](#agent-v55-r06-20261220)，此前为 [V5.5 第五批随机样本](#agent-v55-r05-20261220)，此前为 [V5.5 第四批随机样本](#agent-v55-r04-20261220)，此前为 [V5.5 第三批随机样本](#agent-v55-r03-20261220)，此前为 [V5.5 随机评测与交叉复核](#agent-v55-r02-20261220)，此前为 [V5.3 评审修复与复验](#agent-v53-review-20261217)，此前为 [V5.3 地区规划与人工确认](#agent-v53-20261217)、[V5.2 对话快捷命令](#agent-v5-slash-20261217)、[V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
+> **阅读提示**　按时间正序追加。最新记录见 [Prediction v3.3](#prediction-v3-3)、[Knowledge v4.2](#knowledge-v4-2) 和 [Agent V6.3.1](#agent-v63-five-year)。历史记录见 [S03 沥青检测资料与版本回执](#agent-s03-workbench)，此前为 [S02 只读查询与真实步骤](#agent-s02-workbench)、[S01 交互评审](#agent-s01-review) 和 [V5.5 多表导入与交互编排](#agent-v55-multisource)。上一批评测见 [R21](#agent-v55-r21)，此前为 [V5.5 第十八批随机样本](#v55-r182026-12-20)，另见 [V5.5 各批对照](agent_v5_5.md#开发测评记录) 和 [V5.5 第七批随机样本](#agent-v55-r07-20261220)，此前为 [V5.5 第六批随机样本](#agent-v55-r06-20261220)，此前为 [V5.5 第五批随机样本](#agent-v55-r05-20261220)，此前为 [V5.5 第四批随机样本](#agent-v55-r04-20261220)，此前为 [V5.5 第三批随机样本](#agent-v55-r03-20261220)，此前为 [V5.5 随机评测与交叉复核](#agent-v55-r02-20261220)，此前为 [V5.3 评审修复与复验](#agent-v53-review-20261217)，此前为 [V5.3 地区规划与人工确认](#agent-v53-20261217)、[V5.2 对话快捷命令](#agent-v5-slash-20261217)、[V5.2 自主决策闭环](#agent-v5-decision-loop-20261217)、[V5.2 地区养护对策与四模型比选](#agent-v5-portfolio-v2-20261217)、[V5.2 路段级养护排序](#agent-v5-segment-20261216)、[V5.2 项目命名与回收站](#agent-v5-projects-20261216)、[V5.2 中间缺年与五年养护规划](#agent-v5-planning-20261216)、[V5.2 多年度项目、路况分析与地区资料](#agent-v5-regional-20261216)、[V5.2 地区数据中文匹配](#agent-v5-import-20261216)、[Agent V5.2 独立运行与资料缺项处理](#agent-v5-standalone-20261216)、[V5.2 工具问答与规划](#agent-v5-2-20261216)，首次发布见 [Agent V5 终验](#agent-v5-release-20261215)，前序见 [Agent F5.3 工作台与双版本对照](#agent-f53-20261215)、[F5.1 与 F5.2 离线验收](#agent-f51-f52-20261215)，基线见 [Agent F5.0 回放报告](../results/research/agent_v5/baseline_v4/v4_baseline_report.md)，历史追踪见 [Agent V4 运行追踪](#agent-v4-tracing-20261215)。当前使用根目录 `.venv/bin/python`，历史记录保留执行时环境。日常核验用 Phase E 的 `--verify-only`，同时检查主线、9 份 F0 清单及冻结的专家包。
 
 | 演进批次 | 日期 | 关键产物 / 登记 Run ID | 核心验收摘要 | 详情跳转 / 报告 |
 |---|---|---|---|---|
@@ -3068,3 +3068,97 @@ for f in app/agent_v6/*.js; do node --check "$f" || exit 1; done
   ```
   - 链式登记 [mainline_knowledge_v4_2_sha256.json](../configs/thesis_evaluation_v3/mainline_knowledge_v4_2_sha256.json)（SHA-256 `6cf5662646f8b1ca9ccaa5442474ea1ce715d484e81492dc4f3d82e90b6a7db3`，**693 项活跃文件**，相对 `V6.3.1` 仅新增 26 项、修改 3 个 `agent_v6` 接口文件、删除 0 项）；`results/research/knowledge_v4_2/manifest.json` 已记录 `registered_mainline_release: true`。
   - 联合回归 **357 passed in 115.67s**（0 failed，`-W error::FutureWarning`）；Phase E `--verify-only` 主线 693 项、diagnostic 170 项、agent_v4 28 项、client_checksums 751 项、Phase E 376 项及 9 份 F0 清单 830 项全部 **`drift=[]`**。
+
+<a id="prediction-v3-3"></a>
+## 2026-12-25 · Prediction v3.3 · P1–P5 技术验收
+
+| 入口 | 版本与范围 |
+|---|---|
+| [技术索引](prediction_v3_3_architecture_index.md) · [流水线](../scripts/prediction_v3_3/run_prediction_v3_3.py) · [技术数表](../results/research/prediction_v3_3/prediction_v3_3_report.md) | `knowledge_kind=model_prediction` · `advisory_only=True` · 外部调用 0 |
+| [配置](../configs/prediction_v3_3/prediction_v3_3.yaml) · [特征](../src/pavement_knowledge/prediction_v3_3/feature_enrichment.py) | DuckDB 只读 · 沥青跃迁 52,836 · 起报年 t · 交通及历史 PSSI ≤ t · EB 按 t 重拟合 · ESAL 为 `research_prior_or_scenario` · 实际入档时点未知 |
+| [水泥分列](../results/research/prediction_v3_3/p1/cement.json) | 2020–2025 水泥 164 / 92 / 92 / 92 / 164 / 164，沥青 13,957 / 22,237 / 22,237 / 22,503 / 22,431 / 30,581 · 水泥仅作描述统计 |
+| 回测与运营 | 2024→2025 清洁留出 11,052 · 2025 标签 `exploratory_post_unsealing` · 运营拟合截至 2024 · 2025 起报 · 2026–2030 |
+
+### P1 · 年度预测与工程评价
+
+| [年度消融与 7 路线 LORO](../results/research/prediction_v3_3/annual_ablation_and_loro.csv) | q50 MAE | 条件均值 RMSE | LORO 宏平均 MAE | LORO 宏平均 RMSE |
+|---|---:|---:|---:|---:|
+| M0a-Persistence | 1.512352 | 2.911461 | 1.668724 | 2.810068 |
+| Base | 1.552975 | 2.721824 | 1.881703 | 2.864283 |
+| PlainTabular | 1.491777 | 2.643642 | 1.813204 | 2.797939 |
+| K1_v4_1 | 1.380312 | 2.559626 | 1.688936 | 2.754765 |
+| K1_v4_2_Physics | 1.400558 | 2.585094 | 1.684272 | 2.697776 |
+| K1_v4_2+K2_Filtered | 1.397708 | 2.559924 | 1.745912 | 2.667663 |
+
+| 检查项 | 验收值 |
+|---|---|
+| [Pred-S3 对齐](../results/research/prediction_v3_3/p1/pred_s3_metrics.csv) | 路段及两端原始检测记录匹配 · 11 × 11,052 = 121,572 条 · M3-KG-STMTN / M3+M1-Hybrid 的 q50 MAE 为 1.677839 / 1.573125 · 5 个模型的条件均值由分位函数积分近似 |
+| [配对评价](../results/research/prediction_v3_3/p1/engineering.json) | v3.3 − v3.1 · 452 个 1 km 块，2,000 次，seed=42 · ΔMAE +0.017396，95% CI [0.004276, 0.030876] · ΔRMSE +0.000297，95% CI [−0.019012, 0.018788] |
+| [非对称 CQR](../results/research/prediction_v3_3/p1/comparison.csv) | v3.1 → v3.3 · 全样本覆盖 82.44% → 87.16%，宽度 3.4092 → 4.9560，Winkler 7.7952 → 7.2880 · 低分降级覆盖 30/38 → 31/38，宽度 18.0968 → 12.8203，Winkler 19.7437 → 14.5122 |
+| PCI 降级风险 · n=2,417 | Brier 0.102506 → 0.101138 · Log-loss 0.368501 → 0.357521 · ECE 0.034206 → 0.032130 · 零概率漏报 0 |
+| 分级与窗口 | 五级加权 κ 0.171461 · JTG/T 5310-2026 表 5.3.2-1 事后参照 · 窗口入段 n=8,414，F1 0.104348，召回率 0.059211 |
+| [劣化捕获](../results/research/prediction_v3_3/engineering_capture.csv) | q50 降幅 Top 5% / 10% / 20% · Capture 26.94% / 35.41% / 43.16% · Lift 5.385 / 3.539 / 2.157 |
+
+### P2 · 自然衰减、前推回测与联合概率
+
+| 检查项 | 验收值 |
+|---|---|
+| [路线随机截距收缩](../results/research/prediction_v3_3/p2/mechanistic_shrinkage.csv) | 2024 截止 · 精度 100 时 β_age=0.049515000951895226，β_esal=0.1346919430084194 · 精度 1 / 10 / 100 / 1,000 / 10,000 下两系数均为正 |
+| [九窗回测](../results/research/prediction_v3_3/p2/appendix_summary.csv) | 起报年 2021 / 2022 / 2023，逐窗拟合 ≤ 起报年，目标至 2025 · 1–4 年实测对照，第 5 年外推 · 各窗等权 |
+| PCI / PQI 宏平均 RMSE | 路龄修正 S 3.340371 / 1.344324 · 旧修正 S 4.086827 / 1.591457 · 持平 3.552066 / 1.479108 · 机理基准 4.455780 / 1.758889，PCI 相对混合观测偏差 −1.168752 |
+| [2030 情景](../results/research/prediction_v3_3/p2/mechanistic_summary.csv) | 基准 / 低 / 中 / 高年增长 0% / 0% / 3% / 5% · 稳定 IPCW 的 PCI 均值 92.352040 / 92.352040 / 92.306418 / 92.276437 · 基准五估计量逐单元上下界均值 [91.406544, 92.651765] · 自然曲线上升 0 |
+| [2030 PCI 基准减高增长](../results/research/prediction_v3_3/p2/mechanistic_2030.csv) | 7 路线 0.0152–0.2251 · 路基 / 桥 / 隧 0.0949 / 0.0300 / 0.0155 · 半刚性 / 刚性 / 复合基层 0.0783 / 0.0914 / 0.0241 |
+| [五组 Copula](../results/research/prediction_v3_3/p2/copula_summary.csv) | 仅用截至 2024 的 prob 块拟合 · 完整目标 n=8,634，受损 n=2,799 · 全局高斯 PQI CRPS 0.469302，原始 80% 区间覆盖 69.89%，宽度 1.719255，Winkler 3.165529 · 联合 Brier 0.143911，受损 0.121642 · 窗口 Brier 0.031070 |
+| [配对差值与双侧 p](../results/research/prediction_v3_3/p2/copula_bootstrap.csv) | 全样本，1 km 块，2,000 次，seed=42，未校正多重比较 · 分状态高斯 − 全局高斯，ΔCRPS +0.00008444（p=0.006997），Δ联合 Brier +0.00002646（p=0.005997）· 分状态高斯 − 独立，p=0.428286 / 0.010995 |
+
+### P3 · 模型选择、快照与 Agent V6
+
+| 接口 | 输出与边界 |
+|---|---|
+| [选择矩阵](../results/research/prediction_v3_3/model_selection_matrix.json) | 1 年 `annual_v3_3` + 全局高斯 · 2–5 年默认路龄修正 S，按 x + f(T+h) − f(T) 锚定 · 中高交通增长、结构荷载压力或 IPCW 请求使用机理模型 · v3.2 仅作独立诊断 |
+| [年度快照](../data/prediction_v3_3/operational_annual_2025_v3_3.parquet) · [多年快照](../data/prediction_v3_3/operational_5yr_multi_index_v3_3.parquet) | 14,090 单元 × 5 年 × 5 组模型情景 = 352,250 行 · 完整 8,634 单元含 PCI、RQI、RDI、SRI、PBI 与综合 PQI · 5,456 个 PCI 降级单元无 PQI 或联合概率 |
+| [首年审计](../results/research/prediction_v3_3/year1_coupling_audit.csv) | 16 行 · 自然曲线 − 年度条件均值 · 修正 S / 机理的全体 PCI 均值差 −0.081017 / −0.890892，完整组 PQI +0.110276 / −0.421148 · 两类曲线分别保留 |
+| [V6 适配器](../src/pavement_knowledge/agent_v6/domain_adapter.py) | 默认 `forecast_version="v3_1"` · 显式 `v3_3` · 前缀 SHA-256 `18c300256d7e0354b015b6675f4e564db02cac70c63dc9193e31434d5c1efbf2` |
+| [图形校验](../results/research/prediction_v3_3/figure_validation.json) | 4 组 600 DPI PNG 与矢量 SVG · 364 个标签 · 重叠 0 · 嵌入位图 0 |
+
+### P4 · 审查 cx_my2jl83f_8417c7
+
+| 序号 | [回归测试](../tests/prediction_v3_3/test_review_fixes.py) · [接口测试](../tests/prediction_v3_3/test_model_selector_and_v6_opt_in.py) |
+|---|---|
+| 1 · P1 | `regional_persistence` 的 yearly 和 field_slice 仅外发固定脱敏标记，保留计数、`insufficient_local_pairs` 和 `HIGH_UNSEEN_ROUTE_MODE` |
+| 2 · P1 | 路段、路线、管理区段、方向、车道、起讫桩号及评分版本同键 · 截止年、可用年、质量隔离、唯一年度与非空约束共用 · 跨管理区段误配 0 |
+| 3 · P1 | JTG 5210-2018 表 4.0.2 注 1 仅列 `research_reference_basis` · 矩阵、回执、技术数表均标记 `pending_review` |
+| 4 · P2 | 仅运营完整组取 max(原联合频率, 校准的 PCI < 90 概率) · 联合事件为 PCI < 92 或 RQI/RDI/SRI 任一 < 90 · 保留原频率 · 违反子集约束 8 → 0，最大上调 0.03318816589016904，缺失与越界 0 |
+| 5 · P2 | 严格单指标年度分片校验 · PCI、PQI、原 v3.1 与脱敏字段分页通过 · 拒绝跨指标、未知键和非法概率 |
+| 6 · P2 | [P1 来源](../results/research/prediction_v3_3/p1/provenance.json) / [P2 来源](../results/research/prediction_v3_3/p2/provenance.json) · 首次隔离复算 9 + 12 份产物与旧缓存逐字节一致 · 代码、配置、输入或产物摘要不符时拒绝复用 |
+| 7 · P2 | 读取前核验版本、训练截止年、起报年及 Parquet SHA-256，解码同一份已验证字节 · 回执绑定 `forecast_snapshot_sha256`、`forecast_release_version` |
+| 8 · P2 | 混合路龄显式请求修正 S · 2 单元各用修正 S / Markov 1 个 · `model_coverage_counts`、`stratified`、`partial` |
+
+### P5 · 链式封存与复验
+
+| 对象 | 登记值 |
+|---|---|
+| [上一版 K4.2](../configs/thesis_evaluation_v3/mainline_knowledge_v4_2_sha256.json) | `6cf5662646f8b1ca9ccaa5442474ea1ce715d484e81492dc4f3d82e90b6a7db3` · 693 项 |
+| [Prediction v3.3 主线锁](../configs/thesis_evaluation_v3/mainline_prediction_v3_3_sha256.json) | `f6bd9f4c6a34a64ac1d68c9311a63d88becab8e59f352921e1e6506093a59b6a` · 715 项 · 新增 21 个 v3.3 文件与 K4.2 锁 · 仅更新 V6 domain_adapter.py、schemas.py、transport.py · 删除 0 · 非 active 字段全部继承 |
+| [信任锚](../src/pavement_knowledge/core/manifests.py) · [发布测试](../tests/prediction_v3_3/test_v3_3_release.py) | 16 份原锁摘要不变 · 先定稿发布测试再封存 · 单资产漂移注入使用临时替换的摘要函数 |
+| [预测清单](../results/research/prediction_v3_3/manifest.json) | `registered_mainline_release=true` · 32 个输入含新锁，26 个代码与配置项含发布测试，18 个输出 · 摘要漂移 0 · 与封存前相比 18 个输出逐字节一致 |
+| 上游缓存 | P1 / P2 来源仅登记各自依赖，未引用主线锁、信任锚或发布测试 · 两份来源记录原样复验通过 · 9 + 12 份产物复用 |
+| 阶段测试 | P1 20/20 · P2 累计 33/33 · P4 定向 30/30、联合 203/203，1 条 joblib 核数探测警告 |
+| P5 预测层分项 | P1 年度与工程 20 · P2 衰减与联合概率 13 · P3 选择器与 V6 8 · P4 专项 22 · P5 发布 17（链式校验 1、单资产漂移拒绝 16）· 合计 80/80 |
+| P5 联合回归 | Prediction v3.3 80 + Knowledge v4.2 发布 12 + Agent V6 发布 60 + Phase E 完整性 6 · **158 passed, 1 warning in 74.53s (0:01:14)** · 0 失败、0 跳过 · joblib 未取得物理核数，使用逻辑核数 |
+| Phase E `--verify-only` | 主线 active 715、diagnostic 170、agent_v4 28、client_checksums 751 · Phase E 376（输入 340、代码 18、输出 18）· 两处 `drift=[]` · Phase E SHA-256 `a67e4c96e85dbdf4a5754db91d3e1f30ccffea7d7d4ff16f8eea588d4fa5f95c` |
+| 上游与归档核验 | knowledge_v4_1 241 · prediction_v3_1 281 · decision_v3 468 · ui_audit_v3 25 · F0 共 9 份清单 830 项 · unexposed 74 |
+
+#### 复现命令
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/prediction_v3_3/run_prediction_v3_3.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/prediction_v3_3 tests/knowledge_v4_2/test_v4_2_release.py tests/agent_v6/test_v6_release.py tests/thesis_evaluation_v3/test_release_integrity.py -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning
+```
+
+#### P4 联合回归命令
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/prediction_v3_3 tests/agent_v6/test_v6_release.py tests/agent_v6/test_five_year_planning_integration.py tests/agent_v6/test_supplemental_tables.py -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning
+```

@@ -1,0 +1,21 @@
+seed: 42
+locked_origin: 2024
+operational_origin: 2025
+regime: exploratory_post_unsealing
+# Only same-year, structure-gated longitudinal and lateral neighbourhoods.
+# No historical donor summaries or archived forecasts enter the design matrix.
+k2: [K2A, K2B]
+calibration:
+  logit_penalty: 10.0
+  mode_strength: 50.0
+  route_strength: 50.0
+  probability_floor: 1.0e-8
+cqr:
+  alpha: 0.20
+  gamma: 0.7
+  rho_mode: 0.7
+  bandwidth_condition: 3.0
+  bandwidth_risk: 0.8
+  # Multipliers by historical expected-drop tertile, before observing outcomes.
+  bandwidth_multipliers: [0.8, 1.0, 1.5]
+bootstrap_resamples: 2000

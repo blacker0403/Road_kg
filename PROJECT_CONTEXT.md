@@ -1,5 +1,15 @@
 # 项目接续
 
+## 当前状态速览（2026-12-25 · Prediction v3.3）
+
+| [P1–P5 验收](docs/progress.md#prediction-v3-3) · [技术索引](docs/prediction_v3_3_architecture_index.md) | 当前版本 |
+|---|---|
+| [链式主线锁](configs/thesis_evaluation_v3/mainline_prediction_v3_3_sha256.json) | K4.2 → Prediction v3.3 · 715 项 · SHA-256 `f6bd9f4c6a34a64ac1d68c9311a63d88becab8e59f352921e1e6506093a59b6a` |
+| [运营快照与清单](results/research/prediction_v3_3/manifest.json) | 2025 起报 · 年度 14,090 单元，完整 8,634、仅 PCI 5,456 · 五年 352,250 行 · `registered_mainline_release=true` |
+| [V6 选择器](results/research/prediction_v3_3/model_selection_matrix.json) | 默认 `v3_1`，显式 `v3_3` · 1 年观测预警 · 2–5 年路龄修正 S · 交通荷载及 IPCW 压力测试使用机理模型 |
+| 验收边界 | 2025 标签仅作解封后探索性评价 · JTG 5210-2018 表 4.0.2 注 1 待审核 · 8 项审查修复 · 联合概率子集违规 0 |
+| P5 复验 | Phase E 主线与发布清单 `drift=[]` · 9 份 F0 清单 830 项 · 联合回归 158 通过、0 失败、1 条 joblib 警告 |
+
 ## 当前状态速览（2026-12-25 · Knowledge v4.2）
 
 **Knowledge v4.2（数据底座层 A–F 全量升级、独立审校 16 项 P1/P2 修复、MPS 九组检索与链式主线封存）已完成验收。** [技术索引](docs/knowledge_v4_2_architecture_index.md) · [验收记录](docs/progress.md#knowledge-v4-2) · [技术数表](results/research/knowledge_v4_2/knowledge_v4_2_report.md)。严格遵循行业强制性规范（16/16 条文逐字核验零失配，`research_prior_or_scenario` 严禁覆写 JTG 强制条款）、反防御性分层建模及零论文正文约束：① **规范语料三层分级与隔离（`normative_corpus.py`）**：`3,298` 条 = `2,816` `approved_normative` + `275` `verbatim_verified_pending_human_signoff`（保留 `JTG 5210-2018` 256 与 `JTG/T 5521-2019` 19 原待审状态）+ `207` `quarantined`（含完整保留 `GD-APPENDIX-A-COST` 9 待审 + 1 冲突与 `JTG 5211-2024` 141 冲突）；写入前解析符号链接/硬链接拦截受控目录；② **语义视图、分层筛查与公理（`holistic_view.py`、`mechanism_screening.py`）**：14,090 H2 单元统一写入 `has_alligator_crack`/`has_non_patch_distress`；桥隧相交未知保留待核；未完成双点取芯保留 L2 待核（仅明确不合格触发 `NEG`）；参考表 `JTG 5421-2018` 表 5.6.2 改为 `advisory_soft`；§5.5.3 预处理（非修补病害，2,640 对）与 §A.2.7 龟裂双点取芯分离；统计分列触发/非否决仍待核（桥梁荷载 `1,008/720`、双点取芯 `225/165`、隧道净空 `48/48`）；4 项证据公理全部 `0` 违规；③ **清洁留出与 MPS 检索（`empirical_voi.py`、`corpus_retrieval_eval.py`、`agent_v6/{knowledge_index,transport,verifiers}.py`）**：2025 H2 PSSI 留出剔除 70 条广云 `quality_blocked` 记录得 `n=1,203`；默认 `v4_1`（2,468）不变，显式 `v4_2` 支持 `include_verbatim_verified_pending` 与带连字符公式/分表精确匹配及回执/校验兼容；Apple Silicon MPS `torch.float16` 零回退 9 组 `Exp-K3b`（4 隔离探针零泄漏）`Recall@10` 依次为 `v4_1` `0.125` → `v4_2_approved`（2,816）`0.375` → `v4_2`（3,091）`1.000`（重排 `R@1=0.9167`、`MRR@10=0.9583`、`nDCG@3=0.9692`）；④ **独立盲评与链式封存（`blind_review_v4_2.py`、`mainline_knowledge_v4_2_sha256.json`）**：新母版 `blind_pack_v4_2_r1/` 将公开抽样种子 42 与 CSPRNG A/B 置换解耦并校验 `sealed_key_sha256`（`0600` 密钥、36 对 / 216 空白格，待独立道路工程师评阅；旧 `blind_pack_v4_2/` 与 `thesis_evaluation_v3/blind_pack/` 保持原封）；链式登记 `configs/thesis_evaluation_v3/mainline_knowledge_v4_2_sha256.json`（SHA-256 `6cf5662646f8b1ca9ccaa5442474ea1ce715d484e81492dc4f3d82e90b6a7db3`，693 项活跃文件，仅增 26 项与改 3 个 `agent_v6` 文件），联合回归 **357 passed**（`-W error::FutureWarning`），Phase E `--verify-only` 全部 **`drift=[]`**。

@@ -14,6 +14,7 @@ import re
 import sqlite3
 from statistics import fmean
 from tempfile import TemporaryDirectory
+from typing import Literal
 
 import duckdb
 from openpyxl import load_workbook
@@ -31,6 +32,7 @@ from .guardrails import untrusted_source
 from .schemas import ProjectParametersSummary, SupplementalTablesSummary, canonical_treatment_ids
 
 _LOCATION = ("route", "section", "direction", "lane", "start_m", "end_m")
+_SERIES_KEY = ("segment_id", *_LOCATION, "score_version")
 _FIELDS = {"PCI": "pci_standard_t", **{k: k.lower() + "_t" for k in ("PQI", "RQI", "RDI", "SRI", "PBI", "PWI")},
            "PSSI": "pssi"}
 _STATES = {"not_tested": "missing_not_tested", "non_asphalt": "non_asphalt_excluded",
@@ -220,14 +222,19 @@ def _groups(rows, keys):
     return groups
 
 
-def _series(rows, origin):
+def _series_groups(rows, origin):
     """Never mix score versions, lanes or multiple surveys of ambiguous annual order."""
-    for group in _groups(rows, ["segment_id", *_LOCATION, "score_version"]).values():
+    for identity, group in _groups(rows, _SERIES_KEY).items():
         eligible = [r for r in group if r["year"] <= origin and (r.get("available_year") or origin) <= origin
                     and not r.get("quality_blocked")]
         years = _groups(eligible, ["year"])
         usable = {year: items[0] for (year,), items in years.items()
                   if len(items) == 1 and items[0]["value"] is not None}
+        yield identity, group, eligible, years, usable
+
+
+def _series(rows, origin):
+    for _, group, eligible, years, usable in _series_groups(rows, origin):
         base = usable.get(origin)
         losses = [max(0., usable[y-1]["value"] - row["value"]) for y, row in usable.items() if y-1 in usable]
         last = max(eligible or group, key=lambda r: r["year"])
@@ -246,7 +253,10 @@ def _series(rows, origin):
 class DomainAdapter:
     def __init__(self, backend, source, project_id: str, data_version: str | None = None, *, mount: RoadMount | None = None,
                  duckdb_path=None, dense_provider=None, reranker_provider=None, standards=None, exclude_route_id=None,
-                 exclude_spatial_block_id=None):
+                 exclude_spatial_block_id=None, forecast_version: Literal["v3_1", "v3_3"] = "v3_1"):
+        if forecast_version not in ("v3_1", "v3_3"):
+            raise ValueError("未知预测版本")
+        self.forecast_version = forecast_version
         self.mount = mount
         self.duckdb_path, self.standards = duckdb_path, standards
         self.dense_provider, self.reranker_provider = dense_provider, reranker_provider
@@ -333,7 +343,7 @@ class DomainAdapter:
         mapped = {key: set(mapping.values()) for key, mapping in supplemental_tables.source_mappings(sources).items()}
         return frame, mapped, missing
 
-    def _records(self, scope, *, trace=False):
+    def _records(self, scope, *, trace=False, with_age=False):
         metric = scope.get("metric", "PCI")
         if self.store:
             candidates = _target_details(self.data["facts"], metric, scope.get("as_of_year"))
@@ -373,6 +383,8 @@ class DomainAdapter:
                        metric=metric, value=value, state=_state(state, value), fact_id=fid, row_key=fid,
                        source_row=r.get("source_row"), source_id=r.get("source_record_id"))
             row["pavement_type"] = r.get("pavement_type")
+            if with_age:
+                row["service_age_years"] = r.get("service_age_years")
             if trace and self.project_id != ROAD:
                 row.update({k: r.get(k) for k in ("source_file", "source_sheet", "source_locator")})
             if self.project_id == ROAD:
@@ -440,21 +452,27 @@ class DomainAdapter:
             rows = self._records(scope)
             result = self._inventory(rows, scope) if tool_name == "inspect_project_inventory" else _query(rows, args)
         else:
+            v33 = (tool_name == "run_performance_forecast" and self.forecast_version == "v3_3"
+                   and self.manager is not None)
+            metric = scope.get("metric", "PCI")
+            if v33 and metric not in {"PCI", "RQI", "RDI", "SRI", "PQI"}:
+                raise ValueError("v3.3 仅支持 PCI、RQI、RDI、SRI、PQI")
             if (tool_name in {"assess_planning_readiness", "run_performance_forecast"}
-                    and scope.get("metric", "PCI") != "PCI"):
+                    and not v33 and metric != "PCI"):
                 raise ValueError("当前预测与规划就绪评估只支持标准 PCI")
             # A one-year request is a valid historical forecast origin when the
             # caller supplied ``year``.  It is never allowed to leak a future
             # observation into the feature window.
             origin = scope.get("as_of_year", scope.get("year", self.latest_year))
-            rows, cement = self._analysis_rows(scope, origin)
+            rows, cement = self._analysis_rows(scope, origin, forecast_metric=metric if v33 else None)
             series = list(_series(rows, origin))
             if tool_name in {"screen_treatments_and_voi", "generate_maintenance_plan"}:
                 series = [s for s in series if s[2] != "quality_blocked_excluded"]
             if tool_name == "assess_planning_readiness":
                 result = self._readiness(series, args, origin)
             elif tool_name == "run_performance_forecast":
-                result = self._forecast(series, args, origin, progress=progress)
+                result = self._forecast(series, args, origin, progress=progress, metric=metric,
+                                        history=rows if v33 else None)
             elif tool_name == "screen_treatments_and_voi":
                 result = self._screen(series, args, origin, progress=progress)
             elif tool_name == "generate_maintenance_plan":
@@ -560,13 +578,44 @@ class DomainAdapter:
     def supports_decay_model(self):
         return bool(self.manager and self.project_id != ROAD)
 
-    def _forecast(self, series, args, origin, *, progress=None):
+    def _v33_curves(self, history, metric, origin, horizon, args):
+        from ..prediction_v3_3.model_selector import MECHANISTIC, operational_forecast, regional_forecast, select_model
+
+        request = dict(metric=metric, origin=origin, horizon_years=horizon)
+        decay = args.get("decay_model")
+        if self.project_id == ROAD:
+            if self.mount or mounted_database().resolve() != MOUNT["database"].resolve():
+                raise ValueError("v3.3 运营快照仅绑定内置路网")
+            if decay:
+                raise ValueError("内置路网不适用地区衰减模型")
+            growth = args.get("traffic_growth", "baseline")
+            selection = select_model(horizon, traffic_growth=growth, stress_test=args.get("stress_test", False),
+                                     ipcw=args.get("ipcw", False))
+            curves = operational_forecast(selection, **request, traffic_growth=growth)
+            if selection["selected_model"] == MECHANISTIC:
+                selection["traffic_growth"] = growth
+            return selection, curves
+        selection, curves = regional_forecast(history, **request, by_identity=True,
+                                              prefer_exponential=decay == "exponential")
+        aliases = {"markov": "regional_markov", "modified_s": "appendix_c_modified_s_age",
+                   "exponential": "appendix_c_exponential"}
+        if decay == "modified_s" and selection["selected_model"] != aliases[decay]:
+            selection["requested_decay_model"] = decay
+        elif decay and aliases.get(decay) != selection["selected_model"]:
+            raise ValueError("当前地区资料不支持指定模型，请省略 decay_model 使用数据分层选择")
+        return selection, curves
+
+    def _forecast(self, series, args, origin, *, progress=None, metric="PCI", history=None):
         horizon = args.get("horizon_years", 5)
         curves, model, issues = {}, "same_site_mean_annual_loss", []
         traffic_scenarios = False
         if self.store and args.get("decay_model"):
             raise ValueError("S03 仅支持同址相邻年衰减基线，请省略地区模型参数")
-        if self.manager and any(not reason for _, _, reason in series):
+        selection = {}
+        if history is not None:
+            selection, curves = self._v33_curves(history, metric, origin, horizon, args)
+            model = selection["selected_model"]
+        elif self.manager and any(not reason for _, _, reason in series):
             curves, model, traffic_scenarios = self._workspace_curves(origin, horizon, args)
         rows = []
         for r, losses, reason in _with_progress(series, progress):
@@ -580,17 +629,21 @@ class DomainAdapter:
                 else:
                     reason = "no_adjacent_pair"
             elif not reason:
-                yearly = curves.get(r["segment_id"], [])
+                key = (tuple(r[k] for k in _SERIES_KEY) if selection and self.project_id != ROAD
+                       else r["segment_id"])
+                yearly = curves.get(key, [])
                 if len(yearly) != horizon:
                     reason = "no_model_support"
-            rows.append(dict(**_locator(r), as_of_year=origin, baseline_pci=r["value"] if reason in
-                             (None, "no_adjacent_pair", "no_model_support") else None,
-                             adjacent_pairs=len(losses), yearly=yearly, reason=reason,
+            row = dict(**_locator(r), as_of_year=origin)
+            row["baseline_" + metric.lower()] = r["value"] if reason in (None, "no_adjacent_pair", "no_model_support") else None
+            if selection:
+                row["advisory_only"] = True
+            rows.append(dict(**row, adjacent_pairs=len(losses), yearly=yearly, reason=reason,
                              knowledge_kind="model_prediction"))
         valid = sum(len(r["yearly"]) for r in rows)
         reasons = Counter(r["reason"] for r in rows if r["reason"])
         for code, count in reasons.items():
-            label = {"missing_baseline": "缺基期标准 PCI", "ambiguous_baseline": "同年多次检测待核",
+            label = {"missing_baseline": "缺基期标准 " + metric, "ambiguous_baseline": "同年多次检测待核",
                      "quality_blocked_excluded": "基期观测被 H1 质量隔离",
                      "not_available_at_origin": "资料尚未可用", "no_model_support": "模型缺少可用支持",
                      "no_adjacent_pair": "无同址相邻年配对"}[code]
@@ -599,9 +652,19 @@ class DomainAdapter:
                        forecastable_segments=sum(len(r["yearly"]) == horizon for r in rows),
                        missing_baseline_segments=reasons["missing_baseline"], valid_values=valid,
                        availability="按检测年截断，资料实际可用时间未知时不假设当年已知")
-        if self.manager and self.project_id != ROAD:
+        if selection:
+            metrics.update(selection, metric=metric, advisory_only=True)
+            if selection.get("requested_decay_model"):
+                metrics["decay_model"] = None
+            risks = [p["joint_any_exceed_prob"] for row in rows for p in row["yearly"]
+                     if p.get("joint_any_exceed_prob") is not None]
+            if risks:
+                metrics.update(joint_any_exceed_prob=fmean(risks), joint_risk_segments=len(risks))
+        elif self.manager and self.project_id != ROAD:
             metrics["traffic_scenarios"] = traffic_scenarios
-        return DomainResult(rows, metrics, "partial" if reasons else "complete", "model_prediction", issues)
+        partial = reasons or selection.get("data_status") in ("insufficient_local_pairs", "stratified") or (
+            "requested_decay_model" in selection)
+        return DomainResult(rows, metrics, "partial" if partial else "complete", "model_prediction", issues)
 
     def _workspace_curves(self, origin, horizon, args):
         from ..agent_v5.regional_forecast import _fit_lock, _project_paths
@@ -908,10 +971,10 @@ class DomainAdapter:
         return DomainResult(rows, metrics, "partial" if any(r["L2"] != "verified" for r in rows) else "complete",
                             "rule_inference")
 
-    def _analysis_rows(self, scope, origin):
-        history = {**scope, "as_of_year": origin, "metric": "PCI"}
+    def _analysis_rows(self, scope, origin, *, forecast_metric=None):
+        history = {**scope, "as_of_year": origin, "metric": forecast_metric or "PCI"}
         history.pop("year", None)
-        history_rows = self._records(history)
+        history_rows = self._records(history, with_age=forecast_metric is not None and self.project_id != ROAD)
         cement = {r["segment_id"] for r in history_rows
                   if r["year"] == origin and r.get("pavement_type") == "cement"}
         rows = [r for r in history_rows if r["segment_id"] not in cement and r["state"] != "non_asphalt_excluded"]

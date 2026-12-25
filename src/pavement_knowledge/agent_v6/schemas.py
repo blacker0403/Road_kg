@@ -286,6 +286,55 @@ class AnnualProjection(Strict):
     pci_max: float | None = None
 
 
+_Score = Annotated[float, Field(ge=0, le=100)]
+_Probability = Annotated[float, Field(ge=0, le=1)]
+REDACTED_YEAR = {"redacted": "regional_persistence"}
+
+
+class AnnualProjectionV33(Strict):
+    """One predicted metric per item. A confidence or sensitivity band belongs to that metric."""
+    year: int
+    pci: _Score | None = None
+    rqi: _Score | None = None
+    rdi: _Score | None = None
+    sri: _Score | None = None
+    pqi: _Score | None = None
+    pci_min: _Score | None = None
+    pci_max: _Score | None = None
+    pci_q50: _Score | None = None
+    rqi_min: _Score | None = None
+    rqi_max: _Score | None = None
+    rqi_q50: _Score | None = None
+    rdi_min: _Score | None = None
+    rdi_max: _Score | None = None
+    rdi_q50: _Score | None = None
+    sri_min: _Score | None = None
+    sri_max: _Score | None = None
+    sri_q50: _Score | None = None
+    pqi_min: _Score | None = None
+    pqi_max: _Score | None = None
+    pqi_q50: _Score | None = None
+    prob_lt_threshold: _Probability | None = None
+    joint_any_exceed_prob: _Probability | None = None
+    selected_model: Literal["annual_v3_3", "appendix_c_modified_s_age", "mechanistic_multi_index_v3_3",
+                            "regional_markov", "appendix_c_exponential"] | None = None
+
+    @model_validator(mode="after")
+    def single_metric(self):
+        fields = self.model_fields_set - {"year", "selected_model", "joint_any_exceed_prob", "prob_lt_threshold"}
+        metrics = fields & {"pci", "rqi", "rdi", "sri", "pqi"}
+        if len(metrics) != 1:
+            raise ValueError("Expected a single forecast metric")
+        metric = metrics.pop()
+        if (getattr(self, metric) is None or any(k.split("_")[0] != metric for k in fields)
+                or (metric != "pci" and "prob_lt_threshold" in self.model_fields_set)):
+            raise ValueError("Inconsistent forecast metric")
+        lo, hi = getattr(self, metric+"_min"), getattr(self, metric+"_max")
+        if (lo is None) != (hi is None) or lo is not None and lo > hi:
+            raise ValueError("Invalid forecast interval")
+        return self
+
+
 class FieldSlice(Strict):
     field: Literal["treatments", "options", "yearly"]
     offset: int = Field(ge=0)
@@ -296,9 +345,10 @@ class FieldSlice(Strict):
     def validate_slice(self):
         if self.offset + len(self.items) > self.total:
             raise ValueError("明细分片越界")
-        if self.field == "yearly":
+        if self.field == "yearly" and not all(item == REDACTED_YEAR for item in self.items):
             for item in self.items:
-                AnnualProjection.model_validate(item)
+                schema = AnnualProjection if item.keys() <= AnnualProjection.model_fields.keys() else AnnualProjectionV33
+                schema.model_validate(item)
         return self
 
 

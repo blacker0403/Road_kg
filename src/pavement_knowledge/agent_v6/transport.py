@@ -19,7 +19,7 @@ from ..agent_v5.orchestration_v5_5.private_qwen import Endpoint, InferenceError,
 from . import plan_summary
 from .guardrails import KNOWLEDGE_TIERS, continue_forecast, horizon_in, requested, view_only
 from .observability import CallUsage
-from .schemas import (TREATMENT_CODE, FieldSlice, ProjectParametersSummary, SupplementalTablesSummary,
+from .schemas import (REDACTED_YEAR, TREATMENT_CODE, FieldSlice, ProjectParametersSummary, SupplementalTablesSummary,
                       ToolReceipt, real_request, split_handoff, split_host_cards)
 
 
@@ -288,6 +288,10 @@ _ISSUES = set("branch_incomplete stale_job_result job_not_deliverable cancelled_
               "projected_units_gap score_units_gap strategy_unavailable planning_gap no_eligible_sections".split())
 
 
+def _redacted_year(value):
+    return value == REDACTED_YEAR
+
+
 def receipt_fields(receipt):
     kind = receipt.artifact_kind
     metrics = _METRICS.get(kind, {})
@@ -299,6 +303,46 @@ def receipt_fields(receipt):
             # role or a prose-valued count invalidates the entire optional summary.
             metrics = {k: v for k, v in metrics.items() if k != "supplemental_tables"}
     preview = _PREVIEW.get(kind, {})
+    if kind == "forecast" and "selected_model" in receipt.metrics:
+        # Only the selector's fixed receipt vocabulary can cross the wire. The verifier
+        # uses this same shape, including the numeric leaves on each yearly path.
+        from ..prediction_v3_3.model_selector import ROUTES
+        selected, metric = (receipt.metrics.get(k) for k in ("selected_model", "metric"))
+        route = ROUTES.get(selected) if isinstance(selected, str) else None
+        if route and metric in ("PCI", "RQI", "RDI", "SRI", "PQI"):
+            def prob(v):
+                return v is None or type(v) in (int, float) and 0 <= v <= 1
+
+            fixed = route.copy()
+            fixed.update(metric=metric, model=selected, data_status="insufficient_local_pairs",
+                         uncertainty="HIGH_UNSEEN_ROUTE_MODE")
+            metrics = metrics | {k: (v,).__contains__ for k, v in fixed.items()} | dict(
+                advisory_only=lambda v: v is True,
+                traffic_growth=("baseline", "low", "medium", "high").__contains__,
+                joint_any_exceed_prob=prob, joint_risk_segments=plan_summary.number)
+            if selected in ("annual_v3_3", "appendix_c_modified_s_age", "mechanistic_multi_index_v3_3"):
+                metrics.update(forecast_snapshot_sha256=lambda v: isinstance(v, str) and bool(re.fullmatch("[0-9a-f]{64}", v)),
+                               forecast_release_version=lambda v: v == "v3_3")
+            if selected == "regional_stratified":
+                metrics["data_status"] = lambda v: v == "stratified"
+            metrics["requested_decay_model"] = lambda v: v == "modified_s"
+            metrics["model_coverage_counts"] = {
+                k: lambda v: type(v) is int and v >= 0 for k in
+                ("appendix_c_modified_s_age", "regional_markov", "appendix_c_exponential", "regional_persistence")}
+            point = {metric.lower() + suffix: plan_summary.number for suffix in ("", "_min", "_max", "_q50")}
+            point.update(year=plan_summary.number, joint_any_exceed_prob=prob,
+                         selected_model=lambda v: isinstance(v, str) and v in ROUTES
+                         and v not in ("regional_persistence", "prediction_v3_2"))
+            if metric == "PCI":
+                point["prob_lt_threshold"] = prob
+            preview = preview | dict(yearly=(point,), advisory_only=lambda v: v is True,
+                                     field_slice=preview["field_slice"] | dict(items=(point,)))
+    if kind == "forecast" and (receipt.metrics.get("selected_model") == "regional_persistence"
+                               or receipt.metrics.get("model") == "regional_persistence"
+                               or receipt.metrics.get("data_status") == "insufficient_local_pairs"):
+        # Preserve the pagination offsets, never the repeated measurements.
+        preview = preview | dict(yearly=(_redacted_year,),
+                                 field_slice=preview["field_slice"] | dict(items=(_redacted_year,)))
     if (kind == "measured_query" and not receipt.metrics.get("group_by")) or (
             kind is None and receipt.tool_name != "load_skill"):
         preview = {}
@@ -306,6 +350,8 @@ def receipt_fields(receipt):
 
 
 def _project(value, fields):
+    if fields is _redacted_year:
+        return REDACTED_YEAR.copy()
     if callable(fields):
         return value if fields(value) else None
     if fields is _GRADE_VALUE:
