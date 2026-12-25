@@ -1,4 +1,4 @@
-import { artifactLabels, panelLabels, renderPanel, selectedTurn, sourceLabel, turnArtifacts } from "./artifact_views.js";
+import { artifactLabels, panelLabels, renderPanel, renderResearchSummary, selectedTurn, sourceLabel, turnArtifacts } from "./artifact_views.js";
 import { renderMarkdown } from "./markdown.js";
 import { openImportDialog, openManageDialog, openMaterialsDialog, openParametersDialog, openTablesDialog, request, setHostToken } from "./project_dialogs.js";
 
@@ -74,7 +74,7 @@ function report(error) {
 
 function setBusy(busy) {
   state.busy = busy;
-  const controls = "#new-session, #history-new, #mode-select, #project-select, #session-select, " +
+  const controls = "#new-session, #history-new, #mode-select, #project-select, #session-select, #stack-profile, " +
     "#manage-project, #import-project, #project-parameters, #project-materials, #project-tables";
   for (const control of document.querySelectorAll(controls)) control.disabled = busy;
   const readOnly = Boolean(state.snapshot?.read_only);
@@ -185,10 +185,15 @@ async function loadProjects(preferredId = state.projectId, fresh = false) {
 function sessionOptions() {
   const select = $("#session-select");
   const options = state.sessions.map((s) => new Option(
-    `${s.title} · ${s.mode === "offline" ? "离线" : "Qwen4"}`, s.session_id));
+    `${s.title} · ${s.mode === "offline" ? "离线" : "Qwen4"} · ${s.stack_profile === "research_v4" ? "V4" : "V3"}`, s.session_id));
   if (!state.sessionId) options.unshift(new Option("新会话", ""));
   select.replaceChildren(...options);
   select.value = state.sessionId || "";
+}
+
+function showStack(profile = "legacy") {
+  $("#stack-profile").value = profile;
+  $("#research-summary").hidden = profile !== "research_v4";
 }
 
 export function automaticSession(sessions, defaultMode) {
@@ -205,15 +210,19 @@ async function loadSessions({ fresh = false } = {}) {
   }
   sessionOptions();
   if (state.sessionId) await loadSnapshot();
-  else clearConversation();
+  else {
+    showStack(state.health.stack_profile);
+    clearConversation();
+  }
 }
 
 async function createSession(mode = $("#mode-select").value) {
-  const session = await api("/sessions", { project_id: state.projectId, mode });
+  const session = await api("/sessions", { project_id: state.projectId, mode, stack_profile: $("#stack-profile").value });
   clearConversation();
   state.sessionId = session.session_id;
   state.sessions.unshift(session);
   $("#mode-select").value = session.mode;
+  showStack(session.stack_profile);
   sessionOptions();
   if (narrow.matches) toggleSidebar(false);
   updateStatus();
@@ -241,6 +250,7 @@ function applySnapshot(snapshot, { preserve = false, polling = false } = {}) {
   setBusy(state.busy);
   if (!state.chatInFlight) showRunningDelegations(snapshot.subagents);
   $("#mode-select").value = state.snapshot.session.mode;
+  showStack(state.snapshot.session.stack_profile);
   updateStatus();
   if (!chosen) {
     renderFeed();
@@ -650,6 +660,21 @@ function setupEvents() {
   });
   $("#new-session").addEventListener("click", newSession);
   $("#history-new").addEventListener("click", newSession);
+  $("#stack-profile").addEventListener("change", () => exclusive(async () => {
+    const previous = state.sessions.find((s) => s.session_id === state.sessionId);
+    try {
+      await createSession();
+    } catch (error) {
+      showStack(previous?.stack_profile);
+      throw error;
+    }
+  }));
+  $("#research-close").addEventListener("click", () => $("#research-dialog").close());
+  $("#research-summary").addEventListener("click", () => exclusive(async () => {
+    const summary = await api("/research_stack/summary");
+    renderResearchSummary($("#research-content"), summary);
+    $("#research-dialog").showModal();
+  }));
   $("#mode-select").addEventListener("change", (e) => exclusive(async () => {
     try {
       await createSession(e.target.value);

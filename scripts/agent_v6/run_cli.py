@@ -12,7 +12,6 @@ from pathlib import Path
 
 from pavement_knowledge.agent_v6.artifact_store import state_path
 from pavement_knowledge.agent_v6.async_jobs import AsyncJobManager
-from pavement_knowledge.agent_v6.domain_adapter import DomainAdapter
 from pavement_knowledge.agent_v6.hitl_queue import HitlQueue
 from pavement_knowledge.agent_v6.feature_flags import FeatureFlags
 from pavement_knowledge.agent_v6.loop import AgentV6Runtime
@@ -20,6 +19,7 @@ from pavement_knowledge.agent_v6.project_memory import ProjectMemoryStore
 from pavement_knowledge.agent_v6.session_store import verify_trace
 from pavement_knowledge.agent_v6.transport import IntranetQwenTransport, OfflineMockTransport
 from pavement_knowledge.agent_v6.subagents import SubagentManager
+from pavement_knowledge.agent_v6_4.stack_unification import STACK_PROFILES, get_stack_profile
 
 
 def _inputs(path):
@@ -102,6 +102,7 @@ def main(argv=None):
     parser.add_argument("--backend", choices=("s03", "workspace"), required=True)
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--data-version")
+    parser.add_argument("--stack-profile", choices=tuple(STACK_PROFILES), default="legacy")
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, help="S03 原目录或 V5 projects_root，缺省沿用各工具默认目录")
     parser.add_argument("--session-id", default=None)
@@ -159,7 +160,10 @@ def main(argv=None):
     source = args.source_dir
     if args.backend == "s03" and source is None:
         source = Path.home() / "Library/Application Support/RoadAgent/S03"
-    adapter = DomainAdapter(args.backend, source, args.project_id, args.data_version)
+    profile = get_stack_profile(args.stack_profile)
+    if args.backend == "s03" and profile.name == "research_v4":
+        parser.error("research_v4 不支持 S03，请使用 --stack-profile legacy 或 --backend workspace")
+    adapter = profile.build_adapter(args.backend, source, args.project_id, args.data_version)
     adapter.check_output(args.state_dir)
     if args.jobs_list or args.job_cancel:
         with AsyncJobManager(args.state_dir, adapter, session_id=session_id) as jobs:
@@ -220,7 +224,8 @@ def main(argv=None):
     transport = (OfflineMockTransport(flags=flags) if args.mode == "offline" else
                  IntranetQwenTransport(args.state_dir, session_id=session_id, max_calls=args.max_calls,
                                        surge=args.surge, flags=flags))
-    runtime = AgentV6Runtime(adapter, args.state_dir, transport, session_id=session_id, flags=flags)
+    runtime = AgentV6Runtime(adapter, args.state_dir, transport, session_id=session_id, flags=flags,
+                             stack_profile=args.stack_profile)
     try:
         for entry in batch["turns"] if batch is not None else _interactive():
             item = {"text": entry} if isinstance(entry, str) else entry

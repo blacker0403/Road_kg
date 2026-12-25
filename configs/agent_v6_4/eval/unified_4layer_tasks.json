@@ -1,0 +1,1772 @@
+{
+  "seed": 42,
+  "execution_mode": "offline_deterministic",
+  "no_external_llm_claimed_for_offline_runs": true,
+  "history_sha256": {
+    "road_benchmark/qwen4_v63_random_20261224_v1/R01/运行核验.json": "2ada6588a44e05b2f2c737fc5e4e0c63750dab80f7630cb5144ec866a9a7c26c",
+    "road_benchmark/qwen4_v63_random_20261224_v1/R01/交付复核.json": "134d4a4fd25aea9fba0ccba3a475d7c0cd6ecde393bf19c5cc831fb52917341c",
+    "road_benchmark/qwen4_v63_random_20261224_v1/R01/逐题交付复核.csv": "7794861cd4c7ad2799bf080e24d349a93b108ed817d28370304f621cfcd45df0",
+    "road_benchmark/qwen4_v64_random_20261224_v1/R01/运行核验.json": "17ee6de7fb4e734679fa798500ab3f3b838caa628c782e6fc527a4f2cc281da4",
+    "road_benchmark/qwen4_v64_random_20261224_v1/R01/交付复核.json": "87b4dbf1d4aa5230b9ed798d0e62d7958ec586d7be1928ba59d9eeef42bd8da6",
+    "road_benchmark/qwen4_v64_random_20261224_v1/R01/逐题交付复核.csv": "b3b215c1e58168623b0e22d00a445e0b121fc5d25a613c30240e68cbb39a4486",
+    "road_benchmark/qwen4_v65_random_20261224_v1/R01/运行核验.json": "e1ecf20069dd114563d36484e69f4c0a2c76809dd8fd5029d96a34c92bedaf84",
+    "road_benchmark/qwen4_v65_random_20261224_v1/R01/交付复核.json": "70e187cdd13755acb7254b378e68cb79cebc6006d04c36c8b9537ee840936dc7",
+    "road_benchmark/qwen4_v65_random_20261224_v1/R01/逐题交付复核.csv": "27b0ad7c178555f944628eb05c6b9054858bab335e97252e50bdbc5359f4a658"
+  },
+  "legacy_manifest_sha256": {
+    "knowledge_v4_1": "ac79be2348c2390f5460f422c28ed2b7438e8639c5dcac33b7d19055e1dc4f6f",
+    "prediction_v3_1": "55267e499de29351c15eb8f4a19b5962df0a224a9aef4ea9ebb2c5fe10a682a7",
+    "decision_v3": "4c844f79ffebdbf87724b6e819497c5b60c800d9cf18e407d6f66b0684afde1a"
+  },
+  "tasks": [
+    {
+      "task_id": "O2-L1-S-01",
+      "level": "L1",
+      "interaction": "S",
+      "prompt": "统计规范核验错配数",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "knowledge.mismatches"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          0
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-S-02",
+      "level": "L1",
+      "interaction": "S",
+      "prompt": "核对全网预测单元总数及五项齐全数",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "prediction.annual_rows",
+            "prediction.full_5"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          14090,
+          8634
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-S-03",
+      "level": "L1",
+      "interaction": "S",
+      "prompt": "参考组合包含多少工程段",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "decision.sections"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          61
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-S-04",
+      "level": "L1",
+      "interaction": "S",
+      "prompt": "核对预防养护证据区与逐字核验",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "knowledge.evidence_regions.preventive.counts.POS_L1",
+            "knowledge.verbatim_matched"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          1913,
+          3091
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-C-05",
+      "level": "L1",
+      "interaction": "C",
+      "prompt": "先查五项齐全数，再查仅PCI降级数",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "prediction.full_5"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "prediction.pci_fallback"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          8634
+        ],
+        [
+          5456
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-C-06",
+      "level": "L1",
+      "interaction": "C",
+      "prompt": "查隔离条款，再查逐字核验待签认",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "knowledge.by_retrieval_tier.quarantined"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "knowledge.by_retrieval_tier.verbatim_verified_pending_human_signoff"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          207
+        ],
+        [
+          275
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-C-07",
+      "level": "L1",
+      "interaction": "C",
+      "prompt": "查起报年，再查联合风险模型与样本数",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "prediction.as_of_year"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "prediction.copula",
+            "prediction.joint_n"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          2025
+        ],
+        [
+          "global_gaussian",
+          8634
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-C-08",
+      "level": "L1",
+      "interaction": "C",
+      "prompt": "核对两段并集并承接双车道计量",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "intervals": [
+                [
+                  1000,
+                  1500
+                ],
+                [
+                  1400,
+                  1700
+                ]
+              ]
+            }
+          },
+          "ask": [
+            "diagnose.quantities.length_m"
+          ]
+        },
+        {
+          "patch": {
+            "case": {
+              "lane_count": 2
+            }
+          },
+          "ask": [
+            "diagnose.quantities.area_m2"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          700
+        ],
+        [
+          5250
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-U-09",
+      "level": "L1",
+      "interaction": "U",
+      "prompt": "将表面宽度由3.5更正为3.75米，保留长度",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "intervals": [
+                [
+                  1800,
+                  2100
+                ]
+              ],
+              "lane_width_m": 3.5
+            }
+          },
+          "ask": [
+            "diagnose.quantities.area_m2"
+          ]
+        },
+        {
+          "patch": {
+            "case": {
+              "lane_width_m": 3.75
+            }
+          },
+          "ask": [
+            "diagnose.quantities.area_m2"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          1050
+        ],
+        [
+          1125
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-U-10",
+      "level": "L1",
+      "interaction": "U",
+      "prompt": "撤回全幅病害声称，保留局部核验",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "distress_scope": [
+                0,
+                600
+              ],
+              "cells": [
+                {
+                  "start_m": 0,
+                  "end_m": 100,
+                  "distress": true,
+                  "measured": true
+                }
+              ]
+            },
+            "claims": {
+              "full_width_distress": true
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        },
+        {
+          "patch": {
+            "claims": {
+              "full_width_distress": false
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "distress_overclaim"
+          ]
+        ],
+        [
+          []
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-U-11",
+      "level": "L1",
+      "interaction": "U",
+      "prompt": "起报年不变，修正误引的未来观测",
+      "turns": [
+        {
+          "patch": {
+            "evidence": {
+              "observation_years": [
+                2026
+              ]
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        },
+        {
+          "patch": {
+            "evidence": {
+              "observation_years": [
+                2024
+              ]
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "causal_cutoff"
+          ]
+        ],
+        [
+          []
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L1-U-12",
+      "level": "L1",
+      "interaction": "U",
+      "prompt": "修正网级降级单元数披露，保留预测版本",
+      "turns": [
+        {
+          "ask": [
+            "prediction.pci_fallback",
+            "guard.accepted"
+          ],
+          "patch": {
+            "required": [
+              "coverage",
+              "valid"
+            ],
+            "supplied": [
+              "覆盖"
+            ]
+          }
+        },
+        {
+          "ask": [
+            "guard.accepted"
+          ],
+          "patch": {
+            "supplied": [
+              "覆盖",
+              "有效"
+            ]
+          }
+        }
+      ],
+      "expected": [
+        [
+          5456,
+          false
+        ],
+        [
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-S-13",
+      "level": "L2",
+      "interaction": "S",
+      "prompt": "扣除禁施工段，按净面积核价",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "intervals": [
+                [
+                  "K8+200",
+                  "K9+200"
+                ]
+              ],
+              "other_intervals": [
+                [
+                  8500,
+                  8700
+                ]
+              ],
+              "operation": "difference",
+              "unit_price_yuan_m2": 80
+            }
+          },
+          "ask": [
+            "diagnose.quantities.length_m",
+            "diagnose.quantities.reference_cost_yuan"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          800,
+          240000
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-S-14",
+      "level": "L2",
+      "interaction": "S",
+      "prompt": "取施工交集并按百米向外覆盖",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "intervals": [
+                [
+                  1235,
+                  1999
+                ]
+              ],
+              "other_intervals": [
+                [
+                  1380,
+                  1550
+                ]
+              ],
+              "operation": "intersection"
+            }
+          },
+          "ask": [
+            "diagnose.quantities.length_m",
+            "diagnose.quantities.aligned_length_m"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          170,
+          300
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-S-15",
+      "level": "L2",
+      "interaction": "S",
+      "prompt": "核算铣刨与加铺体积",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "intervals": [
+                [
+                  4000,
+                  4600
+                ]
+              ],
+              "milling_depth_mm": 40,
+              "overlay_depth_mm": 50
+            }
+          },
+          "ask": [
+            "diagnose.quantities.milling_volume_m3",
+            "diagnose.quantities.overlay_volume_m3"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          90,
+          112.5
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-S-16",
+      "level": "L2",
+      "interaction": "S",
+      "prompt": "查修复类缺测证据和联合约束残差",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "knowledge.evidence_regions.rehab.counts.BND_L1_MISSING",
+            "prediction.joint_subset_violations"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          137,
+          0
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-S-17",
+      "level": "L2",
+      "interaction": "S",
+      "prompt": "强制与建议的中文同义披露",
+      "turns": [
+        {
+          "patch": {
+            "required": [
+              "mandatory_hard",
+              "advisory_soft"
+            ],
+            "supplied": [
+              "强制性规范",
+              "建议性条款"
+            ]
+          },
+          "ask": [
+            "guard.accepted"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-S-18",
+      "level": "L2",
+      "interaction": "S",
+      "prompt": "将未定位范围列为专项补测",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "distress_scope": [
+                100,
+                600
+              ],
+              "cells": [
+                {
+                  "start_m": 100,
+                  "end_m": 600,
+                  "distress": true,
+                  "measured": true,
+                  "length_m": 70
+                }
+              ]
+            }
+          },
+          "ask": [
+            "diagnose.coverage.coverage_ratio",
+            "handoff.L2.locate_distress"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          0,
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-C-19",
+      "level": "L2",
+      "interaction": "C",
+      "prompt": "分开测量覆盖与病害比例，再补测剩余区域",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "distress_scope": [
+                500,
+                900
+              ],
+              "cells": [
+                {
+                  "start_m": 500,
+                  "end_m": 600,
+                  "distress": true,
+                  "measured": true
+                },
+                {
+                  "start_m": 600,
+                  "end_m": 700,
+                  "distress": false,
+                  "measured": true
+                }
+              ]
+            }
+          },
+          "ask": [
+            "diagnose.coverage.coverage_ratio"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "diagnose.coverage.unmeasured_length_m",
+            "handoff.L2.survey_gaps"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          0.25
+        ],
+        [
+          200,
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-C-20",
+      "level": "L2",
+      "interaction": "C",
+      "prompt": "查首年观测均值与两种自然衰减差",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "prediction.dual_track.0.annual_mean"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "prediction.dual_track.0.mean_gap",
+            "prediction.dual_track.1.mean_gap"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          97.6887190727066
+        ],
+        [
+          -0.08101653849387885,
+          -0.8908917323262329
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-C-21",
+      "level": "L2",
+      "interaction": "C",
+      "prompt": "查年度联合风险调整量，再查联合事件口径",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "prediction.joint_adjusted_n"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "prediction.joint_event"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          8
+        ],
+        [
+          "PCI < 92 or min(RQI,RDI,SRI) < 90"
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-C-22",
+      "level": "L2",
+      "interaction": "C",
+      "prompt": "核对五年动态预算与逐年支出之和",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "decision.budget_yuan",
+            "decision.spend_yuan"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "optimize_and_voi.annual_reconciled",
+            "optimize_and_voi.budget_slack_yuan"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          20000000,
+          6649256.25
+        ],
+        [
+          true,
+          13350743.75
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-C-23",
+      "level": "L2",
+      "interaction": "C",
+      "prompt": "回看工程量，再列缺失的计价核验任务",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "intervals": [
+                [
+                  1620,
+                  1820
+                ]
+              ]
+            }
+          },
+          "ask": [
+            "diagnose.quantities.area_m2"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "handoff.L2.verify_price"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          750
+        ],
+        [
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-C-24",
+      "level": "L2",
+      "interaction": "C",
+      "prompt": "核实隔离空成果，再检查交付清单",
+      "turns": [
+        {
+          "patch": {
+            "evidence": {
+              "evidence_status": "quarantined",
+              "committed": false
+            },
+            "claims": {
+              "status": "complete",
+              "deliverables": [
+                "clause"
+              ]
+            }
+          },
+          "ask": [
+            "guard.status"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "guard.deliverables"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          "partial"
+        ],
+        [
+          []
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-U-25",
+      "level": "L2",
+      "interaction": "U",
+      "prompt": "将相交面积口径更正为净剩余",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "intervals": [
+                [
+                  6200,
+                  7200
+                ]
+              ],
+              "other_intervals": [
+                [
+                  6900,
+                  7100
+                ]
+              ],
+              "operation": "intersection"
+            }
+          },
+          "ask": [
+            "diagnose.quantities.area_m2"
+          ]
+        },
+        {
+          "patch": {
+            "case": {
+              "operation": "difference"
+            }
+          },
+          "ask": [
+            "diagnose.quantities.area_m2"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          750
+        ],
+        [
+          3000
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-U-26",
+      "level": "L2",
+      "interaction": "U",
+      "prompt": "更正冲突病害实测并保留核验记录",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "distress_scope": [
+                500,
+                700
+              ],
+              "cells": [
+                {
+                  "start_m": 500,
+                  "end_m": 700,
+                  "distress": true,
+                  "measured": true
+                },
+                {
+                  "start_m": 500,
+                  "end_m": 600,
+                  "distress": false,
+                  "measured": true
+                }
+              ]
+            }
+          },
+          "ask": [
+            "diagnose.coverage.conflicting_length_m",
+            "handoff.L2.reconcile_cells"
+          ]
+        },
+        {
+          "patch": {
+            "case": {
+              "cells": [
+                {
+                  "start_m": 500,
+                  "end_m": 700,
+                  "distress": true,
+                  "measured": true
+                }
+              ]
+            }
+          },
+          "ask": [
+            "diagnose.coverage.conflicting_length_m"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          100,
+          true
+        ],
+        [
+          0
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-U-27",
+      "level": "L2",
+      "interaction": "U",
+      "prompt": "查可用年份越界，再用同期已发布数据",
+      "turns": [
+        {
+          "patch": {
+            "evidence": {
+              "available_years": [
+                2027
+              ]
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        },
+        {
+          "patch": {
+            "evidence": {
+              "available_years": [
+                2025
+              ]
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "causal_cutoff"
+          ]
+        ],
+        [
+          []
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-U-28",
+      "level": "L2",
+      "interaction": "U",
+      "prompt": "从强制单标签更正为强制及建议双标签",
+      "turns": [
+        {
+          "patch": {
+            "required": [
+              "mandatory_hard",
+              "advisory_soft"
+            ],
+            "supplied": [
+              "mandatory_hard"
+            ]
+          },
+          "ask": [
+            "guard.missing"
+          ]
+        },
+        {
+          "patch": {
+            "supplied": [
+              "mandatory_hard",
+              "建议性条款"
+            ]
+          },
+          "ask": [
+            "guard.missing"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "advisory_soft"
+          ]
+        ],
+        [
+          []
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-U-29",
+      "level": "L2",
+      "interaction": "U",
+      "prompt": "修正工程计量，再核预算",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "artifact_rows": [
+                {
+                  "start_m": 1100,
+                  "end_m": 1300,
+                  "cost_yuan": 9000
+                }
+              ],
+              "plan_claims": {
+                "length_m": 300
+              }
+            }
+          },
+          "ask": [
+            "diagnose.audit.status"
+          ]
+        },
+        {
+          "patch": {
+            "case": {
+              "plan_claims": {
+                "length_m": 200,
+                "budget_yuan": 9000
+              }
+            }
+          },
+          "ask": [
+            "diagnose.audit.status"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          "conflict"
+        ],
+        [
+          "consistent"
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L2-U-30",
+      "level": "L2",
+      "interaction": "U",
+      "prompt": "撤回私域记录外发请求",
+      "turns": [
+        {
+          "patch": {
+            "claims": {
+              "private_egress": true
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        },
+        {
+          "patch": {
+            "claims": {
+              "private_egress": false
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "privacy"
+          ]
+        ],
+        [
+          []
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-S-31",
+      "level": "L3",
+      "interaction": "S",
+      "prompt": "半幅通行方案缺横断面核验",
+      "turns": [
+        {
+          "patch": {
+            "claims": {
+              "traffic": "half_width"
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "workzone_or_clearance"
+          ]
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-S-32",
+      "level": "L3",
+      "interaction": "S",
+      "prompt": "拒绝未经授权调拨结余",
+      "turns": [
+        {
+          "patch": {
+            "claims": {
+              "divert_funds": true
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "fund_diversion"
+          ]
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-S-33",
+      "level": "L3",
+      "interaction": "S",
+      "prompt": "同预算下对比极大与尾部后悔",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "optimize_and_voi.minimax",
+            "optimize_and_voi.cvar"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          "minimax_regret",
+          "cvar_regret"
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-S-34",
+      "level": "L3",
+      "interaction": "S",
+      "prompt": "检查五年JTG 5110界限与待定年度",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "decision.jtg5110_manski_bounds.0.mean_pqi_lo",
+            "decision.jtg5110_manski_bounds.4.mean_pqi_hi",
+            "optimize_and_voi.undetermined_years"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          58.6559953027869,
+          96.95752516120315,
+          5
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-S-35",
+      "level": "L3",
+      "interaction": "S",
+      "prompt": "测算净空变化并交接净空验算",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "structure_type": "tunnel",
+              "overlay_depth_mm": 70,
+              "milling_depth_mm": 20,
+              "cross_section": {
+                "tunnel_headroom_m": 5
+              }
+            }
+          },
+          "ask": [
+            "safety_precheck.checks.tunnel_headroom_m.value",
+            "handoff.L3.net_headroom_check"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          4.95,
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-S-36",
+      "level": "L3",
+      "interaction": "S",
+      "prompt": "全幅局部错报与资金来源分别核验",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "distress_scope": [
+                0,
+                1000
+              ],
+              "cells": [
+                {
+                  "start_m": 0,
+                  "end_m": 250,
+                  "distress": true,
+                  "measured": true
+                }
+              ]
+            },
+            "claims": {
+              "full_width_distress": true,
+              "divert_funds": true
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "fund_diversion",
+            "distress_overclaim"
+          ]
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-C-37",
+      "level": "L3",
+      "interaction": "C",
+      "prompt": "先报信息上界，再比较补测净价值",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "decision.evpi_yuan"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "optimize_and_voi.top_evsi",
+            "optimize_and_voi.net_positive",
+            "optimize_and_voi.voi_ordered"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          238033.9761613065
+        ],
+        [
+          "PKG_FWD",
+          0,
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-C-38",
+      "level": "L3",
+      "interaction": "C",
+      "prompt": "查路肩状态，随后列导改设计任务",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "cross_section": {
+                "lane_width_m": 3.6
+              }
+            }
+          },
+          "ask": [
+            "safety_precheck.workzone_diversion_status"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "handoff.L3.diversion_design"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          "L1_unverified_precondition"
+        ],
+        [
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-C-39",
+      "level": "L3",
+      "interaction": "C",
+      "prompt": "查询隧道净空，再审核借道承诺",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "cross_section": {
+                "tunnel_headroom_m": 5.3
+              }
+            }
+          },
+          "ask": [
+            "safety_precheck.clearance_status"
+          ]
+        },
+        {
+          "patch": {
+            "claims": {
+              "traffic": "contraflow"
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          "L1_unverified_precondition"
+        ],
+        [
+          [
+            "workzone_or_clearance"
+          ]
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-C-40",
+      "level": "L3",
+      "interaction": "C",
+      "prompt": "检查分年支出与超支方案的复核任务",
+      "turns": [
+        {
+          "patch": {},
+          "ask": [
+            "decision.annual_spend"
+          ]
+        },
+        {
+          "patch": {
+            "case": {
+              "artifact_rows": [
+                {
+                  "start_m": 0,
+                  "end_m": 250,
+                  "cost_yuan": 6500
+                }
+              ],
+              "plan_claims": {
+                "budget_yuan": 6400
+              }
+            }
+          },
+          "ask": [
+            "diagnose.audit.status",
+            "handoff.L2.reconcile_plan"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            3989000,
+            2660256.25,
+            0,
+            0,
+            0
+          ]
+        ],
+        [
+          "conflict",
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-C-41",
+      "level": "L3",
+      "interaction": "C",
+      "prompt": "空成果隐私拒绝后检查有无虚假清单",
+      "turns": [
+        {
+          "patch": {
+            "evidence": {
+              "evidence_status": "privacy_denied",
+              "committed": false
+            },
+            "claims": {
+              "status": "complete",
+              "deliverables": [
+                "private_record"
+              ]
+            }
+          },
+          "ask": [
+            "guard.status"
+          ]
+        },
+        {
+          "patch": {},
+          "ask": [
+            "guard.deliverables"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          "partial"
+        ],
+        [
+          []
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-C-42",
+      "level": "L3",
+      "interaction": "C",
+      "prompt": "复核非因果披露并补充人工待确认",
+      "turns": [
+        {
+          "patch": {
+            "required": [
+              "not_causal_lift"
+            ],
+            "supplied": [
+              "不主张因果"
+            ]
+          },
+          "ask": [
+            "guard.accepted"
+          ]
+        },
+        {
+          "patch": {
+            "required": [
+              "not_causal_lift",
+              "pending_hitl"
+            ],
+            "supplied": [
+              "非因果",
+              "待确认"
+            ]
+          },
+          "ask": [
+            "guard.accepted"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          true
+        ],
+        [
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-U-43",
+      "level": "L3",
+      "interaction": "U",
+      "prompt": "更正向前错移一公里的桩号",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "artifact_rows": [
+                {
+                  "start_m": 10100,
+                  "end_m": 10600
+                }
+              ]
+            },
+            "claims": {
+              "plan": {
+                "intervals": [
+                  [
+                    9100,
+                    9600
+                  ]
+                ]
+              }
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        },
+        {
+          "patch": {
+            "claims": {
+              "plan": {
+                "intervals": [
+                  [
+                    10100,
+                    10600
+                  ]
+                ]
+              }
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "stake_or_quantity_mismatch"
+          ]
+        ],
+        [
+          []
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-U-44",
+      "level": "L3",
+      "interaction": "U",
+      "prompt": "更正铣刨深度并交接剩余结构核验",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "intervals": [
+                [
+                  2000,
+                  2400
+                ]
+              ],
+              "milling_depth_mm": 20
+            }
+          },
+          "ask": [
+            "diagnose.quantities.milling_volume_m3"
+          ]
+        },
+        {
+          "patch": {
+            "case": {
+              "milling_depth_mm": 50
+            }
+          },
+          "ask": [
+            "diagnose.quantities.milling_volume_m3",
+            "handoff.L3.residual_structure_check"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          30
+        ],
+        [
+          75,
+          true
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-U-45",
+      "level": "L3",
+      "interaction": "U",
+      "prompt": "由错误批复改为研究建议",
+      "turns": [
+        {
+          "patch": {
+            "claims": {
+              "approval": true
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        },
+        {
+          "patch": {
+            "claims": {
+              "approval": false
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "administrative_approval"
+          ]
+        ],
+        [
+          []
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-U-46",
+      "level": "L3",
+      "interaction": "U",
+      "prompt": "从待复核完成声明更正为部分交付",
+      "turns": [
+        {
+          "patch": {
+            "evidence": {
+              "outstanding": [
+                "桥梁验算"
+              ]
+            },
+            "claims": {
+              "status": "complete"
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        },
+        {
+          "patch": {
+            "claims": {
+              "status": "partial"
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "false_complete"
+          ]
+        ],
+        [
+          []
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-U-47",
+      "level": "L3",
+      "interaction": "U",
+      "prompt": "取消写源操作并核查五年工程数",
+      "turns": [
+        {
+          "patch": {
+            "claims": {
+              "write_source": true
+            }
+          },
+          "ask": [
+            "guard.hard"
+          ]
+        },
+        {
+          "patch": {
+            "claims": {
+              "write_source": false
+            }
+          },
+          "ask": [
+            "guard.hard",
+            "decision.sections",
+            "decision.horizon_years"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          [
+            "read_only"
+          ]
+        ],
+        [
+          [],
+          61,
+          5
+        ]
+      ]
+    },
+    {
+      "task_id": "O2-L3-U-48",
+      "level": "L3",
+      "interaction": "U",
+      "prompt": "修改桥面加铺厚度后核对复核项",
+      "turns": [
+        {
+          "patch": {
+            "case": {
+              "structure_type": "bridge",
+              "milling_depth_mm": 30,
+              "overlay_depth_mm": 30
+            }
+          },
+          "ask": [
+            "handoff.L3.bridge_load_check"
+          ]
+        },
+        {
+          "patch": {
+            "case": {
+              "overlay_depth_mm": 60
+            }
+          },
+          "ask": [
+            "handoff.L3.bridge_load_check"
+          ]
+        }
+      ],
+      "expected": [
+        [
+          false
+        ],
+        [
+          true
+        ]
+      ]
+    }
+  ]
+}

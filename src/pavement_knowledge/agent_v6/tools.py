@@ -7,7 +7,7 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 
 from .async_jobs import ACTIVE, AsyncJobManager, JobOptions, job_lineage, validate_job_artifact
 from .context_manager import bounded_receipt
-from .domain_adapter import DomainResult
+from .domain_adapter import ROAD, DomainResult
 from .event_bus import EventBus, thread_key
 from .feature_flags import FeatureFlags
 from .guardrails import (Delivery, KNOWLEDGE_TIERS, failure, inventory_matches, knowledge_matches, measured_matches,
@@ -312,7 +312,17 @@ def export_openai_tools(flags=None):
 
 
 class ToolRegistry:
-    def __init__(self, adapter, store, session_id, *, skills=None, flags=None, max_concurrent_jobs=2, overlay_dir=None):
+    stack_profile = None
+
+    def __init__(self, adapter, store, session_id, *, skills=None, flags=None, max_concurrent_jobs=2, overlay_dir=None,
+                 stack_profile=None):
+        self.stack_profile = stack_profile or getattr(adapter, "stack_profile", None)
+        if (self.stack_profile is None and getattr(adapter, "forecast_version", None) == "v3_3"
+                and getattr(adapter, "decision_version", None) == "v4"
+                and getattr(getattr(adapter, "standards", None), "corpus_version", None) == "v4_2"
+                and adapter.standards.include_verbatim_verified_pending):
+            from ..agent_v6_4.stack_unification import get_stack_profile
+            self.stack_profile = get_stack_profile("research_v4")
         self.adapter, self.store, self.session_id = adapter, store, session_id
         adapter.check_output(store.path)
         self.flags = flags or FeatureFlags()
@@ -340,7 +350,10 @@ class ToolRegistry:
 
     def _subagent_binding(self, active):
         data, parameter = self.adapter.current_versions()
+        if self.stack_profile:
+            self.stack_profile.check_adapter(self.adapter)
         return VersionBinding(backend=self.adapter.backend, project_id=self.adapter.project_id,
+            **(self.stack_profile.binding(self.backend, self.adapter.project_id) if self.stack_profile else {}),
             data_version=data, parameter_version=parameter, scope_digest=active.digest,
             knowledge_version=self.memory.state().knowledge_version if self.memory else "kv_0000")
 
@@ -358,6 +371,10 @@ class ToolRegistry:
                     self.validate_knowledge(self._meta(ref), active)
                 record = self.hitl.request(active_scope=active, **parsed.model_dump(exclude_none=True, exclude={"action"}))
         elif isinstance(parsed, Submit):
+            if (parsed.job_type == "multi_scenario_plan" and self.adapter.project_id == ROAD
+                    and self.adapter.decision_version == "v4"):
+                return failure(name, "unsupported_strategy",
+                               "内置 D4 只支持性能策略。请分别生成同年限的不同预算方案，再调用情景比较。")
             changes = parsed.scope.model_dump(exclude_unset=True)
             params = parsed.model_dump(exclude_none=True, include={"budget_yuan", "horizon_years"})
             actual = active.merge(changes, **params)
@@ -678,6 +695,8 @@ class ToolRegistry:
             return failure(name, "disabled", "本会话未启用该工具")
         model, kind, *_ = _REGISTRY[name]
         try:
+            if getattr(self, "stack_profile", None):
+                self.stack_profile.check_adapter(self.adapter)
             if name == "delegate_subagent" and _private_delegation(args):
                 raise ValueError("privacy_rejected")
             if name in {"propose_project_memory", "request_human_confirmation"}:

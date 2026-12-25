@@ -3763,3 +3763,30 @@ a.action-button:active {
 .library-version code {
   flex-basis: 100%;
 }
+
+#stack-profile {
+  width: 100%;
+  font-size: 12px;
+}
+
+#research-dialog {
+  width: min(94vw, 840px);
+}
+
+.research-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.research-block h3 {
+  color: var(--brand-deep);
+  font-size: 16px;
+}
+
+.research-block h4 {
+  margin: 8px 0 0;
+  font-size: 14px;
+}

@@ -163,6 +163,62 @@ function details(title, ...content) {
   return node;
 }
 
+const evidenceRegions = {
+  approved_normative: "已审规范",
+  verbatim_verified_pending_human_signoff: "逐字核验 · 待人工签认",
+  quarantined: "隔离区",
+};
+const trackNames = {
+  annual_v3_3: "年度观测预警",
+  appendix_c_modified_s_age: "路龄修正 S",
+  mechanistic_multi_index_v3_3: "机理多指标",
+};
+const percent = (v) => numeric(v) ? `${fmt(v * 100)}%` : "待核";
+const range = (lo, hi) => `[${fmt(lo)}, ${fmt(hi)}]`;
+
+export function renderResearchSummary(root, summary) {
+  const { knowledge: k, prediction: p, decision: d } = summary;
+  root.replaceChildren(notice("内置路网只读参考方案 · 参考价 · 需工程复核，不构成行政审批。"));
+  const knowledge = el("section", null, "research-block");
+  const regionRows = Object.entries(k.evidence_regions).flatMap(([kind, group]) =>
+    Object.entries(group.counts).map(([region, count]) => ({
+      kind: ({preventive: "预防养护", rehab: "修复养护"})[kind] || kind, region, count, pairs: group.pairs,
+    })));
+  knowledge.append(el("h3", "K4.2 · 规范与工法证据分区"),
+    kpis(Object.entries(evidenceRegions).map(([key, title]) => [title, fmt(k.by_retrieval_tier[key])])),
+    el("p", `共 ${fmt(k.total)} 条，逐字匹配 ${fmt(k.verbatim_matched)} 条，失配 ${fmt(k.mismatches)} 条。隔离区不参与检索。`, "muted"),
+    table(regionRows, [["kind", "筛查类型"], ["region", "证据分区"],
+      [(r) => fmt(r.count), "单元与工法配对数"], [(r) => percent(r.count / r.pairs), "组内占比"]]));
+  const forecast = el("section", null, "research-block");
+  forecast.append(el("h3", "P3.3 · 双轨衰减与 Copula 联合风险"),
+    el("p", "首年 PCI 均值按年度观测预警和未养护自然衰减分别展示，两轨不拼接。"),
+    table(p.dual_track, [["target_year", "年份"], [(r) => trackNames[r.model] || r.model, "自然衰减模型"],
+      [(r) => fmt(r.annual_mean), "观测轨"], [(r) => fmt(r.natural_mean), "自然轨"], [(r) => fmt(r.mean_gap), "自然 − 观测"]]),
+    el("p", `${p.copula} · ${p.joint_event}`, "muted"),
+    el("p", `联合风险覆盖 ${fmt(p.joint_n)} 个单元，${fmt(p.pci_fallback)} 个仅支持 PCI。子集一致性修正 ${fmt(p.joint_adjusted_n)} 个。`));
+  const decision = el("section", null, "research-block");
+  decision.append(el("h3", "D4 · 五年动态 MILP"),
+    kpis([["参考预算", money(d.budget_yuan)], ["计划支出", money(d.spend_yuan)],
+      ["施工段", fmt(d.sections), `${d.solver_status} · gap ${percent(d.mip_gap)}`]]),
+    el("h4", "JTG 5110 · 全网 KPI 的 Manski 界限"),
+    table(d.jtg5110_manski_bounds, [["year", "年份"], [(r) => money(d.annual_spend[r.year - p.as_of_year - 1]), "年度支出"],
+      [(r) => range(r.excellent_pct_lo, r.excellent_pct_hi), "优等率 (%)"],
+      [(r) => range(r.mean_pqi_lo, r.mean_pqi_hi), "平均 PQI"],
+      [(r) => [r.excellent_pct_status, r.mean_pqi_status].map(kpiStatus).join(" / "), "优等率 / PQI"]]),
+    el("h4", "Minimax 与 CVaR 后悔值"),
+    table(d.regret, [["strategy", "策略"], [(r) => money(r.worst_regret_yuan), "最大后悔值"],
+      [(r) => money(r.cvar_regret_yuan), "CVaR"], [(r) => percent(r.alpha), "置信水平"]]),
+    el("h4", `完全信息价值 EVPI　${money(d.evpi_yuan)}`),
+    el("p", "EVSI 基于假设的补测信号计算，净价值扣除补测成本。", "muted"),
+    table(d.evsi_packages, [["package_id", "补测组合"], [(r) => money(r.evsi_yuan), "样本信息价值 EVSI"],
+      [(r) => money(r.net_value_yuan), "净价值"]]));
+  root.append(knowledge, forecast, decision);
+}
+
+function kpiStatus(value) {
+  return ({ undetermined: "待判定", pass: "达标", fail: "未达标" })[value] ?? value;
+}
+
 // All pages, including the first preview, are rendered through the same row builder.
 function paged(root, artifact, api, draw, { search = true, sort = [], scenarios = [] } = {}) {
   if (!artifact) {
@@ -401,6 +457,11 @@ function renderNormative(root, snapshot) {
       } else {
         box.append(el("h3", [row.standard_code || row.standard, row.clause_number].map(unwrapUntrusted).join("  ")));
         box.append(badge(row.anchor_verified ? "原文已核验 · anchor_verified" : "原文锚点待核", row.anchor_verified ? "" : "warn"));
+        if (row.retrieval_tier) {
+          box.append(badge(`K4.2 · ${evidenceRegions[row.retrieval_tier] || row.retrieval_tier}`,
+            row.retrieval_tier === "approved_normative" ? "" : "warn"),
+            badge(row.verbatim_verified === true ? "逐字匹配" : "逐字待核"));
+        }
         if (row.clause_title) box.append(el("h4", row.clause_title));
         box.append(el("p", row.verbatim_text || row.text || row.excerpt || "无可展示原文", "clause-text"));
         if (row.source_locator) box.append(el("p", row.source_locator, "source-line"));
@@ -537,13 +598,14 @@ function renderScreening(root, snapshot, api) {
 }
 
 // One entry per segment and year. Missing scores are never coerced to zero.
-export function forecastSeries(rows) {
+export function forecastSeries(rows, metric = "PCI") {
+  const key = metric.toLowerCase();
   const years = new Map();
   const individual = [];
   for (const row of rows) {
     const points = new Map();
     for (const p of Array.isArray(row.yearly) ? row.yearly : []) {
-      if (!Number.isInteger(p?.year) || !numeric(p.pci)) continue;
+      if (!Number.isInteger(p?.year) || !numeric(p[key])) continue;
       points.set(p.year, p);
     }
     if (!points.size) continue;
@@ -553,10 +615,10 @@ export function forecastSeries(rows) {
       if (!years.has(p.year)) years.set(p.year, { sum: 0, n: 0, lower: [], upper: [] });
       const group = years.get(p.year);
       group.n += 1;
-      group.sum += p.pci;
-      if (numeric(p.pci_min) && numeric(p.pci_max) && p.pci_min <= p.pci_max) {
-        group.lower.push(p.pci_min);
-        group.upper.push(p.pci_max);
+      group.sum += p[key];
+      if (numeric(p[`${key}_min`]) && numeric(p[`${key}_max`]) && p[`${key}_min`] <= p[`${key}_max`]) {
+        group.lower.push(p[`${key}_min`]);
+        group.upper.push(p[`${key}_max`]);
       }
     }
   }
@@ -564,7 +626,7 @@ export function forecastSeries(rows) {
   const bounds = [];
   for (const year of [...years.keys()].sort((a, b) => a - b)) {
     const { sum, n, lower, upper } = years.get(year);
-    mean.push({ year, pci: sum / n, n });
+    mean.push({ year, [key]: sum / n, n });
     if (lower.length) bounds.push({ year, lower: Math.min(...lower), upper: Math.max(...upper) });
   }
   return { individual, mean, bounds };
@@ -586,30 +648,31 @@ function svgNode(name, attrs, text) {
   return item;
 }
 
-function buildForecastChart({ individual, mean, bounds }) {
+function buildForecastChart({ individual, mean, bounds }, metric) {
+  const key = metric.toLowerCase();
   const figure = el("figure", null, "forecast-figure");
   const svg = svgNode("svg", {
-    viewBox: "0 0 580 268", class: "svg-chart", role: "img", "aria-label": "本页各年 PCI 预测均值与逐段曲线",
+    viewBox: "0 0 580 268", class: "svg-chart", role: "img", "aria-label": `本页各年 ${metric} 预测均值与逐段曲线`,
   });
   const years = mean.map((p) => p.year);
   const start = years[0];
   const end = years.at(-1);
-  const scores = individual.flatMap((r) => r.points.map((p) => p.pci)).concat(bounds.flatMap((b) => [b.lower, b.upper]));
+  const scores = individual.flatMap((r) => r.points.map((p) => p[key])).concat(bounds.flatMap((b) => [b.lower, b.upper]));
   const minimum = Math.floor(Math.min(...scores) / 5) * 5;
   const maximum = Math.ceil(Math.max(...scores) / 5) * 5;
   const low = Math.max(0, Math.min(minimum, maximum - 10));
   const high = Math.max(maximum, low + 10);
   const x = (year) => start === end ? 305 : 54 + 492 * (year - start) / (end - start);
-  const y = (pci) => 216 - 174 * (pci - low) / (high - low);
+  const y = (value) => 216 - 174 * (value - low) / (high - low);
   const path = (points, key, command = "M") => points.map((p, i) =>
     `${i ? "L" : command}${x(p.year).toFixed(2)} ${y(p[key]).toFixed(2)}`).join(" ");
-  svg.append(svgNode("text", { x: 14, y: 21, class: "chart-axis-title" }, "PCI"));
+  svg.append(svgNode("text", { x: 14, y: 21, class: "chart-axis-title" }, metric));
   for (let i = 0; i <= 4; i += 1) {
-    const pci = low + i * (high - low) / 4;
-    const grid = { x1: 54, x2: 546, y1: y(pci), y2: y(pci), stroke: i === 0 ? "#c5d9d1" : "#e2ece8" };
+    const tick = low + i * (high - low) / 4;
+    const grid = { x1: 54, x2: 546, y1: y(tick), y2: y(tick), stroke: i === 0 ? "#c5d9d1" : "#e2ece8" };
     if (i > 0) grid["stroke-dasharray"] = "3 4";
     svg.append(svgNode("line", grid));
-    svg.append(svgNode("text", { x: 45, y: y(pci) + 4, "text-anchor": "end" }, fmt(pci)));
+    svg.append(svgNode("text", { x: 45, y: y(tick) + 4, "text-anchor": "end" }, fmt(tick)));
   }
   for (const year of years) {
     svg.append(svgNode("line", { x1: x(year), x2: x(year), y1: 216, y2: 221, stroke: "#c5d9d1" }));
@@ -628,19 +691,19 @@ function buildForecastChart({ individual, mean, bounds }) {
   function plot(points, color, width, name, primary = false) {
     for (const group of contiguous(points)) {
       const line = svgNode("path", {
-        d: path(group, "pci"), fill: "none", stroke: color, "stroke-width": width,
+        d: path(group, key), fill: "none", stroke: color, "stroke-width": width,
         "stroke-linecap": "round", "stroke-linejoin": "round",
       });
       line.append(svgNode("title", {}, name));
       svg.append(line);
       for (const p of group) {
-        const attrs = { cx: x(p.year), cy: y(p.pci), r: primary ? 4.4 : width + .7, fill: color };
+        const attrs = { cx: x(p.year), cy: y(p[key]), r: primary ? 4.4 : width + .7, fill: color };
         if (primary) {
           attrs.stroke = "#ffffff";
           attrs["stroke-width"] = 1.8;
         }
         const marker = svgNode("circle", attrs);
-        marker.append(svgNode("title", {}, `${name}　${p.year} 年　PCI ${fmt(p.pci)}`));
+        marker.append(svgNode("title", {}, `${name}　${p.year} 年　${metric} ${fmt(p[key])}`));
         svg.append(marker);
       }
     }
@@ -656,7 +719,7 @@ function buildForecastChart({ individual, mean, bounds }) {
   if (bounds.length) legend.append(el("span", "上下界外包络", "legend-item legend-band"));
   caption.append(legend);
   figure.append(caption, svg, table(mean, [
-    ["year", "预测年份"], ["n", "有效段数"], [(p) => fmt(p.pci, 3), "平均 PCI"],
+    ["year", "预测年份"], ["n", "有效段数"], [(p) => fmt(p[key], 3), `平均 ${metric}`],
   ]));
   return figure;
 }
@@ -664,7 +727,10 @@ function buildForecastChart({ individual, mean, bounds }) {
 function renderForecast(root, snapshot, api) {
   const artifact = findArtifact(snapshot, "forecast");
   const m = metrics(artifact);
-  const title = m.horizon_years ? `${m.horizon_years} 年 PCI 预测` : "PCI 预测";
+  const metric = m.metric || "PCI";
+  const key = metric.toLowerCase();
+  const baseline = `baseline_${key}`;
+  const title = m.horizon_years ? `${m.horizon_years} 年 ${metric} 预测` : `${metric} 预测`;
   root.append(heading(title, m.availability || "模型预测按起报年截断历史特征。"));
   if (!artifact) return root.append(notice("本轮没有预测成果。"));
   root.append(kpis([
@@ -677,23 +743,31 @@ function renderForecast(root, snapshot, api) {
     metaRow.append(badge("含重车交通情景", "forecast-traffic-badge"));
   }
   root.append(metaRow);
+  if (m.selected_model) {
+    root.append(el("h3", `P3.3 · ${trackNames[m.selected_model] || m.selected_model}`),
+      el("p", m.selection_rationale, "muted"));
+    if (numeric(m.joint_any_exceed_prob)) {
+      root.append(el("p", `Copula 联合超限概率均值 ${percent(m.joint_any_exceed_prob)} · ${fmt(m.joint_risk_segments)} 个有联合风险估计的路段`));
+    }
+  }
   const reasons = Object.entries(artifact.missing_reasons || {});
   if (reasons.length) {
     root.append(details("未预测路段的原因", ...reasons.map(([reason, count]) =>
       el("p", `${status(reason)}　${fmt(count)} 段`))));
   }
   paged(root, artifact, api, (host, rows) => {
-    const series = forecastSeries(rows);
-    if (series.mean.length) host.append(buildForecastChart(series));
-    else host.append(notice("本页无有效的逐年 PCI 数值，无法绘制曲线。请查看明细中的未算原因。"));
+    const series = forecastSeries(rows, metric);
+    if (series.mean.length) host.append(buildForecastChart(series, metric));
+    else host.append(notice(`本页无有效的逐年 ${metric} 数值，无法绘制曲线。请查看明细中的未算原因。`));
     const years = series.mean.map((p) => p.year);
-    host.append(el("h3", "逐段年度 PCI"), table(rows, [
+    host.append(el("h3", `逐段年度 ${metric}`), table(rows, [
       ["route", "路线"], ["section", "管理区段"], [(r) => status(r.direction), "方向"], ["lane", "车道"],
-      ["segment_id", "路段"], [(r) => fmt(r.baseline_pci), "基期 PCI"],
-      ...years.map((year) => [(r) => fmt(r.yearly?.find((p) => p.year === year)?.pci), String(year)]),
+      ["segment_id", "路段"], [(r) => fmt(r[baseline]), `基期 ${metric}`],
+      ...years.map((year) => [(r) => fmt(r.yearly?.find((p) => p.year === year)?.[key]), String(year)]),
+      ...(numeric(m.joint_any_exceed_prob) ? [[(r) => percent(r.yearly?.[0]?.joint_any_exceed_prob), "联合超限概率"]] : []),
       [(r) => status(r.reason), "未算原因"],
     ]));
-  }, { sort: [["baseline_pci", "基期 PCI"]] });
+  }, { sort: [[baseline, `基期 ${metric}`]] });
 }
 
 function focusedFirst(items, aid) {
@@ -883,6 +957,11 @@ function renderPlan(root, snapshot, api) {
     head.append(el("h3", plans.length > 1 ? `方案 ${plans.indexOf(art) + 1} · ${art.artifact_id.slice(-6)}` : "方案概览"));
     head.append(badge(scenarios.length ? `${scenarios.length} 个情景` : m.plan_level || "等级待核"));
     root.append(head);
+    if (m.decision_version === "v4") {
+      root.append(el("h3", `D4 · ${m.horizon_years} 年动态 MILP`),
+        el("p", `${m.solver_status} · gap ${percent(m.mip_gap)} · JTG 5110 全网 KPI ${kpiStatus(m.jtg5110_kpi_status)}`),
+        el("p", `五年风险参照预算 ${money(m.risk_reference_budget_yuan)} · ${m.robust_policy} · EVPI ${money(m.evpi_yuan)}`, "muted"));
+    }
     if (scenarios.length) {
       renderScenarioCards(root, scenarios);
     } else {
@@ -910,7 +989,7 @@ function renderPlan(root, snapshot, api) {
         [(r) => r.treatment_name ?? r.method, "措施"], [(r) => r.primary_treatment_id ?? r.method_id, "工法编码"],
         [(r) => money(r.total_cost_yuan ?? r.allocated_yuan ?? r.estimate_yuan), "费用"],
         [(r) => fmt(r.Bel_eff, 4), "Bel_eff"], ["backup_status", "备选状态"],
-        [(r) => r.review ?? r.pending ?? status(r.L2), "复核与缺口"],
+        [(r) => r.l2_missing?.length ? list(r.l2_missing) : r.review ?? r.pending ?? status(r.L2), "复核与缺口"],
       ];
       if (scenarios.length) columns.unshift([(r) => status(r.scenario), "情景"]);
       if (page.some((r) => r.demand_year != null)) columns.unshift(["demand_year", "首次需求年"]);

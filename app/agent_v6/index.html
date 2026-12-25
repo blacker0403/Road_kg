@@ -65,6 +65,15 @@
       <section class="sidebar-card">
         <label for="session-select"><svg><use href="#icon-chat"/></svg>会话记录</label>
         <select id="session-select" aria-label="会话记录"></select>
+        <div class="sidebar-head">
+          <label for="stack-profile"><svg><use href="#icon-stack"/></svg>版本组合</label>
+          <button id="research-summary" class="text-button" hidden>研究快照</button>
+        </div>
+        <select id="stack-profile" aria-describedby="stack-help">
+          <option value="legacy">经典基线 V3</option>
+          <option value="research_v4">全栈升级 V4 (K4.2+P3.3+D4)</option>
+        </select>
+        <small id="stack-help" class="muted">切换版本会新建会话</small>
         <button id="new-session" class="wide-button primary"><svg><use href="#icon-plus"/></svg>新建会话</button>
       </section>
       <section class="sidebar-card sidebar-stats-card">
@@ -148,6 +157,15 @@
     </aside>
   </main>
   <dialog id="drawer" aria-labelledby="drawer-title"><div id="drawer-content"></div></dialog>
+  <dialog id="research-dialog" aria-labelledby="research-title">
+    <div>
+      <div class="dialog-head">
+        <h2 id="research-title">内置路网研究快照</h2>
+        <button id="research-close" class="icon-button" aria-label="关闭研究快照"><svg><use href="#icon-close"/></svg></button>
+      </div>
+      <div id="research-content"></div>
+    </div>
+  </dialog>
   <dialog id="onboard" aria-labelledby="onboard-title"><div id="onboard-content"></div></dialog>
   <dialog id="field-picker" aria-labelledby="field-picker-title"><div id="field-picker-content"></div></dialog>
 </body>

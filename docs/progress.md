@@ -3265,3 +3265,31 @@ HighsMipSolverData::transformNewIntegerFeasibleSolution tmpSolver.run();
 ```
 
 </details>
+
+<a id="agent-v6-4"></a>
+## 2026-12-25 · Agent V6.4 主线封存（O4c）
+
+[技术索引](agent_v6_4_architecture_index.md) · [发布清单](../results/research/agent_v6_4/manifest.json) · [运行记录](../results/research/agent_v6_4/agent_v6_4_report.md) · [封存测试](../tests/agent_v6_4/test_a64_release.py)
+
+| 模块 | 接口与验收 |
+|---|---|
+| A · 栈绑定 | 默认 `legacy`，可选 `research_v4`。核验 K4.2 / P3.3 / D4 摘要，地区项目记录实际版本。19 个工具和默认前缀不变。 |
+| B · 工程原语 | 桩号区间、病害定位、保通与净空预检、方案行与预算对账。H30/B01 直接阈值待核。 |
+| C · 领域编排 | 诊断 → 安全预检 → 双轨预测 → 优化与信息价值 → 分层交付。L1 快速路径，L2/L3 串行复核，3 个只读角色，深度 1。 |
+| D · 门禁 | [签名重放](../results/research/agent_v6_4/tables/gate_replay.json) 11/11。硬红线 5/5，措辞误拒 4 → 0，空结果恢复 2/2。 |
+| E · 离线评测 | `offline_deterministic`，外部模型调用 0。[B0–B4](../results/research/agent_v6_4/tables/ablation_5arm.csv) 各 48 题，依次通过 10、17、27、39、46。自然检索[留出](../results/research/agent_v6_4/tables/evolution_closure.json) 2/12 → 9/12，双侧精确 McNemar p = 0.015625，保留与安全退步均为 0。 |
+| E · 经验演化 | [Exp 9-9](../results/research/agent_v6_4/tables/exp_9_9.csv) 静态、仅追加、版本替代的更新通过率为 0%、0%、100%，保留率均为 100%。退化提案被拒，临时库 `pol_0000 → pol_0001 → pol_0000` 精确回滚。 |
+| F · 制图 | [4 组 PNG/SVG](../results/research/agent_v6_4/figure_validation.json)，7440 × 4500 像素，600 DPI。254 个文本框，重叠、越界、嵌入位图均为 0。本次重封前后 4 张 PNG、4 张 SVG 摘要逐项一致。 |
+
+| 复核项 | 结果 |
+|---|---|
+| [2026-12-24 历史 Qwen4 实测](../results/research/agent_v6_4/tables/real_benchmark_diagnosis.csv) | V63/V64/V65 R01 各 100 题，A+B 分别为 14、31、25，独立于离线评测。V65 默认道路计数差异为 0/1，交付复核 0，运行核验 1。 |
+| [主线锁](../configs/thesis_evaluation_v3/mainline_agent_v6_4_sha256.json) | Decision v4 的 737 项 + 上一版清单 1 项 + V6.4 资产 21 项 = 759 项。更新 9 项 V6 摘要，其余元数据不变。SHA-256 `44e4e6f3d42fe934edb196e01a431cef5b7f71d4e8b0103fd4b1a4c1b725cda9` |
+| [O2 来源](../results/research/agent_v6_4/tables/provenance.json) | SHA-256 `b7b84db0e48536c44a1ae36a44b1c13645b541df43f2603dab8540bab962e8ba` · 提案评估与回滚时实时核验宿主摘要。闭环仅记录策略摘要与宿主核验结果。 |
+| 登记与回归 | `registered_mainline_release=true` · O4a 联合回归 199 通过 · O4c 首次封存 77 通过 · 消除摘要循环后重封回归 136 通过，0 失败 · Phase E 与主线 `drift=[]` |
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/agent_v6_4/run_agent_v6_4.py --verify-only
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/agent_v6_4 tests/agent_v6/test_stage3_audit_fixes.py tests/decision_v4/test_d4_release.py tests/thesis_evaluation_v3/test_release_integrity.py -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning
+```

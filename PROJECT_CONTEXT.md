@@ -1,5 +1,13 @@
 # 项目接续
 
+## 当前状态速览（2026-12-25 · Agent V6.4 O4c）
+
+| [技术索引](docs/agent_v6_4_architecture_index.md) · [验收记录](docs/progress.md#agent-v6-4) | 主线封存 |
+|---|---|
+| [V6.4 链式锁](configs/thesis_evaluation_v3/mainline_agent_v6_4_sha256.json) | Decision v4 → Agent V6.4 · 759 项活跃文件 · SHA-256 `44e4e6f3d42fe934edb196e01a431cef5b7f71d4e8b0103fd4b1a4c1b725cda9` |
+| [发布清单](results/research/agent_v6_4/manifest.json) | `registered_mainline_release=true` · 25 项输出 · 默认 `legacy` · 19 个工具 · 8 个图件摘要不变 |
+| [离线确定性评测](results/research/agent_v6_4/agent_v6_4_report.md) | B4 46/48 · 自然检索留出 2/12 → 9/12 · 门禁重放 11/11 · 外部模型调用 0 |
+
 ## 当前状态速览（2026-12-25 · Decision v4 D5）
 
 | [验收与复现](docs/progress.md#decision-v4) · [技术索引](docs/decision_v4_architecture_index.md) | 主线封存 |

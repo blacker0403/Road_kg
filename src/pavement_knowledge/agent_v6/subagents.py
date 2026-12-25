@@ -17,6 +17,7 @@ from uuid import uuid4
 from pydantic import ConfigDict, Field, ValidationError, model_validator
 
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
+from ..agent_v6_4.stack_unification import ProfileName, get_stack_profile
 from .artifact_store import ArtifactStore, connect, state_path
 from .event_bus import EventEnvelope, EventSource, thread_key
 from .guardrails import Delivery, failure, measured_matches
@@ -69,6 +70,20 @@ class VersionBinding(Strict):
     parameter_version: Text
     knowledge_version: str = Field(default="kv_0000", pattern=r"^kv_[0-9]{4,}$")
     scope_digest: str = Field(pattern=HEX)
+    # Preserve the original serialized binding (and digest) for existing sessions.
+    stack_profile: ProfileName = Field("legacy", exclude_if=lambda v: v == "legacy")
+    corpus_version: str = Field("v4_1", exclude_if=lambda v: v == "v4_1")
+    forecast_version: str = Field("v3_1", exclude_if=lambda v: v == "v3_1")
+    decision_version: str = Field("v3", exclude_if=lambda v: v == "v3")
+    orchestration_version: str = Field("v6_3_1", exclude_if=lambda v: v == "v6_3_1")
+
+    @model_validator(mode="after")
+    def check_stack(self):
+        profile = get_stack_profile(self.stack_profile).effective(self.backend, self.project_id)
+        if any(getattr(self, key) != getattr(profile, key) for key in
+               ("corpus_version", "forecast_version", "decision_version", "orchestration_version")):
+            raise ValueError("stale_version_conflict")
+        return self
 
     @property
     def digest(self):
@@ -801,6 +816,7 @@ class SubagentManager:
         spec = run.spec
         client = self._client(spec)
         registry = copy(self.registry)
+        get_stack_profile(spec.binding.stack_profile).check_adapter(registry.adapter)
         registry.store = run.store = _ScratchStore(run.folder, self.artifacts, spec)
         system, tools = json.loads(run.prefix)
         messages = [system, json.loads((run.folder / "messages.jsonl").read_bytes())["body"]]

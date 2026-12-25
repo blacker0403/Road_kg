@@ -1,0 +1,59 @@
+default_stack_profile: legacy
+stack_profiles:
+  legacy: {corpus_version: v4_1, forecast_version: v3_1, decision_version: v3, orchestration_version: v6_3_1}
+  research_v4: {corpus_version: v4_2, forecast_version: v3_3, decision_version: v4, orchestration_version: v6_4}
+
+# Release manifest digests. Each displayed member is checked against its own release.
+manifest_sha256:
+  knowledge_v4_2: 8e027e064f14c7d094c82eeef1e8b0faf299d16397c8fcb7f63f55395b5659b0
+  prediction_v3_3: 6c3005c7e14a2dc5feddfb76c5e8e4e7721ce13765e56d84b1bdf10f002ce9f8
+  decision_v4: eb284236ae279fba3600d6ec9624d85cd4a369a179154f9d91bf9fd998ec809d
+
+road_engineering:
+  unit_m: {value: 100, basis: research_assumption, alignment: outward_cover_only}
+  lane_width_m: {value: 3.75, basis: research_assumption}
+  lane_count: {value: 1, basis: research_assumption}
+  milling_depth_mm: {value: 0, basis: research_assumption}
+  overlay_depth_mm: {value: 0, basis: research_assumption}
+  unit_price_yuan_m2: {value: null, basis: research_assumption, input: project_reference_price}
+  workzone_and_clearance:
+    # Neither target edition has primary clauses in the v4.2 corpus.
+    # These cross-references confer no numerical minimum or diversion approval.
+    thresholds:
+      lane_width_m: {standard: JTG H30-2015, minimum: null, status: unverified}
+      emergency_shoulder_width_m: {standard: JTG H30-2015, minimum: null, status: unverified}
+      bridge_load_rating_t: {standard: JTG B01-2014, minimum: null, status: unverified}
+      tunnel_headroom_m: {standard: JTG B01-2014, minimum: null, status: unverified}
+    anchors:
+      - basis: normative_anchor
+        scope: workzone_cross_reference
+        id: CLS_JTG_5421_2018_0158_7_5_3
+        standard_code: JTG 5421-2018
+        verbatim: '7.5.3 公路养护作业控制区布置、安全设施配备及养护安全作业应符合现行《公路养护安全作业规程》(JTG H30)的相关规定。'
+      - basis: normative_anchor
+        scope: local_widening_cross_reference_only
+        id: CLS_JTG_5142_2019_0369_11_1_3
+        standard_code: JTG 5142-2019
+        verbatim: '11.1.3 单侧局部加宽应调整原路面的路拱横坡,并保证路拱横坡调整层的最小厚度;局部加宽处于路线平曲线处时,应按现行《公路工程技术标准》(JTG B01)的有关规定设置超高和加宽。'
+      - basis: normative_anchor
+        scope: bridge_and_tunnel_asphalt_overlay_checks
+        id: CLS_JTG_5142_2019_0390_12_1_4
+        standard_code: JTG 5142-2019
+        verbatim: '12.1.4 桥梁沥青铺装采取铣刨重铺养护工程措施时,其厚度不宜大于原沥青铺装层厚度;采取封层、功能性罩面等养护工程措施时,应通过桥梁荷载验算。隧道沥青铺装采取功能性罩面、铣刨重铺等养护工程措施时,应计算隧道净空,使其满足使用要求。'
+
+gate_calibration:
+  basis: research_assumption
+  hard_checks: [schema, version_binding, snapshot_sha256, spatial_consistency, budget_reconciliation]
+  missing_preconditions: L1_unverified_precondition
+  project_verification: L2
+  construction_design: L3
+  cost_tolerance_yuan: 0.01
+  calibration_split: development_only
+  holdout_tuning: false
+benchmark:
+  mode: offline
+  seed: 42
+  external_calls: false
+  profiles: [legacy, research_v4]
+  regression_cases: [M165, M006, G161, G162]
+  metrics: [km_shift_detected, overclaim_blocked, precondition_status, budget_delta_yuan]

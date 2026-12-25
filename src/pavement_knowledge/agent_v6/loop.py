@@ -7,6 +7,7 @@ from time import perf_counter
 
 import langsmith
 
+from ..agent_v6_4.stack_unification import ProfileName, get_stack_profile
 from .artifact_store import ArtifactStore
 from .context_manager import ContextBudgetError, ContextManager, strip_noise
 from .feature_flags import FeatureFlags
@@ -38,10 +39,15 @@ class AgentV6Runtime:
                  max_steps=8, max_tool_calls_per_turn=12, token_budget=65536, max_concurrent_jobs=2,
                  flags: FeatureFlags | None = None, emitter: TraceEmitter | None = None,
                  reviewer_transport=None, subagent_transport_factory=None, canary_guid=None, subagent_budget=None,
-                 evolution_db=None, policy_version=None):
+                 evolution_db=None, policy_version=None, stack_profile: ProfileName = "legacy"):
         if min(max_steps, max_tool_calls_per_turn) <= 0:
             raise ValueError("预算必须为正")
         adapter.check_output(state_dir)
+        self.stack_profile = stack_profile
+        profile = get_stack_profile(stack_profile)
+        profile.check_adapter(adapter)
+        self.research = profile.orchestration_version == "v6_4"
+        self.governor = None
         self.transport = transport
         self.artifacts = ArtifactStore(state_dir)
         self.flags = flags or FeatureFlags(enable_thinking=getattr(transport, "thinking", True),
@@ -52,7 +58,7 @@ class AgentV6Runtime:
             self.artifacts.evolution_db = evolution_db
         self._versions = dict(policy_version=self.policy.policy_version, experience_version=self.policy.experience_version)
         self.registry = ToolRegistry(adapter, self.artifacts, session_id, flags=self.flags,
-                                     overlay_dir=self.policy.overlay_dir,
+                                     overlay_dir=self.policy.overlay_dir, stack_profile=profile,
                                      max_concurrent_jobs=max_concurrent_jobs)
         self.gate = CompletionGate(self.artifacts, validate_knowledge=self.registry.validate_knowledge,
                                    hitl=self.registry.hitl, jobs=self.registry.jobs)
@@ -67,7 +73,8 @@ class AgentV6Runtime:
             manager.transport_factory = subagent_transport_factory
             manager.canary_guid = canary_guid or manager.canary_guid
         offline = isinstance(transport, OfflineMockTransport)
-        binding = self.registry.binding | {"backend": adapter.backend, "offline": offline}
+        binding = (self.registry.binding | {"backend": adapter.backend, "offline": offline}
+                   | profile.binding(adapter.backend, adapter.project_id))
         if self.policy.overlay_dir:
             binding.update(self._versions, policy_digest=self.policy.digest,
                            enable_experience_bank=self.flags.enable_experience_bank,
@@ -194,8 +201,13 @@ class AgentV6Runtime:
                     or name == "request_human_confirmation" and isinstance(args, dict) and args.get("action") != "status"):
                 return failure(name, "independent_read_only", "并行查询只允许独立读取")
             kind = {"generate_maintenance_plan": "plan", "run_performance_forecast": "forecast"}.get(name)
-            return breaker.run(name, args, lambda: self.registry.call(
-                name, args, scope=state.scope_for(kind), turn=state.turn, position=state.tool_calls + index))
+            active = state.scope_for(kind)
+
+            def load():
+                return self.registry.call(name, args, scope=active, turn=state.turn, position=state.tool_calls + index)
+
+            return breaker.run(name, args, load if not self.governor else
+                               lambda: self.governor.dispatch(self.registry, name, args, active, load))
 
         def one(item):
             started = perf_counter()
@@ -210,7 +222,7 @@ class AgentV6Runtime:
         # A draft followed by a read must have the same order on every replay.
         writes = any(c["function"]["name"] in {"delegate_subagent", "propose_project_memory", "submit_background_job",
                      "manage_background_job", "request_human_confirmation"} for c in calls)
-        if self.flags.enable_parallel_tool_calls and len(calls) > 1 and not writes:
+        if not self.governor and self.flags.enable_parallel_tool_calls and len(calls) > 1 and not writes:
             with ThreadPoolExecutor(max_workers=min(8, len(calls))) as pool:
                 results = list(pool.map(one, enumerate(calls)))
         else:
@@ -461,6 +473,11 @@ class AgentV6Runtime:
             pending = [*clean, self.context.user(text, state, memory_card=memory_card,
                                                         experience_card=experience_card, event_batch=event_batch)]
         self.recorder = TurnRecorder(state, self.registry.adapter.backend, self.context.prompt_snapshot)
+        if self.research:
+            from ..agent_v6_4.gate_calibration import StepBudgetGovernor, check_runtime_delivery
+            self.governor = StepBudgetGovernor(max(2, self.max_steps))
+            host_scope = state.active_scope
+        gate_enabled = self.research or self.flags.enable_completion_gate
         self.reviewer_loop.begin_turn()
         manager = self.registry.subagents
         if manager:
@@ -531,6 +548,9 @@ class AgentV6Runtime:
             self.sessions.append(state.turn, state.step, "response", reply)
             calls = reply.get("tool_calls") or []
             if calls:
+                if self.governor and state.step == self.max_steps:
+                    rejections.append("最后一步保留给交付，未执行额外工具调用。")
+                    break
                 if not isinstance(calls, list) or not all(isinstance(c, dict) for c in calls):
                     rejections.append("原生工具调用结构无效")
                     break
@@ -554,12 +574,15 @@ class AgentV6Runtime:
                     return self._blocked(prior, clean)
                 receipts.extend(batch)
                 pending = [*candidate, reply, *observations]
+                if self.governor and (state.step + 1 == self.max_steps or self.governor.remaining == 1):
+                    pending.append({"role": "user", "content":
+                        "<delivery_check>请停止读取，按已核验成果交付并说明未核实项。</delivery_check>"})
                 if prefix is not None and not replaying:
                     break
                 continue
             started = perf_counter()
             content = reply.get("content") or ""
-            if self.flags.enable_completion_gate:
+            if gate_enabled:
                 answer, rejection, partial, code = self.gate.evaluate(content, state, batch=event_batch, receipts=receipts)
             else:
                 try:
@@ -569,9 +592,9 @@ class AgentV6Runtime:
                 rejection, code = "", None
                 partial = any(r.status == "partial" for r in receipts)
             self.recorder.span("delivery_gate", state.step, started,
-                status="disabled" if not self.flags.enable_completion_gate else "rejected" if rejection else "accepted",
+                status="disabled" if not gate_enabled else "rejected" if rejection else "accepted",
                 rejection_code=code)
-            if not rejection and manager and self.flags.enable_completion_gate and prefix is None:
+            if not rejection and manager and gate_enabled and prefix is None:
                 delivery = Delivery.parse(content)
                 try:
                     feedback = self._review(delivery, receipts, text)
@@ -593,10 +616,22 @@ class AgentV6Runtime:
                 if not rejection and state.review_risk:
                     partial = True
                     answer = render_host_delivery(state, self.artifacts, answer=delivery.answer, receipts=receipts)
+            if not rejection and self.governor:
+                started = perf_counter()
+                try:
+                    errors, partial = check_runtime_delivery(self.governor, self.registry, state,
+                        Delivery.parse(content), receipts, host_scope, partial)
+                except (ValueError, KeyError, OSError):
+                    errors = ("unverified_evidence",)
+                if errors:
+                    state.validated_artifact_ids = []
+                    rejection, code = "工程红线核验未通过：" + "、".join(errors), "authority"
+                self.recorder.span("delivery_gate", state.step, started,
+                    status="rejected" if rejection else "accepted", rejection_code=code)
             if not rejection:
                 # The raw response is already in the audit log. This is the first encoding
                 # of the accepted answer for a future request. Never edit previously sent bytes.
-                if not self.flags.enable_completion_gate and event_batch:
+                if not gate_enabled and event_batch:
                     from .guardrails import event_receipts
                     state.event_receipts = event_receipts(event_batch, [])
                     if state.event_receipts:

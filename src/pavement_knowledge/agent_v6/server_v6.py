@@ -6,6 +6,7 @@ import csv
 from collections import Counter
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
+from decimal import Decimal
 from functools import lru_cache, partial
 from hashlib import file_digest, sha256
 from html import unescape
@@ -35,6 +36,7 @@ from ..agent_v5 import library_store, project_management, project_parameters, qu
 from ..agent_v5.config_v5 import ROAD
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from ..agent_v5.workspace_manager import WorkspaceManager
+from ..agent_v6_4.stack_unification import STACK_PROFILES, get_stack_profile, load_research_stack_summary
 from . import plan_summary, supplemental_tables
 from .artifact_store import ArtifactStore, connect, state_path
 from .async_jobs import AsyncJobManager
@@ -63,7 +65,7 @@ DEFAULT_STATE = Path.home() / "Library/Application Support/RoadAgent/V6_Workbenc
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'self'")
-SESSION_FIELDS = ("session_id", "project_id", "title", "mode", "created_at", "updated_at")
+SESSION_FIELDS = ("session_id", "project_id", "title", "mode", "created_at", "updated_at", "stack_profile")
 PANEL_KINDS = {
     "inventory_measured": {"inventory", "measured_query", "cell_trace"},
     "normative_docs": {"normative_refs", "project_documents"},
@@ -92,6 +94,7 @@ PRIORITY = ("plan_compare", "forecast", "screening_voi", "normative_docs", "hist
 class NewSession(Strict):
     project_id: str
     mode: Literal["qwen", "offline"] | None = None
+    stack_profile: Literal["legacy", "research_v4"] = "legacy"
 
 
 class ChatBody(Strict):
@@ -155,6 +158,8 @@ def _receipt_text(receipt, scope):
     m = receipt.get("metrics", {})
     rows = receipt.get("l2_rows", (receipt.get("pagination") or {}).get("total_rows"))
     if not receipt.get("ok"):
+        if (receipt.get("error") or {}).get("code") == "unsupported_strategy":
+            return receipt["error"]["message"]
         return "有一项核查未取得结果，请在审校轨迹中查看原因。"
     if kind == "inventory":
         years = m.get("years", [])
@@ -199,7 +204,7 @@ def _receipt_text(receipt, scope):
             text += f"建议补测组合预计需 {m['spent_yuan']:,.2f} 元。"
         return text + "请按优先级核对各路段的必测项目。"
     if kind == "forecast":
-        return (f"{m['total_segments']:,} 个路段中，{m['forecastable_segments']:,} 个可做 {m['horizon_years']} 年 PCI 预测，"
+        return (f"{m['total_segments']:,} 个路段中，{m['forecastable_segments']:,} 个可做 {m['horizon_years']} 年 {m.get('metric', 'PCI')} 预测，"
                 f"共 {m['valid_values']:,} 个预测值。缺少基期数据的路段有 {m['missing_baseline_segments']:,} 个。")
     if kind == "plan":
         if not rows:
@@ -300,7 +305,55 @@ def _offline_visible_answer(result, receipts):
     return ARTIFACT_REF.sub("相关成果", "\n".join(lines))
 
 
-def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_total=None, voi_budget=None, evidence=None):
+_AMOUNT = re.compile(r"([¥￥]?)\s*([+-]?\d{1,3}(?:,\d{3})+(?!\d)|[+-]?\d+)(\.\d+)?\s*(亿元?|万元?|元|[Mm](?![a-zA-Z]))?")
+
+
+def _d4_plan_args(request):
+    """Read exact yuan amounts, including a shared trailing unit in a comparison."""
+    years = horizon_in(request) or 1
+    if years not in (1, 5) or re.search(r"(?<!\d)(?:[两六七八九十]|[6-9]|\d{2})\s*年", request):
+        raise HTTPException(422, "D4 仅有一年和五年规划快照。")
+    try:
+        tiers = load_research_stack_summary()["decision"]["available_budgets_yuan"][str(years)]
+    except (OSError, ValueError, KeyError):
+        raise HTTPException(503, "研究快照缺失或 SHA-256 校验失败。") from None
+    amounts, next_start, shared = [], len(request), None
+    for match in reversed(list(_AMOUNT.finditer(request))):
+        currency, number, fraction, unit = match.groups()
+        if request[match.end():].startswith("年") or unit in ("m", "M") and not currency:
+            continue
+        if not unit and not currency and request[match.end():next_start].strip() in {"和", "与", "、", "，", ",", "及", "对比"}:
+            unit = shared
+        if not (unit or currency or re.search(r"预算\s*(?:为|是|约|调至|改为|[:：=])?\s*$", request[:match.start()])):
+            continue
+        value = Decimal(number.replace(",", "") + (fraction or ""))
+        amount = value * {"万": 10000, "亿": 100000000, "M": 1000000}.get((unit or "")[:1].upper(), 1)
+        if amount not in tiers:
+            options = "、".join(f"{v / 10000:g}" for v in tiers)
+            raise HTTPException(422, f"D4 {years} 年快照不支持该预算，请选择 {options} 万元。")
+        amounts.append(int(amount))
+        next_start, shared = match.start(), unit
+    compare = any(w in request for w in ("比较", "对比", "敏感"))
+    budgets = list(dict.fromkeys(reversed(amounts)))
+    if not budgets and any(s in request for s in ("万元", "亿元", "¥", "￥")):
+        raise HTTPException(422, "请用阿拉伯数字和金额单位指定 D4 预算档位。")
+    if compare and len(budgets) == 1:
+        raise HTTPException(422, "D4 预算比较需要至少两个不同的同年限预算档位。")
+    if not budgets and not compare:
+        return [{"library_years": years}]
+    return [{"library_years": years, "budget_yuan": v} for v in budgets or tiers[:2]]
+
+
+def _d4_request(text):
+    if any(s in text for s in ("后台", "异步", "作业", "补参", "补充输入", "缺失输入", "记忆", "备注", "前提",
+                               "审校", "委托", "筛查", "补测", "工法适用")):
+        return False
+    return (any(s in text for s in ("方案", "预算", "规划", "养护计划"))
+            or any(s in text for s in ("比较", "对比", "敏感")) and any(s in text for s in ("元", "万", "¥", "￥")))
+
+
+def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_total=None, voi_budget=None, evidence=None,
+                    research_road=False):
     """Route this request only. Actual results and delivery checks come from V6."""
     start = max(i for i, msg in enumerate(messages) if real_request(msg))
     request = _request_text(messages[start])
@@ -354,6 +407,9 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
         if mentions("筛查", "补测", "工法适用"):
             return task("normative_treatment_screening", ("screen_treatments_and_voi", {
                 "voi_budget_yuan": 10000 if voi_budget is None else voi_budget}))
+        if research_road and _d4_request(request):
+            args = _d4_plan_args(request)
+            return task("portfolio_plan_and_budget_tradeoff", *(("generate_maintenance_plan", a) for a in args))
         if mentions("方案", "预算", "规划"):
             years = 5 if horizon_in(request) == 5 else 1
             amount = plan_budget(years)
@@ -362,8 +418,10 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
                 plans.append(("generate_maintenance_plan", {"library_years": years, "budget_yuan": 2 * amount}))
             return task("portfolio_plan_and_budget_tradeoff", *plans)
         if mentions("预测", "五年", "衰减"):
-            return task("five_year_deterioration_forecast", ("run_performance_forecast", {
-                "horizon_years": horizon_in(request) or 5}))
+            args = {"horizon_years": horizon_in(request) or 5}
+            if research_road and (metric := re.search(r"(?<![A-Z])(RQI|RDI|SRI|PQI|PCI)(?![A-Z])", request.upper())):
+                args["scope"] = {"metric": metric[0]}
+            return task("five_year_deterioration_forecast", ("run_performance_forecast", args))
         if mentions("案例", "历史工程"):
             return call(("search_historical_cases", {"case_level": "all", "top_k": 5}))
         if mentions("项目资料", "项目文档"):
@@ -508,7 +566,10 @@ class _SessionHistory(SessionStore):
             raise HTTPException(404, "会话绑定不存在。")
         binding, prefix = json.loads(saved[0]), saved[1]
         self.backend = binding["backend"]
+        profile = get_stack_profile(row["stack_profile"])
         if (self.backend != "workspace" or binding["project_id"] != row["project_id"]
+                or binding.get("stack_profile", "legacy") != profile.name
+                or any(binding.get(k) != v for k, v in profile.binding(self.backend, row["project_id"]).items())
                 or binding["offline"] != (row["mode"] == "offline")):
             raise HTTPException(409, "会话记录与项目绑定不符。")
         self.binding = binding
@@ -642,7 +703,11 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     with connect(registry_path) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS workbench_sessions(
             session_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL,
-            mode TEXT NOT NULL CHECK(mode IN ('qwen','offline')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+            mode TEXT NOT NULL CHECK(mode IN ('qwen','offline')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            stack_profile TEXT NOT NULL DEFAULT 'legacy' CHECK(stack_profile IN ('legacy','research_v4')))""")
+        if "stack_profile" not in {r[1] for r in db.execute("PRAGMA table_info(workbench_sessions)")}:
+            db.execute("""ALTER TABLE workbench_sessions ADD COLUMN stack_profile TEXT NOT NULL DEFAULT 'legacy'
+                          CHECK(stack_profile IN ('legacy','research_v4'))""")
         db.execute("""CREATE TABLE IF NOT EXISTS workbench_bindings(
             session_id TEXT PRIMARY KEY, data_version TEXT NOT NULL, parameter_version TEXT NOT NULL,
             policy_version TEXT NOT NULL, experience_version TEXT NOT NULL, project_json TEXT NOT NULL)""")
@@ -687,7 +752,16 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         with lock:
             return runtime_locks.setdefault(session_id, RLock())
 
-    def _freeze(session_id, meta, mode):
+    def _session_adapter(row, version):
+        profile = get_stack_profile(row["stack_profile"])
+        try:
+            return profile.build_adapter("workspace", manager, row["project_id"], version)
+        except (OSError, ValueError, KeyError) as exc:
+            if profile.name == "research_v4" and (not isinstance(exc, ValueError) or "SHA-256" in str(exc)):
+                raise HTTPException(503, "研究快照缺失或 SHA-256 校验失败。") from None
+            raise
+
+    def _freeze(session_id, meta, mode, stack_profile):
         # Mirror the sealed runtime's prefix and binding without opening any model transport.
         # Its base policy is implicit in SessionStore. The workbench records all four versions.
         flags = FeatureFlags()
@@ -697,7 +771,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         context = ContextManager(skills=skills, flags=flags, overlay_dir=policy.overlay_dir)
         binding = dict(project_id=meta.project_id, data_version=meta.data_version,
                        parameter_version=meta.parameter_version or "not_provided", backend="workspace",
-                       offline=mode == "offline")
+                       offline=mode == "offline", **get_stack_profile(stack_profile).binding("workspace", meta.project_id))
         if policy.overlay_dir:
             binding.update(policy_version=policy.policy_version, experience_version=policy.experience_version,
                            policy_digest=policy.digest, enable_experience_bank=flags.enable_experience_bank,
@@ -737,11 +811,12 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             cached = runtimes.get(session_id)
         if cached:
             return cached
-        adapter = DomainAdapter("workspace", manager, meta.project_id, meta.data_version)
+        adapter = _session_adapter(row, meta.data_version)
         adapter.check_output(state_root)
         flags = FeatureFlags()
         if row["mode"] == "offline":
             script = partial(_workbench_demo, session_id=session_id,
+                             research_road=row["stack_profile"] == "research_v4" and meta.project_id == ROAD,
                              budget=getattr(meta.parameters, "budget_yuan", None),
                              planning_total=meta.parameters.planning.total_yuan if meta.parameters else None,
                              voi_budget=getattr(meta.parameters, "voi_budget_yuan", None))
@@ -753,7 +828,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             except (ValueError, OSError):
                 raise HTTPException(503, "内网 Qwen4 配置或额度不可用，请检查配置或新建离线会话。") from None
         runtime = AgentV6Runtime(adapter, state_root, transport, session_id=session_id, flags=flags,
-                                 evolution_db=evolution_db, policy_version=policy_version)
+                                 evolution_db=evolution_db, policy_version=policy_version, stack_profile=row["stack_profile"])
         if isinstance(transport, _WorkbenchTransport):
             live = proxy(runtime)
 
@@ -903,6 +978,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         state = latest.model_dump(mode="json", include={
             "data_version", "parameter_version", "policy_version", "experience_version",
             "activated_experience_ids", "active_scope"})
+        state.update(get_stack_profile(row["stack_profile"]).binding(history.backend, row["project_id"]))
         return {"session": row, "project": project, "turns": turns, "read_only": bool(reason), "read_only_reason": reason,
                 "hitl_requests": hitl, "memory": _MemoryHistory(history).view(), "jobs": jobs, "subagents": subagents,
                 "state": state, "llm_usage": _usage(ledger, max_calls), "panels": selected["panels"] if selected else [],
@@ -982,9 +1058,17 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         except (ValueError, OSError):
             qwen_ready = False
         return {"status": "ok", "agent_version": "6.0", "default_mode": default_mode, "surge": surge,
+                "stack_profile": "legacy", "stack_profiles": list(STACK_PROFILES),
                 "qwen_ready": qwen_ready, "llm_usage": _usage(ledger, max_calls),
                 "project_count": len(project_inventory()["projects"]), "skills": SkillLoader().catalog(),
                 "tools_count": len(_REGISTRY), "host_token": host_token}
+
+    @app.get(API + "/research_stack/summary")
+    def research_summary():
+        try:
+            return load_research_stack_summary()
+        except (OSError, ValueError, KeyError):
+            raise HTTPException(503, "研究快照缺失或 SHA-256 校验失败。") from None
 
     @app.get(API + "/projects")
     def projects():
@@ -1282,11 +1366,11 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             meta = project_meta(body.project_id)
             sid = "wb_" + uuid4().hex
             mode = body.mode or default_mode
-            frozen = _freeze(sid, meta, mode)
+            frozen = _freeze(sid, meta, mode, body.stack_profile)
             now = _now()
             with connect(registry_path) as db:
-                db.execute("INSERT INTO workbench_sessions VALUES(?,?,?,?,?,?)",
-                           (sid, body.project_id, "新会话", mode, now, now))
+                db.execute("INSERT INTO workbench_sessions VALUES(?,?,?,?,?,?,?)",
+                           (sid, body.project_id, "新会话", mode, now, now, body.stack_profile))
                 db.execute("INSERT INTO workbench_bindings VALUES(?,?,?,?,?,?)", frozen)
             return registry_row(sid)
 
@@ -1306,6 +1390,12 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                 # Open dialogue has no host-mandated deliverable. The gate still checks every claim.
                 if row["mode"] == "qwen":
                     result = runtime.run_turn(body.message, required=[])
+                elif row["stack_profile"] == "research_v4" and row["project_id"] == ROAD and _d4_request(body.message):
+                    plans = _d4_plan_args(body.message)
+                    # Reject an unsupported tier before opening a turn. Bind single-plan ceilings at the host.
+                    scope = ({"budget_yuan": plans[0]["budget_yuan"]}
+                             if len(plans) == 1 and "budget_yuan" in plans[0] else None)
+                    result = runtime.run_turn(body.message, scope=scope)
                 else:
                     result = runtime.run_turn(body.message)
             with connect(registry_path) as db:
@@ -1420,7 +1510,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         # Never hold the host lock while forecasting or solving. Recheck deletion and both
         # versions even when the underlying files changed mid-read.
         try:
-            adapter = DomainAdapter("workspace", manager, project_id, meta.data_version)
+            adapter = _session_adapter(registry_row(body.session_id), meta.data_version)
             data, demands, projected = adapter.regional_preview(meta.scope_summary, args)
         except (KeyError, ValueError, OSError):
             check_versions(recheck_material_write(project_id, deletion))
@@ -1484,7 +1574,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         source = item.get("fact_id") or item.get("row_key")
         if not source or meta.artifact_kind not in {"measured_query", "forecast", "screening", "cell_trace", "plan"}:
             return {"verified": False, "rows": [], "status": "unavailable", "reason": "该成果行没有原格来源标识。"}
-        adapter = DomainAdapter("workspace", manager, meta.project_id, meta.data_version)
+        adapter = _session_adapter(registry_row(session_id), meta.data_version)
         scope = meta.scope_summary | {"metric": item.get("metric") or meta.scope_summary.get("metric") or "PCI"}
         locator = "fact_id" if item.get("fact_id") else "row_key"
         result = adapter.execute("trace_source_cells", {locator: source}, scope)
@@ -1496,7 +1586,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         meta, _, reason = _project_status(history)
         if reason:
             raise HTTPException(422, reason)
-        adapter = DomainAdapter("workspace", manager, meta.project_id, meta.data_version)
+        adapter = _session_adapter(registry_row(session_id), meta.data_version)
         binding = dict(backend="workspace", project_id=meta.project_id, data_version=history.versions[0],
                        parameter_version=history.versions[1], artifacts=artifacts)
         memory = ProjectMemoryStore(state_root, **binding)
@@ -1538,7 +1628,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             if runtime:
                 job = runtime.registry.jobs.cancel(job_id)
             else:
-                adapter = DomainAdapter("workspace", manager, history.tenant[1], history.versions[0])
+                adapter = _session_adapter(registry_row(session_id), history.versions[0])
                 with AsyncJobManager(state_root, adapter, session_id=session_id, artifacts=artifacts) as jobs:
                     job = jobs.cancel(job_id)
             return {"job": _job_view(job), "session": snapshot(session_id)}
