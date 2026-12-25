@@ -3162,3 +3162,106 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/p
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/prediction_v3_3 tests/agent_v6/test_v6_release.py tests/agent_v6/test_five_year_planning_integration.py tests/agent_v6/test_supplemental_tables.py -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning
 ```
+
+<a id="decision-v4"></a>
+## 2026-12-25 · Decision v4 主线封存（D1–D5）
+
+| 登记与复验 | 结果 |
+|---|---|
+| [P3.3 前序锁](../configs/thesis_evaluation_v3/mainline_prediction_v3_3_sha256.json) | 715 项活跃文件 · SHA-256 `f6bd9f4c6a34a64ac1d68c9311a63d88becab8e59f352921e1e6506093a59b6a` |
+| [D4 链式锁](../configs/thesis_evaluation_v3/mainline_decision_v4_sha256.json) | 737 项活跃文件 = 715 项沿用原路径 + 前序锁 1 项 + Decision v4 新增 21 项（含 2 份历史源码快照）· SHA-256 `e9012a7f5f6c2730bc42c8e09e94661f9894c3cd1450fee7fb1661d7bb3aabd9` |
+| [增量边界](../tests/decision_v4/test_d4_release.py) | 前序目录内仅 V6 的 `context_manager.py`、`domain_adapter.py`、`project_memory.py`、`schemas.py`、`transport.py` 更新摘要 · 排除当前锁与 `core/manifests.py` · 17 份历史锁、172 项既有制品不变 |
+| [D1 清单](../results/research/decision_v4/d1/provenance.json) | `4ce83dd1683f711f84c109d9afff776024d8113fff42f104e2bbc904093b216b` · 10 份输出 · 校验追加 `d2` 前的原始 YAML 字节 |
+| [D2 清单](../results/research/decision_v4/d2/provenance.json) | `898815016700d08b4a166d2a6cac191d08d8a7ca19b73b63fb2af9c594ec20fb` · 14 份输出 · 完整 YAML、D1 引用及[历史源码](../scripts/decision_v4/pinned_sources/)逐项校验 |
+| [根清单](../results/research/decision_v4/manifest.json) · [技术数表](../results/research/decision_v4/decision_v4_report.md) | `registered_mainline_release=true` · SHA-256 `eb284236ae279fba3600d6ec9624d85cd4a369a179154f9d91bf9fd998ec809d` · 36 项代码、2 份配置、67 项输入（含 D4 锁）、42 份输出，147 项摘要通过 |
+| [入口](../scripts/decision_v4/run_decision_v4.py) · [技术索引](decision_v4_architecture_index.md) | 回放 12.446160 秒 · D1/D2 共 26 个文件内容及修改时间未变 · D1 独立回放仅允许隔离目录，10 份结果逐字节一致 |
+| Phase E | 主线 737、独立诊断 170、Agent V4 28、客户端校验 751 · 发布清单 376（输入 340、代码 18、输出 18）· F0 共 9 份清单 830 项 · 未暴露基准 74 · 两处 `drift=[]` |
+| 联合回归 | Decision v4 72（含链式校验 1、单资产漂移拒绝 27）+ P3.3 发布 17 + K4.2 发布 12 + V6 发布 60 + Phase E 完整性 6 · **167 passed in 39.73s** · 0 失败、0 跳过 |
+| 测试路径 | 原命令 `tests/knowledge_v4_2/test_k42_release.py` 不存在，退出码 4 · 仅替换为 P3.3 锁内的 [test_v4_2_release.py](../tests/knowledge_v4_2/test_v4_2_release.py)，退出码 0 |
+
+| 计算与交付 | 指标 |
+|---|---|
+| [输入差异](../results/research/decision_v4/d1/upstream_delta.json) | 14,090 单元，完整 8,634、仅 PCI 5,456，后者联合概率填入 0 条 · 严格候选 388，较 v3 增减均为 0 · K4.2 对 K4.1 共 5,820 对，区域变化 1,936、Bel_eff 变化 341、L2 缺项变化 984 |
+| [SMAA-2](../results/research/decision_v4/d1/smaa_v4_vs_v3.json) | 表 D.4.4 重放 10/10 · seed 42，每组 10,000 次 · ordinal / interval / uniform 对 v3 的 Spearman 为 0.977816 / 0.977182 / 0.979879，前 50 重合 39 / 39 / 40 |
+| [LCCA](../results/research/decision_v4/d1/dominance_audit.csv) | 8 年，2,493 个默认选项 × 5 条路径 × 2 种留存曲线 = 24,930 行 · 管养费用、使用者费用、碳排放分列 · Novachip、高韧超薄磨耗层、UHPP 在 v3 与 v4 均为 0/12，工法专属恢复率不可识别 |
+| [D2 求解](../results/research/decision_v4/d2/solver_runs.csv) | 163.745078 秒 · 173 个方案，6,473 个施工区间 · 221 次求解，203 次达标、18 次限时可行 · 五年 500 万元主模型与关闭车道协同各 1 次（gap 0.156725%），ε 前沿 2 次（最大 0.225440%），等支出 14 次（最大 2.132925%）· 实际相邻车道协同机会 0 |
+| [四基线](../results/research/decision_v4/d2/baseline_comparison.csv) · [等支出](../results/research/decision_v4/d2/matched_spend_v4.csv) | 同预算 56 胜、12 平、0 负 · 等支出 50 胜、18 平、0 负 · 68 组金额差均为 0 元 |
+| [参考方案](../results/research/decision_v4/d2/dynamic_frontier.csv) | 2026 年 500 万元档支出 4,990,756.25 元，58 段、223 单元、185 个候选 · 五年 2,000 万元档支出 6,649,256.25 元，61 段（2026 年 39 段、2027 年 22 段）、239 单元、193 个候选 |
+| [JTG 5110-2023 §3.5.2](../results/research/decision_v4/d2/jtg5110_kpi_2026_2030.csv) | 五年参考方案 2030 年累计处理群体优等率 92.4828%、平均 PQI 93.1486 · 全网 Manski 界分别为 [60.5494%, 99.2814%]、[58.2255, 96.9575] · 两个参考方案全网均为 `undetermined` |
+| [稳健性](../results/research/decision_v4/d2/robust_comparison.csv) · [补测价值](../results/research/decision_v4/d2/evpi_evsi_summary.json) | 48 情景 · Minimax / CVaR₀.₉ 的 gap 均为 0，PoR 为 11,866.18 / 18,942.86 元 · 研究信号先验下 EVPI 238,033.98 元，FWD 的 EVSI 最高 42,013.55 元 · 与 D-S 排名 Spearman 0.405840，前三重合 2 项，全覆盖净值为正 0/6 |
+| [台账](../results/research/decision_v4/ledgers/) · [图件](../results/research/decision_v4/figure_validation.json) | 设计 119、安全 190、桥隧 78、广云水泥 80、补测 6、质量 85 · 水泥映射 88 单元，沥青预测交集为 0 · 4 对 7440 × 4500 PNG（600 DPI）与矢量 SVG · 260 个文本框，重叠、越界、内嵌位图均为 0 |
+| [V6 只读接口](../tests/decision_v4/test_d4_review_fixes.py) | 审查修复 6 项 · 单元分摊与区间否决、计价与核验分列、预测依据、有效预算、筛选排序分页、隔离回放 · 119 段 `l2_verified=false`、`pending_review` · 参考价，仅供复核 |
+| 默认值 | `decision_version="v3"`、`forecast_version="v3_1"` · 显式 `decision_version="v4"` 支持 6 个年度档和 5 个五年档 · 前缀 SHA-256 `18c300256d7e0354b015b6675f4e564db02cac70c63dc9193e31434d5c1efbf2` |
+
+#### D5 复现命令
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/decision_v4/run_decision_v4.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/decision_v4 tests/prediction_v3_3/test_v3_3_release.py tests/knowledge_v4_2/test_v4_2_release.py tests/agent_v6/test_v6_release.py tests/thesis_evaluation_v3/test_release_integrity.py -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning
+```
+
+<details>
+<summary>Phase E 与 pytest 原始输出</summary>
+
+```json
+{
+  "phase": "E",
+  "mainline": {
+    "active": 737,
+    "diagnostic": 170,
+    "agent_v4": 28,
+    "client_checksums": 751,
+    "drift": []
+  },
+  "checked": 376,
+  "sizes": {
+    "inputs_sha256": 340,
+    "code_sha256": 18,
+    "outputs_sha256": 18
+  },
+  "drift": [],
+  "sha256": "a67e4c96e85dbdf4a5754db91d3e1f30ccffea7d7d4ff16f8eea588d4fa5f95c",
+  "upstream": {
+    "knowledge_v4_1": 241,
+    "prediction_v3_1": 281,
+    "decision_v3": 468,
+    "ui_audit_v3": 25
+  },
+  "f0": {
+    "results/research/four_module_evaluation/freeze.json": 135,
+    "results/research/four_module_evaluation_v2/stage2_manifest.json": 25,
+    "results/research/four_module_evaluation/assessment_code_manifest.json": 12,
+    "data/prediction/panel_manifest_v1.json": 3,
+    "results/research/performance_prediction/pred_s1_validation/manifest.json": 21,
+    "results/research/performance_prediction/pred_s2_neural/manifest.json": 23,
+    "results/research/performance_prediction/pred_s3_locked_test/manifest.json": 69,
+    "results/research/performance_prediction/pred_s4_delivery/manifest.json": 256,
+    "results/research/performance_prediction/markov_5yr_planning/manifest.json": 286
+  },
+  "unexposed": 74
+}
+```
+
+原路径（退出码 4）
+
+```text
+ERROR: file or directory not found: tests/knowledge_v4_2/test_k42_release.py
+
+
+no tests ran in 0.00s
+```
+
+P3.3 登记路径（退出码 0）
+
+```text
+........................................................................ [ 43%]
+........................................................................ [ 86%]
+.......................                                                  [100%]
+167 passed in 39.73s
+HighsMipSolverData::transformNewIntegerFeasibleSolution tmpSolver.run();
+HighsMipSolverData::transformNewIntegerFeasibleSolution tmpSolver.run();
+HighsMipSolverData::transformNewIntegerFeasibleSolution tmpSolver.run();
+```
+
+</details>

@@ -29,7 +29,7 @@ from ..agent_v5 import MOUNT, ROAD, ROOT, mounted_database
 from ..agent_v5.workspace_manager import WorkspaceManager, json_value, records, select_rows
 from . import plan_summary, supplemental_tables
 from .guardrails import untrusted_source
-from .schemas import ProjectParametersSummary, SupplementalTablesSummary, canonical_treatment_ids
+from .schemas import DecisionV4Metrics, ProjectParametersSummary, SPATIAL, SupplementalTablesSummary, canonical_treatment_ids
 
 _LOCATION = ("route", "section", "direction", "lane", "start_m", "end_m")
 _SERIES_KEY = ("segment_id", *_LOCATION, "score_version")
@@ -253,7 +253,11 @@ def _series(rows, origin):
 class DomainAdapter:
     def __init__(self, backend, source, project_id: str, data_version: str | None = None, *, mount: RoadMount | None = None,
                  duckdb_path=None, dense_provider=None, reranker_provider=None, standards=None, exclude_route_id=None,
-                 exclude_spatial_block_id=None, forecast_version: Literal["v3_1", "v3_3"] = "v3_1"):
+                 exclude_spatial_block_id=None, forecast_version: Literal["v3_1", "v3_3"] = "v3_1",
+                 decision_version: Literal["v3", "v4"] = "v3"):
+        if decision_version not in ("v3", "v4"):
+            raise ValueError("未知决策版本")
+        self.decision_version = decision_version
         if forecast_version not in ("v3_1", "v3_3"):
             raise ValueError("未知预测版本")
         self.forecast_version = forecast_version
@@ -441,6 +445,11 @@ class DomainAdapter:
                         raise ValueError("不得替换宿主绑定的案例排除范围")
                     params[key] = bound
             return search_historical_cases(duckdb_path=self.duckdb_path, **params)
+        if tool_name == "generate_maintenance_plan" and self.decision_version == "v4" and self.project_id == ROAD:
+            origin = scope.get("as_of_year", scope.get("year", self.latest_year))
+            result = self._plan([], args, scope, origin)
+            self._check_binding()
+            return result
         if tool_name == "trace_source_cells":
             result = self._trace(args, scope)
         elif tool_name in {"inspect_project_inventory", "query_measured_records"}:
@@ -1017,6 +1026,21 @@ class DomainAdapter:
 
     def _plan(self, series, args, scope, origin):
         budget, horizon = args.get("budget_yuan"), args.get("library_years", 5)
+        if self.decision_version == "v4" and self.project_id == ROAD:
+            from ..decision_v4.selector_v4 import load_snapshot
+            default_db = MOUNT["database"].resolve()
+            if (not self.manager or self.mount or mounted_database().resolve() != default_db
+                    or self.duckdb_path and Path(self.duckdb_path).resolve() != default_db):
+                raise ValueError("决策快照仅绑定内置路网原始挂载")
+            if (any(scope.get(k) is not None for k in SPATIAL) or args.get("metric") not in (None, "PQI")
+                    or scope.get("metric") not in (None, "PCI", "PQI") or args.get("strategy") not in (None, "performance")
+                    or args.get("decay_model") not in (None, "modified_s")):
+                raise ValueError("决策快照仅支持全网 PQI 性能目标和修正 S 路径")
+            view = load_snapshot(horizon, budget if budget is not None else scope.get("budget_yuan"))
+            metrics = DecisionV4Metrics.model_validate(view.metrics)
+            if origin != metrics.as_of_year or scope.get("year", origin) != origin or origin != self.latest_year:
+                raise ValueError("决策快照与起报年份不匹配")
+            return DomainResult(view.rows, metrics.model_dump(), knowledge_kind="decision_analysis")
         requested_metric = args.get("metric") or (scope.get("metric") if scope.get("metric") in {"PQI", "MQI"} else None)
         metrics = dict(as_of_year=origin, requested_budget_yuan=budget, effective_budget_yuan=None,
                        price_basis="研究情景参考价，未经审批")

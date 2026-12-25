@@ -1,0 +1,162 @@
+source: data/raw/养护措施费用.docx
+price_basis: 同基期参考价情景（原表未注明价格年份）
+is_reference_cost_only: true
+assumption_kind: research_prior_or_scenario
+recovery_support: results/research/prediction_v3_2/treatment_support.csv
+support_cutoff: 2024
+non_pci_recovery_source_kind: research_prior_or_scenario
+# No comparative retention evidence. Share a curvature prior across methods.
+alpha_m_source_kind: research_prior_or_scenario
+linear_ablation_alpha_m: 1.0
+ancillary_per_m2: {marking: 2.0, cleaning: 1.0}
+pretreatments_per_m2:
+  PRE_MICRO_RUT_FILL: 18.0
+  PRE_DEEP_RUT_REPAIR: 32.0
+  PRE_SEVERE_DISTRESS_REPAIR: 25.0
+  REPAIR_EXISTING_DISTRESS: 25.0  # scenario proxy per treated m², not measured repair quantity
+ruc:
+  knowledge_kind: research_prior_or_scenario
+  exposure: equal lane shares of directional traffic, route interval midpoint if missing
+  work_zone: {knowledge_kind: research_prior_or_scenario, hours_per_intervention: 4, delay_minutes_per_vehicle: 6, value_yuan_per_vehicle_hour: 45}
+  voc:
+    knowledge_kind: research_prior_or_scenario
+    incremental_yuan_per_vehicle_km_per_iri: 0.025
+    days_per_year: 365
+    rqi_floor: 0.1
+    inverse_source: JTG 5210-2018 §7.4.7
+    expressway_class_1: [0.026, 0.65]
+    other: [0.0185, 0.58]
+carbon:
+  source: 何璐等（2025）表4–6，城市沥青路面，DOI 10.16799/j.cnki.csdqyfh.240277
+  stages: [production, transport, construction]
+  units: g_CO2e_per_m2_per_intervention
+  he_2025:
+    TRT_MICRO_SURFACING: [1215.006, 19.010, 512.105]
+    TRT_HOT_IN_PLACE_RECYCLING: [1749.210, 34.061, 324.506]
+  category_scenario_range:
+    knowledge_kind: research_prior_or_scenario
+    overlay: [[2000, 6000], [20, 200], [300, 1000]]
+# Word table/column are zero-based, label/price/life rows 0/5/4.
+treatments:
+  TRT_NOVACHIP:
+    name: "Novachip"
+    source_ref: "CREF_017"
+    source_cell: [2, 2, "Novachip", "2cm的65-70元/m2", "5~6年"]
+    price_lo: 65
+    price_mid: 67.5
+    price_hi: 70
+    life_years: [5, 6]
+    setup_yuan: 12000
+    min_length_m: 500
+    pocket_exempt_allowed: true
+    restores_skid: true
+    recovery_source_kind: research_prior_or_scenario
+    recovery: {"pci": 0.62, "rqi": 0.72, "rdi": 0.35, "sri": 0.94}
+    alpha_m: 1.5
+    carbon_source_kind: category_scenario_range
+    carbon_category: overlay
+  TRT_HIGH_TOUGHNESS_ULTRA_THIN:
+    name: "高韧超薄磨耗层"
+    source_ref: "CREF_009"
+    source_cell: [0, 2, "高韧超薄", "沥青路面加铺：1.0cm的85元/m2", "5年"]
+    price_lo: 85
+    price_mid: 85
+    price_hi: 85
+    life_years: [5, 5]
+    setup_yuan: 12500
+    min_length_m: 500
+    pocket_exempt_allowed: true
+    restores_skid: true
+    recovery_source_kind: research_prior_or_scenario
+    recovery: {"pci": 0.9, "rqi": 0.68, "rdi": 0.4, "sri": 0.8}
+    alpha_m: 1.5
+    carbon_source_kind: category_scenario_range
+    carbon_category: overlay
+  TRT_HOT_IN_PLACE_RECYCLING:
+    name: "就地热再生"
+    source_ref: "CREF_011"
+    source_cell: [0, 4, "就地热再生", "50~90元/m2左右，不同施工工艺价格差异性较大", "4~5年"]
+    price_lo: 50
+    price_mid: 70
+    price_hi: 90
+    life_years: [4, 5]
+    setup_yuan: 30000
+    min_length_m: 500
+    pocket_exempt_allowed: false
+    restores_skid: false
+    recovery_source_kind: research_prior_or_scenario
+    recovery: {"pci": 0.82, "rqi": 0.85, "rdi": 0.92, "sri": 0.0}
+    alpha_m: 1.5
+    carbon_source_kind: he_2025
+  TRT_MICRO_SURFACING:
+    name: "微表处"
+    source_ref: "CREF_012"
+    source_cell: [1, 1, "超级微表", "35元/m2", "4~5年"]
+    proxy_treatment: "TRT_SUPER_MICRO_SURFACING"
+    price_proxy: "超级微表价格与寿命代理，须另行询价核实"
+    price_lo: 35
+    price_mid: 35
+    price_hi: 35
+    life_years: [4, 5]
+    setup_yuan: 6500
+    min_length_m: 300
+    pocket_exempt_allowed: true
+    restores_skid: true
+    recovery_ci: [0.152226833501, 0.648851918103]
+    recovery_source_kind: empirical_v3_2_proxy
+    recovery: {"pci": 0.365488073364, "rqi": 0.32, "rdi": 0.22, "sri": 0.82}
+    alpha_m: 1.5
+    carbon_source_kind: he_2025
+  TRT_ULTRA_BOND_WEARING:
+    name: "超粘磨耗层"
+    source_ref: "CREF_013"
+    source_cell: [1, 2, "超粘磨耗层", "32元/m2左右", "3~4年"]
+    price_lo: 32
+    price_mid: 32
+    price_hi: 32
+    life_years: [3, 4]
+    setup_yuan: 12000
+    min_length_m: 500
+    pocket_exempt_allowed: true
+    restores_skid: true
+    recovery_source_kind: research_prior_or_scenario
+    recovery: {"pci": 0.62, "rqi": 0.72, "rdi": 0.35, "sri": 0.94}
+    alpha_m: 1.5
+    carbon_source_kind: category_scenario_range
+    carbon_category: overlay
+  TRT_UHPP:
+    name: "UHPP高性能排水路面"
+    source_ref: "CREF_018"
+    source_cell: [2, 3, "UHPP高性能排水路面", "2cm的65~70元/m2", "5~6年"]
+    price_lo: 65
+    price_mid: 67.5
+    price_hi: 70
+    life_years: [5, 6]
+    setup_yuan: 12000
+    min_length_m: 500
+    pocket_exempt_allowed: true
+    restores_skid: true
+    recovery_source_kind: research_prior_or_scenario
+    recovery: {"pci": 0.62, "rqi": 0.72, "rdi": 0.35, "sri": 0.94}
+    alpha_m: 1.5
+    carbon_source_kind: category_scenario_range
+    carbon_category: overlay
+  TRT_HET_P:
+    name: "HET-P"
+    source_ref: "CREF_019"
+    source_cell: [2, 4, "HET-P", "70-75元/m2", "6年以上"]
+    price_lo: 70
+    price_mid: 72.5
+    price_hi: 75
+    life_years: [6, 6]
+    life_open_upper_bound: true
+    setup_yuan: 12000
+    min_length_m: 500
+    pocket_exempt_allowed: true
+    restores_skid: true
+    recovery_ci: [0.64430462252, 0.978921220416]
+    recovery_source_kind: empirical_v3_2
+    recovery: {"pci": 0.901689611371, "rqi": 0.72, "rdi": 0.35, "sri": 0.94}
+    alpha_m: 1.5
+    carbon_source_kind: category_scenario_range
+    carbon_category: overlay

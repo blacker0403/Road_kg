@@ -1,5 +1,16 @@
 # 项目接续
 
+## 当前状态速览（2026-12-25 · Decision v4 D5）
+
+| [验收与复现](docs/progress.md#decision-v4) · [技术索引](docs/decision_v4_architecture_index.md) | 主线封存 |
+|---|---|
+| [D4 链式锁](configs/thesis_evaluation_v3/mainline_decision_v4_sha256.json) | P3.3 → Decision v4 · 737 项活跃文件 · SHA-256 `e9012a7f5f6c2730bc42c8e09e94661f9894c3cd1450fee7fb1661d7bb3aabd9` |
+| [决策快照](results/research/decision_v4/manifest.json) | `registered_mainline_release=true` · 36 项代码、2 份配置、67 项输入、42 份输出 · D1/D2 共 26 个文件原件未改 |
+| [计算与复核](results/research/decision_v4/decision_v4_report.md) | 14,090 单元、388 个严格候选、2,493 个默认选项 · 6 份台账、4 组图 · 221 次求解中 18 次限时，最大相对 gap 2.132925% |
+| 参考方案 | 2026 年 500 万元档 58 段、4,990,756.25 元 · 2026–2030 年 2,000 万元档 61 段、6,649,256.25 元 · 119 段均待 L2 核验，全网 KPI 均为 `undetermined` |
+| V6 | 默认 `decision_version="v3"`、`forecast_version="v3_1"` · 显式选用 `decision_version="v4"` · 只读参考价，规范待审 |
+| D5 验收 | 联合回归 167 通过、0 失败、0 跳过 · Phase E 376 项、9 份 F0 清单 830 项 · 主线与发布清单 `drift=[]` |
+
 ## 当前状态速览（2026-12-25 · Prediction v3.3）
 
 | [P1–P5 验收](docs/progress.md#prediction-v3-3) · [技术索引](docs/prediction_v3_3_architecture_index.md) | 当前版本 |

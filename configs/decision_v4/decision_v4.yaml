@@ -1,0 +1,83 @@
+version: decision_v4
+seed: 42
+smaa_samples: 10000
+weight_regimes:
+  W_ordinal: {minimum: 0.05}
+  W_interval:
+    cond: [0.25, 0.50]
+    pred_risk: [0.15, 0.35]
+    traffic: [0.10, 0.30]
+    age: [0.05, 0.20]
+    evid: [0.05, 0.20]
+  W_uniform: Dirichlet
+primary_regime: W_ordinal
+top_k: 50
+contested_limits: [0.10, 0.90]
+horizon_years: 8
+planning_horizon: 5
+natural_paths:
+  appendix_c_modified_s_age: [baseline]
+  mechanistic_multi_index_v3_3: [baseline, low, medium, high]
+default_path: [appendix_c_modified_s_age, baseline]
+discount_rate: 0.04
+cost_basis: hi
+life_case: lo
+kpi_source: JTG 5110-2023 §3.5.2 表3.5.2
+# Rates are percentages of length. Cutoff 90 = excellent, 80 = excellent + good.
+kpi_targets:
+  高速公路: {grades: [expressway], cutoff: 90, PQI: 88, MQI: 90, PQI_mean: 90, MQI_mean: 90}
+  一、二级公路: {grades: [class_1, class_2], cutoff: 80, PQI: 80, MQI: 85, PQI_mean: 80, MQI_mean: 85}
+  三、四级公路: {grades: [class_3, class_4], cutoff: 80, PQI: 75, MQI: 80, PQI_mean: 80, MQI_mean: 80}
+upstream_manifests:
+  knowledge_v4_2:
+    path: results/research/knowledge_v4_2/manifest.json
+    sha256: 8e027e064f14c7d094c82eeef1e8b0faf299d16397c8fcb7f63f55395b5659b0
+  prediction_v3_3:
+    path: results/research/prediction_v3_3/manifest.json
+    sha256: 6c3005c7e14a2dc5feddfb76c5e8e4e7721ce13765e56d84b1bdf10f002ce9f8
+  decision_v3:
+    path: results/research/decision_v3/manifest.json
+    sha256: 4c844f79ffebdbf87724b6e819497c5b60c800d9cf18e407d6f66b0684afde1a
+  prediction_v3_2:
+    path: results/research/prediction_v3_2/manifest.json
+    sha256: 65b3cdc810df30ac29b880b91583e06d1b87d67f16b5dbc384f9bf040bcd10dd
+metadata:
+  knowledge_kind: decision_analysis
+  advisory_only: true
+  is_reference_cost_only: true
+  not_causal_lift: true
+  not_administrative_approval: true
+  availability: annual_cutoff_only_actual_release_time_unknown
+  joint_threshold_status: upstream_research_scenario_pending_review_for_PCI_92
+  selection_basis: v3 agency objective and sectional constraints, default path, nonlinear retention
+  ruc_carbon_scope: separate accounts excluded from agency budget and selection objective
+
+d2:
+  d1_provenance_sha256: 4ce83dd1683f711f84c109d9afff776024d8113fff42f104e2bbc904093b216b
+  start_year: 2026
+  shared_tc_share: 0.30
+  corridor_block_m: 1000
+  annual_cap_policy: equal_shares_no_rollover
+  five_year_budgets_yuan: [5000000, 10000000, 20000000, 30000000, 50000000]
+  solver_gap: 0.0001
+  time_limit_s: 12
+  matched_limit_s: 6
+  epsilon_budget_yuan: 10000000
+  epsilon_gain_fractions: [0.70, 0.90, 0.98]
+  robust_budget_yuan: 20000000
+  cvar_alpha: 0.90
+  rqi_recovery_elasticity: 0.5
+  scenario_prior:
+    knowledge_kind: research_prior_or_scenario
+    cqr: {lo: 0.25, q50: 0.50, hi: 0.25}
+    traffic: {baseline: 0.5, high: 0.5}
+    cost_basis: {lo: 0.5, hi: 0.5}
+    recovery_ci: {lo: 0.5, hi: 0.5}
+    life_case: {lo: 0.5, hi: 0.5}
+  # No pass/fail observations. Binary campaign likelihoods are sensitivity assumptions.
+  inspection_signals:
+    PKG_FWD: {axis: recovery_ci, favorable: hi, accuracy: 0.75}
+    PKG_LASER_SURFACE: {axis: cqr, favorable: hi, accuracy: 0.85}
+    PKG_CORING: {axis: life_case, favorable: hi, accuracy: 0.80}
+    PKG_RAP_LAB: {axis: life_case, favorable: hi, accuracy: 0.65}
+  voi_top_k: 3

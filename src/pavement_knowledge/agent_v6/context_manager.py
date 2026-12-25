@@ -9,7 +9,7 @@ from .feature_flags import FeatureFlags, render_prompt_snapshot
 from .guardrails import KNOWLEDGE_TIERS
 from .skills import SkillLoader
 from .status_bar import render_status
-from .transport import sanitize_receipt_for_egress, wire_bytes
+from .transport import decision_v4_cursor, sanitize_receipt_for_egress, wire_bytes
 
 
 class ContextBudgetError(ValueError):
@@ -40,6 +40,10 @@ def _normative_preview(row):
 def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=None, row_char_offset=None,
                     field_offset=None):
     """L1. Move the cursor by rows actually shown, not by the requested page size."""
+    if receipt.artifact_kind == "plan" and receipt.metrics.get("decision_version") == "v4":
+        # Validate even on the last page, where no continuation is emitted.
+        decision_v4_cursor(dict(artifact_id=receipt.artifact_id, offset=offset, limit=limit, **(options or {})),
+                           receipt.artifact_id)
     data = receipt.model_copy(deep=True)
     data.preview = data.preview[:15]
     normative = data.artifact_kind == "normative_refs" and row_char_offset is None

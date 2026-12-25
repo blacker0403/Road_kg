@@ -221,7 +221,9 @@ class ProjectState:
                 # Compare only funded rows in the premise's own years and spatial extent.
                 fallback_year = year or plan.get("as_of_year") or date.today().year
                 rows = []
-                for r in plan["allocations"]:
+                # A V4 construction section contains several independently scoped charges.
+                charges = (u for row in plan["allocations"] for u in row.get("unit_allocations", (row,)))
+                for r in charges:
                     r_year = r.get("year") or fallback_year
                     cost = r.get("allocated_yuan")
                     if cost is None:

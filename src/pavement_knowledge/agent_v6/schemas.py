@@ -335,6 +335,90 @@ class AnnualProjectionV33(Strict):
         return self
 
 
+DecisionCheck = Literal[
+    "rut_depth_mm", "distress_within_recycling_depth", "original_asphalt_thickness_mm",
+    "pssi", "recycling_depth_mm", "structural_strength_adequate", "untreated_heavy_deformation",
+    "untreated_severe_crack_or_pothole", "base_intact", "dual_point_coring_completed",
+]
+
+
+class DecisionV4Review(Strict):
+    l2_verified: bool
+    l2_missing: list[DecisionCheck]
+    normative_review_status: Literal["pending_review"]
+
+    @model_validator(mode="after")
+    def consistent_review(self):
+        if self.l2_verified == bool(self.l2_missing) or self.l2_missing != sorted(set(self.l2_missing)):
+            raise ValueError("Inconsistent L2 checks")
+        return self
+
+
+class DecisionV4Metrics(DecisionV4Review):
+    decision_version: Literal["v4"]
+    decision_release_version: Literal["v4"]
+    decision_snapshot_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    advisory_only: Literal[True]
+    is_reference_cost_only: Literal[True]
+    not_administrative_approval: Literal[True]
+    plan_level: Literal["L2"]
+    pricing_level: Literal["L2"]
+    forecast_backed: bool
+    decay_model: Literal["modified_s"]
+    effective_budget_yuan: float = Field(gt=0)
+    as_of_year: int = Field(ge=1900, le=2200)
+    horizon_years: Literal[1, 5]
+    library_years: Literal[1, 5]
+    metric: Literal["PQI"]
+    strategy: Literal["performance"]
+    budget_yuan: float = Field(gt=0)
+    total_cost_yuan: float = Field(ge=0)
+    spend_yuan: float = Field(ge=0)
+    scheduled_sections: int = Field(gt=0)
+    mip_gap: float = Field(ge=0)
+    solver_status: Literal["certified", "time_limit_incumbent"]
+    jtg5110_kpi_status: Literal["pass", "fail", "undetermined"]
+    robust_policy: Literal["minimax_regret", "cvar_regret", "nominal_expected"]
+    risk_reference_horizon_years: Literal[5]
+    risk_reference_budget_yuan: float = Field(gt=0)
+    evpi_yuan: float = Field(ge=0)
+
+    @field_validator("advisory_only", "is_reference_cost_only", "not_administrative_approval", mode="before")
+    @classmethod
+    def advisory(cls, value):
+        if value is not True:
+            raise ValueError("Expected advisory snapshot")
+        return value
+
+    @field_validator("horizon_years", "library_years", "risk_reference_horizon_years", mode="before")
+    @classmethod
+    def integer_horizon(cls, value):
+        if type(value) is not int:
+            raise ValueError("Expected integer horizon")
+        return value
+
+    @model_validator(mode="after")
+    def reconcile(self):
+        if (self.horizon_years != self.library_years or self.effective_budget_yuan != self.budget_yuan
+                or not self.total_cost_yuan == self.spend_yuan <= self.effective_budget_yuan):
+            raise ValueError("Inconsistent decision snapshot")
+        return self
+
+
+class DecisionV4Option(DecisionV4Review):
+    year: int = Field(ge=2026, le=2030)
+    method_id: str
+    cost_yuan: float = Field(ge=0)
+    level: Literal["L1", "L2"]
+
+    @field_validator("method_id")
+    @classmethod
+    def known_method(cls, value):
+        if value not in canonical_treatment_ids():
+            raise ValueError("Unknown snapshot treatment")
+        return value
+
+
 class FieldSlice(Strict):
     field: Literal["treatments", "options", "yearly"]
     offset: int = Field(ge=0)

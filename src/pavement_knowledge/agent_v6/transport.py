@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import re
 from time import monotonic
-from typing import Protocol
+from typing import Protocol, get_args
 from unicodedata import normalize
 
 from ..agent_v5.orchestration_v5_4.privacy import PRIVATE_KEYS, _CREDENTIAL, _PATH, _PII, _RAW, private_payload
@@ -19,7 +19,9 @@ from ..agent_v5.orchestration_v5_5.private_qwen import Endpoint, InferenceError,
 from . import plan_summary
 from .guardrails import KNOWLEDGE_TIERS, continue_forecast, horizon_in, requested, view_only
 from .observability import CallUsage
-from .schemas import (REDACTED_YEAR, TREATMENT_CODE, FieldSlice, ProjectParametersSummary, SupplementalTablesSummary,
+from .schemas import (REDACTED_YEAR, TREATMENT_CODE, DecisionCheck, DecisionV4Metrics, DecisionV4Option,
+                      DecisionV4Review, FieldSlice,
+                      ProjectParametersSummary, SupplementalTablesSummary, canonical_treatment_ids,
                       ToolReceipt, real_request, split_handoff, split_host_cards)
 
 
@@ -292,8 +294,54 @@ def _redacted_year(value):
     return value == REDACTED_YEAR
 
 
+def _index(v):
+    return type(v) is int and v >= 0
+
+
+_V4_SCALARS = dict(section_index=lambda v: _index(v) and v > 0, artifact_row_index=_index,
+                   year=lambda v: type(v) is int and 2026 <= v <= 2030,
+                   method_id=lambda v: isinstance(v, str) and v in canonical_treatment_ids(),
+                   allocated_yuan=lambda v: v is not None and plan_summary.number(v) and v >= 0,
+                   pricing_level=lambda v: v == "L2", l2_verified=lambda v: type(v) is bool,
+                   normative_review_status=lambda v: v == "pending_review")
+
+
+def decision_v4_cursor(args, artifact_id):
+    if args is None:
+        return None
+    limit = lambda v: _index(v) and 1 <= v <= 15
+    rules = dict(artifact_id=lambda v: isinstance(v, str) and v == artifact_id and re.fullmatch(r"art_[0-9a-f]{16}", v),
+                 offset=_index, limit=limit, field_offset=_index, field_limit=limit,
+                 section_index=_V4_SCALARS["section_index"], field=lambda v: v == "options",
+                 sort_by=lambda v: isinstance(v, str) and v in _V4_SCALARS,
+                 descending=lambda v: type(v) is bool,
+                 filters=lambda v: isinstance(v, dict) and len(v) <= 4 and all(
+                     k in _V4_SCALARS and _V4_SCALARS[k](value) for k, value in v.items()))
+    if (not isinstance(args, dict) or "artifact_id" not in args
+            or any(k not in rules or not rules[k](v) for k, v in args.items())):
+        raise ValueError("Invalid decision v4 cursor")
+    return args
+
+
+def _decision_v4_fields(receipt):
+    # Derive the public metric vocabulary from the same strict schema as the adapter.
+    known = DecisionV4Metrics.model_fields
+    metrics = DecisionV4Metrics.model_validate({k: v for k, v in receipt.metrics.items() if k in known})
+    allowed = {k: (lambda v, expected=value: type(v) is type(expected) and v == expected)
+               for k, value in metrics.model_dump().items()}
+    checks = dict(l2_verified=_V4_SCALARS["l2_verified"], l2_missing=(get_args(DecisionCheck).__contains__,),
+                  normative_review_status=_V4_SCALARS["normative_review_status"])
+    option = dict(year=_V4_SCALARS["year"], method_id=_V4_SCALARS["method_id"],
+                  cost_yuan=_V4_SCALARS["allocated_yuan"], level=("L1", "L2").__contains__, **checks)
+    return allowed, _V4_SCALARS | checks | dict(
+        _omitted_fields=_index, options=(option,),
+        field_slice=dict(field=lambda v: v == "options", offset=_index, total=_index, items=(option,)))
+
+
 def receipt_fields(receipt):
     kind = receipt.artifact_kind
+    if kind == "plan" and receipt.metrics.get("decision_version") == "v4":
+        return _decision_v4_fields(receipt)
     metrics = _METRICS.get(kind, {})
     if kind == "inventory" and "supplemental_tables" in receipt.metrics:
         try:
@@ -488,6 +536,21 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
     data = receipt.model_dump(mode="json")
     data.update(metrics=_project(receipt.metrics, metrics), preview=[r for r in rows if r], provenance=[],
                 issues=[dict(code=i.code, message=i.code) for i in receipt.issues if i.code in _ISSUES])
+    if data["metrics"].get("decision_version") == "v4":
+        if (not receipt.ok or receipt.tool_name not in {"generate_maintenance_plan", "inspect_artifact"}
+                or receipt.artifact_kind != "plan" or receipt.error):
+            raise ValueError("Invalid v4 decision receipt")
+        DecisionV4Metrics.model_validate(data["metrics"])
+        for row in data["preview"]:
+            if "field_slice" not in row:
+                DecisionV4Review.model_validate({k: row.get(k) for k in DecisionV4Review.model_fields})
+                if row.get("pricing_level") != "L2":
+                    raise ValueError("Invalid pricing level")
+            for item in row.get("options", []) + row.get("field_slice", {}).get("items", []):
+                DecisionV4Option.model_validate(item)
+        data["summary"] = f"plan · {receipt.status}"
+        if page := data["pagination"]:
+            page["next_args"] = decision_v4_cursor(page["next_args"], receipt.artifact_id)
     if "project_parameters_summary" in data["metrics"]:
         try:
             ProjectParametersSummary.model_validate(data["metrics"]["project_parameters_summary"])
