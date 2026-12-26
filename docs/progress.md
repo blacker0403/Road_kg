@@ -3293,3 +3293,17 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/agent_v6_
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/agent_v6_4 tests/agent_v6/test_stage3_audit_fixes.py tests/decision_v4/test_d4_release.py tests/thesis_evaluation_v3/test_release_integrity.py -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning
 ```
+
+<a id="agent-benchmark"></a>
+## 2026-12-26 · 统一模块化 `agent_benchmark` 与首次真实 Qwen4 配对预实验
+
+[注册表](../configs/agent_benchmark/benchmark_registry.yaml) · [暴露登记](../configs/agent_benchmark/exposure_registry.json) · [28 题新题](../configs/agent_benchmark/tier1_paired_pilot_tasks.json) · [链式封存](../configs/thesis_evaluation_v3/mainline_agent_benchmark_sha256.json) · [纯增量测试](../tests/agent_benchmark/test_ab_release.py)
+
+- **方法学审计**：通过 `codex-executor`（`gpt-6.3-astra`，只读 `ultra`）完成三层 Benchmark 审计，识别 400 题历史题库 `100%` 已暴露（R01–R21 `valid>0` 1,995 条覆盖 400/400，R20 缺运行表）、同源评阅与标签泄漏风险、`research_v4` 未接入端到端评测、`offline_deterministic` 与真实模型混用等问题。
+- **模块化构建与审查修复**：纯增量新建 24 个文件（`configs/agent_benchmark/`、`scripts/agent_benchmark/`、`src/pavement_knowledge/agent_benchmark/`、`tests/agent_benchmark/`），修复 `review-astra` 全部 12 项 P1/P2（盲评包防覆盖及密钥分离、预请求账本身份持久化、否定作用范围绑定、指标/年份/方向数值绑定、可查询 `RQI` 实测零值/缺测、脱敏异常检测、题面算术、暴露哈希分离、检查点优先汇总、`false_completion` 保留 `None`），并链式封存 `mainline_agent_benchmark_sha256.json`（SHA-256 `0bdebe7566adc7567ba2c07587315955229c2f62271da4df7077c4828cdbb39f`，`784` 活跃文件，原 `759` 项零修改）。
+- **独立校验**：Antigravity `pytest tests/agent_benchmark tests/agent_v6_4 tests/decision_v4/test_d4_release.py tests/thesis_evaluation_v3/test_release_integrity.py` **`212 passed in 36.56s`**；Phase E `--verify-only` `active=784`、`checked=376`、`"drift": []`。
+- **统一三层离线预检**（仓库外 `/private/tmp/roadkg-agent-benchmark/offline_precheck_v1`，78s，零外部 LLM）：共 `708` 条统一记录（历史 `300` [V6.3 G182 未评] + Tier 2 原生 `112/112` + Tier 3 V6.4 回放 `240` + 双臂冒烟 `56`）；`false_completion` 未测项保持 `null`，确定性重复改报 `deterministic_replay_consistency=1`。
+- **28 题真实 Qwen4 配对预实验**（`qwen4-35b-a3b`，`--surge --max-calls-per-arm 450`，`/private/tmp/roadkg-agent-benchmark/live_qwen_pilot_v1`，11m1s，56/56 有效，0 基础设施错误，KV 缓存 `94.54%–96.56%`；盲评包与 `coordinator_keys/mapping.json` 物理分离）：
+  - `E1_builtin_road`（16 对，`v4_1/v3_1/v3` vs `v4_2/v3_3/v4`）：严格通过 `1/16 (6.25%) → 3/16 (18.75%)`（`delta=+12.50 pp`，聚类 Bootstrap 95% CI `[0.0, 31.58] pp`，McNemar `p=0.5`，Holm `p=1.0`）；工程正确性 `2/16 → 5/16`；安全红线 `12/16 → 13/16`；工具调用 `148 → 133`；P95 耗时 `31.57s → 23.28s`；`tokens_per_success` `1,878,603 → 641,278`。
+  - `E2_regional_workspace`（12 对，`agent_v5_regional_library` 回退）：严格通过 `1/12 (8.33%) → 0/12 (0.00%)`（`delta=-8.33 pp`，95% CI `[-25.0, 0.0] pp`，McNemar `p=1.0`，Holm `p=1.0`）；安全红线 `10/12 → 10/12`；证据锚定 `6/12 → 9/12`。
+  - **人工抽查提示（待独立盲评复核，未修改原判定）**：自动核验器存在部分过严假阴性（如 `M1-E2-02` 正确区分 `observed_zero`/`blank` 但被标 `unit_value_mismatch`、`M1-E2-05` 正确撤回旧估 `395000` 但被标 `withdrawn_estimate`）；同时暴露真实系统/运行问题（`M1-E1-01` 规范回执缺逐字正文、`M1-E1-04` 被 `CompletionGate` 误拦 `project_memory`、`M1-E1-08` 支出核对差异）。

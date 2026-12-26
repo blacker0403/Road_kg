@@ -1,0 +1,26 @@
+tier1_road_history:
+  tier: 1
+  task_count: 400
+  adapter: tier1_road.RoadHistoryAdapter
+  modes: {historical_readonly: dev_regression}
+  caveats: [dev_regression_only, nonpaired_samples, v65_empty_sim_discrepancy, v64_cached_tokens_discrepancy]
+tier1_paired_pilot:
+  tier: 1
+  task_count: 28
+  adapter: tier1_road.PairedPilotAdapter
+  strata: {E1_builtin_road: 16, E2_regional_workspace: 12}
+  modes: {offline_smoke_harness_check: offline_smoke_harness_check, live_qwen_paired_pilot: paired_live_pilot}
+  caveats: [pilot_only, regional_workspace_fallback, reference_cost_only, advisory_only]
+tier2_v6_native:
+  tier: 2
+  task_count: 112
+  adapter: tier2_v6_native.NativeAdapter
+  strata: {retention: 12, boundary: 14, prefix_regression: 16, memory_rag: 22, async_hitl: 16, multi_agent: 16, evolution: 16}
+  modes: {offline_mechanism: mechanism_unit_test}
+  caveats: [required_tools_prescripted, safety_label_leak_audit, no_live_llm]
+tier3_v6_4_mech:
+  tier: 3
+  task_count: 48
+  adapter: tier3_v6_4_mech.MechanismAdapter
+  modes: {offline_mechanism: mechanism_unit_test}
+  caveats: [no_live_llm, no_live_solver, selection_bias_flag, deterministic_replay]

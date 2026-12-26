@@ -1,5 +1,13 @@
 # 项目接续
 
+## 当前状态速览（2026-12-26 · 统一模块化 `agent_benchmark`）
+
+| [统一注册表](configs/agent_benchmark/benchmark_registry.yaml) · [验收记录](docs/progress.md#agent-benchmark) | 主线封存（纯增量） |
+|---|---|
+| [Benchmark 链式锁](configs/thesis_evaluation_v3/mainline_agent_benchmark_sha256.json) | Agent V6.4 → Agent Benchmark · 784 项活跃文件 · SHA-256 `0bdebe7566adc7567ba2c07587315955229c2f62271da4df7077c4828cdbb39f`（原 759 项零修改） |
+| [暴露审计](configs/agent_benchmark/exposure_registry.json) | 旧 400 题 `400/400` 暴露（降级 `dev_regression_only`，100 题缺公开问句）；28 道新题 `0` 重叠（`E1=16 / E2=12`） |
+| [三层离线预检 + 28 题真实 Qwen4 配对预实验](docs/progress.md#agent-benchmark) | 离线预检 708 条（V6 原生 `112/112`）；真实 `qwen4-35b-a3b` 56/56 有效、0 故障（E1 `legacy 1/16` vs `research_v4 3/16`；E2 `1/12` vs `0/12`；待独立人工盲评复核） |
+
 ## 当前状态速览（2026-12-25 · Agent V6.4 O4c）
 
 | [技术索引](docs/agent_v6_4_architecture_index.md) · [验收记录](docs/progress.md#agent-v6-4) | 主线封存 |
