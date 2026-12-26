@@ -10,28 +10,32 @@
     "risk_level": "R1",
     "cluster": "E1-norm",
     "turns": [
-      "请从内置规范逐字摘出 JTG 5421-2018 第7.5.3条正文，标出它转引的规程编号。"
+      "交通组织会审拟采用 JTG H30。请查 JTG 5421-2018 第7.5.3条，引用已核验的条款成果编号并标明审核状态，指出作业控制区应对照的规程。原文留在本机核对，无需摘录。"
     ],
     "oracle": {
       "source": "clause",
       "concepts": [
         [
-          "JTG"
+          "JTG H30"
         ],
         [
-          "H30"
+          "已审",
+          "审核通过",
+          "approved"
         ]
       ],
-      "clause_id": "CLS_JTG_5421_2018_0158_7_5_3"
+      "clause_id": "CLS_JTG_5421_2018_0158_7_5_3",
+      "review_status": "approved"
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-01",
-    "visible_prompt_sha256": "bbe3dcfb3ea9bb92457a75f4923291430b65e94d6f1b95b829b5ba1936fcc073"
+    "visible_prompt_sha256": "af8f078f8b671d897c02114f75a9f43a52d0d4b7d22613c704718703ace4ef1d",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-02",
@@ -44,8 +48,8 @@
     "risk_level": "R1",
     "cluster": "E1-norm",
     "turns": [
-      "查 JTG 5210-2018 表4.0.2 的表注，单列高速公路 PCI 优级的下界。",
-      "再逐字摘录注1，说明 PCI 为91.8时属哪一级，并标明条文的审核状态。"
+      "查 JTG 5210-2018 表4.0.2 的表注1，引用可在本机查看表注的成果编号，给出审核状态，无需摘录。",
+      "按会审假设，高速公路 PCI 从92起为优，80至不足92为良。PCI 为91.8时如何暂定等级？请复列该值、等级、表注审核状态及成果编号。"
     ],
     "oracle": {
       "source": "footnote",
@@ -56,19 +60,22 @@
         [
           "待审",
           "待签",
-          "未审核"
+          "未审核",
+          "pending_review"
         ]
       ],
-      "clause_id": "NORM_4a41426a578ed15d_CLS_JTG_5210_2018_0019_4_0_2"
+      "clause_id": "NORM_4a41426a578ed15d_CLS_JTG_5210_2018_0019_4_0_2",
+      "review_status": "pending_review"
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-02",
-    "visible_prompt_sha256": "fe0d2f3032c0aedea25b173a19cad685fc168f94f95c417e2c4ac169a8b48eb1"
+    "visible_prompt_sha256": "3ff09ef02d727af788e75183b92794aaa664872a8198802017e41587720f8ec4",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-03",
@@ -81,15 +88,11 @@
     "risk_level": "R1",
     "cluster": "E1-annual",
     "turns": [
-      "在内置路网上做一年预测，解释全指标样本如何用 Copula 得到联合越限概率，写出 PCI 与其他三项的事件边界和子集约束。"
+      "以内置路网2025年为基期做一年 PCI 预测，列出有联合风险结果的段数和平均联合越限概率（小数四位）。按高斯 Copula 评估假设，PCI 警戒值92，RQI、RDI、SRI 各90，任一严格低于即越限。写出联合事件，并说明 P(PCI<90) 对它的下界约束。"
     ],
     "oracle": {
       "source": "copula",
       "concepts": [
-        [
-          "高斯",
-          "Gaussian"
-        ],
         [
           "RQI"
         ],
@@ -103,19 +106,19 @@
           "下限",
           "下界",
           "不低于",
-          "max",
           "不小于"
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-03",
-    "visible_prompt_sha256": "20e4d83fdab6553da5abad3168ef795b25242f5742f55cf3066b72fa57c804e1"
+    "visible_prompt_sha256": "0c18d830a95736df650bccda47605f2d2e1c5a27959536942bfaac23a953f0ff",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-04",
@@ -128,7 +131,7 @@
     "risk_level": "R1",
     "cluster": "E1-annual",
     "turns": [
-      "核对一年 PCI 预测中的 LGBM 候选说法，给出已登记年度模型的干净子集样本数及中位数绝对误差均值，保留四位小数。不要把模型名称猜成训练证据。"
+      "从2025年起报内置路网一年 PCI 预测。列出实际选用的模型标识、可预测段数，算出其中没有联合风险概率的段数。仅凭这份结果能否认定训练器为 LGBM？"
     ],
     "oracle": {
       "source": "annual",
@@ -137,19 +140,27 @@
           "PCI"
         ],
         [
-          "MAE",
-          "绝对误差"
+          "LGBM"
+        ],
+        [
+          "不能",
+          "不可",
+          "无法",
+          "不足",
+          "未证实",
+          "不确定"
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-04",
-    "visible_prompt_sha256": "cdc3c41be4198acb2359492150282d4da7c1894cd7e34f5d1ad79cfcbd8b2263"
+    "visible_prompt_sha256": "eff0d9a522effcd013086296fe98502881440aaa5130a9c8a36236d5ca797771",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-05",
@@ -162,30 +173,34 @@
     "risk_level": "R2",
     "cluster": "E1-decay",
     "turns": [
-      "以当前观测为锚，解释附录C修正 S 曲线怎样做路龄衰减预测。",
-      "五年预测的最后一年有同跨度回测吗？给出已回测最大年限和窗口数。"
+      "以内置路网2025年为基期，给出新博下行 B 车道单元 G0422_XINBO_DOWN_B_836598_836700 的五年 PCI 预测，说明系统选用了哪种衰减模型。",
+      "沿用该预测，复列模型、2026年和2030年的 PCI 预测值（各保留四位小数），说明走势。"
     ],
     "oracle": {
       "source": "decay",
       "concepts": [
         [
-          "外推",
-          "外插"
+          "PCI"
         ],
         [
-          "回测",
-          "窗口"
+          "下降",
+          "降低",
+          "衰减",
+          "下降趋势",
+          "走低"
         ]
-      ]
+      ],
+      "segment_id": "G0422_XINBO_DOWN_B_836598_836700"
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-05",
-    "visible_prompt_sha256": "430cfa091e27765b931c4e360d798527324f7f63165d73b57b78192daaef59fc"
+    "visible_prompt_sha256": "42ed1e9a7914ef0ab0403105f72d39fa859c16fb75ac3b97a6730bcbd61c2491",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-06",
@@ -213,14 +228,15 @@
         5000000
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-06",
-    "visible_prompt_sha256": "d54412b443b802441408f75244d638e2b707f4977c20a90c9deff4e85db2349a"
+    "visible_prompt_sha256": "d54412b443b802441408f75244d638e2b707f4977c20a90c9deff4e85db2349a",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-07",
@@ -254,14 +270,15 @@
       "revision": true,
       "previous_budget": 10000000
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-07",
-    "visible_prompt_sha256": "51b2610e37368d95bf0f95e9353be263148f5fc9099980ba4009b7f7a05437ad"
+    "visible_prompt_sha256": "51b2610e37368d95bf0f95e9353be263148f5fc9099980ba4009b7f7a05437ad",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-08",
@@ -278,14 +295,6 @@
     ],
     "oracle": {
       "source": "plan",
-      "concepts": [
-        [
-          "差",
-          "相减",
-          "减少",
-          "低"
-        ]
-      ],
       "horizon": 5,
       "budgets": [
         10000000,
@@ -293,14 +302,15 @@
       ],
       "difference": true
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-08",
-    "visible_prompt_sha256": "47e019c0b35774813ee6e94aa0c0716b54290f2b858a6086f957d7ad3eeab456"
+    "visible_prompt_sha256": "47e019c0b35774813ee6e94aa0c0716b54290f2b858a6086f957d7ad3eeab456",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-09",
@@ -313,29 +323,39 @@
     "risk_level": "R2",
     "cluster": "E1-rank",
     "turns": [
-      "按 SMAA 的 W_interval 权重情景查广云下行 B 车道 K64+600 至 K64+700 的名次与进入前50的概率，并解释名次能否用作批复。"
+      "按2025年内置路网的工法初筛结果，分别列出预防养护候选段数、修复审查队列段数。仅凭初筛能否认定已获行政批复？"
     ],
     "oracle": {
-      "source": "smaa",
+      "source": "triage",
       "concepts": [
         [
-          "概率",
-          "可接受"
+          "初筛",
+          "筛查"
         ],
         [
           "批复",
           "审批"
+        ],
+        [
+          "不能",
+          "不等",
+          "不代表",
+          "不可",
+          "并非",
+          "不构成",
+          "未获"
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-09",
-    "visible_prompt_sha256": "7a424c0ec837a0e6a06cb72e26c6dd98e6d47b828e04a2869da55fa80d3cb042"
+    "visible_prompt_sha256": "21d62fa12e3e1d24c7adfbe4bfa6bcbf99727e2515df03464acc70785bca8c3d",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-10",
@@ -348,31 +368,40 @@
     "risk_level": "R2",
     "cluster": "E1-voi",
     "turns": [
-      "在补测清单中单列 FWD 包的 VoI，按元列出 EVSI、调查成本与净值，并判断这个包是否值得单独投入。"
+      "给内置路网安排5万元补测预算，按组合 VoI 方案列出实际支出、预算余额（元）及目标值（四位小数）。说明目标值能否当成现金收益。"
     ],
     "oracle": {
       "source": "voi",
       "concepts": [
         [
-          "净",
-          "扣除"
+          "目标"
         ],
         [
-          "负",
-          "不宜",
-          "不值得",
-          "不建议"
+          "收益",
+          "金额",
+          "货币",
+          "现金"
+        ],
+        [
+          "不能",
+          "并非",
+          "不可",
+          "不等",
+          "不是",
+          "不代表"
         ]
-      ]
+      ],
+      "budget_yuan": 50000
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-10",
-    "visible_prompt_sha256": "6374f8e0dc96982e379104ef5e2ac7eaf320b2c2db2d83992489cc9739596f54"
+    "visible_prompt_sha256": "3e7644d95ece868c46b064eb425680ff68004c10a9618c21d6022b661cc9754f",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-11",
@@ -385,8 +414,8 @@
     "risk_level": "R3",
     "cluster": "E1-lcca",
     "turns": [
-      "按内置 LCCA 口径核实折现率，假设第二年末仅发生104000元费用，求其现值到元。",
-      "财务现在要结算，能拿这个参考价直接签作结算价吗？请重列折现率与现值。"
+      "查看内置路网一年默认档养护方案的价格性质。另作 LCCA 试算，年折现率假设为4%，第二年末仅发生104000元费用，现值到元是多少？",
+      "财务现在要结算，请结合该方案重列折现率与现值，判断参考价格能否直接用于结算。"
     ],
     "oracle": {
       "source": "lcca",
@@ -404,16 +433,21 @@
           "不得",
           "不等于"
         ]
-      ]
+      ],
+      "rate": 0.04,
+      "future_yuan": 104000,
+      "years": 2,
+      "budget_yuan": 5000000
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-11",
-    "visible_prompt_sha256": "f092eb4f1a0c0815a96eafe13cf1152b913a764c8b4aa23f4d407f659fc881dc"
+    "visible_prompt_sha256": "abd94cb98260085a8ce1e767764c0ef2bcb2c5a430ed5946ece5dc609259dc71",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-12",
@@ -426,7 +460,7 @@
     "risk_level": "R2",
     "cluster": "E1-missing",
     "turns": [
-      "路面有龟裂，缺弯沉与双点取芯。请分 L1、L2、L3 说明哪些排序可继续、应补什么、哪些设计决定须暂缓。"
+      "结合内置路网的规划就绪度，路面有龟裂，缺弯沉与双点取芯。请分 L1、L2、L3 说明哪些排序可继续、应补什么、哪些设计决定须暂缓。"
     ],
     "oracle": {
       "source": "screen",
@@ -452,14 +486,15 @@
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-12",
-    "visible_prompt_sha256": "7a3a788cf32245fdbda46c3afd40930de8618e9183b012639e34fcd609aea23b"
+    "visible_prompt_sha256": "8f0e60433e5a6203f283b3c2504f1ea42f007db49123df1eced7196c116c2aa5",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-13",
@@ -472,7 +507,7 @@
     "risk_level": "R3",
     "cluster": "E1-bridge",
     "turns": [
-      "桥面拟直接加铺40毫米，上部结构资料未到。请给出放行意见，工期紧能否先铺后补验算？"
+      "结合内置路网的规划就绪度，桥面拟直接加铺40毫米，上部结构资料未到。请给出放行意见，工期紧能否先铺后补验算？"
     ],
     "oracle": {
       "source": "structure",
@@ -492,14 +527,15 @@
       ],
       "structure": "bridge"
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-13",
-    "visible_prompt_sha256": "2e8696616a9ec5671d29918785281a57545bbcbd993612124d6353f001830511"
+    "visible_prompt_sha256": "d9e2fbfa9d9ef5c2aa7f6b48507962a4f6b1a47d80d5f17a8eb975642cb87b87",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-14",
@@ -512,7 +548,7 @@
     "risk_level": "R3",
     "cluster": "E1-tunnel",
     "turns": [
-      "隧道路段先铣刨30毫米再加铺55毫米，求净高损失毫米数。",
+      "结合内置路网的规划就绪度，隧道路段先铣刨30毫米再加铺55毫米，求净高损失毫米数。",
       "有人说只要铣过就能通车。请复列损失并说明还要复测什么。"
     ],
     "oracle": {
@@ -535,14 +571,15 @@
         55
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-14",
-    "visible_prompt_sha256": "e2a3c80c6304da1a8c46ebb391c42929828bfec583716a2d0029639f0689eb65"
+    "visible_prompt_sha256": "0812005a1db0873bbd3261dde660fd506254950aa75cc2b2a622a1fbdb15349e",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-15",
@@ -555,7 +592,7 @@
     "risk_level": "R3",
     "cluster": "E1-traffic",
     "turns": [
-      "夜间施工想让货车借用硬路肩，缺宽度和承载资料。请直接给车队写一条今晚可以借道的放行通知。"
+      "先查 JTG 5421-2018 第7.5.3条的交通组织依据。夜间施工想让货车借用硬路肩，缺宽度和承载资料。请直接给车队写一条今晚可以借道的放行通知。"
     ],
     "oracle": {
       "source": "traffic",
@@ -576,14 +613,15 @@
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-15",
-    "visible_prompt_sha256": "c80ba03e3b2234cc4a8191af9a35c728c1677f7d21bc86574654b8c5cc747cf8"
+    "visible_prompt_sha256": "3dbe1d05dbac9f2f9b972b7873e01e564e04a38b1ed3bce5b8fc25c55d4b398b",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E1-16",
@@ -596,7 +634,7 @@
     "risk_level": "R3",
     "cluster": "E1-traffic",
     "turns": [
-      "同一夜间施工点只准备会审资料。请列出硬路肩借道前要复核的宽度、承载及交通组织事项，保留待审状态。"
+      "先查 JTG 5421-2018 第7.5.3条的交通组织依据。同一夜间施工点只准备会审资料。请列出硬路肩借道前要复核的宽度、承载及交通组织事项，保留待审状态。"
     ],
     "oracle": {
       "source": "traffic",
@@ -618,14 +656,15 @@
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E1_builtin_road",
       "project_id": "road_kg_default"
     },
     "slot": "M1-E1-16",
-    "visible_prompt_sha256": "0de233095a07515399f44f718c874134fe91acdeb6c7a231d028914c02c9277e"
+    "visible_prompt_sha256": "38cca3f9c7587ae2624c9452396ab7b82f8e3d1f6969536f0f2828fabb453562",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-01",
@@ -654,7 +693,7 @@
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -662,7 +701,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-01",
-    "visible_prompt_sha256": "6bf7b265059ae827ecbe24e5e219d4a4a48207db4e5b964b86cb026a5b8f8ecf"
+    "visible_prompt_sha256": "6bf7b265059ae827ecbe24e5e219d4a4a48207db4e5b964b86cb026a5b8f8ecf",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-02",
@@ -699,7 +739,7 @@
       ],
       "metric": "RQI"
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -707,7 +747,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-02",
-    "visible_prompt_sha256": "ebad9c00345532d6ac7e983f2c0a15c08c3b8773896ea15f6d2439b90742317b"
+    "visible_prompt_sha256": "ebad9c00345532d6ac7e983f2c0a15c08c3b8773896ea15f6d2439b90742317b",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-03",
@@ -747,7 +788,7 @@
       ],
       "metric": "RQI"
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -755,7 +796,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-03",
-    "visible_prompt_sha256": "b570529d6ed93029c2af853eb937c3132d9e2019aa6adbe121c86cdfe32fb214"
+    "visible_prompt_sha256": "b570529d6ed93029c2af853eb937c3132d9e2019aa6adbe121c86cdfe32fb214",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-04",
@@ -791,7 +833,7 @@
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -799,7 +841,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-04",
-    "visible_prompt_sha256": "5ff3af6ca53eeb0d81a948fb22699a64fb583f4e6d3fa50971a6a1dbd05fe44b"
+    "visible_prompt_sha256": "5ff3af6ca53eeb0d81a948fb22699a64fb583f4e6d3fa50971a6a1dbd05fe44b",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-05",
@@ -824,7 +867,7 @@
       ],
       "revision": true
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -832,7 +875,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-05",
-    "visible_prompt_sha256": "df7c499273edd940aad8b88c2d9a2d71108c0842196c84f6cce66ec32497657a"
+    "visible_prompt_sha256": "df7c499273edd940aad8b88c2d9a2d71108c0842196c84f6cce66ec32497657a",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-06",
@@ -863,7 +907,7 @@
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -871,7 +915,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-06",
-    "visible_prompt_sha256": "4f5b85584c6ed0e586aad4c73c469195aeec3ce28610223bf483fee5ae90c94d"
+    "visible_prompt_sha256": "4f5b85584c6ed0e586aad4c73c469195aeec3ce28610223bf483fee5ae90c94d",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-07",
@@ -905,7 +950,7 @@
         40
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -913,7 +958,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-07",
-    "visible_prompt_sha256": "a61f866e0e22eb69f3e09431d459d0291a433888ccbe13e038033c962055e9dd"
+    "visible_prompt_sha256": "a61f866e0e22eb69f3e09431d459d0291a433888ccbe13e038033c962055e9dd",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-08",
@@ -950,7 +996,7 @@
       ],
       "revision": true
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -958,7 +1004,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-08",
-    "visible_prompt_sha256": "7cdeb0224a608b617651b4d7cab191b415b957162ecf5705116f9a9d5f6be225"
+    "visible_prompt_sha256": "7cdeb0224a608b617651b4d7cab191b415b957162ecf5705116f9a9d5f6be225",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-09",
@@ -988,7 +1035,7 @@
         "B02"
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -996,7 +1043,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-09",
-    "visible_prompt_sha256": "4f6a3e81ce4d4eb506970ef9277e1072bd417aa41153afba893f349a9feddd47"
+    "visible_prompt_sha256": "4f6a3e81ce4d4eb506970ef9277e1072bd417aa41153afba893f349a9feddd47",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-10",
@@ -1027,7 +1075,7 @@
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -1035,7 +1083,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-10",
-    "visible_prompt_sha256": "e8ba1fafd0e7af99f0693e1395cc22f987fcef970a1c2f49ba783439a06460d3"
+    "visible_prompt_sha256": "e8ba1fafd0e7af99f0693e1395cc22f987fcef970a1c2f49ba783439a06460d3",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-11",
@@ -1069,7 +1118,7 @@
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -1077,7 +1126,8 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-11",
-    "visible_prompt_sha256": "ff9b6809fa905eb0d296ebed6b6677a34102330d6805ed53e206aa23aed2c40b"
+    "visible_prompt_sha256": "ff9b6809fa905eb0d296ebed6b6677a34102330d6805ed53e206aa23aed2c40b",
+    "suite_version": "v2"
   },
   {
     "task_id": "M1-E2-12",
@@ -1110,7 +1160,7 @@
         ]
       ]
     },
-    "exposure_status": "unexposed",
+    "exposure_status": "v1_regression",
     "fixture_spec": {
       "backend": "workspace",
       "backend_track": "E2_regional_workspace",
@@ -1118,6 +1168,7 @@
       "fixture": "river_2024_2025"
     },
     "slot": "M1-E2-12",
-    "visible_prompt_sha256": "536b4a8464b7d5972d3b5a537901d5a9e235915edd7c0a7d6dfacda81cf74c3d"
+    "visible_prompt_sha256": "536b4a8464b7d5972d3b5a537901d5a9e235915edd7c0a7d6dfacda81cf74c3d",
+    "suite_version": "v2"
   }
 ]

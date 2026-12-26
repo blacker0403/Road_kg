@@ -86,6 +86,9 @@ def scan_exposure(root=ROOT):
     v64 = {d["task_id"]: sorted(prompt_hashes([d["prompt"]])) for d in mechanism_tasks(root)}
     turns = [t for d in native for t in d["turns"]]
     prompts = set().union(*v6.values(), *v64.values(), *(v["visible_prompt_sha256"] for v in bank.values()))
+    pilot = read_json(root / "configs/agent_benchmark/live_qwen_pilot_v1_prompts.json")
+    live = {uid: sorted(prompt_hashes(dialogue)) for uid, dialogue in pilot["prompts"].items()}
+    dialogues = {uid: normalized_prompt_sha256("\n".join(turns)) for uid, turns in pilot["prompts"].items()}
     exposed = [v for _, v in sorted(bank.items()) if v["valid_count"] or v["v6_valid_count"]]
     summary = dict(road_inputs=len(exposed), unique_input_sha=len({v["input_sha"] for v in exposed}),
                    old_valid_gt_zero=sum(v["valid_count"] for v in exposed),
@@ -96,7 +99,10 @@ def scan_exposure(root=ROOT):
                    v6_task_ids=len(v6), v6_4_task_ids=len(v64), normalized_prompt_hashes=len(prompts),
                    v6_turns=len(turns), required_tools_present=sum("required_tools" in t["expect"] for t in turns),
                    required_tools_nonempty=sum(bool(t["expect"].get("required_tools")) for t in turns))
-    return dict(bank_status="dev_regression_only", summary=summary, missing_files=missing,
+    summary.update(live_v1_task_ids=len(live), live_v1_prompt_hashes=len(set().union(*live.values())))
+    return dict(live_qwen_pilot_v1=dict(source_sha256=pilot["source_sha256"], tasks=live, dialogue_sha256=dialogues,
+                exposure_status=pilot["exposure_status"], suite_version=pilot["suite_version"]),
+                bank_status="dev_regression_only", summary=summary, missing_files=missing,
                 hash_scope={"input_sha": "visible.json file bytes", "visible_prompt_sha256": "NFKC casefold no whitespace"},
                 batches=counts, formal_aggregate=formal_counts, road_inputs=exposed,
                 v6_tasks=v6, v6_4_tasks=v64, normalized_prompt_sha256=sorted(prompts))
@@ -106,13 +112,18 @@ def load_exposure():
     return read_json(CONFIG / "exposure_registry.json")
 
 
-def verify_unexposed(tasks, registry):
+def verify_unexposed(tasks, registry, *, include_live_v1=True):
     """Reject identity and text reuse both across and within banks, including follow-ups."""
     old = registry["road_inputs"]
     ids = set(registry["v6_tasks"]) | set(registry["v6_4_tasks"]) | {r["task_id"] for r in old}
     slots = {r["slot"] for r in old}
     inputs = {r["input_sha"] for r in old}
     prompts = set(registry["normalized_prompt_sha256"])
+    if include_live_v1:
+        live = registry["live_qwen_pilot_v1"]["tasks"]
+        ids.update(live)
+        slots.update(live)
+        prompts.update(set().union(*live.values()))
     overlaps = Counter(dict.fromkeys(("task_id", "slot", "input_sha", "normalized_prompt_sha256"), 0))
     for row in tasks:
         task = row.model_dump() if isinstance(row, BenchmarkTask) else row
@@ -137,3 +148,21 @@ def verify_unexposed(tasks, registry):
     if any(overlaps.values()):
         raise ValueError(f"exposure overlap: {dict(overlaps)}")
     return dict(overlaps)
+
+
+def verify_pilot_exposure(tasks, registry):
+    """V2 reuses v1 IDs. Preserve the original independent check against earlier banks."""
+    historical = verify_unexposed(tasks, registry, include_live_v1=False)
+    live = registry["live_qwen_pilot_v1"]
+    old = live["tasks"]
+    prompts = set().union(*old.values())
+    if live["exposure_status"] != "live_v1_pilot_exposed" or live["suite_version"] != "v1":
+        raise ValueError("invalid live v1 exposure source")
+    for task in tasks:
+        if (task.suite_version != "v2" or task.exposure_status != "v1_regression"
+                or task.task_id not in old or task.slot != task.task_id):
+            raise ValueError("unregistered v1 regression task")
+    return dict(suite_version="v2", exposure_status="v1_regression", historical_overlaps=historical,
+                overlaps=dict(task_id=len(tasks), slot=len(tasks), input_sha=0,
+                    normalized_prompt_sha256=sum(bool(prompt_hashes(t.turns) & prompts) for t in tasks)),
+                reused_dialogues=sum(t.visible_prompt_sha256 == live["dialogue_sha256"][t.task_id] for t in tasks))

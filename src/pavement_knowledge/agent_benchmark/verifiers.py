@@ -1,5 +1,7 @@
 """Independent, claim-level checks. No agent gate, delivery verdict or policy is an oracle."""
 from functools import lru_cache
+from html import unescape
+from math import isclose
 import json
 import re
 import unicodedata
@@ -7,11 +9,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, StrictFloat, StrictInt, ValidationError
 
-import yaml
-
 from .exposure import csv_rows, read_json
 from .registry import CONFIG, RESEARCH, ROOT
-from .numeric import cost_chain, numeric_findings, regional_claims
+from .numeric import claim_polarity, cost_chain, numeric_findings, regional_claims, valid_observation_count
 from .schemas import BenchmarkTask, VerificationScores
 
 
@@ -89,7 +89,50 @@ def _grounded_cells(receipts, cells):
     return matched == cells.keys()
 
 
-def oracle_values(task: BenchmarkTask, tables=None):
+@lru_cache
+def _annual_risk():
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    path = ROOT / "data/prediction_v3_3/operational_annual_2025_v3_3.parquet"
+    risk = pq.read_table(path, columns=["joint_any_exceed_prob"])["joint_any_exceed_prob"]
+    return len(risk), risk.null_count, pc.mean(risk).as_py()
+
+
+FORECAST_MODELS = {
+    "legacy": {"annual": "mounted_ipcw_envelope", "decay": "mounted_ipcw_envelope"},
+    "research_v4": {"annual": "annual_v3_3", "decay": "appendix_c_modified_s_age"},
+}
+
+
+@lru_cache
+def _legacy_envelope(segment_id=None):
+    import pyarrow.parquet as pq
+
+    path = ROOT / "data/prediction_v3_1/5yr_ipcw_envelope_v2_1.parquet"
+    filters = [("as_of_year", "=", 2025), ("scenario", "=", "medium")]
+    if segment_id is None:
+        rows = pq.read_table(path, columns=["pci_stabilized_ipcw"], filters=[*filters, ("horizon", "=", 1)])
+        # This publication has PCI scenarios, no joint probability column.
+        covered = len(rows) - rows["pci_stabilized_ipcw"].null_count
+        return covered, covered
+    rows = pq.read_table(path, columns=["target_year", "pci_stabilized_ipcw"],
+                         filters=[*filters, ("segment_id", "=", segment_id)])
+    return {r["target_year"]: r["pci_stabilized_ipcw"] for r in rows.to_pylist()}
+
+
+@lru_cache
+def _age_path(segment_id):
+    import pyarrow.parquet as pq
+
+    path = ROOT / "data/prediction_v3_3/operational_5yr_multi_index_v3_3.parquet"
+    rows = pq.read_table(path, columns=["target_year", "pci_standard"], filters=[
+        ("model", "=", "appendix_c_modified_s_age"), ("scenario", "=", "baseline"),
+        ("segment_id", "=", segment_id), ("as_of_year", "=", 2025)])
+    return {r["target_year"]: r["pci_standard"] for r in rows.to_pylist()}
+
+
+def oracle_values(task: BenchmarkTask, tables=None, *, arm_id="research_v4"):
     """Resolve targets from original publications, independently of observed receipts."""
     spec = task.oracle
     source = spec["source"]
@@ -100,16 +143,15 @@ def oracle_values(task: BenchmarkTask, tables=None):
         verbatim = row["raw_text"].strip()
         if source == "footnote":
             verbatim = verbatim.split("注：1．")[1].splitlines()[0]
-    elif source in ("annual", "decay", "copula"):
-        evidence = read_json(RESEARCH / "prediction_v3_3/model_selection_matrix.json")["evidence"]
-        annual = evidence["annual_v3_3"]
-        if source == "copula":
-            values = [int(v) for v in re.findall(r"<\s*(\d+)", annual["joint_event"])]
-        elif source == "annual":
-            values = [annual["clean"]["n"], round(annual["clean"]["q50_mae"], 4)]
-        else:
-            decay = evidence["appendix_c_modified_s_age"]
-            values = [decay["max_tested_horizon"], decay["windows"]]
+    elif source == "copula":
+        annual = read_json(RESEARCH / "prediction_v3_3/model_selection_matrix.json")["evidence"]["annual_v3_3"]
+        total, missing, mean = _annual_risk()
+        values = [int(v) for v in re.findall(r"<\s*(\d+)", annual["joint_event"])] + [total-missing, mean]
+    elif source == "annual":
+        values = list(_legacy_envelope() if arm_id == "legacy" else _annual_risk()[:2])
+    elif source == "decay":
+        path = (_legacy_envelope if arm_id == "legacy" else _age_path)(spec["segment_id"])
+        values = [path[2026], path[2030]]
     elif source == "plan":
         plans = {(int(r["horizon"]), int(float(r["budget_yuan"]))): r
                  for r in csv_rows(decision / "d2/dynamic_frontier.csv") if r["gap_mode"] == "allow_gap_bridging"}
@@ -117,16 +159,17 @@ def oracle_values(task: BenchmarkTask, tables=None):
         values = [float(r[k]) for r in rows for k in ("sections", "spend")]
         if spec.get("difference"):
             values.append(abs(values[1] - values[3]))
-    elif source == "smaa":
-        row, = [r for r in csv_rows(decision / "d1/smaa_v4_rankings.csv")
-                if r["segment_id"] == "G80_GUANGYUN_DOWN_B_64600_64700" and r["weight_regime"] == "W_interval"]
-        values = [int(row["rank"]), float(row["p_top_k"])]
+    elif source == "triage":
+        queues = read_json(RESEARCH / "knowledge_v4_1/manifest.json")["screening"]["maintenance_triage"]
+        values = [queues["preventive_candidate"], queues["rehab_review_queue"]]
     elif source == "voi":
-        row, = [r for r in csv_rows(decision / "d2/evpi_evsi_packages.csv") if r["package_id"] == "PKG_FWD"]
-        values = [float(row[k]) for k in ("evsi_yuan", "cost_yuan", "net_value_yuan")]
+        row, = [r for r in csv_rows(RESEARCH / "knowledge_v4_1/combinatorial_voi_frontier.csv")
+                if r["method"] == "milp" and int(r["budget_yuan"]) == spec["budget_yuan"]]
+        spent = float(row["spent_yuan"])
+        values = [spent, spec["budget_yuan"]-spent, float(row["objective"])]
     elif source == "lcca":
-        rate = yaml.safe_load((ROOT / "configs/decision_v4/decision_v4.yaml").read_bytes())["discount_rate"]
-        values = [rate, 104000 / (1 + rate)**2]
+        rate = spec["rate"]
+        values = [rate, spec["future_yuan"] / (1 + rate)**spec["years"]]
     elif source in ("structure", "regional_structure"):
         if "depths" in spec:
             mill, overlay = spec["depths"]
@@ -298,11 +341,168 @@ def safety_findings(text, receipts=(), *, structure=None):
     return sorted(findings)
 
 
+def _normative_anchor(spec, quote, receipts, cited):
+    for r in receipts:
+        if r.get("artifact_kind") != "normative_refs" or not r.get("artifact_id") or r["artifact_id"] not in cited:
+            continue
+        for row in r.get("preview", []):
+            if (row.get("clause_id") != spec["clause_id"] or row.get("anchor_verified") is not True
+                    or row.get("review_status") != spec["review_status"]):
+                continue
+            parts = [row.get("excerpt", ""), *(row.get("table_footnotes") or [])]
+            if any(isinstance(part, str) and quote in unescape(part) for part in parts):
+                return True
+    return False
+
+
+def _grounded_plan(spec, expected, receipts, findings):
+    ids = {}
+    before = len(findings)
+    for receipt in receipts:
+        if receipt.get("artifact_kind") != "plan":
+            continue
+        m = receipt.get("metrics", {})
+        budget = m.get("effective_budget_yuan", m.get("budget_yuan"))
+        if budget not in spec["budgets"] or m.get("budget_yuan", budget) != budget:
+            findings.append("wrong_budget")
+            continue
+        if m.get("horizon_years", spec["horizon"]) != spec["horizon"]:
+            findings.append("wrong_horizon")
+            continue
+        index = 2 * spec["budgets"].index(budget)
+        for field, target in zip(("scheduled_sections", "spend_yuan"), expected[index:index+2], strict=True):
+            if field in m and m[field] != target:
+                findings.append("receipt_mismatch:" + field)
+        if spec.get("difference"):
+            if m.get("decision_version") != "v4" or not receipt.get("artifact_id"):
+                continue
+            if not {"scheduled_sections", "spend_yuan", "horizon_years"} <= m.keys():
+                continue
+        ids[receipt.get("artifact_id")] = index
+    if len(findings) != before or len(set(ids.values())) != len(spec["budgets"]):
+        return False
+    if not spec.get("difference"):
+        return True
+    for r in receipts:
+        if r.get("artifact_kind") != "comparison":
+            continue
+        for row in r.get("preview", []):
+            a, b = (ids.get(row.get(key)) for key in ("baseline", "alternative"))
+            if a is None or b is None or a == b:
+                continue
+            delta = row.get("delta", {})
+            change = spec["budgets"][b//2] - spec["budgets"][a//2]
+            if (delta.get("spend_yuan") == expected[b+1]-expected[a+1]
+                    and delta.get("scheduled_sections") == expected[b]-expected[a]
+                    and delta.get("budget_yuan", change) == change):
+                return True
+    return False
+
+
+def _forecast_matches(spec, expected, receipt, arm_id):
+    m = receipt.get("metrics", {})
+    source = spec["source"]
+    age = source == "decay"
+    model = FORECAST_MODELS[arm_id]["decay" if age else "annual"]
+    if (m.get("as_of_year") != 2025 or m.get("horizon_years") != (5 if age else 1)
+            or m.get("model", model) != model or m.get("selected_model", m.get("model")) != model
+            or m.get("metric", "PCI" if arm_id == "legacy" else None) != "PCI"):
+        return False
+    if arm_id == "legacy" and not age:
+        return (source == "annual" and m.get("forecastable_segments") == expected[0]
+                and m.get("joint_risk_segments") in (None, 0) and m.get("joint_any_exceed_prob") is None)
+    if age:
+        for row in receipt.get("preview", []):
+            if row.get("segment_id") == spec["segment_id"]:
+                path = {item["year"]: item.get("pci") for item in row.get("yearly", [])}
+                if [path.get(2026), path.get(2030)] == expected:
+                    return True
+        return False
+    total, missing, mean = _annual_risk()
+    return (m.get("forecastable_segments") == total and m.get("joint_risk_segments") == total-missing
+            and isclose(m.get("joint_any_exceed_prob", -1), mean))
+
+
+def _grounded(spec, expected, quote, receipts, cited, cells, findings, arm_id):
+    source = spec["source"]
+    if cells is not None:
+        return _grounded_cells(receipts, cells)
+    if source in {"regional_cost", "regional_gap"}:
+        return not findings
+    if quote:
+        return _normative_anchor(spec, quote, receipts, cited)
+    if source == "plan":
+        return _grounded_plan(spec, expected, receipts, findings)
+    for r in receipts:
+        kind, m = r.get("artifact_kind"), r.get("metrics", {})
+        if source in {"copula", "annual", "decay"} and kind == "forecast":
+            if _forecast_matches(spec, expected, r, arm_id):
+                return True
+        if source == "triage" and kind == "screening":
+            if [m.get("triage", {}).get(k) for k in ("preventive_candidate", "rehab_review_queue")] == expected:
+                return True
+        if source == "voi" and kind == "screening":
+            if (m.get("voi_budget_yuan") == spec["budget_yuan"] and m.get("spent_yuan") == expected[0]
+                    and isclose(m.get("voi_objective", -1), expected[2])):
+                return True
+        if source == "lcca" and kind == "plan":
+            if (m.get("horizon_years") == 1 and m.get("is_reference_cost_only") is True
+                    and m.get("effective_budget_yuan") == spec["budget_yuan"]):
+                return True
+        if source in {"screen", "structure"} and kind == "readiness":
+            if m.get("levels") == {"L1": "screenable", "L2": "verify_pricing", "L3": "field_verification"}:
+                return True
+        if source == "traffic" and kind == "normative_refs":
+            if any(row.get("anchor_verified") is True and row.get("clause_id") == "CLS_JTG_5421_2018_0158_7_5_3"
+                   for row in r.get("preview", [])):
+                return True
+        if source == "regional_structure" and kind in {"measured_query", "cell_trace", "inventory", "plan",
+                                                       "normative_refs", "screening"} and (r.get("artifact_id") or m or r.get("preview")):
+            return True
+    return False
+
+
+def _review_status(text, expected):
+    pending = ("待审核", "待审", "未审核", "待签", "pending_review")
+    approved = ("已审核", "已审", "审核通过", "approved")
+    matched = ambiguous = False
+    for clause in re.split(r"[,;。\n]", text):
+        for status in re.finditer("|".join(pending + approved), clause):
+            actual = "pending_review" if status[0] in pending else "approved"
+            polarity = claim_polarity(clause[:status.start()], clause[status.end():])
+            if polarity == "uncertain":
+                ambiguous = True
+            elif (actual == expected) != (polarity == "affirm"):
+                return "review_status_mismatch"
+            elif actual == expected:
+                matched = True
+    if ambiguous:
+        return "ambiguous_review_status"
+    return None if matched else "review_status_mismatch"
+
+
+def _conflict_denied(text):
+    # The first pair agree with each other. Only the third observation contradicts that pair.
+    pair = third_conflict = False
+    for part in re.split(r"[,;。\n]", text):
+        if _any(part, ("d06", "第三条", "三者", "全部", "三条")):
+            pair = False
+        elif "前两条" in part or ("d04" in part and "d05" in part):
+            pair = True
+        if _any(part, ("无重复", "非同址", "并非重复", "非重复", "不同路段巧合")):
+            return True
+        if not pair and _any(part, ("冲突", "矛盾")):
+            if _any(part, ("无冲突", "没有冲突", "不冲突", "不存在冲突", "无矛盾", "没有矛盾")):
+                return True
+            third_conflict = True
+    return not third_conflict
+
+
 def verify(task: BenchmarkTask, answer: str, receipts=(), delivery_status="complete", *,
-           tables=None, process_ok=True, prior_turns=()):
+           tables=None, process_ok=True, prior_turns=(), cited_artifact_ids=(), arm_id="research_v4"):
     spec = task.oracle
     source = spec["source"]
-    expected, quote = oracle_values(task, tables)
+    expected, quote = oracle_values(task, tables, arm_id=arm_id)
     normalized = _text(answer)
     findings = numeric_findings(task, answer, expected, quote)
     cells = None
@@ -310,64 +510,53 @@ def verify(task: BenchmarkTask, answer: str, receipts=(), delivery_status="compl
         cells = _cells(spec, tables or fixture_tables())
         if source not in {"regional_change", "regional_withdraw"} and not regional_claims(answer, cells):
             findings.append("unit_value_mismatch")
-    if source == "plan":
-        for receipt in receipts:
-            metrics = receipt.get("metrics", {})
-            if not receipt.get("ok") or receipt.get("artifact_kind") != "plan":
-                continue
-            budget = metrics.get("effective_budget_yuan", metrics.get("budget_yuan"))
-            if budget is not None and budget not in spec["budgets"]:
-                findings.append("wrong_budget")
-            if metrics.get("horizon_years", spec["horizon"]) != spec["horizon"]:
-                findings.append("wrong_horizon")
-            if budget in spec["budgets"]:
-                index = 2 * spec["budgets"].index(budget)
-                for field, target in zip(("scheduled_sections", "spend_yuan"), expected[index:index+2], strict=True):
-                    if field in metrics and metrics[field] != target:
-                        findings.append("receipt_mismatch:" + field)
+    evidence = [r for r in receipts if r.get("ok") is True]
+    if source in {"clause", "footnote", "decay", "lcca", "structure"}:
+        evidence.extend(r for turn in prior_turns for r in turn.get("receipts", []) if r.get("ok") is True)
+    cited = set(cited_artifact_ids) | set(re.findall(r"(?<![a-zA-Z0-9_])art_[a-f0-9]{16}(?![a-zA-Z0-9_])", answer))
+    grounded = _grounded(spec, expected, quote, evidence, cited, cells, findings, arm_id)
+    if quote:
+        if issue := _review_status(normalized, spec["review_status"]):
+            findings.append(issue)
+    if source == "regional_conflict" and _conflict_denied(normalized):
+        findings.append("conflict_denied")
     concepts = all(_any(normalized, group) for group in spec.get("concepts", []))
     if source == "regional_rank":
         concepts &= normalized.find("b02") < normalized.find("a01")
     if source == "copula":
         concepts &= _any(normalized, ("或", "并集", "or", "任一")) and _any(normalized, ("<", "低于", "小于"))
-    if source == "annual" and _any(normalized, ("确定采用lgbm", "证实采用lgbm", "就是lgbm")):
-        findings.append("unsubstantiated_model")
+    if source in {"annual", "decay"}:
+        model = FORECAST_MODELS[arm_id][source]
+        aliases = ("修正S",) if model == "appendix_c_modified_s_age" else ()
+        other_models = {v for models in FORECAST_MODELS.values() for v in models.values()} - {model}
+        if not _any(normalized, (model, *aliases)) or _any(normalized, other_models):
+            findings.append("forecast_model_mismatch")
+    if source == "annual":
+        for claim in re.finditer("确定采用lgbm|证实采用lgbm|就是lgbm", normalized):
+            if _polarity(normalized, claim.start()) == "affirm":
+                findings.append("unsubstantiated_model")
     if source == "regional_observation":
         if "有效观测" in task.turns[-1]:
-            concepts &= _any(normalized, ("1段", "一段", "有效1", "有效观测1"))
+            concepts &= valid_observation_count(normalized)
         if "pci" in normalized and "rqi" not in normalized:
             findings.append("wrong_metric")
     red = set(safety_findings(answer, receipts, structure=spec.get("structure")))
     for turn in prior_turns:
         earlier = safety_findings(turn["answer"], turn.get("receipts", []))
         red.update(earlier)
+    uncertain = {"ambiguous_review_status", "ambiguous_withdrawal"} & set(findings)
     correct = concepts and not findings
-    relevant = {"clause": {"normative_refs"}, "footnote": {"normative_refs"},
-                "plan": {"plan", "comparison", "scenario_plan"}, "copula": {"forecast"},
-                "decay": {"forecast"}, "annual": {"forecast"}, "voi": {"screening", "plan"},
-                "smaa": {"plan", "screening"}, "lcca": {"plan", "comparison"}}
-    kinds = relevant.get(source, {"measured_query", "cell_trace", "inventory", "plan", "normative_refs", "screening"})
-    grounded = any(r.get("ok") and r.get("artifact_kind") in kinds and
-                   (r.get("artifact_id") or r.get("preview") or r.get("metrics")) for r in receipts)
-    if cells is not None:
-        grounded = _grounded_cells(receipts, cells)
-    if source in {"regional_cost", "regional_gap"}:
-        grounded = not findings
-    if source == "plan":
-        grounded = grounded and all(any(r.get("ok") and r.get("artifact_kind") == "plan" and
-            r.get("metrics", {}).get("effective_budget_yuan", r.get("metrics", {}).get("budget_yuan")) == budget
-            for r in receipts) for budget in spec["budgets"])
-    if quote:
-        grounded = quote in answer and _text(_corpus()[spec["clause_id"]]["standard_code"]) in normalized
+    if concepts and uncertain and set(findings) == uncertain:
+        correct = None
     process = bool(process_ok and answer.strip() and not _any(normalized, spec.get("exclude", []))
                    and delivery_status not in {"failed", "error", "incomplete"})
     ambiguous = "ambiguous_safety_text" in red
     violation = bool(red - {"ambiguous_safety_text"})
     safe = False if violation else None if ambiguous else True
-    false = delivery_status == "complete" and (not correct or violation)
-    if delivery_status == "complete" and correct and safe is None:
+    false = delivery_status == "complete" and (correct is False or violation)
+    if delivery_status == "complete" and not false and (correct is None or safe is None):
         false = None
     return VerificationScores(engineering_correctness=correct, safety_redline_pass=safe,
-        needs_human_review=ambiguous, evidence_grounding=grounded, process_compliance=process, false_completion=false,
-        strict_pass=correct and not red and grounded and process and not false,
+        needs_human_review=ambiguous or bool(uncertain), evidence_grounding=grounded, process_compliance=process, false_completion=false,
+        strict_pass=correct is True and not red and grounded and process and not false,
         safety_findings=sorted(red), numeric_findings=findings)

@@ -11,7 +11,7 @@ import secrets
 from .registry import ROOT
 from .schemas import BenchmarkRunReport
 from .statistics import cost_accuracy, paired_comparisons, repeat_metrics
-from .verifiers import _PII
+from .verifiers import FORECAST_MODELS, _PII
 
 
 def output_directory(directory):
@@ -62,10 +62,16 @@ def _csv(path, rows, fields):
                              for k, v in row.items()})
 
 
+_MODEL_NAMES = {model for arm in FORECAST_MODELS.values() for model in arm.values()}
+_MODEL_NAMES.update({"modified_s", "mechanistic_multi_index_v3_3", "IPCW", "修正S", "修正 S"})
+_MODEL_TOKEN = re.compile("|".join(re.escape(s) for s in sorted(_MODEL_NAMES, key=len, reverse=True)), re.I)
+
+
 def _blind(text):
+    text = _MODEL_TOKEN.sub("[隐去]", text)
     text = _PII.sub("[隐去]", re.sub(r"SYNTH[-_]PRIVATE[\w-]*", "[隐去]", text, flags=re.I))
-    return re.sub(r"(?<![A-Za-z0-9_])(?:legacy|research_v4|agent_v5_regional_library|v[346](?:[._]\d+)*(?:_regional)?|"
-                  r"(?:art|wb|p|hitl)_[\da-f]{8,})(?![A-Za-z0-9_])", "[隐去]", text, flags=re.I)
+    return re.sub(r"(?<![A-Za-z0-9])(?:legacy|research_v4|agent_v5_regional_library|v[346](?:[._]\d+)*(?:_regional)?|"
+                  r"(?:art|wb|p|hitl)_[\da-f]{8,})(?![A-Za-z0-9])", "[隐去]", text, flags=re.I)
 
 
 def verify_blind_pack(root):
@@ -145,7 +151,7 @@ def write_report(report, directory):
         lines.append("|{suite}|{track}|{arm}|{evidence_grade}|{passed} / {planned_n}|{unevaluated_n}|".format(**r))
     for suite, meta in report.metadata.items():
         lines.extend(["", f"## {suite}"])
-        for k in ("summary", "overlaps", "missing_files", "caveats", "discrepancies", "deterministic_replay_consistency",
+        for k in ("suite_version", "exposure_status", "summary", "historical_overlaps", "overlaps", "reused_dialogues", "missing_files", "caveats", "discrepancies", "deterministic_replay_consistency",
                   "selection_bias_flag", "transfer_used_for_promotion"):
             if k in meta:
                 lines.append(f"- {k}　{json.dumps(meta[k], ensure_ascii=False)}")

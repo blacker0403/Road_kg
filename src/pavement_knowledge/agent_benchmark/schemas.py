@@ -37,6 +37,7 @@ class BenchmarkTask(Contract):
     turns: list[str]
     oracle: dict[str, Any] = Field(default_factory=dict)
     exposure_status: str
+    suite_version: str | None = None
     fixture_spec: dict[str, Any] = Field(default_factory=dict)
     slot: str | None = None
     input_sha: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
@@ -52,7 +53,7 @@ class BenchmarkTask(Contract):
                     or (self.track == "E1_builtin_road" and spec.get("project_id") != "road_kg_default")
                     or (self.track == "E2_regional_workspace" and ("project_id" in spec or
                         spec.get("disposable") is not True or spec.get("fixture") != "river_2024_2025"))
-                    or self.exposure_status != "unexposed" or not 1 <= len(self.turns) <= 3
+                    or self.suite_version != "v2" or self.exposure_status != "v1_regression" or not 1 <= len(self.turns) <= 3
                     or not all(self.turns) or not self.oracle):
                 raise ValueError("invalid paired pilot binding")
         return self
@@ -113,6 +114,8 @@ class TelemetryRecord(Contract):
 
 class TrialRecord(Contract):
     task_id: str
+    suite_version: str | None = None
+    exposure_status: str | None = None
     tier: Literal[1, 2, 3]
     suite: str
     track: str

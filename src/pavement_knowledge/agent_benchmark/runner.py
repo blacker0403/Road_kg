@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from .exposure import load_exposure, read_json, scan_exposure, verify_unexposed
+from .exposure import load_exposure, read_json, scan_exposure, verify_pilot_exposure
 from .registry import ROOT, get_adapter
 from .reporting import blind_pack, build_report, output_directory, verify_blind_pack, write_report
 from .schemas import BenchmarkRunReport, TelemetryRecord, TrialRecord, VerificationScores
@@ -48,9 +48,13 @@ def _summary(source):
         raise ValueError("invalid checkpoint identity")
     for key, run, arm in sorted(planned - done):
         records.append(adapter.record(tasks[key], arm, mode, run=run,
+            suite_version=config.get("suite_version"), exposure_status=config.get("exposure_status"),
             telemetry=TelemetryRecord(evaluated=False, unevaluated_reason="missing_checkpoint"),
             scores=VerificationScores(strict_pass=False)))
-    return config["seed"], records, {adapter.suite: {"config": config, "planned_n": len(planned)}}
+    metadata = {"config": config, "planned_n": len(planned)}
+    if config.get("suite_version") == "v2":
+        metadata.update(verify_pilot_exposure([tasks[k] for k in config["tasks"]], load_exposure()))
+    return config["seed"], records, {adapter.suite: metadata}
 
 
 def run(command, output_dir, *, seed=42, input_dir=None, new_blind_pack=None, **options):
@@ -72,9 +76,9 @@ def run(command, output_dir, *, seed=42, input_dir=None, new_blind_pack=None, **
     elif command == "audit-exposure":
         exposure = scan_exposure()
         tasks = get_adapter("tier1_paired_pilot").list_tasks()
-        overlaps = verify_unexposed(tasks, exposure)
+        reuse = verify_pilot_exposure(tasks, exposure)
         metadata["exposure"] = dict(summary=exposure["summary"], missing_files=exposure["missing_files"],
-                                    overlaps=overlaps, matches_materialized=exposure == load_exposure())
+                                    **reuse, matches_materialized=exposure == load_exposure())
         (out/"exposure_registry.json").write_text(json.dumps(exposure, indent=2, ensure_ascii=False, sort_keys=True)+"\n")
         if not metadata["exposure"]["matches_materialized"]:
             raise ValueError("exposure registry drift, see the newly scanned output")

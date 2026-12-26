@@ -13,7 +13,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from .base import BenchmarkAdapter, offline_environment
-from ..exposure import csv_rows, history_dirs, load_exposure, normalized_prompt_sha256, read_json, verify_unexposed
+from ..exposure import csv_rows, history_dirs, load_exposure, normalized_prompt_sha256, read_json, verify_pilot_exposure
 from ..registry import CONFIG, ROAD, ROOT
 from ..schemas import ArmSpec, BenchmarkTask, TelemetryRecord, TrialRecord, VerificationScores
 from ..verifiers import fixture_tables, verify
@@ -228,6 +228,13 @@ def _load_checkpoints(path):
     return records
 
 
+def _scorer_digest(suite_version):
+    package = Path(__file__).resolve().parents[1]
+    hashes = {name: sha256((package / name).read_bytes()).hexdigest()
+              for name in ("verifiers.py", "numeric.py", "exposure.py")}
+    return sha256(json.dumps([suite_version, hashes], sort_keys=True).encode()).hexdigest()
+
+
 class PairedPilotAdapter(BenchmarkAdapter):
     suite = "tier1_paired_pilot"
 
@@ -237,7 +244,7 @@ class PairedPilotAdapter(BenchmarkAdapter):
             raise ValueError("pilot visible prompt digest mismatch")
         if Counter(t.track for t in tasks) != self.spec.strata:
             raise ValueError("incorrect pilot strata")
-        self.metadata["overlaps"] = verify_unexposed(tasks, load_exposure())
+        self.metadata.update(verify_pilot_exposure(tasks, load_exposure()))
         return tasks
 
     def normalize_records(self, rows):
@@ -288,11 +295,13 @@ class PairedPilotAdapter(BenchmarkAdapter):
         last = trace[-1] if trace else {}
         answer, status = last.get("answer", ""), last.get("delivery_status")
         scores = verify(task, answer, last["receipts"], status, tables=tables, prior_turns=trace[:-1],
+                        cited_artifact_ids=last.get("deliverables", ()), arm_id=arm.arm_id,
                         process_ok=len(trace) == len(task.turns) and not last.get("failure_reason")) if trace else (
                             VerificationScores(strict_pass=False))
         if not telemetry.evaluated:
             scores = VerificationScores(strict_pass=False)
         return self.record(task, arm.arm_id, "live_qwen_paired_pilot" if live else "offline_smoke_harness_check",
+            suite_version=task.suite_version, exposure_status=task.exposure_status,
             run=run, scores=scores, telemetry=telemetry, trace=trace, answer=answer,
             trace_file=trace_file, trace_sha256=trace_digest,
             delivery_status=status, caveats=[] if live else ["scripted_workbench", "sparse_only", "no_live_llm"])
@@ -311,10 +320,14 @@ class PairedPilotAdapter(BenchmarkAdapter):
             raise ValueError("pilot output must be external to the repository")
         out.mkdir(mode=0o700, parents=True, exist_ok=True)
         tasks = [t for t in self.list_tasks() if not tracks or t.track in tracks][:limit]
+        self.metadata.update(verify_pilot_exposure(tasks, load_exposure()))
         tables = fixture_tables()
-        config = dict(mode=mode, seed=seed, runs=runs, max_calls_per_arm=max_calls_per_arm, surge=surge,
+        version, = {t.suite_version for t in tasks}
+        scorer = _scorer_digest(version)
+        config = dict(suite_version=version, scorer_sha256=scorer, exposure_status="v1_regression",
+                      mode=mode, seed=seed, runs=runs, max_calls_per_arm=max_calls_per_arm, surge=surge,
                       tasks=[t.task_id for t in tasks], digest=sha256(json.dumps(
-                          [[t.model_dump() for t in tasks], tables], sort_keys=True).encode()).hexdigest())
+                          [version, scorer, [t.model_dump() for t in tasks], tables], sort_keys=True).encode()).hexdigest())
         manifest, path = out / "pilot_config.json", out / "checkpoints.jsonl"
         if resume:
             if read_json(manifest) != config:

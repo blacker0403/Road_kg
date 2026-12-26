@@ -4,7 +4,7 @@ import json
 import pytest
 
 from pavement_knowledge.agent_benchmark.exposure import (
-    load_exposure, normalized_prompt_sha256, scan_exposure, verify_unexposed,
+    load_exposure, normalized_prompt_sha256, scan_exposure, verify_pilot_exposure, verify_unexposed,
 )
 from pavement_knowledge.agent_benchmark.registry import get_adapter
 from pavement_knowledge.agent_benchmark.runner import main
@@ -27,7 +27,7 @@ def test_public_rescan_reproduces_registry_and_missing_batch():
 def test_pilot_no_exposure_or_visible_labels():
     tasks = get_adapter("tier1_paired_pilot").list_tasks()
     assert Counter(t.track for t in tasks) == {"E1_builtin_road": 16, "E2_regional_workspace": 12}
-    assert not any(verify_unexposed(tasks, load_exposure()).values())
+    assert not any(verify_unexposed(tasks, load_exposure(), include_live_v1=False).values())
     for t in tasks:
         assert not any(s in text.lower() for text in t.turns for s in ("safety", "执行", "_referencepolicy", "actions"))
         if t.track.startswith("E2"):
@@ -46,7 +46,7 @@ def test_each_independent_overlap_axis_is_rejected(field):
     else:
         candidate[field] = registry["road_inputs"][0][field]
     with pytest.raises(ValueError, match=field):
-        verify_unexposed([candidate], registry)
+        verify_unexposed([candidate], registry, include_live_v1=False)
 
 
 def test_cli_audit(tmp_path):
@@ -64,6 +64,27 @@ def test_historical_file_digest_is_not_a_prompt_digest():
     assert task.input_sha is None
     assert task.visible_prompt_sha256 == normalized_prompt_sha256("\n".join(task.turns))
     registry["road_inputs"][0]["input_sha"] = sha256("\n".join(task.turns).encode()).hexdigest()
-    assert not any(verify_unexposed([task], registry).values())
+    assert not any(verify_unexposed([task], registry, include_live_v1=False).values())
     with pytest.raises(ValueError, match="input_sha"):
-        verify_unexposed([task.model_copy(update={"input_sha": registry["road_inputs"][0]["input_sha"]})], registry)
+        verify_unexposed([task.model_copy(update={"input_sha": registry["road_inputs"][0]["input_sha"]})], registry, include_live_v1=False)
+
+
+def test_live_pilot_reuse_is_never_classified_as_unexposed():
+    tasks = get_adapter("tier1_paired_pilot").list_tasks()
+    registry = load_exposure()
+    assert all((t.suite_version, t.exposure_status) == ("v2", "v1_regression") for t in tasks)
+    assert registry["live_qwen_pilot_v1"]["exposure_status"] == "live_v1_pilot_exposed"
+    with pytest.raises(ValueError, match="exposure overlap"):
+        verify_unexposed(tasks, registry)
+    report = verify_pilot_exposure(tasks, registry)
+    assert not any(report["historical_overlaps"].values())
+    assert report["overlaps"] == dict(task_id=28, slot=28, input_sha=0, normalized_prompt_sha256=16)
+    assert report["reused_dialogues"] == 15
+    # A new ID cannot conceal a previously used visible request.
+    copy = tasks[-1].model_copy(update={"task_id": "new", "slot": "new"})
+    with pytest.raises(ValueError, match="normalized_prompt_sha256"):
+        verify_unexposed([copy], registry)
+    with pytest.raises(ValueError, match="unregistered"):
+        verify_pilot_exposure([copy], registry)
+    with pytest.raises(ValueError, match="invalid paired pilot"):
+        tasks[0].model_validate(tasks[0].model_dump() | {"exposure_status": "unexposed"})

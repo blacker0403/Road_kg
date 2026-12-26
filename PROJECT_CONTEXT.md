@@ -1,5 +1,13 @@
 # 项目接续
 
+## 当前状态速览（2026-12-26 · `agent_benchmark` v2 核验校准）
+
+| [v2 链式锁](configs/thesis_evaluation_v3/mainline_agent_benchmark_v2_sha256.json) · [验收记录](docs/progress.md#agent-benchmark-v2) | 主线封存（未提交待确认） |
+|---|---|
+| 链式封存 | v1（`0bdebe75...`，784 项，与 HEAD 逐字节一致）→ v2（`f9b0fffc111de6e61b3e34816fad866580d9dffea3a4e438484cf41e2aca6833`，787 项，冻结层零修改） |
+| 暴露与续跑 | `suite_version="v2"` · 全部 28 题标为 `v1_regression`（`15` 条完整对话复用，`0` 早期历史题库重叠）· `pilot_config.json` 含评分模块摘要 |
+| 独立校验 + v2 真实 Qwen4 预实验 | `261 passed in 48.81s` · `--verify-only` `drift=[]` · `qwen4-35b-a3b` 10m23s（E1 `legacy 3/16` vs `research_v4 4/16`，证据锚定 `16/16`；E2 `4/12` vs `2/12`；总 `13/56`，盲评零泄漏） |
+
 ## 当前状态速览（2026-12-26 · 统一模块化 `agent_benchmark`）
 
 | [统一注册表](configs/agent_benchmark/benchmark_registry.yaml) · [验收记录](docs/progress.md#agent-benchmark) | 主线封存（纯增量） |

@@ -303,3 +303,45 @@ def test_both_workbench_arms_can_return_exact_regional_rqi_evidence(tmp_path):
     assert {r.arm_id for r in pair} == {"legacy", "research_v4"}
     for r in pair:
         assert verify(task, "A01实测0，B02空白，有效1段。", r.trace[0]["receipts"]).strict_pass
+
+
+def test_resume_rejects_a_change_to_each_scoring_module(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from pavement_knowledge.agent_benchmark.adapters import tier1_road
+
+    adapter = get_adapter("tier1_paired_pilot")
+    options = dict(output_dir=tmp_path, limit=1)
+    records = adapter.run(**options)
+    config = json.loads((tmp_path/"pilot_config.json").read_bytes())
+    assert config["suite_version"] == "v2" and config["exposure_status"] == "v1_regression"
+    assert all(r.suite_version == "v2" and r.exposure_status == "v1_regression" for r in records)
+    assert config["scorer_sha256"] == tier1_road._scorer_digest("v2") != tier1_road._scorer_digest("v1")
+    original = Path.read_bytes
+    checkpoints = (tmp_path/"checkpoints.jsonl").read_bytes()
+    for name in ("numeric.py", "verifiers.py", "exposure.py"):
+        target = Path(tier1_road.__file__).resolve().parents[1] / name
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "read_bytes", lambda path: original(path) + (b"\n# revision" if path == target else b""))
+            assert tier1_road._scorer_digest("v2") != config["scorer_sha256"]
+            with pytest.raises(ValueError, match="configuration mismatch"):
+                adapter.run(**options, resume=True)
+    assert (tmp_path/"checkpoints.jsonl").read_bytes() == checkpoints
+    assert adapter.run(**options, resume=True) == records
+
+
+def test_blind_pack_masks_arm_models_even_after_underscores(tmp_path):
+    from pavement_knowledge.agent_benchmark.reporting import _blind
+
+    models = ("annual_v3_3", "mounted_ipcw_envelope", "appendix_c_modified_s_age", "modified_s", "IPCW", "修正 S")
+    for token in models:
+        assert _blind(f"_{token}，模型={token.upper()}") == "_[隐去]，模型=[隐去]"
+    records = get_adapter("tier1_paired_pilot").run(output_dir=tmp_path, limit=1)
+    for r in records:
+        r.trace[0]["answer"] = "、".join(models)
+        r.trace[0]["user_text"] = "_annual_v3_3 与 _mounted_ipcw_envelope"
+    blind_pack(tmp_path, records)
+    for name in ("blind_pairs.csv", "blind_pairs.md"):
+        content = (tmp_path/"blind_review_pack"/name).read_text()
+        assert "[隐去]" in content and all(token not in content for token in models)
+    assert all(r.trace[0]["answer"] == "、".join(models) for r in records)

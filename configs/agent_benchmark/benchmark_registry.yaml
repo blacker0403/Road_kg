@@ -10,7 +10,7 @@ tier1_paired_pilot:
   adapter: tier1_road.PairedPilotAdapter
   strata: {E1_builtin_road: 16, E2_regional_workspace: 12}
   modes: {offline_smoke_harness_check: offline_smoke_harness_check, live_qwen_paired_pilot: paired_live_pilot}
-  caveats: [pilot_only, regional_workspace_fallback, reference_cost_only, advisory_only]
+  caveats: [pilot_only, live_v1_pilot_exposed, regional_workspace_fallback, reference_cost_only, advisory_only]
 tier2_v6_native:
   tier: 2
   task_count: 112
