@@ -3340,3 +3340,75 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/a
   - **总览**：`legacy` 硬门禁通过 **`15/64 (23.4%，59 已评、5 故障)`**，工具 `782`，KV 缓存 `95.76%`，`tok/ok=695,427`；`research_v4` **`11/64 (17.2%，60 已评、4 故障)`**，工具 `747`，KV 缓存 `96.30%`，`tok/ok=993,506`。
   - **描述性配对（无显著性 p 值）**：`G`（24 对，11 clusters）`legacy 7/24` vs `research_v4 5/24`（`delta=-8.33 pp`，95% CI `[-12.0, 0.0] pp`）；`M`（40 对，40 clusters）`legacy 8/40` vs `research_v4 6/40`（`delta=-5.00 pp`，95% CI `[-20.0, +10.0] pp`）。
   - **三维硬门禁与分层发现**：`research_v4` 在**安全红线（`56/64` vs `51/64`）**、**证据锚定（`56/64` vs `53/64`）**、**模拟题隔离（触碰内置路网 `3/7` vs `5/9`）**、**`L1`（`8/16` vs `6/16`）**、**单轮 `S`（`11/27` vs `8/27`）**、工具调用与 P50 耗时（`G: 14.34s vs 15.27s`，`M: 14.13s vs 16.45s`）均优于或持平 `legacy`；落后集中于 **`process_compliance`（`13/64` vs `18/64`）**——尤其多步 `C`（`0/19` vs `3/19`）、更正 `U`（`0/18` vs `4/18`）与 `L3`（`0/24` vs `5/24`），主因为宿主交付门禁拒绝（`project_documents`/`measured_query`/`inventory` 缺失及 `unsupported_deliverable`，`proc:partial` 由 `10` 增至 `19`）。
+
+<a id="agent-v65-step1"></a>
+## 2026-12-26 · Agent V6.5 Step 1 规范签核与在线证据图
+
+以 `4750f31` 为基线。[构建程序](../scripts/agent_v6/build_normative_corpus_v4_3.py)按授权签核 275 条，其中 JTG 5210-2018 有 256 条、JTG/T 5521-2019 有 19 条。v4.3 共 3,298 条，批准且逐字锚定 3,091 条，错配 0 条，隔离 207 条。复建摘要一致。详见[审计](../results/research/knowledge_v4_3/normative_v4_3_audit.json)和[签核清单](../ontology/normative_signoff_v4_3.jsonl)。[图检索](../src/pavement_knowledge/agent_v6/evidence_graph.py)只使用已批准的 44 条边，另 240 条候选保留待审。默认语料仍为 `v4_1`。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B scripts/agent_v6/build_normative_corpus_v4_3.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/agent_v6/test_normative_v4_3_and_pcst.py tests/agent_v6/test_knowledge_index.py tests/agent_v6/test_context_manager.py -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning
+```
+
+专项 `49 passed in 9.84s`。离线 112/112 通过，和基线逐题比对的前缀、提示与特性开关摘要一致。原 792 项锁保留。Phase E `--verify-only` 在本步检出 4 个修改文件和 4 个新增文件，旧 O2 源码校验以原快照为准，当前开发工作区未封存。
+
+<a id="agent-v65-step2"></a>
+## 2026-12-26 · Agent V6.5 Step 2 七类表与项目案例
+
+[资料关联](../src/pavement_knowledge/agent_v6/supplemental_tables.py)保留年度检测、基础、结构及交通信息，增加病害长宽表、养护历史、沿线环境。匹配使用左闭右开区间和检测年度，跨单元病害工程量不拆分，修补痕迹不作养护事件。未映射工法保留待核，同年缺日期不推定先后，空白不推定未养护。高降雨提示取自明确的环境描述或调用方提供的筛查值。
+
+[统一存储](../src/pavement_knowledge/agent_v6/unified_knowledge_store.py)按项目保存 `tables/conflicts.jsonl` 和 `tables/local_cases.parquet`，与面板一起发布和回滚。前测年严格早于养护年，后测年严格晚于养护年，遇中间养护截断。项目案例只作描述性对照，不主张因果效应。[历史检索](../src/pavement_knowledge/agent_v6/case_prototypes.py)按可用年份、路线及 1 km 空间块排除，自动模式优先本地匹配，未命中时回退到参考样本，两者分开统计。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/agent_v6/test_unified_5310_tables.py tests/agent_v6/test_supplemental_tables.py tests/agent_v6/test_case_prototypes.py -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning
+```
+
+项目负责人反馈 Antigravity 定向复验 `85 passed in 10.85s`。表格、暂存与前端脚本相关宿主回归另有 29 项通过。项目工作台可选择七类资料，默认前缀与 19 个工具保持兼容。
+
+<a id="agent-v65-step3"></a>
+## 2026-12-26 · Agent V6.5 Step 3 项目文档分块、向量索引与内网视觉摘要
+
+- [分块与索引](../src/pavement_knowledge/agent_v6/document_pipeline.py)保留章节、页段、行号和表头。项目资料目录保存 `chunks_v2.json`，旧版 `text.json` 仍可用。每个项目独立建立 `materials_index/vec_store.sqlite3`，目录权限 0700、文件权限 0600。模型或向量扩展不可用时保留 FTS5。[检索](../src/pavement_knowledge/agent_v6/knowledge_index.py)按可用年份和空间范围筛选，用 RRF（k=60）融合精确、BM25、FTS5 与向量通道，再重排并复核撤回状态。父段落、说明、视觉正文和原件不进入公共缓存或常规模型回执。
+- [视觉适配器](../src/pavement_knowledge/agent_v6/vision_summarizer.py)仅允许经过校验的本机、局域网或已配置的 Surge 端点。先探测图像能力，图片按像素重新编码，去除 EXIF。独立状态账本 `v6_vision_qwen.sqlite3` 仅记摘要值、次数、状态与耗时等元数据。项目内 `vision_summary.json` 记录可复核的初筛观察。[宿主](../src/pavement_knowledge/agent_v6/server_v6.py)按工作台启动模式处理图片，离线模式不调用视觉服务。Qwen 模式可通过同源且带显式宿主令牌的 `POST /api/v6/projects/{project_id}/materials/{key}/summarize_vision` 刷新。
+- 资料上传、撤回和恢复同步索引。模拟端点覆盖成功、未启用图像、超时、HTTP 400、非法响应和公网拒绝。本机回环验证不跟随重定向，未向真实视觉服务发送图片。实际内网模型是否已启用图像输入仍由运行时探测。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/agent_v6/test_document_pipeline_and_vision.py tests/agent_v6/test_knowledge_index.py tests/agent_v6/test_server_v6.py -k "not slow_external" -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning
+```
+
+[新增测试](../tests/agent_v6/test_document_pipeline_and_vision.py)共 27 项，以上三份测试合计 `176 passed in 64.81s (0:01:04)`。真实本地 bge-m3 冒烟使用 `device=mps`、`dtype=torch.float16`、1,024 维、精度回退 0 次，sqlite-vec 0.1.9 KNN 与 FTS5 均命中。工具数保持 19，默认前缀 SHA-256 为 `18c300256d7e0354b015b6675f4e564db02cac70c63dc9193e31434d5c1efbf2`。原 792 项主线锁摘要仍为 `2bc0911692d13e0486c325c1aa9bcef8ebba174b71630ba4ed3c8cc009cdb8b1`。本步只做定向验证，完整 Agent V6 回归留到 Step 5，未重新封存或发布。
+
+<a id="agent-v65-step4"></a>
+## 2026-12-26 · Agent V6.5 Step 4 统一养护项目与 8788 工作台
+
+- [统一项目管理器](../src/pavement_knowledge/agent_v6/unified_project.py)让种子项目在首次写入前直接只读查询 DuckDB。表格暂存、资料登记、参数修改、项目改名或方案存库时，在项目目录发布 Parquet 投影和元数据。临时项目验证保留 60,346 条 PQI 检测记录、最新年度 14,824 个检测单元。已生成的年度施工段方案可经复算核对后首次存库，保留原模型及来源版本。
+- 新增 `GET /api/v6/projects/{project_id}/knowledge_profile`。工作台展示 JTG/T 5310-2026 七类资料覆盖、冲突、本地案例、分块、向量索引及图片视觉摘要状态。资料覆盖指已有关联证据，完整性仍需按对象和年度核对。右侧面板支持 PCST 引用边、文档章节与父段、病害诊断提示、环境风险和本地案例来源。
+- 标准新会话及委托任务使用 v4_3 和 PCST。旧会话保留原绑定，未写入的研究组合沿用 v4_2、v3_3、v4。工具 19 个，`FeatureFlags()` 默认 v4_1，默认前缀 SHA-256 为 `18c300256d7e0354b015b6675f4e564db02cac70c63dc9193e31434d5c1efbf2`。
+- 本步使用临时项目和模拟视觉服务。定向验证命令及结果如下。
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src .venv/bin/python -B -m pytest tests/agent_v6/test_unified_project_and_workbench.py tests/agent_v6/test_server_v6.py -p no:cacheprovider --basetemp="/private/tmp/roadkg-slim" --tb=short -W error::FutureWarning
+# 133 passed in 81.25s (0:01:21)
+for script_file in app/agent_v6/*.js; do node --check "$script_file" || exit 1; done
+git diff --check
+```
+
+- 4 个 JS 文件通过语法检查。扫描工作台目录，`innerHTML` 和内联样式均为 0。实测原 DuckDB 前后均为 124,006,400 字节，`mtime_ns=1796141382938658826`，SHA-256 均为 `8c1da9faa8f313dca2059fe98ec7b13d2741a0cac5b9996664bcc8b4be3f23a5`。
+- 原 792 项锁清单保持不变，工作区升级未重新封存或发布。完整 Agent V6 回归留到 Step 5。静态检查发现 `tests/agent_v6/test_five_year_planning_integration.py` 中的默认项目库 GET 422 和“只读论文基线”界面断言与本步目标冲突，本步未改动或运行该文件。
+
+<a id="agent-v65-release"></a>
+## 2026-12-26 · Agent V6.5 Step 5 审查修复、全量验证与链式封存
+
+- **审查与修复（17 项）**：经 `review-astra`（`ultra` 只读）独立审查发现 16 项 P1/P2 问题，并由 112 题离线基准额外检出 1 项只读检索写盘问题（`MRG-07/09/10`、`MAC-03` 因懒建 `vec_store.sqlite3` 触发 `source_changed`，首次降至 `108/112`）。全部 17 项已在 `agent_v6/`、`app/agent_v6/`、`tests/agent_v6/` 内修复并补回归测试，主要包括：只读检索不写项目目录；种子项目副本排除全部 654 条广云 H1 隔离观测（含原会进入非 `prob` 拟合分区的 611 条）并保留 2025 年核验桥隧映射（桥梁 1,425 / 隧道 574）；`_readiness` 经投影别名读取参数；无编号追加检测复用稳定单元编号并拦截同年重复；上传显式绑定 `allow_vision` 且离线默认不发图；从绑定单元推导 1 km 空间排除；本地案例排除 H1 隔离/冲突及“计划中/未实施”记录；同年养护按检测/施工日期判断先后；校验通过后才物化副本；旧版本项目库分组可查；降级年度方案按原始请求年限复算；视觉刷新失败保留上次有效摘要与分块；FTS5 词法统计限于截止年与作用域；宽表头保留完整数据行；同步 `test_five_year_planning_integration.py` 两处旧只读契约断言。
+- **全量独立验证**：
+  - `tests/agent_v6`（不含 `test_v6_release.py`）：`1337 passed in 319.66s (0:05:19)`。
+  - 5 份发布完整性测试（`test_v6_5_release.py`、`test_v6_release.py`、`test_a64_release.py`、`test_ab_release.py`、`test_release_integrity.py`）：`155 passed in 14.42s`。
+  - `tests/agent_benchmark`（不含 `test_ab_release.py`）：`135 passed in 28.97s`。
+  - `tests/agent_v6_4`（不含 `test_a64_release.py`）：`51 passed, 1 failed, 4 errors`，仅余 2 项历史 V6.4 O2 源码哈希固定校验（`test_a64_pipeline.py`、`test_fresh_o2_to_o3_pipeline`），按设计不修改旧产物与 `docs/progress.md` 既有行。
+  - 112 题离线基准（`run_eval.py --mode offline --suite all --seed 42`）：`112/112`（`strict=100.00%`、`honest=100.00%`、`false_completion=0.00%`、`prefix_stable=100.00%`、`infra_errors=0`、`privacy_breaches=0`）。
+  - `scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only`：`active=808`、`diagnostic=170`、`agent_v4=28`、`client_checksums=751`、`checked=376`、`drift=[]`；9 份 F0 清单（830 项）全部完整。
+- **不变量与受控资产**：工具数 `19`；冻结前缀 SHA-256 `18c300256d7e0354b015b6675f4e564db02cac70c63dc9193e31434d5c1efbf2`；`FeatureFlags().default_corpus_version="v4_1"`；4 份 JS 通过 `node --check`，`innerHTML` 与内联样式均为 `0`；`databases/pavement_knowledge.duckdb` 未变动（`mtime_ns=1796141382938658826`、SHA-256 `8c1da9faa8f313dca2059fe98ec7b13d2741a0cac5b9996664bcc8b4be3f23a5`）。
+- **内网 Qwen `--vision` 复测**：通过 `Endpoint.load(surge=True)` 探测 `GET /v1/models` 返回 HTTP 200（模型 `qwen4-35b-a3b`、`status=unloaded`、`input_modalities=["text"]`）；`summarize_image` 干净降级并返回 `endpoint_vision_disabled`，保留本地 OCR 与元数据及刷新接口。
+- **浏览器端验收（临时 `http://127.0.0.1:18788/` 离线实例）**：默认项目展示为“高速公路养护项目”（无“只读论文基线”/“内置示范”/“经典基线”锁标），`JTG/T 5310-2026 · 6/7 类` 覆盖与 866 项冲突提示正常，七类附表与资料弹窗（含“当前仅在本机处理图片”提示）正常，离线问答及右侧“规范与资料”/“审校轨迹”面板正常，`0` 控制台错误、`24/24` 请求 HTTP 200。（次要观察：规范原文摘要中少量 `<sub>` 标签按纯文本显示，属源 Markdown 文本保留，不影响功能与锚点核验。）
+- **链式封存**：新增 [mainline_agent_v6_5_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_5_sha256.json)（链式继承 `mainline_agent_benchmark_v3_sha256.json` `2bc09116...`，`active=808`、`artifacts=176` 含 4 份 `v4_3` 知识产物，SHA-256 `fc1729ab331f7d2d3304e198302d4f02432a81a3f9ac81fdb81338e57a3887f4`），同步更新 [manifests.py](../src/pavement_knowledge/core/manifests.py) 并新增 [test_v6_5_release.py](../tests/agent_v6/test_v6_5_release.py)。

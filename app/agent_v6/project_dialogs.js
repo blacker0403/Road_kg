@@ -1,4 +1,4 @@
-// Region imports and changes use the same versioned workspace contracts as V5.
+// All maintenance projects use the same versioned workspace contracts.
 let hostToken = "";
 
 export function setHostToken(token) {
@@ -102,7 +102,7 @@ export async function request(path, body) {
 }
 
 export function openImportDialog(dialog, onDone) {
-  const content = dialogContent(dialog, "导入地区数据", "选择本地检测表，预览并确认字段后创建独立地区项目。");
+  const content = dialogContent(dialog, "导入新项目", "选择本地检测表，预览并确认字段后创建养护项目。");
   const form = node("form", null, "dialog-form");
   const file = node("input");
   file.type = "file";
@@ -306,13 +306,11 @@ export function openFieldPicker(staged, displayName, onDone) {
 }
 
 export function openManageDialog(dialog, projects, onDone) {
-  const content = dialogContent(dialog, "管理项目", "默认路网只读。地区项目可改名、移入回收站或恢复。");
-  const regional = projects.filter((p) => p.project_id !== "road_kg_default");
-  if (!regional.length) content.append(node("p", "尚未导入地区项目。", "muted"));
+  const content = dialogContent(dialog, "管理养护项目", "可更改项目名称，或从回收站恢复项目。");
   for (const deleted of [false, true]) {
-    const group = regional.filter((p) => Boolean(p.deleted_at) === deleted);
+    const group = projects.filter((p) => Boolean(p.deleted_at) === deleted);
     if (!group.length) continue;
-    content.append(node("h3", deleted ? "回收站" : "地区项目"));
+    content.append(node("h3", deleted ? "回收站" : "养护项目"));
     for (const project of group) {
       const box = node("article", null, "result-card");
       const name = node("input");
@@ -323,7 +321,7 @@ export function openManageDialog(dialog, projects, onDone) {
       const controls = node("div", null, "action-row");
       const error = node("p", "", "form-error");
       async function change(operation) {
-        const body = { expected_version: project.management_version };
+        const body = { expected_version: project.management_version || project.data_version };
         if (operation === "delete") {
           if (!window.confirm(`将「${project.display_name}」移入回收站？之后可以恢复。`)) return;
         } else {
@@ -344,7 +342,10 @@ export function openManageDialog(dialog, projects, onDone) {
         }
       }
       if (deleted) controls.append(button("恢复", () => change("restore")));
-      else controls.append(button("改名", () => change("rename")), button("移入回收站", () => change("delete")));
+      else {
+        controls.append(button("改名", () => change("rename")));
+        if (!project.seed_backed) controls.append(button("移入回收站", () => change("delete")));
+      }
       box.append(name, info, controls, error);
       content.append(box);
     }
@@ -412,32 +413,19 @@ function renderRates(container, catalog, params, update) {
 }
 
 export async function openParametersDialog(dialog, projectId, onDone) {
-  const builtIn = projectId === "road_kg_default";
-  const subtitle = builtIn
-    ? "默认路网只读，以下为试算参考价。导入地区数据后可编辑项目预算和报价。"
-    : "保存会生成新的参数版本。已有会话保留原版本，下一次提问将使用新会话。";
-  const content = dialogContent(dialog, "项目参数与预算", subtitle);
+  const content = dialogContent(dialog, "项目参数与预算", "保存后将创建新的参数版本。已有会话保留原参数，下次提问将使用新会话。");
   const loading = node("p", "正在读取参数…", "muted");
   content.append(loading);
   const path = `projects/${encodeURIComponent(projectId)}/parameters`;
   let data;
   try {
-    data = await request(builtIn ? "project_parameters" : path);
+    data = await request(path);
   } catch (error) {
     loading.textContent = error.message;
     return;
   }
   if (!dialog.open || !loading.isConnected) return;
   loading.remove();
-  if (builtIn) {
-    content.append(node("h3", "工法参考价（元/平方米）"));
-    const list = node("dl", null, "rate-list");
-    for (const [id, spec] of Object.entries(data.catalog)) {
-      list.append(node("dt", spec.name || id), node("dd", `${spec.price_lo ?? "—"} / ${spec.price_mid ?? "—"} / ${spec.price_hi ?? "—"}`));
-    }
-    content.append(node("p", "依次为下限价、中位价和上限价。", "muted"), list, button("关闭", () => dialog.close()));
-    return;
-  }
   const form = node("form", null, "dialog-form");
   const params = structuredClone(data.parameters);
   const planning = params.planning;
@@ -527,36 +515,16 @@ function yearInput(placeholder = "例如 2025") {
   return control;
 }
 
-function renderDefaultMaterialsNotice(dialog, content) {
-  const panel = node("section", null, "material-readonly-panel");
-  const head = node("div", null, "material-readonly-head");
-  head.append(node("strong", "默认路网只读基线保护"), node("span", "只读示范数据", "badge"));
-  const body = node(
-    "p",
-    "「默认路网」保持七条高速公路实测基线与现行规范语料只读，以保障历史回溯与研究对照结果可复现，不支持直接挂载外部补充资料。",
-  );
-  const guide = node(
-    "p",
-    "如需上传项目级非结构化资料——包括 Word（DOCX，如《养护措施费用.docx》）、PDF、Markdown、TXT 及巡查图片（自动提取正文、表格与 macOS 图像 OCR 文字）——请点击左侧边栏「导入地区数据」创建地区项目，或在「当前项目」中切换至已导入的地区项目。",
-  );
-  const formats = node("div", null, "material-format-list");
-  for (const label of ["DOCX 正文与表格提取", "PDF / Markdown / TXT", "巡查图片 macOS OCR", "登记后当前会话即时检索"]) {
-    formats.append(node("span", label, "material-meta-item"));
-  }
-  panel.append(head, body, guide, formats);
-  const footer = node("div", null, "dialog-actions");
-  footer.append(button("关闭", () => dialog.close()));
-  content.append(panel, footer);
+const MATERIAL_IMAGE_RE = /\.(?:png|jpe?g|webp|tiff?|heic)$/i;
+
+function visionLabel(item) {
+  if (item.vision_status === "ok") return "已摘要";
+  if (item.vision_status === "endpoint_vision_disabled") return "待开启 --vision";
+  if (!item.vision_status || item.vision_status === "not_requested") return "待生成摘要";
+  return item.ocr ? "OCR 降级" : "摘要暂不可用";
 }
 
-export async function openMaterialsDialog(dialog, projectId) {
-  const builtIn = !projectId || projectId === "road_kg_default";
-  if (builtIn) {
-    const content = dialogContent(dialog, "项目补充资料", "默认路网为只读示范数据，不支持挂载外部补充资料。");
-    renderDefaultMaterialsNotice(dialog, content);
-    return;
-  }
-
+export async function openMaterialsDialog(dialog, projectId, onChanged, allowVision = false) {
   const content = dialogContent(
     dialog,
     "项目补充资料",
@@ -589,7 +557,7 @@ export async function openMaterialsDialog(dialog, projectId) {
   const defaultKind = Object.hasOwn(topics, "maintenance")
     ? "maintenance"
     : (topicEntries[0]?.[0] || "other");
-  if (!topicEntries.length) topicEntries.push(["other", "其他地区资料"]);
+  if (!topicEntries.length) topicEntries.push(["other", "其他项目资料"]);
 
   // Section 1: Upload and register supporting material.
   const uploadCard = node("section", null, "material-upload-card");
@@ -603,7 +571,10 @@ export async function openMaterialsDialog(dialog, projectId) {
   fileInput.required = true;
   const fileHelp = node(
     "p",
-    "支持 DOCX、PDF、Markdown、TXT 及常见图片，单次上限 100 MB；DOCX 表格与图片文字将自动提取。",
+    "支持 DOCX、PDF、Markdown、TXT 和巡查图片，单次上限 100 MB。" +
+      (allowVision
+        ? "上传图片或刷新摘要时，会将去除 EXIF 的图片发送至内网 Qwen 视觉服务，图片可能离开本机。"
+        : "当前仅在本机处理图片，保留说明和本地 OCR 结果。使用内网视觉摘要需切换至 Qwen 模式。"),
     "muted material-file-help",
   );
 
@@ -639,7 +610,7 @@ export async function openMaterialsDialog(dialog, projectId) {
   const noteInput = node("textarea", null, "material-note");
   noteInput.rows = 2;
   noteInput.maxLength = 4000;
-  noteInput.placeholder = "可补充适用桩号、来源口径或图片要点；若 PDF/图片无法识别正文，填写说明仍可保留原件。";
+  noteInput.placeholder = "可补充适用桩号、来源口径或图片要点；无法识别的 PDF 需填写说明。";
 
   const uploadError = node("p", "", "form-error");
   uploadError.setAttribute("role", "alert");
@@ -699,8 +670,10 @@ export async function openMaterialsDialog(dialog, projectId) {
 
   const listError = node("p", "", "form-error");
   listError.setAttribute("role", "alert");
+  const visionFeedback = node("p", "", "material-feedback");
+  visionFeedback.setAttribute("role", "status");
   const listHost = node("div", null, "material-list");
-  library.append(libraryHead, listError, listHost);
+  library.append(libraryHead, listError, visionFeedback, listHost);
 
   const footer = node("div", null, "dialog-actions");
   footer.append(button("关闭", () => dialog.close()));
@@ -759,7 +732,13 @@ export async function openMaterialsDialog(dialog, projectId) {
           item.active ? "badge material-status-active" : "badge material-status-withdrawn",
         ),
       );
+      const image = MATERIAL_IMAGE_RE.test(item.filename || "");
       if (item.ocr) pills.append(node("span", "OCR", "badge material-ocr-pill"));
+      if (image) {
+        const label = visionLabel(item);
+        const tone = item.vision_status === "ok" ? "material-status-active" : "warn";
+        pills.append(node("span", label, `badge ${tone}`));
+      }
       head.append(filename, pills);
 
       const meta = node("div", null, "material-meta");
@@ -772,7 +751,9 @@ export async function openMaterialsDialog(dialog, projectId) {
       } else {
         meta.append(node("span", "可用 未指定（仅待核）", "material-meta-item material-meta-warn"));
       }
-      meta.append(node("span", `${item.blocks ?? 0} 块`, "material-meta-item"));
+      meta.append(node("span", `${item.chunk_count ?? item.blocks ?? 0} 个分块`, "material-meta-item"));
+      const indexLabel = item.vector_indexed ? "sqlite-vec 已索引" : "sqlite-vec 未索引";
+      meta.append(node("span", indexLabel, item.vector_indexed ? "material-meta-item is-indexed" : "material-meta-item"));
       if (item.sha256) {
         const hash = node("span", item.sha256.slice(0, 8), "material-meta-item material-hash");
         hash.title = `SHA-256: ${item.sha256}`;
@@ -780,6 +761,15 @@ export async function openMaterialsDialog(dialog, projectId) {
       }
 
       card.append(head, meta);
+      if (image && item.vision_summary?.summary_zh) {
+        if (item.vision_last_attempt_status && item.vision_last_attempt_status !== "ok") {
+          card.append(node("p", "上次刷新未成功，已保留此前的摘要和检索内容。", "muted"));
+        }
+        const details = node("details", null, "material-vision");
+        details.append(node("summary", "视觉摘要"), node("p", item.vision_summary.summary_zh));
+        if (item.vision_summary.epistemic_note) details.append(node("p", item.vision_summary.epistemic_note, "muted"));
+        card.append(details);
+      }
 
       if (item.hits?.length) {
         const visibleHits = query ? item.hits : item.hits.slice(0, 1);
@@ -804,6 +794,31 @@ export async function openMaterialsDialog(dialog, projectId) {
         download.rel = "noopener";
         actions.append(download);
 
+        if (allowVision && image && item.active) {
+          const label = item.vision_summary ? "刷新视觉摘要" : "生成视觉摘要";
+          const summarize = button(label, async () => {
+            if (summarize.disabled) return;
+            summarize.disabled = true;
+            summarize.textContent = "正在生成…";
+            listError.textContent = "";
+            visionFeedback.textContent = "";
+            try {
+              const result = await request(`${basePath}/${item.id}/summarize_vision`, {});
+              onChanged?.(projectId);
+              if (!dialog.open || !listHost.isConnected) return;
+              const retained = result.vision_summary && result.vision_last_attempt_status &&
+                result.vision_last_attempt_status !== "ok";
+              visionFeedback.textContent = `「${item.filename}」${retained ? "刷新未成功，已保留此前的摘要" : visionLabel({ ...item, ...result })}`;
+              await refreshList(activeQuery);
+            } catch (error) {
+              if (dialog.open && listHost.isConnected) listError.textContent = error.message || "视觉摘要生成失败，请稍后重试。";
+            } finally {
+              summarize.disabled = false;
+              summarize.textContent = label;
+            }
+          }, "action-button secondary compact");
+          actions.append(summarize);
+        }
         const toggle = button(
           item.active ? "撤回" : "恢复启用",
           async () => {
@@ -814,6 +829,7 @@ export async function openMaterialsDialog(dialog, projectId) {
             listError.textContent = "";
             try {
               await request(`${basePath}/${item.id}/active`, { active: nextActive });
+              onChanged?.(projectId);
             } catch (error) {
               if (!dialog.open || !listHost.isConnected) return;
               toggle.disabled = false;
@@ -912,13 +928,12 @@ export async function openMaterialsDialog(dialog, projectId) {
     submitButton.textContent = "正在解析并登记…";
     uploadForm.setAttribute("aria-busy", "true");
     try {
-      const saved = await request(basePath, body);
+      const saved = await request(`${basePath}?allow_vision=${allowVision}`, body);
+      onChanged?.(projectId);
       if (!dialog.open || !uploadForm.isConnected) return;
       fileInput.value = "";
       noteInput.value = "";
-      const blockSummary = saved.blocks > 0
-        ? `提取 ${saved.blocks} 块`
-        : "提取 0 块，已按资料说明保留原件";
+      const blockSummary = `已保留原件，提取 ${saved.chunk_count ?? saved.blocks ?? 0} 个分块`;
       const ocrSummary = saved.ocr ? "，含图片 OCR" : "";
       uploadStatus.textContent = saved.available_year != null
         ? `已登记「${saved.filename}」（${blockSummary}${ocrSummary}，可用年 ${saved.available_year}），在 ${saved.available_year} 年及后续分析时点的问答中可检索引用。`
@@ -948,6 +963,9 @@ const TABLE_FORMATS_RE = /\.(xlsx|csv|parquet)$/i;
 const TABLE_ROLE_LABELS = {
   inspection: "主检测表",
   inspection_append: "追加年度检测表",
+  distress_detail: "病害明细表",
+  maintenance_history: "建养历史台账表",
+  environment: "自然环境数据表",
   traffic: "路面交通流量表",
   structure: "路面结构信息表",
   section: "路段基础信息表",
@@ -958,6 +976,9 @@ const TABLE_ROLE_GRANULARITY = {
   structure: "结构层方向区间",
   section: "路线区段",
   inspection_append: "年度检测观测",
+  distress_detail: "检测年 / 方向 / 车道 / 病害",
+  maintenance_history: "养护年份 / 施工区间",
+  environment: "观测年 / 方向区间",
 };
 
 const TABLE_SECTION_BLOCKS = [
@@ -970,6 +991,11 @@ const TABLE_SECTION_BLOCKS = [
 ];
 
 const TABLE_AUDIT_LABELS = {
+  distress_detail_ambiguous_boundary: "病害范围无法归入单一检测单元",
+  distress_pavement_type_conflict: "病害记录与实测路面类型不一致",
+  maintenance_date_conflict: "养护日期与记录年份或起止顺序冲突",
+  environment_ambiguous_boundary: "有多条同等覆盖的环境记录",
+  traffic_esal_conflict: "累计标准轴载次数与实测值冲突",
   traffic_value_conflict: "自然交通量冲突（保留实测值）",
   traffic_heavy_exceeds_measured_natural: "重车数大于实测自然交通量（未覆盖）",
   traffic_ambiguous_boundary: "交通量桩号边界歧义（未关联）",
@@ -1018,7 +1044,7 @@ function makeTableDraft(proposal, role) {
   ])];
   const rows = columns.map((column) => {
     const rawTarget = Object.hasOwn(mapping, column) ? String(mapping[column] || "") : "";
-    const parts = rawTarget.split("@");
+    const parts = role === "distress_detail" ? [rawTarget] : rawTarget.split("@");
     const key = parts[0] || "";
     const suffix = parts[1] || "";
     return {
@@ -1119,46 +1145,11 @@ function buildTableSelectionPayload(staged, expectedVersion) {
   return payload;
 }
 
-function renderDefaultTablesNotice(dialog, content) {
-  const panel = node("section", null, "table-readonly-panel");
-  const head = node("div", null, "table-readonly-head");
-  head.append(node("strong", "默认路网多表只读基线"), node("span", "只读示范数据", "badge"));
-  const body = node(
-    "p",
-    "「默认路网」已挂载封存的七条高速公路多表 DuckDB（含历年检测、交通流量、路面结构与路线基础信息），用于保证论文研究基准与历史对照可复现，不支持直接附加或改写外部表格。",
-  );
-  const guide = node(
-    "p",
-    "如需关联路面交通流量表、路面结构信息表、路段基础信息表，或为地区项目追加多年度检测工作簿（.xlsx / .csv / .parquet），请先通过左侧「导入地区数据」创建独立地区项目，或在「当前项目」下拉框切换至已导入的地区项目。",
-  );
-  const chips = node("div", null, "table-format-list");
-  for (const label of [
-    "交通流量因果截断关联",
-    "路面结构与面层厚度",
-    "路段信息与服役年限",
-    "多年度检测表追加",
-    "停用可逆回滚",
-  ]) {
-    chips.append(node("span", label, "material-meta-item"));
-  }
-  panel.append(head, body, guide, chips);
-  const footer = node("div", null, "dialog-actions");
-  footer.append(button("关闭", () => dialog.close()));
-  content.append(panel, footer);
-}
-
-export async function openTablesDialog(dialog, projectId, onDone) {
-  const builtIn = !projectId || projectId === "road_kg_default";
-  if (builtIn) {
-    const content = dialogContent(dialog, "关联结构化附表", "默认路网已内置七条高速公路多表基线，保持只读。");
-    renderDefaultTablesNotice(dialog, content);
-    return;
-  }
-
+export async function openTablesDialog(dialog, projectId, onDone, onStaged) {
   const content = dialogContent(
     dialog,
     "关联结构化附表",
-    "为当前地区项目关联交通流量、路面结构、路段基础信息表或追加多年度检测表。所有关联严格遵循实测优先与因果截断原则，且支持随时停用回滚。",
+    "可追加年度检测数据，或关联病害、路段、结构、交通、建养历史和自然环境资料。先预览匹配结果，确认后生效，随时可停用。",
   );
   const basePath = `projects/${encodeURIComponent(projectId)}/tables`;
 
@@ -1230,7 +1221,9 @@ export async function openTablesDialog(dialog, projectId, onDone) {
   let currentItems = initial.items || [];
   let currentBaseSources = initial.base_sources || [];
 
-  const roleLabel = (role) => (Object.hasOwn(rolesMap, role) ? rolesMap[role] : (role || "未分类"));
+  const roleLabel = (role) => Object.hasOwn(TABLE_ROLE_LABELS, role) ? TABLE_ROLE_LABELS[role]
+    : Object.hasOwn(rolesMap, role) ? rolesMap[role] : (role || "未分类");
+  const tableRoles = () => Object.keys(TABLE_ROLE_GRANULARITY).map((key) => [key, roleLabel(key)]);
 
   const host = node("div", null, "table-workbench");
   const overviewHost = node("section", null, "table-overview-strip");
@@ -1279,16 +1272,13 @@ export async function openTablesDialog(dialog, projectId, onDone) {
   fileInput.required = true;
   const roleEntries = [
     ["", "自动识别（推荐）"],
-    ["traffic", roleLabel("traffic")],
-    ["structure", roleLabel("structure")],
-    ["section", roleLabel("section")],
-    ["inspection_append", roleLabel("inspection_append")],
+    ...tableRoles(),
   ];
   const preRoleSelect = selectInput(roleEntries, "");
   uploadGrid.append(field("选择结构化表格（.xlsx / .csv / .parquet）", fileInput), field("表格类型（可选预选）", preRoleSelect));
   const ruleNote = node(
     "p",
-    "关联原则：绝不覆盖已有实测指标；交通量严格按因果截断（traffic_year ≤ 检测年）匹配；单文件上限 100 MB。",
+    "保留已有实测指标，按检测时点匹配附表。单文件上限 100 MB。",
     "table-rule-note",
   );
   const uploadError = node("p", "", "form-error");
@@ -1325,6 +1315,10 @@ export async function openTablesDialog(dialog, projectId, onDone) {
       ["路面结构匹配", `${formatTableCount(s.structure_matched_rows ?? 0)} 行`, (s.roles_present || []).includes("structure") ? "已启用结构表" : "未关联"],
       ["路段信息匹配", `${formatTableCount(s.section_matched_rows ?? 0)} 行`, (s.roles_present || []).includes("section") ? "已启用路段表" : "未关联"],
       ["追加年度检测", `${formatTableCount(s.appended_source_count ?? 0)} 份`, `已启用附表 ${formatTableCount(s.active_table_count ?? 0)} 份`],
+      ["病害明细匹配", `${formatTableCount(s.distress_matched_rows ?? 0)} 行`, s.has_distress_detail ? "按检测年度匹配" : "未关联"],
+      ["养护历史匹配", `${formatTableCount(s.maintenance_history_matched_rows ?? 0)} 行`, s.has_maintenance_history ? "按养护年份截断" : "未关联"],
+      ["环境资料匹配", `${formatTableCount(s.environment_matched_rows ?? 0)} 行`, s.has_environment_data ? "仅作风险提示" : "未关联"],
+      ["本地案例", `${formatTableCount(s.local_case_count ?? 0)} 个`, "养护前后观测配对"],
     ];
     for (const [label, value, sub] of tiles) {
       const tile = node("div", null, "table-overview-tile");
@@ -1471,7 +1465,7 @@ export async function openTablesDialog(dialog, projectId, onDone) {
 
     const causalBanner = node(
       "p",
-      "实测优先：已存在实测值保持不变，冲突仅写入 join_audit.jsonl 审计记录；交通量仅按年份 ≤ 检测年关联。",
+      "保留已有实测值，冲突可在项目账本中复核。病害按检测年匹配，交通、环境和养护资料按检测年截断。",
       "table-causal-banner",
     );
 
@@ -1667,12 +1661,7 @@ export async function openTablesDialog(dialog, projectId, onDone) {
 
     // Controls: editable role dropdown, optional sheet dropdown, optional multi-sheet merge checkbox.
     const controlsBar = node("div", null, "table-mapping-controls");
-    const roleSelect = selectInput([
-      ["traffic", roleLabel("traffic")],
-      ["structure", roleLabel("structure")],
-      ["section", roleLabel("section")],
-      ["inspection_append", roleLabel("inspection_append")],
-    ], role);
+    const roleSelect = selectInput(tableRoles(), role);
     roleSelect.setAttribute("aria-label", "表格类型");
     controlsBar.append(field("表格类型", roleSelect));
 
@@ -2163,7 +2152,7 @@ export async function openTablesDialog(dialog, projectId, onDone) {
     }
     baseGroup.append(baseList);
 
-    // Subsection B: Supplemental structured tables (traffic / structure / section).
+    // Subsection B: Supplemental structured tables.
     const suppGroup = node("div", null, "table-registry-group");
     suppGroup.append(node("h4", "关联结构化附表", "table-group-title"));
     const suppList = node("div", null, "table-card-list");
@@ -2173,7 +2162,7 @@ export async function openTablesDialog(dialog, projectId, onDone) {
       const emptySupp = node("div", null, "table-empty");
       emptySupp.append(
         node("strong", "尚未关联结构化附表"),
-        node("p", "在上方上传路面交通流量表、路面结构信息表或路段基础信息表，即可在不覆盖已有实测值的前提下补充重车交通数据、沥青面层厚度与服役年限指标。", "muted"),
+        node("p", "可上传病害明细、路段基础、路面结构、交通量、养护历史或沿线环境表。先预览匹配结果，确认后再关联到检测单元。", "muted"),
       );
       suppList.append(emptySupp);
     }
@@ -2248,6 +2237,7 @@ export async function openTablesDialog(dialog, projectId, onDone) {
         discardStaged(staged.stagingToken);
       }
       if (res.roles) rolesMap = { ...TABLE_ROLE_LABELS, ...res.roles };
+      onStaged?.(projectId);
       if (res.data_version) currentDataVersion = res.data_version;
       const role = res.role || res.proposal?.role || "section";
       const detectedRole = res.proposal?.detected_role || role;

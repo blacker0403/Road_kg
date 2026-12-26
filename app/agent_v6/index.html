@@ -50,13 +50,14 @@
     <aside id="sidebar" class="sidebar" aria-label="项目与会话">
       <section class="sidebar-card">
         <div class="sidebar-head">
-          <label for="project-select"><svg><use href="#icon-folder"/></svg>当前项目</label>
+          <label for="project-select"><svg><use href="#icon-folder"/></svg>养护项目</label>
           <button id="manage-project" class="text-button">管理项目</button>
           <button id="sidebar-close" class="icon-button" aria-label="收起侧栏"><svg><use href="#icon-close"/></svg></button>
         </div>
-        <select id="project-select" aria-label="切换项目"></select>
+        <select id="project-select" aria-label="切换养护项目"></select>
+        <section id="knowledge-profile" aria-label="JTG/T 5310-2026 资料覆盖" aria-live="polite"></section>
         <div class="sidebar-actions">
-          <button id="import-project" class="wide-button"><svg><use href="#icon-upload"/></svg>导入地区数据</button>
+          <button id="import-project" class="wide-button"><svg><use href="#icon-upload"/></svg>导入新项目</button>
           <button id="project-parameters" class="wide-button"><svg><use href="#icon-filter"/></svg>项目参数与预算</button>
           <button id="project-materials" class="wide-button"><svg><use href="#icon-file-text"/></svg>项目补充资料</button>
           <button id="project-tables" class="wide-button"><svg><use href="#icon-table-link"/></svg>关联结构化附表</button>
@@ -70,8 +71,8 @@
           <button id="research-summary" class="text-button" hidden>研究快照</button>
         </div>
         <select id="stack-profile" aria-describedby="stack-help">
-          <option value="legacy">经典基线 V3</option>
-          <option value="research_v4">全栈升级 V4 (K4.2+P3.3+D4)</option>
+          <option value="legacy" title="原名「经典基线 V3」。新会话使用 v4.3 规范语料。">标准工作台</option>
+          <option value="research_v4">研究组合 V4</option>
         </select>
         <small id="stack-help" class="muted">切换版本会新建会话</small>
         <button id="new-session" class="wide-button primary"><svg><use href="#icon-plus"/></svg>新建会话</button>
@@ -79,7 +80,7 @@
       <section class="sidebar-card sidebar-stats-card">
         <div id="project-stats"></div>
       </section>
-      <div class="sidebar-foot"><svg><use href="#icon-check"/></svg>原始工程数据只读</div>
+      <div class="sidebar-foot"><svg><use href="#icon-check"/></svg>原始数据保留，项目独立更新</div>
     </aside>
     <button id="scrim" aria-label="收起浮层" hidden></button>
     <section id="dialogue" aria-label="养护决策对话">
@@ -160,7 +161,7 @@
   <dialog id="research-dialog" aria-labelledby="research-title">
     <div>
       <div class="dialog-head">
-        <h2 id="research-title">内置路网研究快照</h2>
+        <h2 id="research-title">全栈升级 V4 (K4.2+P3.3+D4) 研究快照</h2>
         <button id="research-close" class="icon-button" aria-label="关闭研究快照"><svg><use href="#icon-close"/></svg></button>
       </div>
       <div id="research-content"></div>

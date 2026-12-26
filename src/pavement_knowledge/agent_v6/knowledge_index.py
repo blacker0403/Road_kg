@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 from tempfile import NamedTemporaryFile
 from threading import RLock
 from typing import Protocol, Sequence
@@ -200,21 +201,27 @@ def _tokens(text):
 
 
 class _Corpus:
-    def __init__(self, texts, *, public=False):
+    def __init__(self, texts, *, public=False, bodies=None):
         self.texts = texts
-        self.digest = sha256(canonical(texts).encode()).hexdigest() if public else None
+        # Project FTS and vectors index the same headings and body as the persistent store.
+        # Keep the contextual prefix for BM25 and reranking in both paths.
+        self.bodies = texts if bodies is None else bodies
+        self.digest = sha256(canonical(self.bodies).encode()).hexdigest() if public else None
         tokens = [_tokens(t) for t in texts]
-        self.bm25 = BM25Okapi(tokens)
+        self.bm25 = BM25Okapi(tokens) if tokens else None
+        fts_tokens = tokens if bodies is None else map(_tokens, bodies)
         self.db = sqlite3.connect(":memory:", check_same_thread=False)
         with self.db:
             self.db.execute("CREATE VIRTUAL TABLE docs USING fts5(terms)")
             self.db.executemany("INSERT INTO docs(rowid, terms) VALUES (?,?)",
-                                ((i+1, " ".join(words)) for i, words in enumerate(tokens)))
+                                ((i+1, " ".join(words)) for i, words in enumerate(fts_tokens)))
 
     def close(self):
         self.db.close()
 
     def rank(self, index, query, allowed, exact, top_k, issues):
+        if not allowed or self.bm25 is None:
+            return [], 0
         words = list(dict.fromkeys(_tokens(query)))
         def order(scores, positive=False):
             return sorted((i for i in allowed if not positive or scores[i] > 0), key=lambda i: (-scores[i], i))
@@ -229,29 +236,33 @@ class _Corpus:
             try:
                 provider = index.dense_provider or _model()
                 vector = _unit_vectors(provider.encode([query]), 1)[0]
-                matrix = _vectors(provider, self.texts, vector, self.digest)
+                matrix = _vectors(provider, self.bodies, vector, self.digest)
                 channels["dense"] = order(matrix @ vector)
             except Exception:
                 issues.append(dict(code="dense_model_unavailable", message="本地向量不可用，保留稀疏检索。"))
-        scores, sources = defaultdict(float), defaultdict(list)
-        for name, ranking in channels.items():
-            for rank, i in enumerate(ranking, 1):
-                scores[i] += 1 / (60 + rank)
-                sources[i].append(name)
-        ranked = sorted(scores, key=lambda i: (-scores[i], i))
-        reranked = 0
-        if ranked and index.flags.enable_reranker:
-            try:
-                head = ranked[:max(4*top_k, 20)]
-                reranker = index.reranker_provider or _model(True)
-                logits = np.asarray(reranker.score(query, [self.texts[i] for i in head]))
-                if logits.shape != (len(head),) or not np.isfinite(logits).all():
-                    raise ValueError("重排结果无效")
-                ranked[:len(head)] = [head[i] for i in np.argsort(-logits, kind="stable")]
-                reranked = len(head)
-            except Exception:
-                issues.append(dict(code="reranker_unavailable", message="本地重排不可用，保留融合排序。"))
-        return [(i, sources[i]) for i in ranked], reranked
+        return _fused_rank(index, query, self.texts, channels, top_k, issues)
+
+
+def _fused_rank(index, query, texts, channels, top_k, issues):
+    scores, sources = defaultdict(float), defaultdict(list)
+    for name, ranking in channels.items():
+        for rank, i in enumerate(ranking, 1):
+            scores[i] += 1 / (60 + rank)
+            sources[i].append(name)
+    ranked = sorted(scores, key=lambda i: (-scores[i], i))
+    reranked = 0
+    if ranked and index.flags.enable_reranker:
+        try:
+            head = ranked[:max(4*top_k, 20)]
+            reranker = index.reranker_provider or _model(True)
+            logits = np.asarray(reranker.score(query, [texts[i] for i in head]))
+            if logits.shape != (len(head),) or not np.isfinite(logits).all():
+                raise ValueError("重排结果无效")
+            ranked[:len(head)] = [head[i] for i in np.argsort(-logits, kind="stable")]
+            reranked = len(head)
+        except Exception:
+            issues.append(dict(code="reranker_unavailable", message="本地重排不可用，保留融合排序。"))
+    return [(i, sources[i]) for i in ranked], reranked
 
 
 def _prefix(row, parent):
@@ -281,9 +292,17 @@ def _verified(rule, root):
                for s in [rule, *rule.get("source_spans", [])])
 
 
+_QUARANTINED_CODES = {"JTG 5211-2024", "GD-ADMIN-MEASURES", "GD-APPENDIX-A-COST"}
+
+
+def _searchable_v43(row):
+    return (row["standard_code"] not in _QUARANTINED_CODES and row["review_status"] == "approved"
+            and row.get("retrieval_tier") == "approved_normative" and row.get("verbatim_check_status") == "matched")
+
+
 def _searchable_v42(row, include_pending):
     code = row["standard_code"]
-    if code in {"JTG 5211-2024", "GD-ADMIN-MEASURES", "GD-APPENDIX-A-COST"}:
+    if code in _QUARANTINED_CODES:
         return False
     if row.get("verbatim_check_status") != "matched":
         return False
@@ -298,7 +317,8 @@ class _Standards:
                  include_verbatim_verified_pending: bool = False):
         self.root = root
         paths = {"v4_1": "data/processed/clauses.jsonl",
-                 "v4_2": "data/knowledge_v4_2/normative_corpus_v4_2.jsonl"}
+                 "v4_2": "data/knowledge_v4_2/normative_corpus_v4_2.jsonl",
+                 "v4_3": "data/knowledge_v4_3/normative_corpus_v4_3.jsonl"}
         if corpus_version not in paths:
             raise ValueError(f"Unknown corpus version: {corpus_version}")
         if (type(include_verbatim_verified_pending) is not bool
@@ -314,8 +334,12 @@ class _Standards:
         rows = list(map(json.loads, content.splitlines()))
         self.rows, self.quarantine = [], {}
         for row in rows:
-            searchable = (_searchable_v42(row, include_verbatim_verified_pending) if corpus_version == "v4_2"
-                          else row["review_status"] == "approved")
+            if corpus_version == "v4_3":
+                searchable = _searchable_v43(row)
+            elif corpus_version == "v4_2":
+                searchable = _searchable_v42(row, include_verbatim_verified_pending)
+            else:
+                searchable = row["review_status"] == "approved"
             if searchable:
                 self.rows.append(row)
             else:
@@ -330,7 +354,7 @@ class _Standards:
                           review_status=c["review_status"], valid_from=c["valid_from"],
                           text=c.get("verbatim_text", c["raw_text"]),
                           source_locator=c["page_or_location"]) for c in self.rows}
-        if corpus_version == "v4_2":
+        if corpus_version in {"v4_2", "v4_3"}:
             for key, card in self.cards.items():
                 card.update(retrieval_tier=self.by_id[key]["retrieval_tier"], verbatim_verified=True)
         self.edges, self.rules = defaultdict(list), defaultdict(list)
@@ -352,7 +376,7 @@ class _Standards:
                 self.rules[key].append(rule)
         self.inventory = dict(Counter(r["review_status"] for r in rows),
                               rules=sum(map(len, self.rules.values())), edges=sum(map(len, self.edges.values())))
-        if corpus_version == "v4_2":
+        if corpus_version in {"v4_2", "v4_3"}:
             self.inventory["searchable"] = len(self.rows)
         texts = []
         self.footnotes = {}
@@ -465,7 +489,7 @@ class _Standards:
         answer = dict(clause_id=key, standard_code=row["standard_code"], clause_number=row["clause_number"],
                       clause_title=row["section_title"], effective_year=row["effective_year"], anchor_verified=True,
                       review_status=card["review_status"], retrieval_channels=channels, table_headers=row["table_headers"])
-        if self.corpus_version == "v4_2":
+        if self.corpus_version in {"v4_2", "v4_3"}:
             answer.update(verbatim_verified=True, retrieval_tier=card["retrieval_tier"])
         links = ("parent_clause_id", "prev_clause_id", "next_clause_id")
         neighbors = []
@@ -477,8 +501,9 @@ class _Standards:
                     neighbors.append(other)
         if expand_edges:
             answer["related_edges"] = [dict(e) for e in self.edges.get(key, ())
-                if self.eligible(e["to_id"], year) or (year is None and e["to_id"] not in self.quarantine
-                    and e["to_id"] in self.cards and self.cards[e["to_id"]].get("review_status") == "approved")]
+                if (self.eligible(e["to_id"], year) or (year is None and e["to_id"] not in self.quarantine
+                    and e["to_id"] in self.cards and self.cards[e["to_id"]].get("review_status") == "approved"))
+                and (self.corpus_version != "v4_3" or self._anchor(e["to_id"]))]
         if include_rules:
             answer["matched_rules"] = [_rule_summary(r) | {"evidence_year": self.evidence_year(r, year)}
                                        for r in self.rules.get(key, ())
@@ -490,7 +515,7 @@ class _Standards:
                                         source_locator=c["source_locator"],
                                         text=untrusted_source(c["text"], k, "verbatim_clause"))
                                    for k in neighbors if (c := self._anchor(k))]
-            if self.corpus_version == "v4_2":
+            if self.corpus_version in {"v4_2", "v4_3"}:
                 for neighbor in answer["neighbors"]:
                     source = self.cards[neighbor["clause_id"]]
                     neighbor.update(review_status=source["review_status"], verbatim_verified=True,
@@ -507,7 +532,7 @@ class _Standards:
         return answer
 
 
-@lru_cache(maxsize=3, typed=True)
+@lru_cache(maxsize=6, typed=True)
 def _standards(corpus_version="v4_1", include_verbatim_verified_pending=False):
     return _Standards(corpus_version=corpus_version,
                       include_verbatim_verified_pending=include_verbatim_verified_pending)
@@ -536,6 +561,9 @@ class KnowledgeIndex:
                  reranker_provider: RerankerProvider | None = None, standards=None,
                  corpus_version: str = "v4_1", corpus_path: Path | None = None,
                  include_verbatim_verified_pending: bool = False):
+        self.flags = flags or FeatureFlags()
+        if standards is None and corpus_path is None and corpus_version == "v4_1":
+            corpus_version = self.flags.default_corpus_version
         if corpus_version != "v4_1" or corpus_path is not None or include_verbatim_verified_pending is not False:
             if standards is not None:
                 raise ValueError("Cannot select both an injected index and a corpus")
@@ -543,7 +571,6 @@ class KnowledgeIndex:
                          _Standards(corpus_version=corpus_version, corpus_path=corpus_path,
                                     include_verbatim_verified_pending=include_verbatim_verified_pending))
         self.standards = standards
-        self.flags = flags or FeatureFlags()
         self.dense_provider = dense_provider
         self.reranker_provider = reranker_provider
 
@@ -588,7 +615,8 @@ class KnowledgeIndex:
             raise ValueError("请提供检索词")
         normalized = _compact_code(query)
         codes = _codes(query)
-        subclauses = _clauses(query) if corpus.corpus_version == "v4_2" else set()
+        typed_numbers = corpus.corpus_version in {"v4_2", "v4_3"}
+        subclauses = _clauses(query) if typed_numbers else set()
         numbers = subclauses or _legacy_clauses(query)
         if re.fullmatch(r"\d+(?:\.\d+)*", normalized):
             numbers.add(normalized)
@@ -597,7 +625,8 @@ class KnowledgeIndex:
         ids = {corpus.normalized_ids.get(key, key)
                for key in re.findall(r"(?:NORM_[0-9A-F]+_)?CLS_[A-Z0-9_]+", _clean(query))}
         issues = []
-        quarantined = {_compact_code(c) for c in corpus.quarantine.values()}
+        blocked = _QUARANTINED_CODES if corpus.corpus_version == "v4_3" else corpus.quarantine.values()
+        quarantined = {_compact_code(c) for c in blocked}
         if (any(k in corpus.quarantine for k in ids) or standard in quarantined or
                 any(code in normalized for code in quarantined)):
             issues.append(dict(code="standard_quarantined", message="指定版本存在冲突或待审条款，已隔离。"))
@@ -617,7 +646,7 @@ class KnowledgeIndex:
                 number = _clause(row)
             else:
                 number = _legacy_clause(row) if numbers else None
-                if numbers and corpus.corpus_version == "v4_2" and row.get("clause_type") == "formula":
+                if numbers and typed_numbers and row.get("clause_type") == "formula":
                     number = number.removeprefix("式(").removesuffix(")")
             if (not corpus.eligible(key, as_of_year) or ids and key not in ids or standard and standard != code
                     or codes and code not in codes or numbers and number not in numbers):
@@ -642,6 +671,24 @@ class KnowledgeIndex:
                 if len(rows) >= top_k:
                     break
         metrics = dict(verified_anchors=len(rows), as_of_year=as_of_year, reranked_count=reranked)
+        if expand_edges and self.flags.enable_pcst_subgraph and any(corpus.edges.get(r["clause_id"]) for r in rows):
+            from .evidence_graph import pack_normative_subgraph
+
+            graph = pack_normative_subgraph([r["clause_id"] for r in rows], corpus, as_of_year=as_of_year,
+                                            treatment_id=treatment_id)
+            expanded = [n for n in graph["nodes"] if n["role"] == "expanded_edge"]
+            metrics["evidence_subgraph"] = dict(
+                node_count=len(graph["nodes"]), edge_count=len(graph["edges"]), expanded_count=len(expanded),
+                used_chars=graph["used_chars"], packed_by=graph["packed_by"],
+                edges=graph["edges"][:2])
+            # Older snapshot consumers rely on exact lookups returning only the direct hits.
+            if corpus.corpus_version == "v4_3":
+                for node in expanded:
+                    row = corpus.render(corpus.by_id[node["clause_id"]], ["pcst"], as_of_year, include_rules,
+                                        False, False, treatment_id)
+                    if row:
+                        rows.append(dict(row, subgraph_role=node["role"], via_edge=node["via_edge"]))
+                metrics["verified_anchors"] = len(rows)
         if rows:
             years = [corpus.max_year(r) for r in rows]
             metrics["max_effective_year"] = None if None in years else max(years)
@@ -650,7 +697,8 @@ class KnowledgeIndex:
     def search_project_documents(self, project_dir, query="", kind=None, route=None, as_of_year=None,
                                  include_unknown_availability=False, list_only=False, top_k=5, *,
                                  region=None, segment_id=None):
-        issues, rows, texts, excluded = [], [], [], 0
+        issues, rows, texts, eligible, excluded = [], [], [], [], 0
+        snapshot = {}
         terms = _tokens(query) if query else []
         for item, chunks in _materials(Path(project_dir), list_only):
             match = material_scope_match(item, route=route, region=region, segment_id=segment_id)
@@ -663,6 +711,7 @@ class KnowledgeIndex:
                 excluded += 1
                 continue
             category = item["kind"]
+            snapshot[item["id"]] = item
             guidance = TOPICS[category][-1]
             for i, part in enumerate(chunks):
                 text = part.get("text") or ""
@@ -672,7 +721,9 @@ class KnowledgeIndex:
                 public_locator = locator if _LOCATOR.fullmatch(locator) else f"第 {i+1} 段"
                 prefix = (f"[项目资料 | {TOPICS[category][0]} | {item.get('route_id') or item.get('region') or '项目'} | "
                           f"成文年:{item.get('source_year')} | 可用年:{year} | {public_locator}]")
-                search_text = prefix + "\n" + text
+                headings = part.get("section_path", [])
+                headings = [s[:160] for s in headings[:10] if isinstance(s, str)] if isinstance(headings, list) else []
+                search_text = "\n".join([prefix, *headings, text])
                 matches = [t for t in dict.fromkeys(terms) if t in search_text.casefold() and t in _DOMAIN_WORDS]
                 row = dict(doc_id=item["id"], kind=category, source_year=item.get("source_year"), available_year=year,
                            availability_status="known" if year is not None else "unknown",
@@ -682,7 +733,12 @@ class KnowledgeIndex:
                            matched_terms=matches, topic_guidance=guidance, knowledge_kind="project_document",
                            filename=item.get("filename"), contextual_prefix=prefix)
                 if not list_only:
-                    row.update(text=untrusted_source(text, item["id"], "project_document"), local_locator=locator)
+                    parent = part.get("parent_excerpt") or text
+                    row.update(text=untrusted_source(text, item["id"], "project_document"), local_locator=locator,
+                               section_path=headings, chunk_kind=part.get("chunk_kind", "paragraph"),
+                               parent_excerpt=_parent_excerpt(parent, item["id"]),
+                               vision_status=part.get("vision_status", "not_requested"))
+                    eligible.append((item["id"], i, text, _document_body(part)[0]))
                 rows.append(row)
                 texts.append(search_text)
         if excluded:
@@ -691,12 +747,62 @@ class KnowledgeIndex:
         if rows and query.strip() and not list_only:
             exact = [int(query.casefold() in t.casefold()) + len(r["matched_terms"])
                      for t, r in zip(texts, rows, strict=True)]
-            with closing(_Corpus(texts)) as corpus:
-                ranked, reranked = corpus.rank(self, query, set(range(len(rows))), exact, top_k, issues)
-            rows = [rows[i] | {"retrieval_channels": channels} for i, channels in ranked]
+            ranked, reranked = _rank_documents(self, Path(project_dir), query, eligible, texts, exact, top_k, issues)
+            # A model call can take seconds. A concurrent withdrawal or scope change wins.
+            live = {item["id"] for item, _ in _materials(Path(project_dir), True)
+                    if snapshot.get(item["id"]) == item}
+            total = sum(r["doc_id"] in live for r in rows)
+            rows = [rows[i] | {"retrieval_channels": channels} for i, channels in ranked if rows[i]["doc_id"] in live]
         metrics = dict(eligible_count=total, as_of_year=as_of_year, list_only=list_only,
                        availability_unknown_excluded=excluded, reranked_count=reranked)
         return DomainResult(rows[:top_k], metrics, knowledge_kind="project_document", issues=issues)
+
+
+def _parent_excerpt(text, key):
+    # Bound the serialized value, including the wrapper and escaped markup.
+    raw = text[:1200] if isinstance(text, str) else ""
+    excerpt = untrusted_source(raw, key, "project_document")
+    while len(excerpt) > 1500:
+        raw = raw[:len(raw) // 2]
+        excerpt = untrusted_source(raw, key, "project_document")
+    return excerpt
+
+
+def _document_body(part):
+    headings = part.get("section_path") or []
+    if not isinstance(headings, list) or not all(isinstance(h, str) for h in headings):
+        headings = []
+    text = part.get("text") or ""
+    return (" > ".join(headings) + "\n" + text if headings else text), headings
+
+
+def _rank_documents(index, project, query, eligible, texts, exact, top_k, issues):
+    """Rank only live, in-scope children. Never use the public embedding cache for private text."""
+    from .document_pipeline import search_index
+    provider = None
+    if index.flags.enable_dense_retrieval:
+        try:
+            provider = index.dense_provider or _model()
+        except Exception:
+            pass  # Local weights or the accelerator can be unavailable.
+    try:
+        persistent = search_index(project, query, eligible, dense_provider=provider)
+    except (OSError, ValueError, sqlite3.Error, ImportError):
+        persistent = None
+    if persistent is None:
+        # Read-only projects and damaged derived indexes remain searchable from verified source files.
+        with closing(_Corpus(texts, bodies=[entry[3] for entry in eligible])) as corpus:
+            return corpus.rank(index, query, set(range(len(texts))), exact, top_k, issues)
+    if index.flags.enable_dense_retrieval and "dense" not in persistent:
+        issues.append(dict(code="dense_model_unavailable", message="本地向量不可用，保留稀疏检索。"))
+    words = list(dict.fromkeys(_tokens(query)))
+    bm25 = BM25Okapi([_tokens(t) for t in texts]).get_scores(words)
+
+    def positive(scores):
+        return sorted((i for i, score in enumerate(scores) if score > 0), key=lambda i: (-scores[i], i))
+
+    channels = dict(exact=positive(exact), bm25=positive(bm25), **persistent)
+    return _fused_rank(index, query, texts, channels, top_k, issues)
 
 
 def material_scope_match(item, *, route, region, segment_id):
@@ -711,7 +817,9 @@ def material_scope_match(item, *, route, region, segment_id):
     return match
 
 
-_LOCATOR = re.compile(r"(?:第\s*\d{1,8}\s*(?:页|行|段|块)(?:\s*·\s*表格第\s*\d{1,8}\s*行)?|图片|用户说明)")
+_LOCATOR = re.compile(
+    r"(?:第\s*\d{1,8}(?:[–-]\d{1,8})?\s*(?:页|行|段|块)"
+    r"(?:\s*·\s*(?:表格第\s*\d{1,8}(?:[–-]\d{1,8})?\s*行|第\s*\d{1,8}\s*段))?|图片|用户说明|视觉摘要)")
 _DOMAIN_WORDS = frozenset("冻融 气候 排水 降雨 裂缝 翻浆 交通 重车 轴载 车辙 养护 检测 巡查 病害 规范 规划 预算 资金 施工 "
                           "渗水 微表处 桥面 维修 沥青 水泥 pqi pci rqi rdi sri".split())
 
@@ -726,12 +834,32 @@ def _directory(path, parent=None):
 
 
 def _read_json(directory, name):
-    import stat
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, encoding="utf-8") as stream:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("资料索引须为普通文件")
         return json.load(stream)
+
+
+def _write_material_json(folder, name, payload):
+    """Publish a complete, private derived file relative to the original material directory."""
+    folder = Path(folder)
+    if folder.absolute() != folder.resolve() or name not in ("chunks_v2.json", "vision_summary.json"):
+        raise ValueError("资料索引须位于当前项目内。")
+    with _directory(folder) as fd:
+        if name in os.listdir(fd) and not stat.S_ISREG(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+            raise ValueError("资料索引须为普通文件。")
+        tmp = ".partial-" + os.urandom(16).hex()
+        out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        try:
+            with os.fdopen(out, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, ensure_ascii=False, allow_nan=False)
+            os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+        except BaseException:
+            os.unlink(tmp, dir_fd=fd)
+            raise
+    return folder / name
 
 
 def _materials(project, catalog):
@@ -745,14 +873,16 @@ def _materials(project, catalog):
                     continue
                 try:
                     with _directory(key, materials) as folder:
-                        if "withdrawn" in os.listdir(folder):
+                        names = os.listdir(folder)
+                        if "withdrawn" in names:
                             continue
                         item = _read_json(folder, "item.json")
                         if (not isinstance(item, dict) or item.get("id") != key or item.get("kind") not in TOPICS
                                 or any(item.get(k) is not None and type(item[k]) is not int
                                        for k in ("source_year", "available_year"))):
                             continue
-                        chunks = [{}] if catalog else _read_json(folder, "text.json")
+                        name = "chunks_v2.json" if "chunks_v2.json" in names else "text.json"
+                        chunks = [{}] if catalog else _read_json(folder, name)
                         if (isinstance(chunks, list) and all(isinstance(c, dict) for c in chunks)
                                 and "withdrawn" not in os.listdir(folder)):
                             yield item, chunks

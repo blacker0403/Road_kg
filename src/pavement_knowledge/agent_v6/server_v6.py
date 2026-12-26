@@ -12,14 +12,17 @@ from hashlib import file_digest, sha256
 from html import unescape
 from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
 import re
 import secrets
 from shutil import copyfile, rmtree
 import sqlite3
+import stat
 from tempfile import TemporaryDirectory
 from threading import RLock
 from time import time
+from types import SimpleNamespace
 from typing import Literal
 from urllib.parse import quote
 from uuid import uuid4
@@ -35,9 +38,9 @@ from starlette.concurrency import run_in_threadpool
 from ..agent_v5 import library_store, project_management, project_parameters, quality_targets, regional_materials, server_uploads
 from ..agent_v5.config_v5 import ROAD
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
-from ..agent_v5.workspace_manager import WorkspaceManager
+from .unified_project import UnifiedProjectManager, knowledge_profile, runtime_stack_binding, sectional_library
 from ..agent_v6_4.stack_unification import STACK_PROFILES, get_stack_profile, load_research_stack_summary
-from . import plan_summary, supplemental_tables
+from . import document_pipeline, plan_summary, supplemental_tables, vision_summarizer
 from .artifact_store import ArtifactStore, connect, state_path
 from .async_jobs import AsyncJobManager
 from .context_manager import ContextManager
@@ -47,6 +50,7 @@ from .experience_bank import session_policy
 from .feature_flags import FeatureFlags
 from .guardrails import horizon_in
 from .hitl_queue import HitlQueue
+from .knowledge_index import _directory, _read_json, _write_material_json
 from .loop import AgentV6Runtime
 from .project_memory import ProjectMemoryStore
 from .schemas import ARTIFACT_REF, ScopeBinding, SessionState, Strict, real_request, split_handoff
@@ -567,9 +571,13 @@ class _SessionHistory(SessionStore):
         binding, prefix = json.loads(saved[0]), saved[1]
         self.backend = binding["backend"]
         profile = get_stack_profile(row["stack_profile"])
+        self.flags = (FeatureFlags(default_corpus_version="v4_3") if profile.name == "legacy"
+                      and binding.get("corpus_version") == "v4_3" else FeatureFlags())
+        self.stack = runtime_stack_binding(profile, self.backend, row["project_id"], self.flags,
+                                           has_overlay=binding.get("has_overlay", False))
         if (self.backend != "workspace" or binding["project_id"] != row["project_id"]
                 or binding.get("stack_profile", "legacy") != profile.name
-                or any(binding.get(k) != v for k, v in profile.binding(self.backend, row["project_id"]).items())
+                or any(binding.get(k) != v for k, v in self.stack.items())
                 or binding["offline"] != (row["mode"] == "offline")):
             raise HTTPException(409, "会话记录与项目绑定不符。")
         self.binding = binding
@@ -685,7 +693,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     if type(max_calls) is not int or not 1 <= max_calls <= 500:
         raise ValueError("内网调用额度应为 1 至 500")
     state_root = Path(state_dir or DEFAULT_STATE).expanduser().resolve()
-    manager = WorkspaceManager(projects_root)
+    manager = UnifiedProjectManager(projects_root)
     if state_root.is_relative_to(manager.projects_root) or manager.projects_root.is_relative_to(state_root):
         raise ValueError("会话状态和工程项目须使用相互独立的目录。")
     # Verify the read-only boundary before creating even the session registry.
@@ -728,6 +736,12 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                     raise
                 raise HTTPException(404, "项目不存在或已移至回收站。") from None
 
+    def project_view(meta):
+        data = meta.model_dump(mode="json")
+        if meta.data_source == "read_only_mount":
+            data.update(display_name=meta.display_name or "高速公路养护项目", management_version=meta.data_version)
+        return dict(data, seed_backed=manager.seed_backed(meta.project_id), has_overlay=manager.has_overlay(meta.project_id))
+
     def project_inventory():
         with lock:
             projects = [manager.get_project(ROAD)]
@@ -737,7 +751,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                     trash.append(meta)
                 else:
                     projects.append(project_parameters.effective_metadata(manager.project_dir(meta.project_id), meta))
-            return {"projects": projects, "trash": trash}
+            return {"projects": [project_view(m) for m in projects], "trash": [project_view(m) for m in trash]}
 
     def registry_row(session_id):
         with connect(registry_path, read_only=True) as db:
@@ -764,14 +778,16 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     def _freeze(session_id, meta, mode, stack_profile):
         # Mirror the sealed runtime's prefix and binding without opening any model transport.
         # Its base policy is implicit in SessionStore. The workbench records all four versions.
-        flags = FeatureFlags()
+        flags = FeatureFlags(default_corpus_version="v4_3") if stack_profile == "legacy" else FeatureFlags()
         policy = session_policy(state_root, session_id, evolution_db, policy_version)
         skills = SkillLoader(overlay_dir=policy.overlay_dir, enable_experience=flags.enable_experience_bank,
                              enable_patches=flags.enable_evolution_overlay)
         context = ContextManager(skills=skills, flags=flags, overlay_dir=policy.overlay_dir)
         binding = dict(project_id=meta.project_id, data_version=meta.data_version,
                        parameter_version=meta.parameter_version or "not_provided", backend="workspace",
-                       offline=mode == "offline", **get_stack_profile(stack_profile).binding("workspace", meta.project_id))
+                       offline=mode == "offline", **runtime_stack_binding(
+                           get_stack_profile(stack_profile), "workspace", meta.project_id, flags,
+                           has_overlay=manager.has_overlay(meta.project_id)))
         if policy.overlay_dir:
             binding.update(policy_version=policy.policy_version, experience_version=policy.experience_version,
                            policy_digest=policy.digest, enable_experience_bank=flags.enable_experience_bank,
@@ -804,7 +820,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                 project["display_name"] = meta.display_name
         return project, current, reason
 
-    def _runtime(row, meta):
+    def _runtime(row, meta, flags):
         # Called only under the per-session lock. Never hold the project lock across inference.
         session_id = row["session_id"]
         with lock:
@@ -813,10 +829,9 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             return cached
         adapter = _session_adapter(row, meta.data_version)
         adapter.check_output(state_root)
-        flags = FeatureFlags()
         if row["mode"] == "offline":
             script = partial(_workbench_demo, session_id=session_id,
-                             research_road=row["stack_profile"] == "research_v4" and meta.project_id == ROAD,
+                             research_road=row["stack_profile"] == "research_v4" and adapter.uses_seed_snapshot,
                              budget=getattr(meta.parameters, "budget_yuan", None),
                              planning_total=meta.parameters.planning.total_yuan if meta.parameters else None,
                              voi_budget=getattr(meta.parameters, "voi_budget_yuan", None))
@@ -882,7 +897,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                 meta, _, reason = _project_status(history)
                 if reason:
                     raise HTTPException(409, reason)
-                runtime = _runtime(row, meta)
+                runtime = _runtime(row, meta, history.flags)
                 if runtime.registry.adapter.current_versions() != history.versions:
                     raise HTTPException(409, "项目数据或参数已更新，请新建会话。")
             yield runtime
@@ -978,7 +993,11 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         state = latest.model_dump(mode="json", include={
             "data_version", "parameter_version", "policy_version", "experience_version",
             "activated_experience_ids", "active_scope"})
-        state.update(get_stack_profile(row["stack_profile"]).binding(history.backend, row["project_id"]))
+        state.update(history.stack)
+        state.setdefault("corpus_version", history.flags.default_corpus_version)
+        state.setdefault("enable_pcst_subgraph", history.flags.enable_pcst_subgraph)
+        if hasattr(project, "model_dump"):
+            project = project_view(project)
         return {"session": row, "project": project, "turns": turns, "read_only": bool(reason), "read_only_reason": reason,
                 "hitl_requests": hitl, "memory": _MemoryHistory(history).view(), "jobs": jobs, "subagents": subagents,
                 "state": state, "llm_usage": _usage(ledger, max_calls), "panels": selected["panels"] if selected else [],
@@ -1125,31 +1144,45 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     def named_import(body: server_uploads.NamedImport):
         return confirm_import("p_" + uuid4().hex, body)
 
-    def regional(project_id):
-        if clean_project_id(project_id) == ROAD:
-            raise HTTPException(422, "默认路网只读，请选择地区项目。")
+    def imported_id(project_id):
+        if manager.seed_backed(clean_project_id(project_id)):
+            raise HTTPException(422, "不能替换、删除或恢复项目的原始数据源。")
         return project_id
+
+    def editable_meta(project_id):
+        meta = project_meta(project_id)
+        return manager.read_meta(project_id) if meta.data_source == "read_only_mount" else meta
+
+    @app.get(API + "/projects/{project_id}/knowledge_profile")
+    def profile(project_id: str):
+        meta = project_meta(project_id)
+        return knowledge_profile(manager.project_dir(project_id), meta)
 
     @app.post(API + "/projects/{project_id}/confirm_mapping")
     def confirm_mapping(project_id: str, body: server_uploads.Confirmation):
-        return confirm_import(regional(project_id), body)
+        return confirm_import(imported_id(project_id), body)
 
     @app.post(API + "/projects/{project_id}/rename")
     def rename(project_id: str, body: project_management.Rename):
         with lock:
-            return project_management.change(manager, regional(project_id), "rename", body)
+            meta = editable_meta(project_id)
+            if body.expected_version != meta.management_version:
+                raise project_management.ProjectConflict("项目状态已变化，请重新核对。")
+            project_management.available_name(manager, body.display_name, exclude=project_id)
+            manager.ensure_overlay(project_id)
+            return project_management.change(manager, project_id, "rename", body)
 
     @app.post(API + "/projects/{project_id}/delete")
     def delete(project_id: str, body: project_management.Change):
         with lock:
-            deleted = project_management.change(manager, regional(project_id), "delete", body)
+            deleted = project_management.change(manager, imported_id(project_id), "delete", body)
             last_deletion[project_id] = deleted.management_version
             return deleted
 
     @app.post(API + "/projects/{project_id}/restore")
     def restore(project_id: str, body: project_management.Rename):
         with lock:
-            return project_management.change(manager, regional(project_id), "restore", body)
+            return project_management.change(manager, imported_id(project_id), "restore", body)
 
     @app.get(API + "/project_parameters")
     def parameter_catalog():
@@ -1159,17 +1192,17 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     @app.get(API + "/projects/{project_id}/parameters")
     def get_parameters(project_id: str):
         with lock:
-            meta = project_meta(regional(project_id))
+            meta = editable_meta(project_id)
             return {"catalog": project_parameters.catalogue(meta), "parameters": meta.parameters,
                     "planning_defaults": quality_targets.defaults(), "expected_version": meta.parameter_version}
 
     @app.post(API + "/projects/{project_id}/parameters")
     def set_parameters(project_id: str, body: project_parameters.ParameterChange):
         with lock:
-            meta = project_meta(regional(project_id))
+            meta = editable_meta(project_id)
             if meta.parameter_version != body.expected_version:
                 raise HTTPException(409, "项目参数已变更，请刷新后重新核对。")
-            return project_parameters.save_parameters(manager, meta, body)
+            return project_parameters.save_parameters(manager, manager.ensure_overlay(project_id), body)
 
     def withdrawal_flag(folder):
         flag = folder / "withdrawn"
@@ -1182,11 +1215,11 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         if "x-v6-host-token" not in request.headers:
             raise HTTPException(403, "请从当前工作台提交，或刷新页面后重试。")
         with lock:
-            return project_meta(regional(project_id)), last_deletion.get(project_id)
+            return editable_meta(project_id), last_deletion.get(project_id)
 
     def recheck_material_write(project_id, deletion_version):
         with lock:
-            meta = project_meta(regional(project_id))
+            meta = editable_meta(project_id)
             if last_deletion.get(project_id) != deletion_version:
                 raise HTTPException(404, "项目不存在或已移至回收站。")
             return meta
@@ -1202,7 +1235,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
 
     @app.get(API + "/projects/{project_id}/tables")
     def tables(project_id: str):
-        meta = project_meta(regional(project_id))
+        meta = editable_meta(project_id)
         return supplemental_tables.list_tables(manager, meta)
 
     @app.post(API + "/projects/{project_id}/tables/upload")
@@ -1216,6 +1249,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         del raw
         source = supplemental_tables.Source(name, content)
         return await run_in_threadpool(supplemental_tables.stage_table, manager, meta, source, role,
+                                       prepare_project=manager.ensure_overlay,
                                        publish_guard=partial(table_publication, meta, deletion))
 
     @app.delete(API + "/projects/{project_id}/tables/staging/{staging_token}")
@@ -1256,7 +1290,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
 
     @app.get(API + "/projects/{project_id}/tables/{table_id}")
     def download_table(project_id: str, table_id: str):
-        meta = project_meta(regional(project_id))
+        meta = editable_meta(project_id)
         item, content = supplemental_tables.table_file(manager, meta, table_id)
         # Serve the exact bytes verified, without reopening a mutable path.
         disposition = "attachment; filename*=UTF-8''" + quote(item["filename"], safe="")
@@ -1271,7 +1305,13 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     def verified_material_file(meta, key):
         try:
             info, source = regional_materials.material_file(manager, meta, key)
-            with source.open("rb") as stream:
+            if source.absolute() != source.resolve():
+                raise KeyError("找不到资料原件。")
+            fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                info_stat = os.fstat(fd)
+                if not stat.S_ISREG(info_stat.st_mode) or info_stat.st_nlink != 1:
+                    raise KeyError("找不到资料原件。")
                 digest = file_digest(stream, "sha256").hexdigest()
         except FileNotFoundError:
             raise HTTPException(404, "找不到资料原件。") from None
@@ -1279,23 +1319,99 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             raise HTTPException(409, "资料原件校验不一致，无法确认与登记版本一致。")
         return info, source
 
+    def material_details(folder, item, stats):
+        result = vision_summarizer.load_vision_summary(folder, item.get("sha256"))
+        summary = None
+        if result and result.summary:
+            summary = result.summary.model_dump(include={"summary_zh", "scene_type", "epistemic_note"})
+        data = stats.get(item["id"]) if item.get("active", True) else None
+        if data is None:
+            data = dict(chunk_count=document_pipeline.material_chunk_count(folder), vector_indexed=False)
+        status = result.status if result else "not_requested"
+        attempt = (result.last_attempt_status or status) if result else status
+        return dict(data, vision_status=status, vision_last_attempt_status=attempt, vision_summary=summary)
+
+    def enrich_material(meta, deletion_version, item, source, content, *, vision_requested):
+        """Run OCR-derived chunking, model calls and embedding without the workbench lock."""
+        project = manager.project_dir(meta.project_id)
+        folder = source.parent
+        result = None
+        if vision_requested:
+            try:
+                result = vision_summarizer.summarize_image(content, state_dir=state_root, surge=surge)
+            except Exception:
+                # A model, decoder or ledger failure cannot invalidate an already accepted upload.
+                result = vision_summarizer.VisionSummaryResult(status="endpoint_error", image_sha256=item["sha256"])
+        try:
+            chunks = document_pipeline.prepare_chunks(source, content, result)
+        except Exception:
+            # V5 can retain an unreadable/encrypted document with its user's description.
+            chunks = None
+        with lock:
+            recheck_material_write(meta.project_id, deletion_version)
+            if withdrawal_flag(folder).exists():
+                raise HTTPException(409, "资料已撤回。")
+            current = regional_materials._entry(folder)
+            if current.get("sha256") != item["sha256"]:
+                raise HTTPException(409, "资料原件已变化。")
+            # Read the last good observation at publication time. Concurrent failed
+            # attempts must not replace a successful refresh with OCR-only chunks.
+            previous = vision_summarizer.load_vision_summary(folder, item["sha256"]) if result else None
+            retained = bool(previous and previous.summary and not result.summary)
+            if retained:
+                result = previous.model_copy(update={"last_attempt_status": result.status})
+                chunks = None
+            if chunks:
+                _write_material_json(folder, "chunks_v2.json", chunks)
+            if result:
+                vision_summarizer.save_vision_summary(folder, result)
+        stats = document_pipeline.index_stats(project) if retained else document_pipeline.sync_local_index(project)
+        return material_details(folder, item, stats)
+
     @app.get(API + "/projects/{project_id}/materials")
     def materials(project_id: str, q: str = Query("", max_length=160)):
-        meta = project_meta(regional(project_id))
+        meta = editable_meta(project_id)
         items = regional_materials.materials(manager, meta, q)
-        root = manager.project_dir(meta.project_id) / "materials"
+        project = manager.project_dir(meta.project_id)
+        root = project / "materials"
+        stats = document_pipeline.index_stats(project)
         for item in items:
-            withdrawal_flag(root / item["id"])
+            folder = root / item["id"]
+            withdrawal_flag(folder)
+            item.update(material_details(folder, item, stats))
         _, choices = manager.imported_names(meta)
         return {"items": items, "routes": list(meta.route_ids), "regions": choices.get("region_name", []),
                 "directions": choices.get("direction_code", []),
                 "topics": {k: v[0] for k, v in regional_materials.TOPICS.items()}}
 
-    def publish_material(project_id, deletion_version, filename, content, spec):
+    def register_first_material(meta, filename, content, spec):
+        # Use V5's complete validation and extraction before committing a project
+        # version. The staging directory is on the same volume as the final upload.
+        manager.projects_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=manager.projects_root) as staging:
+            draft = SimpleNamespace(project_dir=lambda _: Path(staging), units=manager.units)
+            item = document_pipeline.register_material(draft, meta, filename, content, spec)
+            root = regional_materials._folder(manager, meta)
+            destination = root / item["id"]
+            if destination.exists() or destination.is_symlink():
+                raise ValueError("相同资料和适用范围已登记。")
+            published = manager.ensure_overlay(meta.project_id)
+            with lock:
+                root = regional_materials._folder(manager, published)
+                root.mkdir(mode=0o700, exist_ok=True)
+                if destination.exists() or destination.is_symlink():
+                    raise ValueError("相同资料和适用范围已登记。")
+                (Path(staging) / "materials" / item["id"]).rename(destination)
+            return published, item
+
+    def publish_material(project_id, deletion_version, filename, content, spec, allow_vision):
         # Keep extraction and its publication check on one worker, with no project lock during OCR.
         meta = recheck_material_write(project_id, deletion_version)
         try:
-            item = regional_materials.add_material(manager, meta, filename, content, spec)
+            if manager.seed_backed(project_id) and not manager.has_overlay(project_id):
+                meta, item = register_first_material(meta, filename, content, spec)
+            else:
+                item = document_pipeline.register_material(manager, meta, filename, content, spec)
         except ValueError as exc:
             if str(exc).startswith("相同资料和适用范围已登记"):
                 raise HTTPException(409, str(exc)) from None
@@ -1312,10 +1428,14 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                             and not folder.is_symlink() and folder.is_dir()):
                         rmtree(folder)
                 raise
-        return item | {"active": True}
+        suffix = Path(filename).suffix.lower()
+        source = manager.project_dir(meta.project_id) / "materials" / item["id"] / ("source" + suffix)
+        details = enrich_material(meta, deletion_version, item, source, content,
+                                  vision_requested=allow_vision and default_mode == "qwen" and suffix in regional_materials.IMAGES)
+        return item | {"active": True} | details
 
     @app.post(API + "/projects/{project_id}/materials")
-    async def add_material(project_id: str, request: Request):
+    async def add_material(project_id: str, request: Request, allow_vision: bool = False):
         _, deletion_version = await run_in_threadpool(begin_material_write, project_id, request)
         mime = request.headers.get("content-type", "")
         if mime.partition(";")[0].strip().lower() != "multipart/form-data":
@@ -1323,14 +1443,35 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         raw_body = await _read_bounded_body(request, MAX_MATERIAL_BYTES)
         filename, content, spec = await run_in_threadpool(server_uploads.multipart_file, mime, raw_body, with_scope=True)
         del raw_body
-        return await run_in_threadpool(publish_material, project_id, deletion_version, filename, content, spec)
+        return await run_in_threadpool(publish_material, project_id, deletion_version, filename, content, spec, allow_vision)
 
     @app.get(API + "/projects/{project_id}/materials/{key}")
     def material_file(project_id: str, key: str):
-        meta = project_meta(regional(project_id))
+        meta = editable_meta(project_id)
         info, source = verified_material_file(meta, key)
         return FileResponse(source, filename=info["filename"], media_type="application/octet-stream",
                             content_disposition_type="attachment")
+
+    @app.post(API + "/projects/{project_id}/materials/{key}/summarize_vision")
+    def summarize_vision(project_id: str, key: str, request: Request):
+        # The middleware rejects remote clients, wrong origins and invalid tokens.
+        meta, deletion = begin_material_write(project_id, request)
+        if not request.headers.get("origin"):
+            raise HTTPException(403, "请从当前工作台提交。")
+        if default_mode != "qwen":
+            raise HTTPException(409, "离线工作台不调用视觉服务。")
+        info, source = verified_material_file(meta, key)
+        if source.suffix not in regional_materials.IMAGES:
+            raise HTTPException(422, "请选择图片资料。")
+        if withdrawal_flag(source.parent).exists():
+            raise HTTPException(409, "资料已撤回。")
+        content = document_pipeline._source_bytes(source)
+        if sha256(content).hexdigest() != info["sha256"]:
+            raise HTTPException(409, "资料原件已变化。")
+        recheck_material_write(project_id, deletion)
+        meta = manager.ensure_overlay(project_id)
+        details = enrich_material(meta, deletion, info, source, content, vision_requested=True)
+        return {"id": key, **details}
 
     @app.post(API + "/projects/{project_id}/materials/{key}/active")
     def set_material_active(project_id: str, key: str, body: MaterialActive, request: Request):
@@ -1341,13 +1482,16 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                     raise KeyError("无效的资料编号。")
                 folder = regional_materials._folder(manager, meta) / key
                 info = regional_materials._entry(folder)
+                manager.ensure_overlay(project_id)
                 withdrawal_flag(folder).touch(exist_ok=True)
-                return {"id": info["id"], "active": False}
-        info, source = verified_material_file(meta, key)
-        with lock:
-            recheck_material_write(project_id, deletion_version)
-            withdrawal_flag(source.parent).unlink(missing_ok=True)
-        return {"id": info["id"], "active": True}
+        if body.active:
+            info, source = verified_material_file(meta, key)
+            with lock:
+                recheck_material_write(project_id, deletion_version)
+                manager.ensure_overlay(project_id)
+                withdrawal_flag(source.parent).unlink(missing_ok=True)
+        document_pipeline.sync_local_index(manager.project_dir(meta.project_id))
+        return {"id": info["id"], "active": body.active}
 
     @app.get(API + "/sessions")
     def sessions(project_id: str | None = None):
@@ -1390,7 +1534,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                 # Open dialogue has no host-mandated deliverable. The gate still checks every claim.
                 if row["mode"] == "qwen":
                     result = runtime.run_turn(body.message, required=[])
-                elif row["stack_profile"] == "research_v4" and row["project_id"] == ROAD and _d4_request(body.message):
+                elif row["stack_profile"] == "research_v4" and runtime.registry.adapter.uses_seed_snapshot and _d4_request(body.message):
                     plans = _d4_plan_args(body.message)
                     # Reject an unsupported tier before opening a turn. Bind single-plan ceilings at the host.
                     scope = ({"budget_yuan": plans[0]["budget_yuan"]}
@@ -1422,12 +1566,11 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
 
     def committed_plan(session_id, artifact_id):
         meta = checked_artifact(session_id, artifact_id)
-        regional(meta.project_id)
         history = _SessionHistory(state_root, registry_row(session_id))
         if (meta.artifact_kind != "plan" or meta.tool_name != "generate_maintenance_plan"
                 or meta.knowledge_kind != "decision_analysis" or meta.status not in {"complete", "partial"}
                 or history.versions != (meta.data_version, meta.parameter_version)):
-            raise HTTPException(422, "仅支持本会话已提交的地区规划预览。")
+            raise HTTPException(422, "仅支持本会话已提交的养护规划预览。")
         with connect(history.path, read_only=True) as db:
             turn = db.execute("SELECT result FROM turns WHERE sid=? AND turn=?",
                               (session_id, meta.created_turn)).fetchone()
@@ -1454,28 +1597,60 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             writer.writerow(library_store.csv_cell(row.get(k)) for k in columns)
         return csv_response(stream.getvalue().encode("utf-8-sig"), "plan-preview")
 
+    def saved_library(meta, key, *, summary_only=False):
+        """Read an immutable library by project and ID, retaining its original data version."""
+        if meta.data_source == "read_only_mount" or not re.fullmatch(r"lib_[a-f0-9]{32}", key):
+            raise KeyError("未找到该项目库。")
+        root = library_store._directory(manager, meta)
+        try:
+            with _directory(root) as base, _directory(key, base) as folder:
+                summary = _read_json(folder, "summary.json")
+                if (summary.get("project_id") != meta.project_id or summary.get("id") != key
+                        or not summary.get("data_version")):
+                    raise ValueError("项目库与当前项目绑定不符。")
+                fd = os.open("units.parquet", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+                with os.fdopen(fd, "rb") as stream:
+                    info = os.fstat(fd)
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                        raise ValueError("项目库明细文件无效。")
+                    if summary_only:
+                        return summary
+                    import pandas as pd
+                    return summary, pd.read_parquet(stream)
+        except OSError:
+            raise KeyError("未找到该项目库。") from None
+
     @app.get(API + "/projects/{project_id}/libraries")
     def libraries(project_id: str):
+        current, historical = [], []
         with lock:
-            project_meta(regional(project_id))
-            items = library_store.Libraries(manager).index(project_id)
-        return dict(libraries=items, saved_libraries=len(items))
+            meta = project_meta(project_id)
+            if meta.data_source != "read_only_mount":
+                root = library_store._directory(manager, meta)
+                keys = ("id", "created_at", "horizon", "origin", "metric", "demand_count", "scheduled_sections",
+                        "route_id", "parameter_version", "spend_yuan", "strategy", "decay_model", "data_version")
+                for folder in root.glob("lib_*"):
+                    if not re.fullmatch(r"lib_[a-f0-9]{32}", folder.name):
+                        continue
+                    summary = saved_library(meta, folder.name, summary_only=True)
+                    group = current if summary["data_version"] == meta.data_version else historical
+                    group.append({key: summary.get(key) for key in keys})
+        for group in (current, historical):
+            group.sort(key=lambda item: item["created_at"], reverse=True)
+        return dict(libraries=current, saved_libraries=len(current), historical_libraries=historical)
 
     @app.get(API + "/projects/{project_id}/libraries/{library_id}")
     def library_page(project_id: str, library_id: str, year: int | None = None,
                      status: str | None = Query(None, max_length=32),
                      offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
         with lock:
-            project_meta(regional(project_id))
-            return library_store.Libraries(manager).page(project_id, library_id, year=year, status=status,
-                                                          offset=offset, limit=limit)
+            summary, frame = saved_library(project_meta(project_id), library_id)
+            return library_store._page(summary, frame, year=year, status=status, offset=offset, limit=limit)
 
     @app.get(API + "/projects/{project_id}/libraries/{library_id}/export.csv")
     def export_library(project_id: str, library_id: str):
         with lock:
-            project_meta(regional(project_id))
-            summary, frame = library_store.Libraries(manager).read(project_id, library_id)
-        # Libraries.read accepts only lib_<32 hex> on this fresh, draft-free instance.
+            summary, frame = saved_library(project_meta(project_id), library_id)
         return csv_response(library_store.export(summary, frame), summary["id"])
 
     @app.post(API + "/projects/{project_id}/libraries/save_from_artifact")
@@ -1489,10 +1664,18 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             raise HTTPException(422, "该会话不属于所选项目。")
         m = meta.key_metrics
         expected = body.expected_data_version, body.expected_parameter_version
+        sectional = m.get("model") == "SectionalMILP"
+        # A mounted snapshot has no project parameters. Only its own replay may
+        # cross the one-time transition to the new overlay's default parameters.
+        source = project_meta(project_id)
+        if (expected != (meta.data_version, meta.parameter_version)
+                or expected != (source.data_version, source.parameter_version or "not_provided")
+                or sectional != (source.data_source == "read_only_mount")):
+            raise HTTPException(409, "项目数据或参数版本已更新，请新建会话重新试排。")
+        publication = (project.data_version, project.parameter_version) if sectional else expected
 
         def check_versions(current):
-            if (expected != (current.data_version, current.parameter_version)
-                    or expected != (meta.data_version, meta.parameter_version)):
+            if publication != (current.data_version, current.parameter_version):
                 raise HTTPException(409, "项目数据或参数版本已更新，请新建会话重新试排。")
 
         check_versions(project)
@@ -1501,29 +1684,41 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                 or any(m.get(k) != value for k, value in scope.constraints("plan").items())
                 or m.get("plan_level") != "L2" or (m.get("scheduled_sections") or 0) <= 0
                 or m.get("selected_available") is False or m.get("is_counterfactual")
-                or m.get("execution_mode") == "counterfactual" or m.get("model") != "regional_library_v2"
+                or m.get("execution_mode") == "counterfactual"
+                or m.get("model") not in ("regional_library_v2", "SectionalMILP")
+                or sectional and m.get("horizon_years") != 1
                 or m.get("origin") != max(project.years) or m.get("horizon_years") not in (1, 5)
                 or m.get("horizon_years") == 5 and not m.get("forecast_backed")):
-            raise HTTPException(422, "仅能保存有拟安排施工段的 L2 地区规划，初筛、反事实或无解预览不可落库。")
-        args = dict(library_years=m["horizon_years"], metric=m["metric"], strategy=m["strategy"],
-                    decay_model=m["decay_model"], budget_yuan=m.get("requested_budget_yuan"))
+            raise HTTPException(422, "仅能保存有拟安排施工段的 L2 养护规划，初筛、反事实或无解预览不可落库。")
+        requested = m.get("requested_horizon", m["horizon_years"]) if sectional else m["horizon_years"]
+        args = dict(library_years=requested, metric=m["metric"], strategy=m["strategy"],
+                    decay_model=m.get("decay_model"), budget_yuan=m.get("requested_budget_yuan"))
         # Never hold the host lock while forecasting or solving. Recheck deletion and both
         # versions even when the underlying files changed mid-read.
         try:
             adapter = _session_adapter(registry_row(body.session_id), meta.data_version)
-            data, demands, projected = adapter.regional_preview(meta.scope_summary, args)
+            if sectional:
+                if not adapter.uses_seed_snapshot:
+                    raise HTTPException(409, "项目版本已更新，请新建会话重新试排。")
+                replay = adapter.execute(meta.tool_name, args, meta.scope_summary)
+                if replay.rows != rows or replay.metrics != m:
+                    raise HTTPException(422, "复算范围、金额或明细与预览不一致，请重新试排。")
+                data, demands = sectional_library(project, scope, m, rows, _now())
+            else:
+                data, demands, projected = adapter.regional_preview(meta.scope_summary, args)
+                if (data["project_id"] != project_id or data["route_id"] != scope.route
+                        or data["horizon"] != scope.horizon_years or data["total_yuan"] != scope.budget_yuan
+                        or any(data.get(k) != m.get(k) for k in ("scope_sha256", "spend_yuan", "scheduled_sections",
+                               "demand_count", "strategy", "metric", "decay_model", "selected_available"))
+                        or any(m.get(k) != value for k, value in plan_summary.summary(data).items())
+                        or projected != rows):
+                    raise HTTPException(422, "复算范围、金额或明细与预览不一致，请重新试排。")
         except (KeyError, ValueError, OSError):
             check_versions(recheck_material_write(project_id, deletion))
             raise HTTPException(422, "无法按原范围复算，请核对项目资料后重新试排。") from None
         check_versions(recheck_material_write(project_id, deletion))
-        if (data["project_id"] != project_id or data["route_id"] != scope.route
-                or data["horizon"] != scope.horizon_years or data["total_yuan"] != scope.budget_yuan
-                or any(data.get(k) != m.get(k) for k in ("scope_sha256", "spend_yuan", "scheduled_sections",
-                       "demand_count", "strategy", "metric", "decay_model", "selected_available"))
-                or any(m.get(k) != value for k, value in plan_summary.summary(data).items())
-                or projected != rows):
-            raise HTTPException(422, "复算范围、金额或明细与预览不一致，请重新试排。")
         data["preview_scope"] = meta.scope_summary
+        check_versions(manager.ensure_overlay(project_id))
         store = library_store.Libraries(manager)
         draft = store._stage(project_id, data, demands)["summary"]["id"]
         with lock:

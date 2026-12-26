@@ -6,7 +6,8 @@ from collections import Counter, defaultdict
 from contextlib import closing, contextmanager, nullcontext, suppress
 import csv
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO, StringIO
 from itertools import accumulate
@@ -20,6 +21,7 @@ from tempfile import TemporaryDirectory
 from threading import RLock
 from time import time
 from typing import Literal
+from unicodedata import normalize
 from uuid import uuid4
 import warnings
 from zipfile import BadZipFile
@@ -33,24 +35,28 @@ from ..agent_v5 import ROOT, data_onboarding as onboarding, history_interpolatio
 from ..agent_v5 import project_management, project_parameters, server_uploads
 from ..agent_v5.schemas import ProjectMetadata, SheetMapping
 from ..agent_v5.workspace_manager import records
+from ..core.io import read_yaml
 from .schemas import SPATIAL, Strict, SupplementalTablesSummary
 
-ROLES = {"traffic": "路面交通流量表", "structure": "路面结构信息表", "section": "路段基础信息表",
-         "inspection_append": "追加年度检测表"}
-Role = Literal["traffic", "structure", "section", "inspection_append"]
+ROLES = {"inspection_append": "追加年度检测表", "distress_detail": "病害明细表", "section": "路段基础信息表",
+         "structure": "路面结构信息表", "traffic": "路面交通流量表", "maintenance_history": "建养历史台账表",
+         "environment": "自然环境数据表"}
+Role = Literal["inspection_append", "distress_detail", "section", "structure", "traffic", "maintenance_history",
+               "environment"]
 FORMAT_ERROR = "仅支持非空 .csv、.xlsx 或 .parquet 文件。"
 TABLE_ID = re.compile(r"^tbl_[0-9a-f]{16}$")
 _STAGING_TOKEN = re.compile(r"[0-9a-f]{32}")
 _FORMATS = {".csv", ".xlsx", ".parquet"}
 _LOCATION = {"route_id": "路线编码", "start_m": "起点桩号", "end_m": "终点桩号"}
 _COMMON = _LOCATION | {"route_name": "路段名称"}
+_LANE = _COMMON | {"direction_code": "路线方向", "lane_code": "检测车道"}
 _LAYERS = {"wearing_course": "上面层", "binder_course": "中面层", "lower_surface_course": "下面层",
            "upper_base": "上基层", "lower_base": "下基层", "subbase": "底基层", "cushion_layer": "垫层"}
 _FIELDS = {
     "traffic": _COMMON | {"direction_code": "路线方向", "traffic_year": "年份", "toll_section_name": "收费站间断面",
         "natural_traffic_veh_per_day": "交通量（自然数）（辆/日）", "heavy_vehicle_veh_per_day": "重车数量（辆/日）",
         "heavy_vehicle_ratio_pct": "重车比例（%）", **{f"vehicle_type_{i}": f"{i}型车" for i in range(1, 7)},
-        "vehicle_type_other": "其他", "management_unit": "管养单位"},
+        "vehicle_type_other": "其他", "management_unit": "管养单位", "measured_cumulative_esal": "实测累计标准轴载次数"},
     "structure": _COMMON | {"direction_code": "路线方向", "effective_year": "生效年份",
         "pavement_type": "路面类型", "structure_category": "构造物",
         "base_category": "基层类型", "structure_layer_type": "结构层类型", "bridge_tunnel_name": "桥隧名称",
@@ -59,7 +65,20 @@ _FIELDS = {
     "section": _COMMON | {"opening_year": "通车时间", "route_length_km": "路线长度", "lane_count": "车道数",
         "last_major_rehab_year": "最近一次全线大修年", "design_deflection_001mm": "设计弯沉（0.01mm）",
         "design_cumulative_axle_loads": "设计年限内累计轴载次数", "management_unit": "管养单位",
-        "secondary_unit": "二级单位", "project_name": "项目名称"},
+        "secondary_unit": "二级单位", "project_name": "项目名称", "pavement_width_m": "路面宽度（米）",
+        "highway_grade": "公路技术等级", "geometry_grade_pct": "纵坡（%）", "bridge_clearance_m": "桥梁净空（m）",
+        "tunnel_clearance_m": "隧道净空（m）", "joint_spacing_m": "接缝间距（m）"},
+    "distress_detail": _LANE | {"evaluation_year": "检测年份", "pavement_type": "路面类型",
+        "distress_code": "病害编码", "distress_name_cn": "病害名称", "severity": "严重程度",
+        "measured_value": "实测值", "unit": "单位", "is_patch_trace": "是否修补痕迹",
+        "inspected_area_m2": "检测面积（平方米）"},
+    "maintenance_history": _LANE | {"reported_year": "养护年份", "start_date": "开工日期", "end_date": "完工日期",
+        "raw_measure_name": "养护措施", "treatment_id": "工法编码", "thickness_cm": "厚度（cm）",
+        "contract_no": "合同编号", "cost_yuan": "费用（元）", "cost_basis": "费用口径", "event_status": "事件状态"},
+    "environment": _COMMON | {"direction_code": "路线方向", "observation_year": "观测年份", "climate_zone": "气候区",
+        "freeze_thaw_zone": "冻融分区", "annual_rainfall_mm": "年降雨量（mm）",
+        "annual_freeze_thaw_cycles": "年冻融循环次数", "min_temp_c": "最低气温（℃）", "max_temp_c": "最高气温（℃）",
+        "hydrology_risk": "水文风险", "geology_type": "地质类型", "elevation_m": "海拔（m）"},
 }
 _ALIASES = {
     "route_name": ["路线名称", "路段"], "traffic_year": ["交通量年份", "交通年份", "年度"],
@@ -71,11 +90,39 @@ _ALIASES = {
     "design_deflection_001mm": ["设计弯沉"], "design_cumulative_axle_loads": ["设计累计轴载次数"],
     "start_m": ["起点桩号（米）", "起点桩号（km）", "起点桩号（m）"],
     "end_m": ["终点桩号（米）", "终点桩号（km）", "终点桩号（m）"],
+    "pavement_width_m": ["路面宽度", "路面宽度(m)"], "geometry_grade_pct": ["纵坡坡度", "坡度", "纵坡度"],
+    "bridge_clearance_m": ["桥梁净空", "桥下净空(m)", "桥梁净空(米)"],
+    "tunnel_clearance_m": ["隧道净空", "隧道净空(米)"], "joint_spacing_m": ["接缝间距", "接缝间距(米)"],
+    "measured_cumulative_esal": ["实测累计轴载次数", "实测累计ESAL", "累计ESAL", "累计标准轴载次数"],
+    "evaluation_year": ["评定年份", "评定年度", "检测年度", "年份", "年度", "as_of_year"],
+    "distress_name_cn": ["病害类型", "病害", "病害种类", "损坏类型", "distress_name"],
+    "distress_code": ["病害代码", "病害代号"], "severity": ["病害程度", "严重度", "程度", "损坏程度"],
+    "measured_value": ["病害数量", "病害量", "数量", "实测数量", "测量值"], "unit": ["计量单位", "病害单位"],
+    "is_patch_trace": ["是否修补", "是否为修补痕迹"],
+    "inspected_area_m2": ["检测面积", "检测面积(m²)", "调查面积(m²)", "调查面积"],
+    "reported_year": ["养护年度", "养护年", "标注年份", "施工年份", "实施年份", "年份", "年度"],
+    "raw_measure_name": ["工法", "工法名称", "养护工法", "养护措施名称", "养护类型", "措施名称", "措施"],
+    "treatment_id": ["养护措施编码", "工法ID"], "start_date": ["施工开始日期", "开始日期", "开工时间"],
+    "end_date": ["施工结束日期", "结束日期", "竣工日期", "完工时间"], "contract_no": ["合同号", "合同段编号"],
+    "thickness_cm": ["厚度", "养护厚度(cm)", "处治厚度(cm)", "厚度(厘米)"],
+    "cost_yuan": ["费用", "养护费用(元)", "工程费用(元)", "造价(元)", "金额(元)", "成本(元)", "养护费用"],
+    "cost_basis": ["价格口径", "造价口径", "费用依据"], "event_status": ["施工状态", "养护状态"],
+    "observation_year": ["观测年度", "环境年份", "年份", "年度"], "climate_zone": ["气候分区", "气候带"],
+    "freeze_thaw_zone": ["冻融区", "冻融区划"], "annual_rainfall_mm": ["年降雨量", "年降水量(mm)", "年降雨量(毫米)"],
+    "annual_freeze_thaw_cycles": ["年冻融次数", "冻融循环次数", "冻融次数"],
+    "min_temp_c": ["最低气温", "最低温度(℃)", "年最低气温(℃)"], "max_temp_c": ["最高气温", "最高温度(℃)", "年最高气温(℃)"],
+    "hydrology_risk": ["水文地质风险"], "geology_type": ["地质类别", "地质条件"], "elevation_m": ["海拔", "海拔(米)", "高程(m)"],
 }
 _BLOCKS = "一二三四五"
 _TRAFFIC = ("natural_traffic_veh_per_day", "heavy_vehicle_veh_per_day")
+_TRAFFIC_MEASURES = (*_TRAFFIC, "measured_cumulative_esal")
+_TABLE_YEARS = {"distress_detail": "evaluation_year", "maintenance_history": "reported_year",
+                "environment": "observation_year"}
 _THICKNESS = ("surface_thickness_cm", "base_thickness_cm", "cushion_thickness_cm", "total_thickness_cm")
-_NUMERIC = {*_TRAFFIC, *_THICKNESS, "heavy_vehicle_ratio_pct", "lane_count", "route_length_km",
+_SIGNED = {"min_temp_c", "max_temp_c", "geometry_grade_pct", "elevation_m"}
+_NUMERIC = {*_TRAFFIC_MEASURES, *_THICKNESS, *_SIGNED, "heavy_vehicle_ratio_pct", "lane_count", "route_length_km",
+            "pavement_width_m", "bridge_clearance_m", "tunnel_clearance_m", "joint_spacing_m", "measured_value",
+            "inspected_area_m2", "thickness_cm", "cost_yuan", "annual_rainfall_mm", "annual_freeze_thaw_cycles",
             "design_deflection_001mm", "design_cumulative_axle_loads", "vehicle_type_other",
             *(f"vehicle_type_{i}" for i in range(1, 7))}
 
@@ -225,9 +272,57 @@ def read_table(source, sheet_name=None):
     return frame
 
 
+_INSPECTION_DATE = dict(key="inspection_date", label="检测日期", group="路段与检测", dated=False, reference=False,
+                        aliases=["检测时间", "评定日期", "调查日期", "实测日期"])
+_DISTRESSES = {
+    "ALLIGATOR_CRACK": ("m2", "龟裂", "网裂", "alligator_crack"),
+    "LONG_CRACK": ("m", "纵向裂缝", "纵裂", "纵缝", "longitudinal_crack"),
+    "TRANS_CRACK": ("m", "横向裂缝", "横裂", "横缝", "transverse_crack"),
+    "BLOCK_CRACK": ("m2", "块状裂缝", "块裂", "block_crack"),
+    "POTHOLE": ("m2", "坑槽", "坑洞", "pothole"),
+    "RAVELING": ("m2", "松散", "麻面", "掉粒", "raveling"),
+    "PATCH_BLOCK": ("m2", "块状修补(沥青)", "块修", "块状修补", "修补痕迹", "修补", "block_patch"),
+    "PATCH_STRIP": ("m", "条修", "条状修补", "strip_patch"),
+    "PATCH_STRIP_LONG": ("m", "条状修补(纵裂)", "纵向条修", "纵裂灌缝修补"),
+    "PATCH_STRIP_TRANS": ("m", "条状修补(横裂)", "横向条修", "横裂灌缝修补"),
+}
+_SIGN_NAMES = {import_fields.normalized(name): "ASPHALT_" + code
+               for code, (_, *aliases) in _DISTRESSES.items() for name in ("ASPHALT_" + code, *aliases)}
+_SEVERITIES = {name: severity for severity, aliases in (
+    ("light", ["轻度", "轻微", "轻", "mild"]), ("medium", ["中度", "中等", "中", "moderate"]),
+    ("heavy", ["重度", "严重", "重", "severe"])) for name in [severity, *aliases]}
+_UNITS = {"平方米": "m2", "平方": "m2", "m2": "m2", "米": "m", "m": "m"}
+
+
+def _distress_heading(label):
+    """Match an entire measurement heading, including explicit unit and severity, in either order."""
+    severity, unit = "unknown", None
+    for _ in range(2):
+        if severity == "unknown":
+            for token, level in _SEVERITIES.items():
+                if label.startswith(token) or label.endswith(token):
+                    severity = level
+                    label = label.removeprefix(token).removesuffix(token)
+                    break
+        if unit is None:
+            for token in (*_UNITS, "面积", "长度"):
+                if label.endswith(token):
+                    unit = _UNITS.get(token, "m2" if token == "面积" else "m")
+                    label = label.removesuffix(token)
+                    break
+    label = label.removesuffix("面积").removesuffix("长度")
+    if label in {"修补", "修补痕迹"} and unit == "m":
+        label = "条修"
+    if code := _SIGN_NAMES.get(label):
+        expected = _DISTRESSES[code.removeprefix("ASPHALT_")][0]
+        if unit and unit != expected:
+            raise ValueError("病害表头单位与病害类型不符，请核对面积和长度。")
+        return f"measured_value@{code}:{severity}"
+
+
 def role_field_options(role):
     if role == "inspection_append":
-        return import_fields.field_options()
+        return [*import_fields.field_options(), _INSPECTION_DATE.copy()]
     if role not in _FIELDS:
         raise ValueError("表格类型无效。")
     return [dict(key=k, label=label, group=ROLES[role], dated=False, reference=False,
@@ -247,6 +342,12 @@ def _mapping(columns, role):
             label = label[:-1]
         if label in names:
             mapping[col] = names[label] + block
+        elif role == "distress_detail" and (target := _distress_heading(label)):
+            mapping[col] = target
+    if role == "distress_detail" and "measured_value" in mapping.values():
+        for col in columns:
+            if import_fields.normalized(col) == "修补痕迹":
+                mapping[col] = "is_patch_trace"
     return mapping
 
 
@@ -258,12 +359,19 @@ def detect_role(columns):
                                                 import_fields.label("pci_standard_t")]}
     if any(import_fields.YEAR.sub("", name).strip("年") in pci for name in names):
         return "inspection_append"
+    for role, signals in (
+            ("maintenance_history", {"raw_measure_name", "treatment_id", "contract_no", "cost_yuan", "start_date", "end_date"}),
+            ("distress_detail", {"distress_code", "distress_name_cn", "measured_value", "is_patch_trace"}),
+            ("environment", set(_FIELDS["environment"]) - set(_COMMON) - {"direction_code", "observation_year"})):
+        if any(v.partition("@")[0] in signals for v in _mapping(columns, role).values()):
+            return role
     traffic = set(_mapping(columns, "traffic").values())
-    if traffic.intersection(_TRAFFIC) or "traffic_year" in traffic and "toll_section_name" in traffic:
+    if traffic.intersection(_TRAFFIC_MEASURES) or "traffic_year" in traffic and "toll_section_name" in traffic:
         return "traffic"
     section = set(_mapping(columns, "section").values())
     if any("@" in k for k in section) or section.intersection({"opening_year", "lane_count", "route_length_km",
-                                                               "design_deflection_001mm", "last_major_rehab_year"}):
+            "design_deflection_001mm", "last_major_rehab_year", "pavement_width_m", "geometry_grade_pct",
+            "bridge_clearance_m", "tunnel_clearance_m", "joint_spacing_m"}):
         return "section"
     if set(_mapping(columns, "structure").values()) - set(_COMMON) - {"direction_code"}:
         return "structure"
@@ -280,6 +388,11 @@ def _inspection_proposal(frame, filename):
             clean = Path(tmp) / "sheet.csv"
             frame.to_csv(clean, index=False, encoding="utf-8-sig")
         proposal = onboarding.propose_schema_mapping(clean).model_dump()
+    for key, value in _mapping(frame.columns, "inspection_append").items():
+        if value == "inspection_date":
+            proposal["mapping"][key] = value
+            if key in proposal["unmapped_columns"]:
+                proposal["unmapped_columns"].remove(key)
     year = onboarding._sheet_year(frame.attrs["sheet_name"])
     proposal["profile"].update(suggested_year=year)
     if year and "as_of_year" in proposal["missing_fields"]:
@@ -312,8 +425,17 @@ def propose_table_mapping(source, role=None, sheet_name=None):
         if role == "traffic":
             if "traffic_year" not in fields:
                 missing.append("traffic_year")
-            if not fields.intersection(_TRAFFIC):
-                missing.append("|".join(_TRAFFIC))
+            if not fields.intersection(_TRAFFIC_MEASURES):
+                missing.append("|".join(_TRAFFIC_MEASURES))
+        elif role in _TABLE_YEARS:
+            if _TABLE_YEARS[role] not in fields:
+                missing.append(_TABLE_YEARS[role])
+            if role == "distress_detail":
+                if "measured_value" not in fields:
+                    missing.append("measured_value")
+                if not fields & {"distress_name_cn", "distress_code"} and not any(
+                        k.startswith("measured_value@") for k in mapping.values()):
+                    missing.append("distress_name_cn|distress_code")
         hints = _distance_hints(frame, mapping)
         flags = ["多列匹配同一字段，请只保留一列。"] if len(set(mapping.values())) < len(mapping) else []
         result = dict(mapping=mapping, unit_hints=hints, ambiguities=flags, missing_fields=missing,
@@ -325,15 +447,38 @@ def propose_table_mapping(source, role=None, sheet_name=None):
 
 
 def _value(field, raw, unit="m"):
+    # A recorded "未知" implementation status is evidence of uncertainty, unlike an omitted column.
+    if field == "event_status" and _present(raw):
+        return str(raw).strip()
     if not _present(raw) or str(raw).strip().lower() in onboarding.EMPTY_KEYS:
         return None
     text = str(raw).strip()
-    if field in ("pavement_type", "structure_category"):
+    if field in ("pavement_type", "structure_category", "highway_grade"):
         return onboarding.DOMAINS.get(text.lower(), text.lower())
-    if field == "effective_year":
+    if field in ("inspection_date", "start_date", "end_date"):
+        if isinstance(raw, date):
+            return raw.strftime("%Y-%m-%d")
+        # Partial dates must not acquire a fictitious first day of the month or year.
+        value = re.sub(r"[/年月.]", "-", text.removesuffix("日"))
+        try:
+            if re.match(r"^\d{4}-\d{2}-\d{2}[T ]", text):
+                return datetime.fromisoformat(text).date().isoformat()
+            if re.fullmatch(r"\d{8}", value):
+                return datetime.strptime(value, "%Y%m%d").date().isoformat()
+            return datetime.strptime(value, "%Y-%m-%d").date().isoformat()
+        except ValueError as exc:
+            raise ValueError("日期应为有效年月日，例如 2024-05-01。") from exc
+    if field == "is_patch_trace":
+        if text.lower() in {"1", "1.0", "是", "true"}:
+            return True
+        if text.lower() in {"0", "0.0", "否", "false"}:
+            return False
+        raise ValueError("修补痕迹应为是或否。")
+    if field == "effective_year" or field in _TABLE_YEARS.values():
         year = raw.year if isinstance(raw, date) else pd.to_numeric(text.removesuffix("年"), errors="coerce")
         if not isfinite(year) or year % 1 or not import_fields.YEAR.fullmatch(str(int(year))):
-            raise ValueError("结构生效年份应为四位整数年份。")
+            label = "结构生效年份" if field == "effective_year" else "年份"
+            raise ValueError(f"{label}应为四位整数年份。")
         return int(year)
     if field.endswith("_year"):
         years = set(import_fields.YEAR.findall(text))
@@ -348,23 +493,96 @@ def _value(field, raw, unit="m"):
         number = pd.to_numeric(text.replace(",", "").removesuffix("%"), errors="coerce")
     else:
         return text
-    if not isfinite(number) or number < 0 or field == "heavy_vehicle_ratio_pct" and number > 100:
+    if (not isfinite(number) or number < 0 and field not in _SIGNED
+            or field == "heavy_vehicle_ratio_pct" and number > 100
+            or field == "annual_freeze_thaw_cycles" and number % 1
+            or field in ("inspected_area_m2", "pavement_width_m") and not number):
         raise ValueError("表格包含无效的数值或桩号，请核对。")
     if field == "lane_count" and (number % 1 or not number):
         raise ValueError("车道数应为正整数。")
     return float(number)
 
 
+@lru_cache(maxsize=1)
+def _treatments():
+    aliases = defaultdict(set)
+    for item in read_yaml(ROOT / "ontology/treatment_taxonomy.yaml")["treatments"]:
+        name = item["standard_name"]
+        for text in (item["id"], name, name.removeprefix("普通"), *item.get("aliases", ())):
+            aliases[_measure_key(text)].add((item["id"], item["review_status"]))
+    return {name: next(iter(hits)) for name, hits in aliases.items() if len(hits) == 1}
+
+
+def _measure_key(text):
+    return re.sub(r"\s+", "", normalize("NFKC", text)).casefold()
+
+
+def _maintenance(data):
+    from .unified_knowledge_store import implementation_status
+    names = [data[k] for k in ("raw_measure_name", "treatment_id") if data.get(k)]
+    matches = {_treatments().get(_measure_key(name)) for name in names}
+    item = matches.pop() if len(matches) == 1 else None
+    tid, review = item or (None, "pending_review")
+    start, end, year = data.get("start_date"), data.get("end_date"), data["reported_year"]
+    order = "dated" if start and end else "same_year_order_unknown"
+    if (start and end and start > end) or (start and int(start[:4]) > year) or (end and int(end[:4]) < year):
+        order = "date_conflict"
+    status = data.get("event_status") or order
+    if not names:
+        status = "unknown"
+    elif review != "approved":
+        status = "pending_review"
+    elif order == "date_conflict":
+        status = order
+    return data | dict(raw_treatment_id=data.get("treatment_id"), raw_event_status=data.get("event_status"),
+                       implementation_status=implementation_status(data),
+                       treatment_id=tid, review_status=review, event_status=status, temporal_status=order)
+
+
+def _distress(data, column, locator):
+    names = [data[k] for k in ("distress_code", "distress_name_cn") if data.get(k)]
+    if not names or data.get("measured_value") is None:
+        raise ValueError("病害明细应提供病害编码或名称及实测值。")
+    unit = data.get("unit")
+    names = ["条修" if name in {"修补", "修补痕迹"} and _UNITS.get(import_fields.normalized(unit or "")) == "m"
+             else name for name in names]
+    codes = {_SIGN_NAMES.get(import_fields.normalized(name)) for name in names} - {None}
+    if len(codes) > 1:
+        raise ValueError("病害编码与名称不一致，请核对。")
+    code = next(iter(codes), data.get("distress_code"))
+    patch = data.get("is_patch_trace")
+    if codes:
+        expected, name, *_ = _DISTRESSES[code.removeprefix("ASPHALT_")]
+        if unit and _UNITS.get(import_fields.normalized(unit)) != expected:
+            raise ValueError("病害单位与病害类型不符，请核对面积和长度。")
+        unit = expected
+        patch = patch or code.startswith("ASPHALT_PATCH_")
+        data["distress_name_cn"] = data.get("distress_name_cn") or name
+    level = (data.get("severity") or "unknown").lower()
+    reviewed = codes and data.get("pavement_type") in {None, "asphalt"}
+    return data | dict(distress_code=code, is_patch_trace=patch, severity=_SEVERITIES.get(level, level), unit=unit,
+                       review_status="approved" if reviewed else "pending_review", source_column=column,
+                       distress_record_id=locator, source_locator=locator)
+
+
 def _normalize_table(archive_name, role, frame, mapping, unit_hints, stake_unit):
     mapping = _mapping(frame.columns, role) if mapping is None else mapping
     if not mapping or not mapping.keys() <= set(frame) or len(set(mapping.values())) != len(mapping):
         raise ValueError("请核对表头映射，同一字段只能选择一列。")
-    groups = defaultdict(dict)
+    groups, wide = defaultdict(dict), {}
     for col, target in mapping.items():
         key, sep, block = target.partition("@")
+        if role == "distress_detail" and sep and key == "measured_value":
+            code, _, severity = block.partition(":")
+            if code not in _SIGN_NAMES.values() or severity not in {*_SEVERITIES.values(), "unknown"}:
+                raise ValueError("病害宽表的类型或程度无效。")
+            wide[col] = (code, severity, frame.columns.get_loc(col) + 1)
+            continue
         if key not in _FIELDS[role] or sep and (role != "section" or block not in {"1", "2", "3", "4", "5"}):
             raise ValueError("目标字段不属于所选表格。")
         groups[block][key] = col
+    if wide and groups[""].keys() & {"distress_name_cn", "distress_code", "measured_value"}:
+        raise ValueError("病害长表和宽表不能混合匹配。")
     hints = _distance_hints(frame, mapping)
     if stake_unit:
         hints = dict.fromkeys(hints, stake_unit)
@@ -386,10 +604,31 @@ def _normalize_table(archive_name, role, frame, mapping, unit_hints, stake_unit)
                 raise ValueError("缺少路线编码或起止桩号。")
             if data["end_m"] <= data["start_m"]:
                 raise ValueError("终点桩号必须大于起点桩号。")
-            if role == "traffic" and (not data.get("traffic_year") or all(data.get(k) is None for k in _TRAFFIC)):
-                raise ValueError("交通量表必须提供年份，并至少填写自然交通量或重车数量。")
+            if role == "traffic" and (not data.get("traffic_year") or all(data.get(k) is None for k in _TRAFFIC_MEASURES)):
+                raise ValueError("交通量表必须提供年份，并至少填写自然交通量、重车数量或实测累计标准轴载次数。")
             locator = f"{prefix}!R{n}" + (f"#{block}" if block else "")
+            if role in _TABLE_YEARS:
+                if not data.get(_TABLE_YEARS[role]):
+                    raise ValueError(f"{ROLES[role]}缺少年份。")
+                # Keep the same physical schema for optional fields regardless of source columns.
+                data = dict.fromkeys(_FIELDS[role]) | data
+                if role == "distress_detail":
+                    data["source_row"] = n
+                    if wide:
+                        for col, (code, severity, number) in wide.items():
+                            value = _value("measured_value", row[col])
+                            if value is not None:
+                                level = data.get("severity") if severity == "unknown" else severity
+                                detail = data | dict(distress_code=code, measured_value=value, severity=level)
+                                normalized.append(_distress(detail, col, f"{locator}C{number}"))
+                    elif data.get("measured_value") is not None:
+                        normalized.append(_distress(data, groups[""].get("measured_value"), locator))
+                    continue
+                if role == "maintenance_history":
+                    data = _maintenance(data)
             normalized.append(data | dict(source_locator=locator, source_row=n))
+    if not normalized:
+        raise ValueError("没有可用的实测记录，请核对空白和缺测标记。")
     return pd.DataFrame(normalized), mapping, hints
 
 
@@ -412,19 +651,55 @@ def _normalize_inspections(source, archive_name, mapping, single_sheet, sheets, 
             selected = _inspection_proposal(raw, source.name)["mapping"]
         if not selected:
             raise ValueError("请先确认检测字段映射。")
-        normalized, resolved, audit = onboarding._normalize(raw, selected, options, name, Path(archive_name))
+        if not set(selected) <= set(raw) and set(selected.values()) <= set(raw):
+            selected = {src: dest for dest, src in selected.items()}
+        dates = [col for col, field in selected.items() if field == "inspection_date"]
+        if len(dates) > 1 or dates and dates[0] not in raw:
+            raise ValueError("请确认唯一的检测日期列。")
+        legacy = {col: field for col, field in selected.items() if col not in dates}
+        # Let V5 derive location IDs for blanks, then restore any supplied IDs by physical row.
+        ids = [col for col, field in legacy.items() if field == "segment_id"]
+        supplied = {}
+        if len(ids) == 1 and ids[0] in raw:
+            column, = ids
+            missing = onboarding._blank(raw[column])
+            if missing.any():
+                legacy.pop(column)
+                supplied = {n: str(v).strip() for n, v, blank in
+                            zip(raw.attrs["source_rows"], raw[column], missing, strict=True) if not blank}
+        normalized, resolved, audit = onboarding._normalize(raw, legacy, options, name, Path(archive_name))
         # V5 assumes consecutive source rows. Reinstate physical coordinates after dropping blank rows.
         offset = 1 if Path(archive_name).suffix.lower() == ".parquet" else 2
         positions = dict(enumerate(raw.attrs["source_rows"], offset))
         prefix = archive_name + (f"#sheet={name}" if name else "")
         for event in audit:
             event["source_row"] = positions[event["source_row"]]
+            if supplied:
+                event["segment_id"] = supplied.get(event["source_row"], "")
             locator = f"{prefix}!R{event['source_row']}"
             if event["source_record_id"] == event["source_locator"]:
                 event["source_record_id"] = locator
             event["source_locator"] = locator
         default_id = normalized.source_record_id.eq(normalized.source_locator)
         normalized["source_row"] = normalized.source_row.map(positions)
+        if supplied:
+            explicit = normalized.source_row.map(supplied)
+            normalized["segment_id_inferred"] = explicit.isna()
+            normalized["segment_id"] = explicit.fillna(normalized.segment_id)
+            resolved[ids[0]] = "segment_id"
+        normalized["inspection_date"] = None
+        if dates:
+            column, = dates
+            calendar = {n: _value("inspection_date", value)
+                        for n, value in zip(raw.attrs["source_rows"], raw[column], strict=True)}
+            # One original wide row can represent several surveys. Bind the day to its matching year only.
+            day = normalized.source_row.map(calendar)
+            matched = day.str[:4] == normalized.as_of_year.astype(str)
+            if not set(normalized.source_row[day.notna()]) <= set(normalized.source_row[matched]):
+                raise ValueError("检测日期与检测年份不一致，请核对。")
+            normalized["inspection_date"] = day.where(matched, None)
+            resolved[column] = "inspection_date"
+        normalized["inspection_date_precision"] = normalized.inspection_date.notna().map({True: "day", False: "year_only"})
         normalized["source_locator"] = prefix + "!R" + normalized.source_row.astype(str)
         normalized.loc[default_id, "source_record_id"] = normalized.loc[default_id, "source_locator"]
         frames.append(normalized)
@@ -446,6 +721,42 @@ def _direction(value):
     if value in {"下行", "DOWN", "X", "逆向"}:
         return "DOWN"
     return value
+
+
+_LOCATION_KEY = ["route_id", "direction_code", "lane_code", "start_m", "end_m"]
+
+
+def _seed_locations(base):
+    """Index distinct source IDs, not annual rows. Incomplete lane locations cannot be inferred."""
+    locations = defaultdict(set)
+    columns = [*_LOCATION_KEY, "segment_id"]
+    known = base.reindex(columns=columns).dropna().drop_duplicates()
+    for route, direction, lane, start, end, sid in known.itertuples(index=False, name=None):
+        locations[route, _direction(direction), str(lane), start, end].add((sid, direction, lane))
+    return locations
+
+
+def _bind_append_ids(frame, source, locations):
+    """Resolve only generated IDs, preserving the original file, cell locators and supplied IDs."""
+    inferred = {s["sheet_name"] for s in source["sheets"] if "segment_id" not in s["mapping"].values()}
+    if not set(_LOCATION_KEY) <= set(frame):
+        return
+    selected = frame.source_sheet.isin(inferred)
+    if "segment_id_inferred" in frame:
+        selected |= frame.segment_id_inferred.isin([True])
+    if None in inferred:
+        selected |= frame.source_sheet.isna()
+    for ix, route, direction, lane, start, end in frame.loc[selected, _LOCATION_KEY].dropna().itertuples(name=None):
+        matches = locations.get((route, _direction(direction), str(lane), start, end))
+        if not matches:
+            continue
+        if len(matches) != 1:
+            raise ValueError("相同路线、方向、车道和桩号对应多个单元编号，请明确指定单元编号。")
+        # Align the direction spelling too, so equivalent values (UP / 上行) share one history.
+        sid, original_direction, original_lane = next(iter(matches))
+        frame.at[ix, "segment_id"] = sid
+        frame.at[ix, "direction_code"] = original_direction
+        frame.at[ix, "lane_code"] = original_lane
 
 
 class _Intervals:
@@ -475,8 +786,17 @@ class _Intervals:
             starts, ends, items = group
             for i in range(bisect_right(ends, start), bisect_left(starts, end)):
                 item = items[i]
-                year = item["traffic_year"] if self.role == "traffic" else (item.get("effective_year") or 0)
-                if year > row["as_of_year"]:
+                if self.role in _TABLE_YEARS:
+                    if (item.get("route_name") and row.get("route_name") and item["route_name"] != row["route_name"]
+                            or item.get("lane_code") is not None and str(item["lane_code"]) != str(row.get("lane_code"))):
+                        continue
+                    if self.role == "environment" and not any(
+                            item.get(k) is not None for k in _ENVIRONMENT_FIELDS):
+                        continue
+                    year = item[_TABLE_YEARS[self.role]]
+                else:
+                    year = item["traffic_year"] if self.role == "traffic" else (item.get("effective_year") or 0)
+                if year > row["as_of_year"] or self.role == "distress_detail" and year != row["as_of_year"]:
                     continue
                 overlap = min(end, item["end_m"]) - max(start, item["start_m"])
                 if overlap > 0:
@@ -494,6 +814,10 @@ def _traffic(row, item, ratio, report):
                   traffic_year_gap=row["as_of_year"] - year, traffic_source_locator=item["source_locator"],
                   supplemental_traffic_year=year, supplemental_natural_traffic_veh_per_day=supplied,
                   supplemental_heavy_vehicle_veh_per_day=trucks)
+    if item.get("measured_cumulative_esal") is not None:
+        result["measured_cumulative_esal"] = item["measured_cumulative_esal"]
+        if row.get("measured_cumulative_esal") not in (None, item["measured_cumulative_esal"]):
+            report("traffic_esal_conflict")
     if row.get("traffic_year") is not None and row["traffic_year"] != year:
         report("traffic_year_mismatch")
         return result
@@ -555,6 +879,12 @@ def _structure(row, item, ratio, report):
 def _section(row, item, ratio, report):
     result = {key: item.get(key) for key in ("opening_year", "last_major_rehab_year", "management_unit",
               "route_name", "design_deflection_001mm", "design_cumulative_axle_loads")}
+    for key in ("pavement_width_m", "highway_grade", "geometry_grade_pct", "bridge_clearance_m",
+                "tunnel_clearance_m", "joint_spacing_m"):
+        if item.get(key) is not None:
+            result[key] = item[key]
+            if row.get(key) not in (None, item[key]):
+                report("section_" + key + "_conflict")
     result.update(route_lane_count=item.get("lane_count"), section_spatial_granularity="route_section",
                   section_overlap_ratio=ratio, section_source_locator=item["source_locator"],
                   management_unit_from_section=row.get("management_unit") is None and item.get("management_unit") is not None)
@@ -567,8 +897,67 @@ def _section(row, item, ratio, report):
     return result
 
 
-_JOIN = {"traffic": _traffic, "structure": _structure, "section": _section}
-_EVIDENCE_YEAR = {"traffic": "supplemental_traffic_year", "structure": "structure_effective_year"}
+_ENVIRONMENT_FIELDS = tuple(k for k in _FIELDS["environment"]
+                            if k not in _COMMON and k not in ("direction_code", "observation_year"))
+
+
+def _environment(row, item, ratio, report):
+    from .unified_knowledge_store import environment_risk_tags
+    data = {k: item.get(k) for k in _ENVIRONMENT_FIELDS}
+    return dict(data, observation_year=item["observation_year"],
+                environment_source_locator=item["source_locator"], environment_overlap_ratio=ratio,
+                environment_risk_tags=environment_risk_tags([item]))
+
+
+_JOIN = {"traffic": _traffic, "structure": _structure, "section": _section, "environment": _environment}
+_MULTI = ("distress_detail", "maintenance_history")
+_EVIDENCE_YEAR = {"traffic": "supplemental_traffic_year", "structure": "structure_effective_year",
+                  "environment": "observation_year"}
+
+
+def _observations(role, row, candidates, events, matched):
+    """Retain all eligible source rows, counting each uploaded table once per survey."""
+    from .unified_knowledge_store import diagnose_unit_distresses, is_maintenance_record, status_at_inspection
+    evidence, links = [], []
+    for year, ratio, item in candidates:
+        code = None
+        if role == "distress_detail":
+            # Never duplicate an aggregate across lanes or split a quantity at a unit boundary.
+            if item.get("pavement_type") not in (None, "asphalt") or row.get("pavement_type") not in (None, "asphalt"):
+                code = "distress_pavement_type_conflict"
+            elif (item["start_m"] < row["start_m"] or item["end_m"] > row["end_m"]
+                  or row.get("lane_code") is not None and not item.get("lane_code")
+                  or row.get("direction_code") and not item.get("direction_code")):
+                code = "distress_detail_ambiguous_boundary"
+        elif item.get("temporal_status") == "date_conflict":
+            code = "maintenance_date_conflict"
+        elif not is_maintenance_record(item):
+            continue
+        if code:
+            events.append(dict(code=code, role=role, segment_id=row["segment_id"], as_of_year=row["as_of_year"],
+                               source_locator=item["source_locator"], table_id=item["table_id"], coverage_ratio=ratio))
+            continue
+        evidence.append(item)
+        links.append((item["table_id"], year, item["source_locator"], ratio))
+    if not evidence:
+        return {}
+    matched.update({link[0] for link in links})
+    data = {role + "_source_locator": evidence[0]["source_locator"], role + "_count": len(evidence),
+            role + "_links": _json(links)}
+    if role == "distress_detail":
+        diagnosis = diagnose_unit_distresses(evidence)
+        data.update({k: v for k, v in diagnosis.items() if k != "distress"})
+        data["distress_diagnosis"] = _json(diagnosis["distress"])
+    else:
+        year = evidence[0]["reported_year"]
+        recent = [e for e in evidence if e["reported_year"] == year]
+        treatments = {e["treatment_id"] for e in recent}
+        statuses = {status_at_inspection(e, row) for e in recent}
+        data.update(maintenance_reported_year=year,
+                    maintenance_event_status=(statuses.pop() if len(statuses) == len(treatments) == 1
+                                              else "same_year_order_unknown"),
+                    maintenance_treatment_id=treatments.pop() if len(treatments) == 1 else None)
+    return data
 
 
 def _join(panel, tables):
@@ -576,12 +965,16 @@ def _join(panel, tables):
     if not tables:
         return panel, events, matched
     # Avoid copying every source-only inspection column into a Python dictionary per observation.
-    fields = {*_LOCATION, "segment_id", "as_of_year", "direction_code", *_TRAFFIC, "traffic_year",
+    fields = {*_COMMON, "segment_id", "as_of_year", "inspection_date", "inspection_date_precision",
+              "direction_code", "lane_code",
+              *_TRAFFIC_MEASURES, "traffic_year",
+              "pavement_width_m", "highway_grade", "geometry_grade_pct", "bridge_clearance_m",
+              "tunnel_clearance_m", "joint_spacing_m",
               "pavement_type", "structure_category", "original_asphalt_paving_thickness_cm",
               "original_asphalt_thickness_mm", "service_age_years", "management_unit"}
     base = records(panel[panel.columns.intersection(fields)])
     output = panel.copy()
-    for role, enrich in _JOIN.items():
+    for role in (*_JOIN, *_MULTI):
         if not tables.get(role):
             continue
         index = _Intervals(role, tables[role])
@@ -591,18 +984,24 @@ def _join(panel, tables):
             if not candidates:
                 additions.append({})
                 continue
+            if role in _MULTI:
+                additions.append(_observations(role, row, candidates, events, matched))
+                continue
             year, ratio, item = candidates[0]
 
-            def report(code):
+            def report(code, **details):
                 events.append(dict(code=code, role=role, segment_id=row["segment_id"], as_of_year=row["as_of_year"],
-                                   source_locator=item["source_locator"], table_id=item["table_id"], coverage_ratio=ratio))
+                                   source_locator=item["source_locator"], table_id=item["table_id"], coverage_ratio=ratio,
+                                   **details))
 
-            if ratio < .5 or len(candidates) > 1 and candidates[1][:2] == (year, ratio):
-                report(role + "_ambiguous_boundary")
+            if (role != "environment" and ratio < .5 or
+                    len(candidates) > 1 and candidates[1][:2] == (year, ratio)):
+                report(role + "_ambiguous_boundary", source_locators=sorted(
+                    r["source_locator"] for y, share, r in candidates if (y, share) == (year, ratio)))
                 additions.append({})
                 continue
             matched[item["table_id"]] += 1
-            additions.append(enrich(row, item, ratio, report))
+            additions.append(_JOIN[role](row, item, ratio, report))
         extra = pd.DataFrame(additions, index=output.index)
         for key in extra:
             # An all-null object column cannot be compared numerically by regional_forecast.
@@ -626,6 +1025,11 @@ def _root(manager, meta):
 def sheet_preview(source, role=None, sheet_name=None):
     proposal = propose_table_mapping(source, role, sheet_name)
     options = role_field_options(proposal["role"])
+    if proposal["role"] == "distress_detail":
+        for col, target in proposal["mapping"].items():
+            if target.startswith("measured_value@"):
+                options.append(dict(key=target, label=col, group=ROLES["distress_detail"],
+                                    dated=False, reference=False, aliases=[]))
     return dict(proposal=proposal, role=proposal["role"], roles=ROLES, field_options=options,
                 canonical_fields=sorted(opt["key"] for opt in options))
 
@@ -663,9 +1067,11 @@ def _prune_staged(staging, retired):
                     _local(folder).rename(retired / folder.name)
 
 
-def stage_table(manager, meta, source, role=None, *, publish_guard=nullcontext):
+def stage_table(manager, meta, source, role=None, *, publish_guard=nullcontext, prepare_project=None):
     """Only the target project can resolve this token. Never accept a client filesystem path."""
     preview = sheet_preview(source, role)
+    if prepare_project is not None:
+        prepare_project(meta.project_id)
     token = uuid4().hex
     destination = _staging(manager, meta, token)
     binding = dict(project_id=meta.project_id, filename=source.name, sha256=sha256(source.content).hexdigest())
@@ -771,6 +1177,17 @@ def _normalized(root, item):
     return pd.read_parquet(BytesIO(_verified_snapshot(path, item.get("normalized_sha256"))))
 
 
+def local_cases_path(manager, meta):
+    """Use only the derived file registered to this project version under the read lock."""
+    manifest = read_manifest(manager, meta)
+    pin = manifest.get("local_cases_sha256")
+    if pin and manifest["summary"]["local_case_count"]:
+        path = _root(manager, meta) / "tables/local_cases.parquet"
+        if sha256(_bytes(path)).hexdigest() != pin:
+            raise ValueError("本地案例摘要与当前项目版本不符。")
+        return path
+
+
 @dataclass
 class _Addition:
     item: dict
@@ -819,8 +1236,9 @@ def _prepare(source, role=None, mapping=None, *, sheet_name=None, sheets=(), uni
         frame, resolved, hints = _normalize_table(archive_name, role, raw, mapping, overrides.get("unit_hints", {}),
                                                  overrides.get("stake_unit"))
         item.update(mapping=resolved, unit_hints=hints, sheets=[])
-        if role == "traffic":
-            item["years"] = sorted(frame.traffic_year.unique().tolist())
+        if role in _TABLE_YEARS or role == "traffic":
+            year = _TABLE_YEARS.get(role, "traffic_year")
+            item["years"] = sorted(frame[year].unique().tolist())
         elif role == "structure" and "effective_year" in frame and frame.effective_year.notna().all():
             item["years"] = sorted(frame.effective_year.astype(int).unique().tolist())
         issues = []
@@ -866,7 +1284,8 @@ def _metadata(meta, panel, units, interpolations):
     return ProjectMetadata.model_validate(updated.model_dump())
 
 
-def _summary(manifest, panel, events):
+def _summary(manifest, panel, events, root):
+    from .unified_knowledge_store import jtg5310_coverage
     active = [item for item in manifest["tables"] if item["active"]]
     ambiguous = sum(e["code"].endswith("_ambiguous_boundary") for e in events)
 
@@ -877,13 +1296,19 @@ def _summary(manifest, panel, events):
         key = role + "_source_locator"
         return int(panel[key].notna().sum()) if key in panel else 0
 
-    return SupplementalTablesSummary(table_count=len(manifest["tables"]),
+    distress, history, environment = map(matched, (*_MULTI, "environment"))
+    summary = SupplementalTablesSummary(table_count=len(manifest["tables"]),
         active_table_count=len(active), roles_present=sorted({t["role"] for t in active}),
         appended_source_count=sum(t["active"] and t["role"] == "inspection_append" for t in manifest["base_sources"]),
         traffic_matched_rows=matched("traffic"), structure_matched_rows=matched("structure"),
+        distress_matched_rows=distress, maintenance_history_matched_rows=history, environment_matched_rows=environment,
+        has_distress_detail=bool(distress), has_maintenance_history=bool(history), has_environment_data=bool(environment),
+        local_case_count=int(panel["local_case_count"].sum()) if "local_case_count" in panel else 0,
         section_matched_rows=matched("section"), conflict_count=len(events) - ambiguous, ambiguous_count=ambiguous,
         has_heavy_traffic=available("heavy_vehicle_veh_per_day"), has_service_age=available("service_age_years"),
         has_asphalt_thickness=available("original_asphalt_thickness_mm")).model_dump()
+    summary["jtg5310_coverage"] = jtg5310_coverage(root, {"unit_count": len(panel)}, {"summary": summary})
+    return summary
 
 
 def measured_section(row):
@@ -895,7 +1320,8 @@ def measured_section(row):
 def _inventory_panel(manager, meta, scope, cutoff, rows):
     fields = {"segment_id", "as_of_year", "source_file", "source_sheet", "heavy_vehicle_veh_per_day",
               "service_age_years", "original_asphalt_thickness_mm", *_EVIDENCE_YEAR.values(),
-              *(role + "_source_locator" for role in _JOIN)}
+              "local_case_count", *(role + "_links" for role in _MULTI),
+              *(role + "_source_locator" for role in (*_JOIN, *_MULTI))}
     filters = [("as_of_year", "<=", cutoff)]
     for key, column, op in (("year", "as_of_year", "="), ("segment_id", "segment_id", "="),
                             ("route", "route_id", "="), ("lane", "lane_code", "="),
@@ -944,12 +1370,24 @@ def inventory(manager, meta, scope, rows=None):
         return sources, manifest["summary"]
 
     keys = set(zip(panel.segment_id, panel.as_of_year, strict=True))
-    audit = _bytes(_root(manager, meta) / "supplemental/join_audit.jsonl")
+    root = _root(manager, meta)
+    audit = _bytes(root / "supplemental/join_audit.jsonl")
     events = [e for e in map(json.loads, audit.splitlines()) if (e["segment_id"], e["as_of_year"]) in keys]
     scoped = year is not None or any(scope.get(k) is not None for k in SPATIAL)
+    linked_years = defaultdict(set)
+    for role in _MULTI:
+        if (column := role + "_links") in panel:
+            for value in panel[column].dropna().unique():
+                for table_id, evidence_year, _, _ in json.loads(value):
+                    linked_years[table_id].add(evidence_year)
     tables = []
     for item in manifest["tables"]:
-        if scoped:
+        if item["role"] in _MULTI:
+            used = linked_years.get(item["table_id"])
+            if not used:
+                continue
+            item = item | {"years": sorted(used)}
+        elif scoped:
             # The archived ID distinguishes two uploads with the same original filename.
             locator = item["role"] + "_source_locator"
             if locator not in panel:
@@ -968,8 +1406,11 @@ def inventory(manager, meta, scope, rows=None):
                 continue
             item = item | {"years": years}
         tables.append(item)
-    summary = _summary(dict(base_sources=sources, tables=tables), panel, events)
-    summary["roles_present"] = sorted(role for role in _JOIN if summary[role + "_matched_rows"])
+    summary = _summary(dict(base_sources=sources, tables=tables), panel, events, root)
+    summary["roles_present"] = sorted(role for role in (*_JOIN, *_MULTI) if summary["jtg5310_coverage"][role])
+    if not tables and not summary["appended_source_count"]:
+        # A future-only upload must not be discoverable from the earlier inventory.
+        summary["jtg5310_coverage"] = {}
     return sources + [t for t in tables if t["active"]], summary
 
 
@@ -1017,7 +1458,9 @@ def _publish(root, pending, files):
         for path, backup in reversed(backups.items()):
             if backup is None:
                 path.unlink(missing_ok=True)
-            else:
+            elif not path.exists() or not path.samefile(backup):
+                # If the swap failed before changing this inode, retrying the same failed
+                # destination could prevent rollback of the files already published.
                 os.replace(backup, path)
         raise
 
@@ -1081,24 +1524,39 @@ def rebuild_project_panel(manager, meta, *, addition=None, toggle=None, preview=
     base = pd.read_parquet(BytesIO(base_data))
     if changed_base:
         parts = [base]
+        locations = _seed_locations(base)
         for source in manifest["base_sources"][1:]:
             if source["active"]:
-                parts.append(addition.frame if addition and source is item else _normalized(root, source))
+                frame = addition.frame if addition and source is item else _normalized(root, source)
+                _bind_append_ids(frame, source, locations)
+                parts.append(frame)
         if len(parts) > 1:
             base = pd.concat(parts, ignore_index=True)
     onboarding._check_identity(base)
+    if meta.overrides.get("seed_data_version"):
+        from .unified_project import enrich_seed_panel
+        base = enrich_seed_panel(base)
     grouped = defaultdict(list)
     for table in manifest["tables"]:
         if table["active"]:
             frame = addition.frame if addition and table is item else _normalized(root, table)
             grouped[table["role"]].extend(records(frame.assign(table_id=table["table_id"])))
     panel, events, matched = _join(base, grouped)
+    from .unified_knowledge_store import ConflictLedger, local_case_frame
+    ledger = ConflictLedger.from_events(root, events)
+    cases = None
+    if any(t["role"] == "maintenance_history" for t in manifest["tables"]):
+        cases = local_case_frame(panel, grouped.get("maintenance_history", ()))
+        if not cases.empty:
+            # A case becomes observable on the actual after-survey, never on the treatment row.
+            counts = Counter(zip(cases.segment_id, cases.after_eval_year, strict=True))
+            panel["local_case_count"] = [counts[k] for k in zip(panel.segment_id, panel.as_of_year, strict=True)]
     # V5 interpolates the published panel. A dated pavement change can break endpoint alignment.
     interpolations = _history(panel, manifest["base_sources"])
     units = panel.loc[panel.as_of_year.eq(panel.as_of_year.max())].reset_index(drop=True)
     for table in manifest["tables"]:
         table["matched_rows"] = matched[table["table_id"]]
-    summary = _summary(manifest, panel, events)
+    summary = _summary(manifest, panel, events, root)
     result = dict(item=item, summary=summary, panel_rows=len(panel),
                   audit_counts=dict(Counter(e["code"] for e in events)), audit_preview=events[:10])
     if item:
@@ -1143,9 +1601,16 @@ def rebuild_project_panel(manager, meta, *, addition=None, toggle=None, preview=
                 counts = Counter(i["reason"] == "missing_marker" for i in addition.issues)
                 for key, n in (("count", counts[False]), ("missing_markers", counts[True])):
                     updated.import_issues[key] = updated.import_issues.get(key, 0) + n
-        write("panel.parquet", panel.to_parquet(index=False) if grouped else base_data)
-        write("units.parquet", units.to_parquet(index=False) if grouped else base_units)
+        # An older immutable seed may lack the quality/structure projection of the live panel.
+        projected = grouped or meta.overrides.get("seed_data_version")
+        write("panel.parquet", panel.to_parquet(index=False) if projected else base_data)
+        write("units.parquet", units.to_parquet(index=False) if projected else base_units)
         write("interpolations.parquet", interpolations.to_parquet(index=False))
+        write("tables/conflicts.jsonl", ledger.to_bytes())
+        if cases is not None:
+            local = cases.to_parquet(index=False)
+            manifest["local_cases_sha256"] = sha256(local).hexdigest()
+            write("tables/local_cases.parquet", local)
         write("supplemental/join_audit.jsonl", "".join(_json(e) + "\n" for e in events).encode())
         write("supplemental/manifest.json", _json(manifest).encode())
         # Without this sidecar V5 derives management_version from data_version, even after a data-only edit.

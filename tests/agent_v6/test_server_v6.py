@@ -393,8 +393,27 @@ def test_materials_activation_updates_live_document_search_and_chat(client, mate
     assert not (tmp_path / "state/v6_qwen.sqlite3").exists()
 
 
-@pytest.mark.parametrize("project,status", [(DEFAULT, 422), ("unknown", 404), ("trashed", 404)])
-def test_materials_reject_nonregional_or_unavailable_projects(client, project, status):
+def _seed_stamp():
+    path = MOUNT["database"]
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest(), path.stat().st_mtime_ns
+
+
+def test_seed_material_upload_is_private_and_does_not_modify_database(client, tmp_path):
+    before = _seed_stamp()
+    url = f"{PROJECTS}/{DEFAULT}/materials"
+    assert not ok(client.get(url))["items"]
+    item = ok(upload_material(client, url, route_id=None))
+    assert item["active"] and (tmp_path / "projects" / DEFAULT / "metadata.json").is_file()
+    assert client.get(f"{url}/{item['id']}").content == b"site visit"
+    profile = ok(client.get(f"{PROJECTS}/{DEFAULT}/knowledge_profile"))
+    assert profile["has_overlay"] and profile["material_count"] == 1
+    assert profile["vector_indexed_count"] == int(item["vector_indexed"])
+    assert _seed_stamp() == before
+
+
+@pytest.mark.parametrize("project,status", [("unknown", 404), ("trashed", 404)])
+def test_materials_reject_unavailable_projects(client, project, status):
     if project == "trashed":
         meta, _ = import_regional(client)
         project = meta["project_id"]
@@ -1924,7 +1943,8 @@ def table_project(client):
 def stage_flow(client):
     upload = ok(client.post(TABLES + "/upload", files={"file": ("断面.csv", FLOW)}))
     assert upload["role"] == "traffic" and not upload["proposal"]["missing_fields"]
-    assert set(upload["roles"]) == {"inspection_append", "section", "structure", "traffic"}
+    assert set(upload["roles"]) == {"inspection_append", "section", "structure", "traffic",
+                                    "distress_detail", "maintenance_history", "environment"}
     assert "heavy_vehicle_veh_per_day" in upload["canonical_fields"]
     return dict(staging_token=upload["staging_token"], role=upload["role"], mapping=upload["proposal"]["mapping"],
                 unit_hints=upload["proposal"]["unit_hints"], expected_version=upload["data_version"])
@@ -2112,8 +2132,28 @@ def test_tables_multisheet_http_append_and_trace_after_activation(client, table_
     assert not (tmp_path / "state/v6_qwen.sqlite3").exists()
 
 
-@pytest.mark.parametrize("project,status", [(DEFAULT, 422), ("unknown", 404), ("regional", 404)])
-def test_table_endpoints_reject_nonregional_or_trashed_projects(client, table_project, project, status):
+def test_seed_table_preview_confirmation_and_toggle_preserve_original(client, tmp_path):
+    before = _seed_stamp()
+    url = f"{PROJECTS}/{DEFAULT}/tables"
+    initial = ok(client.get(url))
+    source = ("路线编码,路线方向,起点桩号,终点桩号,观测年份,地质类型\n"
+              "G0422_XINBO,UP,836598,836700,2025,软土\n").encode("utf-8-sig")
+    staged = ok(client.post(url + "/upload", files={"file": ("沿线环境.csv", source)}))
+    assert staged["role"] == "environment"
+    body = dict(staging_token=staged["staging_token"], role=staged["role"], expected_version=initial["data_version"],
+                mapping=staged["proposal"]["mapping"], unit_hints=staged["proposal"]["unit_hints"])
+    preview = ok(client.post(url + "/preview_join", json=body))
+    assert preview["matched_rows"] > 0 and not ok(client.get(url))["items"]
+    entry = ok(client.post(url + "/confirm", json=body))["item"]
+    assert (tmp_path / "projects" / DEFAULT / "panel.parquet").is_file()
+    for active in (False, True):
+        ok(client.post(url + "/" + entry["table_id"] + "/active", json={"active": active}))
+        assert ok(client.get(f"{PROJECTS}/{DEFAULT}/knowledge_profile"))["readiness"]["environment"] is active
+    assert _seed_stamp() == before
+
+
+@pytest.mark.parametrize("project,status", [("unknown", 404), ("regional", 404)])
+def test_table_endpoints_reject_unavailable_projects(client, table_project, project, status):
     if project == "regional":
         ok(client.post(PROJECTS + "/regional/delete", json={"expected_version": table_project["management_version"]}))
     url = f"{PROJECTS}/{project}/tables"

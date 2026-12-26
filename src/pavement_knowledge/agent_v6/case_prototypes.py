@@ -1,8 +1,10 @@
 """Read-only, descriptive prototypes. Quantiles are over the cohort, never its preview."""
 from contextlib import closing
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import re
+from typing import Literal
 
 import duckdb
 
@@ -13,7 +15,20 @@ _DATABASE = Path(__file__).resolve().parents[3] / "databases/pavement_knowledge.
 _QUANTILES = ("pre_pci_standard", "observed_pci_delta", "observed_pqi_delta")
 _LOCAL = ("route_display_name", "direction_code", "lane_code", "start_stake_m", "end_stake_m",
           "primary_source_record_id", "primary_source_locator", "source_record_ids_json", "summary_text")
-_KM_BLOCK = re.compile(r"^([A-Z0-9_]+)_KM(\d{1,5})$")
+_KM_BLOCK = re.compile(r"^(.+)_KM(\d+)$")
+
+
+def segment_exclusions(rows, route=None):
+    """Bind both cohorts to the surveyed route and the local case library's kilometre key."""
+    routes = {r["route"] for r in rows if r.get("route")}
+    if len(routes) != 1 or route is not None and route not in routes:
+        raise ValueError("无法唯一核实宿主路段的路线，不能解除历史案例排除范围")
+    route = routes.pop()
+    kilometres = {int(r["start_m"] // 1000) for r in rows if r.get("start_m") is not None}
+    if len(kilometres) > 1:
+        raise ValueError("宿主路段存在多个起点空间块，请核对路段位置")
+    # The entire route is excluded even if this import has no chainage.
+    return route, f"{route}_KM{kilometres.pop()}" if kilometres else None
 
 
 def _representative(row):
@@ -32,9 +47,55 @@ def _representative(row):
 
 def search_historical_cases(*, duckdb_path=None, treatment_id=None, pavement_type="asphalt",
                             structure_category=None, pre_pci_min=None, pre_pci_max=None,
-                            case_level="parent_corridor_case", as_of_year=None, exclude_route_id=None,
-                            exclude_spatial_block_id=None, include_lower_grade=False, top_k=5):
+                            case_level=None, as_of_year=None, exclude_route_id=None,
+                            exclude_spatial_block_id=None, include_lower_grade=False, top_k=5,
+                            local_cases_path: Path | None = None,
+                            case_source: Literal["auto", "project_local", "reference_cohort"] = "auto"):
+    """Prefer matching local pairs in auto mode. Never pool local observations with reviewed cases.
+
+    The default grain is a local unit or, as before, a reference corridor.
+    An explicit case_level is a filter in both sources.
+    """
+    if case_source not in ("auto", "project_local", "reference_cohort"):
+        raise ValueError("未知的历史案例来源")
+    if not 1 <= top_k <= 15 or (pre_pci_min is not None and pre_pci_max is not None and pre_pci_min > pre_pci_max):
+        raise ValueError("请核对样本数与 PCI 范围")
+    filters = dict(treatment_id=treatment_id, pavement_type=pavement_type, structure_category=structure_category,
+                   pre_pci_min=pre_pci_min, pre_pci_max=pre_pci_max, case_level=case_level, as_of_year=as_of_year,
+                   exclude_route_id=exclude_route_id, exclude_spatial_block_id=exclude_spatial_block_id,
+                   include_lower_grade=include_lower_grade, top_k=top_k)
+    local = None
+    if case_source != "reference_cohort" and local_cases_path is not None:
+        from pyarrow.parquet import read_table
+        from .supplemental_tables import _bytes, _local
+
+        # Read one regular file, never a user-supplied SQL expression, glob, or directory dataset.
+        path = _local(Path(local_cases_path))
+        if path.exists():
+            try:
+                local = read_table(BytesIO(_bytes(path)), use_threads=False)
+            except (OSError, KeyError, ValueError) as exc:
+                raise ValueError("项目案例文件不可用或格式错误") from exc
+    if local is not None and local.num_rows:
+        result = _cohort(duckdb_path=None, local=local, **filters)
+        if result.rows or case_source == "project_local":
+            result.metrics["case_source"] = "project_local"
+            return result
+    elif case_source == "project_local":
+        result = _summary([], as_of_year, {}, dict(excluded_route_count=0, excluded_block_count=0))
+        result.metrics["case_source"] = "project_local"
+        return result
+    result = _cohort(duckdb_path=duckdb_path, local=None, **filters)
+    if local is not None or case_source == "reference_cohort":
+        result.metrics["case_source"] = "reference_cohort"
+    return result
+
+
+def _cohort(*, duckdb_path, local, treatment_id, pavement_type, structure_category, pre_pci_min, pre_pci_max,
+            case_level, as_of_year, exclude_route_id, exclude_spatial_block_id, include_lower_grade, top_k):
     """Exclude routes first, then blocks, so their reported counts never double count a case."""
+    if case_level is None:
+        case_level = "unit_subcase" if local is not None else "parent_corridor_case"
     conditions, params = ["pre_pavement_type = ?"], [pavement_type]
     for predicate, value in (("case_level = ?", None if case_level == "all" else case_level),
                              ("treatment_id = ?", treatment_id), ("pre_structure_category = ?", structure_category),
@@ -45,12 +106,21 @@ def search_historical_cases(*, duckdb_path=None, treatment_id=None, pavement_typ
     if as_of_year is not None:
         conditions.append("after_eval_year IS NOT NULL AND after_eval_year <= ? AND decision_cutoff_year <= ?")
         params.extend([as_of_year, as_of_year])
-    if not 1 <= top_k <= 15 or (pre_pci_min is not None and pre_pci_max is not None and pre_pci_min > pre_pci_max):
-        raise ValueError("请核对样本数与 PCI 范围")
     try:
-        with closing(duckdb.connect(str(duckdb_path or _DATABASE), read_only=True)) as db:
+        connection = (duckdb.connect(":memory:", config={"enable_external_access": False}) if local is not None
+                      else duckdb.connect(str(duckdb_path or _DATABASE), read_only=True))
+        with closing(connection) as db:
+            if local is not None:
+                db.register("maintenance_cases", local)
             columns = {r[0] for r in db.execute("DESCRIBE maintenance_cases").fetchall()}
-            if not include_lower_grade:
+            if local is not None:
+                conditions.extend(["case_origin = 'project_local'", "case_level = 'unit_subcase'",
+                                   "before_eval_year < reported_year AND reported_year < after_eval_year",
+                                   "is_causal_effect_claimed IS FALSE",
+                                   "case_quality_grade IN ('C','D')" if include_lower_grade else "case_quality_grade = 'C'"])
+                if "re_maintenance_year" in columns:
+                    conditions.append("(re_maintenance_year IS NULL OR re_maintenance_year > after_eval_year)")
+            elif not include_lower_grade:
                 conditions.append("case_quality_grade = 'B'")
                 if "eligible_for_formal_recommendation_retrieval" in columns:
                     conditions.append("eligible_for_formal_recommendation_retrieval IS TRUE")
@@ -86,7 +156,7 @@ def search_historical_cases(*, duckdb_path=None, treatment_id=None, pavement_typ
                           if causal_trunc else "truncation_status")
             trunc_params = [as_of_year] if causal_trunc else []
             quantiles = ", ".join(f"quantile_cont({c}, [0.25,0.5,0.75])" for c in _QUANTILES)
-            n, parents, units, available, censored, *qs = db.execute(f"""
+            stats = db.execute(f"""
                 SELECT count(*), count(*) FILTER (WHERE case_level='parent_corridor_case'),
                        count(*) FILTER (WHERE case_level='unit_subcase'), count(observed_pci_delta),
                        count(*) FILTER (WHERE starts_with({trunc_expr},'right_censored')), """
@@ -96,14 +166,22 @@ def search_historical_cases(*, duckdb_path=None, treatment_id=None, pavement_typ
                       "after_eval_year", "pre_structure_category", "pre_pci_standard", "observed_pci_delta",
                       "observed_pqi_delta", "case_quality_grade", f"{trunc_expr} AS truncation_status", "route_id",
                       "spatial_eval_block_id", *(k for k in _LOCAL if k in columns)]
+            if local is not None:
+                fields.extend(["case_origin", "before_eval_year", "reported_year", "is_causal_effect_claimed",
+                               *(k for k in ("segment_id", "cost_yuan", "cost_basis") if k in columns)])
+            pre_pci = stats[5]
             result = db.execute("SELECT " + ", ".join(fields) + cohort +
                                 " ORDER BY abs(pre_pci_standard - ?) NULLS LAST, case_id LIMIT ?",
-                                [*trunc_params, *params, qs[0][1] if qs[0] else None, top_k])
+                                [*trunc_params, *params, pre_pci[1] if pre_pci else None, top_k])
             keys = [col[0] for col in result.description]
             rows = [_representative(dict(zip(keys, r, strict=True))) for r in result.fetchall()]
     except duckdb.Error as exc:
         raise ValueError("历史案例只读库不可用或字段不完整") from exc
+    return _summary(rows, as_of_year, grades, excluded, stats)
 
+
+def _summary(rows, as_of_year, grades, excluded, stats=(0, 0, 0, 0, 0, None, None, None)):
+    n, parents, units, available, censored, *qs = stats
     metrics = dict(cohort_total=n, parent_corridor_count=parents, unit_subcase_count=units, grade_counts=grades,
                    delta_available_count=available, right_censored_ratio=censored/n if n else None,
                    as_of_year=as_of_year, **excluded, is_causal_effect_claimed=False,

@@ -1,5 +1,15 @@
 # 项目接续
 
+## 当前状态速览（2026-12-26 · Agent V6.5 通用养护决策知识层与工作台封存）
+
+| [V6.5 链式锁](configs/thesis_evaluation_v3/mainline_agent_v6_5_sha256.json) · [验收记录](docs/progress.md#agent-v65-release) | 主线封存（待推送） |
+|---|---|
+| 链式封存 | `agent_benchmark` v3（`2bc09116...`，792 项 / 172 产物）→ V6.5（`fc1729ab331f7d2d3304e198302d4f02432a81a3f9ac81fdb81338e57a3887f4`，**808 项 / 176 产物**，冻结层与 DuckDB 零修改） |
+| 核心升级 | ① 规范 `v4_3` 批量签核 275 条（`3,091` 逐字核验、`207` 隔离、`240` 待审边未启用）+ 在线 `EmbeddedKnowledgeGraph` / PCST；② JTG/T 5310-2026 七类表 + 冲突账本 + 项目本地案例（排除 H1 隔离与计划/未实施记录）；③ 父子分块 + 项目隔离只读 `sqlite-vec`/FTS5（作用域内词法统计）+ 内网视觉摘要适配器；④ 消除内置/地区二元划分，统一 8788 工作台与首次写入 Parquet 副本 |
+| 独立校验 | `tests/agent_v6` **`1337 passed`** · 发布测试 **`155 passed`** · `agent_benchmark` **`135 passed`** · `--verify-only` **`drift=[]`**（9 份 F0 清单 830 项完整）· 离线基准 **`112/112`**（`100.00%`）· 19 工具 / 默认语料 `v4_1` / 前缀 SHA-256 不变 |
+| 视觉与旧锚 | 内网 `qwen4-35b-a3b` 复测 `input_modalities=["text"]`（`endpoint_vision_disabled`，优雅降级至 OCR + 元数据，保留刷新接口）；`tests/agent_v6_4` `51 passed, 1 failed, 4 errors`（仅 2 项历史 V6.4 O2 源码哈希固定校验按设计不改） |
+| 浏览器验收 | 临时 `127.0.0.1:18788` 实测：`高速公路养护项目` 无“只读论文基线”锁、七类覆盖 `6/7 类`、离线仅本机处理提示清晰、规范与审校轨迹正常、`0` 控制台错误、`24/24` 请求 HTTP 200 |
+
 ## 当前状态速览（2026-12-26 · `agent_benchmark` v3 去簇 64 题开发回归）
 
 | [v3 链式锁](configs/thesis_evaluation_v3/mainline_agent_benchmark_v3_sha256.json) · [验收记录](docs/progress.md#agent-benchmark-v3-dev-regression) | 主线封存（未提交待确认） |

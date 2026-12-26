@@ -121,15 +121,27 @@ def canonical_treatment_ids() -> frozenset[str]:
     return frozenset(load_catalog()["treatments"])
 
 
+SupplementalRole = Literal["traffic", "structure", "section", "distress_detail", "maintenance_history", "environment"]
+Jtg5310Slot = Literal[SupplementalRole, "inspection_append"]
+
+
 class SupplementalTablesSummary(Strict):
     """Public aggregate of regional table joins. Source identifiers stay local."""
     table_count: int = Field(0, ge=0)
     active_table_count: int = Field(0, ge=0)
     appended_source_count: int = Field(0, ge=0)
-    roles_present: list[Literal["traffic", "structure", "section"]] = Field(default_factory=list, max_length=3)
+    roles_present: list[SupplementalRole] = Field(default_factory=list, max_length=6)
     traffic_matched_rows: int = Field(0, ge=0)
     structure_matched_rows: int = Field(0, ge=0)
     section_matched_rows: int = Field(0, ge=0)
+    distress_matched_rows: int = Field(0, ge=0)
+    maintenance_history_matched_rows: int = Field(0, ge=0)
+    environment_matched_rows: int = Field(0, ge=0)
+    local_case_count: int = Field(0, ge=0)
+    has_distress_detail: bool = False
+    has_maintenance_history: bool = False
+    has_environment_data: bool = False
+    jtg5310_coverage: dict[Jtg5310Slot, bool] = Field(default_factory=dict)
     conflict_count: int = Field(0, ge=0)
     ambiguous_count: int = Field(0, ge=0)
     has_heavy_traffic: bool = False

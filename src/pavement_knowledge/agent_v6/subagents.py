@@ -20,6 +20,8 @@ from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from ..agent_v6_4.stack_unification import ProfileName, get_stack_profile
 from .artifact_store import ArtifactStore, connect, state_path
 from .event_bus import EventEnvelope, EventSource, thread_key
+from .feature_flags import FeatureFlags
+from .unified_project import runtime_stack_binding
 from .guardrails import Delivery, failure, measured_matches
 from .observability import CallUsage
 from .reviewer_loop import (Category, ReviewFinding, ReviewVerdict, candidate_key, offline_review,
@@ -77,11 +79,19 @@ class VersionBinding(Strict):
     decision_version: str = Field("v3", exclude_if=lambda v: v == "v3")
     orchestration_version: str = Field("v6_3_1", exclude_if=lambda v: v == "v6_3_1")
 
+    has_overlay: bool = Field(False, exclude_if=lambda v: not v)
+    enable_pcst_subgraph: bool | None = Field(None, exclude_if=lambda v: v is None)
+
     @model_validator(mode="after")
     def check_stack(self):
-        profile = get_stack_profile(self.stack_profile).effective(self.backend, self.project_id)
-        if any(getattr(self, key) != getattr(profile, key) for key in
-               ("corpus_version", "forecast_version", "decision_version", "orchestration_version")):
+        profile = get_stack_profile(self.stack_profile)
+        flags = (FeatureFlags(default_corpus_version=self.corpus_version, enable_pcst_subgraph=self.enable_pcst_subgraph)
+                 if self.enable_pcst_subgraph is not None else FeatureFlags())
+        stack = runtime_stack_binding(profile, self.backend, self.project_id, flags, has_overlay=self.has_overlay)
+        if (self.has_overlay != stack.get("has_overlay", False)
+                or self.enable_pcst_subgraph != stack.get("enable_pcst_subgraph")
+                or any(getattr(self, key) != stack.get(key, getattr(profile, key)) for key in
+                       ("corpus_version", "forecast_version", "decision_version", "orchestration_version"))):
             raise ValueError("stale_version_conflict")
         return self
 

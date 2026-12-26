@@ -22,6 +22,7 @@ from .schemas import Commission, SPATIAL, ScopeBinding, SessionState, TurnResult
 from .session_store import SessionStore
 from .status_bar import refresh, render_status
 from .tools import ToolRegistry
+from .unified_project import runtime_stack_binding
 from .transport import InferenceError, IntranetQwenTransport, ModelTransport, OfflineMockTransport, private_tool_arguments, wire_bytes
 
 
@@ -74,7 +75,8 @@ class AgentV6Runtime:
             manager.canary_guid = canary_guid or manager.canary_guid
         offline = isinstance(transport, OfflineMockTransport)
         binding = (self.registry.binding | {"backend": adapter.backend, "offline": offline}
-                   | profile.binding(adapter.backend, adapter.project_id))
+                   | runtime_stack_binding(profile, adapter.backend, adapter.project_id, self.flags,
+                                           has_overlay=getattr(adapter, "has_overlay", False)))
         if self.policy.overlay_dir:
             binding.update(self._versions, policy_digest=self.policy.digest,
                            enable_experience_bank=self.flags.enable_experience_bank,

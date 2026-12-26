@@ -96,7 +96,9 @@ def test_host_save_page_export_and_guards(host, regional):
     body, m = preview(host)
     assert m["plan_level"] == "L2"
     url = LIB + "/save_from_artifact"
-    assert host.get(LIB.replace("north", "road_kg_default")).status_code == 422
+    seed = host.get(LIB.replace("north", "road_kg_default"))
+    assert seed.status_code == 200 and seed.json()["libraries"] == []
+    assert not (regional / "road_kg_default").exists()
     assert host.post(url.replace("north", "road_kg_default"), json=body).status_code == 422
     assert host.post(url, json=body, headers={"Origin": "http://other"}).status_code == 403
     origin = host.headers.pop("Origin")
@@ -181,7 +183,7 @@ def test_plan_render_and_manual_handoff(host):
         assert.ok(list.text().includes("导出 CSV"));
         snapshot.session.project_id = "road_kg_default";
         renderPanel(root, "plan_compare", snapshot, api);
-        assert.ok(root.text().includes("只读论文基线") && !root.text().includes("保存为项目库版本"));
+        assert.ok(root.text().includes("保存为项目库版本") && !root.text().includes("只读论文基线"));
     """, snapshot)
 
 
@@ -380,3 +382,30 @@ def test_project_boundary_and_formula_safe_preview(host, regional, tmp_path):
     aid = next(r["artifact_id"] for r in turn["receipts"] if r.get("artifact_kind") == "plan")
     content = host.get(f"{BASE}/sessions/{sid}/artifacts/{aid}/export.csv").content.decode("utf-8-sig")
     assert list(csv.DictReader(content.splitlines()))[0]["单元编号"] == "'=1+2"
+
+
+def test_saved_libraries_remain_inspectable_across_table_rebuilds(host):
+    body, _ = preview(host)
+    old = host.post(LIB + "/save_from_artifact", json=body).json()
+    exported = host.get(old["export_url"]).content
+    tables = LIB.removesuffix("libraries") + "tables"
+    csv_data = ("路线编码,路线方向,起点桩号,终点桩号,观测年份,地质类型\n"
+                "R01,DOWN,0,5000,2025,软土\n").encode("utf-8-sig")
+    stage = host.post(tables + "/upload", files={"file": ("环境.csv", csv_data)}).json()
+    update = dict(staging_token=stage["staging_token"], role=stage["role"], expected_version=stage["data_version"],
+                  mapping=stage["proposal"]["mapping"], unit_hints=stage["proposal"]["unit_hints"])
+    changed = host.post(tables + "/confirm", json=update)
+    assert changed.status_code == 200, changed.text[:500]
+    assert changed.json()["data_version"] != old["summary"]["data_version"]
+    index = host.get(LIB)
+    assert index.status_code == 200 and index.json()["libraries"] == []
+    prior, = index.json()["historical_libraries"]
+    assert prior["id"] == old["library_id"] and prior["data_version"] == old["summary"]["data_version"]
+    assert host.get(f"{LIB}/{prior['id']}?limit=1").json()["summary"]["data_version"] == prior["data_version"]
+    assert host.get(old["export_url"]).content == exported
+    fresh, _ = preview(host)
+    saved = host.post(LIB + "/save_from_artifact", json=fresh)
+    assert saved.status_code == 200, saved.text[:300]
+    index = host.get(LIB).json()
+    assert [item["id"] for item in index["libraries"]] == [saved.json()["library_id"]]
+    assert index["historical_libraries"] == [prior]

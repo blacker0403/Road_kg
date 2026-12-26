@@ -29,6 +29,7 @@ from ..agent_v5 import MOUNT, ROAD, ROOT, mounted_database
 from ..agent_v5.workspace_manager import WorkspaceManager, json_value, records, select_rows
 from . import plan_summary, supplemental_tables
 from .guardrails import untrusted_source
+from .unified_project import UnifiedProjectManager, seed_quality_keys
 from .schemas import DecisionV4Metrics, ProjectParametersSummary, SPATIAL, SupplementalTablesSummary, canonical_treatment_ids
 
 _LOCATION = ("route", "section", "direction", "lane", "start_m", "end_m")
@@ -215,6 +216,17 @@ def _mounted_frame(metric, database=None):
         """).df()
 
 
+def _inspection_cues(observation):
+    """Keep local screening hints separate from the facts consumed by approved rules."""
+    cues = {}
+    if observation.get("distress_detail_count"):
+        cues["distress_diagnosis"] = {k: bool(observation.get(k)) for k in (
+            "has_patch_trace", "has_alligator_crack", "requires_pretreatment", "requires_dual_point_coring")}
+    if observation.get("environment_risk_tags"):
+        cues["environment_risk_tags"] = observation["environment_risk_tags"]
+    return cues
+
+
 def _groups(rows, keys):
     groups = defaultdict(list)
     for row in rows:
@@ -267,6 +279,7 @@ class DomainAdapter:
         self.exclude_route_id, self.exclude_spatial_block_id = exclude_route_id, exclude_spatial_block_id
         self.backend, self.project_id = backend, project_id
         self.meta = self.manager = self.store = None
+        self.seed_backed = self.has_overlay = self.uses_seed_snapshot = False
         if backend == "s03":
             self.store = _PublishedStore(source)
             with self.store.transaction() as db:
@@ -285,18 +298,19 @@ class DomainAdapter:
             self.data_version, self.parameter_version = str(version), "not_provided"
             self.latest_year = max(f["year"] for f in self.data["facts"])
         elif backend == "workspace":
-            self.manager = source if isinstance(source, WorkspaceManager) else WorkspaceManager(source)
+            self.manager = source if isinstance(source, UnifiedProjectManager) else UnifiedProjectManager(source)
             self.meta = self._workspace_meta()
+            self.seed_backed = self.manager.seed_backed(project_id)
+            self.uses_seed_snapshot = self.meta.data_source == "read_only_mount"
+            self.has_overlay = self.seed_backed and not self.uses_seed_snapshot
             if not self.meta.years or data_version is not None and data_version != self.meta.data_version:
                 raise ValueError("项目无实测版本或版本不匹配")
             self.data_version = self.meta.data_version
             self.versions = [self.data_version]
             self.parameter_version = self.meta.parameter_version or "not_provided"
             self.latest_year = max(self.meta.years)
-            if project_id == ROAD:
-                with Path(mount.h1 if mount else MOUNT["h1"]).open(encoding="utf-8") as stream:
-                    self.blocked = {(r["inspection_id"], int(r["evaluation_year"])) for r in map(json.loads, stream)
-                                    if r["status"] == "quality_blocked"}
+            if self.seed_backed:
+                self.blocked = seed_quality_keys(mount.h1 if mount else MOUNT["h1"])
         else:
             raise ValueError("未知工程数据源")
 
@@ -306,8 +320,6 @@ class DomainAdapter:
             raise ValueError("会话和导出目录必须独立于原始项目")
 
     def _workspace_meta(self):
-        if self.project_id == ROAD:
-            return self.manager.get_project(self.project_id)
         with supplemental_tables.publish_lock():
             return self.manager.get_project(self.project_id)
 
@@ -352,7 +364,7 @@ class DomainAdapter:
         if self.store:
             candidates = _target_details(self.data["facts"], metric, scope.get("as_of_year"))
             return [row for row in candidates if _matches(row, scope)]
-        if self.project_id == ROAD:
+        if self.uses_seed_snapshot:
             frame = _mounted_frame(metric, self.mount.database) if self.mount else _mounted_frame(metric)
             mapped, missing = {}, {}
         else:
@@ -387,12 +399,14 @@ class DomainAdapter:
                        metric=metric, value=value, state=_state(state, value), fact_id=fid, row_key=fid,
                        source_row=r.get("source_row"), source_id=r.get("source_record_id"))
             row["pavement_type"] = r.get("pavement_type")
+            if not self.uses_seed_snapshot:
+                row.update(_inspection_cues(r))
             if with_age:
                 row["service_age_years"] = r.get("service_age_years")
-            if trace and self.project_id != ROAD:
+            if trace and not self.uses_seed_snapshot:
                 row.update({k: r.get(k) for k in ("source_file", "source_sheet", "source_locator")})
-            if self.project_id == ROAD:
-                row["quality_blocked"] = (fid, row["year"]) in self.blocked
+            if self.seed_backed:
+                row["quality_blocked"] = bool(r.get("quality_blocked")) or (fid, row["year"]) in self.blocked
             if _matches(row, scope):
                 result.append(row)
         return result
@@ -418,6 +432,20 @@ class DomainAdapter:
                         bound[key] = values.pop()
         return bound
 
+    def _case_exclusions(self, scope, cutoff):
+        from .case_prototypes import segment_exclusions
+        route, block = scope.get("route"), None
+        if scope.get("segment_id"):
+            location = {"segment_id": scope["segment_id"]}
+            if cutoff is not None:
+                location["as_of_year"] = cutoff
+            route, block = segment_exclusions(self._records(location), route)
+        for key, bound, derived in (("exclude_route_id", self.exclude_route_id, route),
+                                    ("exclude_spatial_block_id", self.exclude_spatial_block_id, block)):
+            if bound is not None and derived is not None and bound != derived:
+                raise ValueError("案例排除范围与宿主路段不一致")
+            yield key, bound or derived
+
     def execute(self, tool_name: str, args: dict, scope: dict, *, flags=None, progress=None) -> DomainResult:
         self._check_binding()
         if tool_name in {"lookup_normative_clauses", "search_project_documents", "search_historical_cases"}:
@@ -438,14 +466,19 @@ class DomainAdapter:
                             raise ValueError("项目资料不能替换宿主绑定的路线、政区或路段")
                         params[key] = bound
                 return index.search_project_documents(self.materials_project_dir(), **params)
-            for key, bound in (("exclude_route_id", self.exclude_route_id or scope.get("route")),
-                               ("exclude_spatial_block_id", self.exclude_spatial_block_id)):
+            for key, bound in self._case_exclusions(scope, params.get("as_of_year")):
                 if bound is not None:
                     if params.get(key, bound) != bound:
                         raise ValueError("不得替换宿主绑定的案例排除范围")
                     params[key] = bound
+            if "local_cases_path" in params:
+                raise ValueError("本地案例目录由项目绑定。")
+            if self.manager and not self.uses_seed_snapshot and params.get("case_source") != "reference_cohort":
+                with self._regional_read():
+                    local = supplemental_tables.local_cases_path(self.manager, self.meta)
+                    return search_historical_cases(duckdb_path=self.duckdb_path, local_cases_path=local, **params)
             return search_historical_cases(duckdb_path=self.duckdb_path, **params)
-        if tool_name == "generate_maintenance_plan" and self.decision_version == "v4" and self.project_id == ROAD:
+        if tool_name == "generate_maintenance_plan" and self.decision_version == "v4" and self.uses_seed_snapshot:
             origin = scope.get("as_of_year", scope.get("year", self.latest_year))
             result = self._plan([], args, scope, origin)
             self._check_binding()
@@ -496,7 +529,7 @@ class DomainAdapter:
 
     def _project_parameters_summary(self):
         """Read only the bound snapshot. Count explicit caps before the planner fills missing years."""
-        params = self.meta.parameters if self.meta and self.project_id != ROAD else None
+        params = self.meta.parameters if self.meta and not self.uses_seed_snapshot else None
         policy = params.planning if params else None
         annual = params.budget_yuan if params else None
         total = policy.total_yuan if policy else None
@@ -505,7 +538,7 @@ class DomainAdapter:
         # Project aliases, including TRT_-shaped ones, may contain private pricing details.
         methods = sorted(rates.keys() & canonical_treatment_ids()) if rates else []
         return ProjectParametersSummary(
-            configured=params is not None, default_read_only=self.project_id == ROAD,
+            configured=params is not None, default_read_only=self.uses_seed_snapshot,
             parameter_version=self.parameter_version, annual_budget_yuan=annual, planning_total_yuan=total,
             annual_caps_count=caps, width_m=params.width_m if params else None,
             custom_rate_count=len(rates), custom_rate_methods=methods,
@@ -529,7 +562,7 @@ class DomainAdapter:
                 counts["non_asphalt_excluded"] = None
             else:
                 counts["non_asphalt_excluded"] = excluded
-        elif self.project_id == ROAD:
+        elif self.uses_seed_snapshot:
             with duckdb.connect(str(self.mount.database if self.mount else mounted_database()), read_only=True) as db:
                 sheets = records(db.execute("""SELECT relative_path AS file, sheet_name AS sheet,
                      file_sha256 AS sha256,count(*) AS rows FROM source_records
@@ -537,6 +570,12 @@ class DomainAdapter:
         else:
             with self._regional_read():
                 sources, summary = supplemental_tables.inventory(self.manager, self.meta, scope, rows)
+            diagnoses = [r["distress_diagnosis"] for r in rows if "distress_diagnosis" in r]
+            tags = sorted({tag for r in rows for tag in r.get("environment_risk_tags", [])})
+            if diagnoses:
+                extra["distress_diagnosis"] = {k: any(d[k] for d in diagnoses) for k in diagnoses[0]}
+            if tags:
+                extra["environment_risk_tags"] = tags
             sheets = []
             for source in sources:
                 for spec in source["sheets"] or [source]:
@@ -561,10 +600,16 @@ class DomainAdapter:
 
     def _readiness(self, series, args, origin):
         params = {}
+        summary = self._project_parameters_summary()
         if self.meta and self.meta.parameters and not self.mount:
             from ..agent_v5.agentic_v5_3.tools import read_project_parameters
-            with self._regional_read():
-                params = read_project_parameters(self.project_id, projects_root=self.manager.projects_root).result
+            # V5's five-year read deliberately ignores a stand-alone annual allocation.
+            annual_only = (summary["annual_budget_yuan"] is not None and summary["planning_total_yuan"] is None
+                           and not summary["annual_caps_count"])
+            with self._regional_read(), self.manager.regional_projection(
+                    self.project_id, for_model=False) as (manager, meta):
+                params = read_project_parameters(meta.project_id, library_years=1 if annual_only else 5,
+                                                 projects_root=manager.projects_root).result
         missing = []
         if not params.get("budget_available") and args.get("budget_yuan") is None:
             missing.append("budget_yuan")
@@ -579,20 +624,20 @@ class DomainAdapter:
         levels = dict(L1="screenable" if available else "verify_baseline",
                       L2="verify_pricing" if missing else "price_comparison", L3="field_verification")
         metrics = dict(levels=levels, as_of_year=origin, adjacent_pairs=pairs, total_segments=len(rows),
-                       project_parameters_summary=self._project_parameters_summary(),
+                       project_parameters_summary=summary,
                        baseline_segments=available, missing=missing, parameter_status=params.get("classification", {}))
         return DomainResult(rows, metrics, "partial" if missing or available < len(rows) or not pairs else "complete")
 
     @property
     def supports_decay_model(self):
-        return bool(self.manager and self.project_id != ROAD)
+        return bool(self.manager and not self.uses_seed_snapshot)
 
     def _v33_curves(self, history, metric, origin, horizon, args):
         from ..prediction_v3_3.model_selector import MECHANISTIC, operational_forecast, regional_forecast, select_model
 
         request = dict(metric=metric, origin=origin, horizon_years=horizon)
         decay = args.get("decay_model")
-        if self.project_id == ROAD:
+        if self.uses_seed_snapshot:
             if self.mount or mounted_database().resolve() != MOUNT["database"].resolve():
                 raise ValueError("v3.3 运营快照仅绑定内置路网")
             if decay:
@@ -604,7 +649,8 @@ class DomainAdapter:
             if selection["selected_model"] == MECHANISTIC:
                 selection["traffic_growth"] = growth
             return selection, curves
-        selection, curves = regional_forecast(history, **request, by_identity=True,
+        eligible = [row for row in history if not row.get("quality_blocked")]
+        selection, curves = regional_forecast(eligible, **request, by_identity=True,
                                               prefer_exponential=decay == "exponential")
         aliases = {"markov": "regional_markov", "modified_s": "appendix_c_modified_s_age",
                    "exponential": "appendix_c_exponential"}
@@ -638,7 +684,7 @@ class DomainAdapter:
                 else:
                     reason = "no_adjacent_pair"
             elif not reason:
-                key = (tuple(r[k] for k in _SERIES_KEY) if selection and self.project_id != ROAD
+                key = (tuple(r[k] for k in _SERIES_KEY) if selection and not self.uses_seed_snapshot
                        else r["segment_id"])
                 yearly = curves.get(key, [])
                 if len(yearly) != horizon:
@@ -669,7 +715,7 @@ class DomainAdapter:
                      if p.get("joint_any_exceed_prob") is not None]
             if risks:
                 metrics.update(joint_any_exceed_prob=fmean(risks), joint_risk_segments=len(risks))
-        elif self.manager and self.project_id != ROAD:
+        elif self.manager and not self.uses_seed_snapshot:
             metrics["traffic_scenarios"] = traffic_scenarios
         partial = reasons or selection.get("data_status") in ("insufficient_local_pairs", "stratified") or (
             "requested_decay_model" in selection)
@@ -679,7 +725,7 @@ class DomainAdapter:
         from ..agent_v5.regional_forecast import _fit_lock, _project_paths
         from ..agent_v5.tools_prediction import _validate
         traffic_scenarios = False
-        if self.project_id == ROAD:
+        if self.uses_seed_snapshot:
             if args.get("decay_model"):
                 raise ValueError("内置路网使用已封存的情景包络，不适用地区衰减模型")
             paths = pd.read_parquet(self.mount.envelope if self.mount else MOUNT["envelope"], filters=[("as_of_year", "=", origin),
@@ -688,8 +734,8 @@ class DomainAdapter:
             kind = "mounted_ipcw_envelope"
         else:
             kind = args.get("decay_model") or self.meta.parameters.planning.decay_model
-            with self._regional_read(), _fit_lock:
-                _, paths, _, support = _project_paths(self.manager.projects_root, self.project_id,
+            with self._regional_read(), self.manager.regional_projection(self.project_id) as (manager, meta), _fit_lock:
+                _, paths, _, support = _project_paths(manager.projects_root, meta.project_id,
                                                       self.data_version, origin, kind)
             if paths is None:
                 return {}, kind, False
@@ -773,14 +819,15 @@ class DomainAdapter:
         return DomainResult(rows, dict(verified_count=count), "partial" if issues else "complete", "source_evidence", issues)
 
     def _workspace_cell(self, row):
-        if self.project_id == ROAD:
+        if self.uses_seed_snapshot:
             return self._read_workspace_cell(row)
         with self._regional_read():
             return self._read_workspace_cell(row)
 
     def _read_workspace_cell(self, row):
         header_row = 1
-        if self.project_id == ROAD:
+        seed_cell = self.uses_seed_snapshot or (self.has_overlay and row.get("source_file") == self.meta.source_file)
+        if seed_cell:
             with duckdb.connect(str(self.mount.database if self.mount else mounted_database()), read_only=True) as db:
                 name, sheet, digest = db.execute("""SELECT relative_path,sheet_name,file_sha256
                     FROM source_records WHERE source_record_id=?""", [row["source_id"]]).fetchone()
@@ -843,7 +890,7 @@ class DomainAdapter:
                 raw_row = next(frame.iloc[n - 1:n].itertuples(index=False, name=None), ())
             else:
                 raw_row = ()
-            if self.project_id != ROAD and path.suffix.lower() in (".csv", ".xlsx"):
+            if not seed_cell and path.suffix.lower() in (".csv", ".xlsx"):
                 headers = supplemental_tables.column_names(headers, len(raw_row))
             if header in headers and len(raw_row) > headers.index(header):
                 index = headers.index(header)
@@ -874,7 +921,7 @@ class DomainAdapter:
             raise ValueError("工法不在已审核清单中")
         matrices = {(m["pavement_type"], g): m["rows"] for m in cfg["matrix"] for g in m["grades"]}
         observations = {}
-        if self.meta and self.project_id != ROAD:
+        if self.meta and not self.uses_seed_snapshot:
             with self._regional_read():
                 frame = self.manager.units(self.project_id, history=True, filters=[("as_of_year", "=", origin)])
             observations = {r["segment_id"]: r for r in records(frame)}
@@ -961,7 +1008,8 @@ class DomainAdapter:
                     if name != "PCI" and name.lower() in facts:
                         sources[name] = dict(fact_ids=[r["fact_id"]], state=_state("observed", facts[name.lower()]))
             ids = list(dict.fromkeys(fid for item in sources.values() for fid in item["fact_ids"]))
-            rows.append(dict(**_locator(r), fact_ids=ids, indicator_sources=sources, L1=triage, candidate_state=state,
+            rows.append(dict(**_locator(r), **_inspection_cues(obs), fact_ids=ids, indicator_sources=sources,
+                             L1=triage, candidate_state=state,
                              L2="verified" if state == "yes" and any(d.l2_verified for d in decisions) else "pending_verification",
                              L3="field_verification", missing_indicators=sorted({"pci", "rqi", "rdi", "sri", "pbi"} - available),
                              conflicting_indicators=sorted(obs.get("conflicts", [])),
@@ -983,7 +1031,7 @@ class DomainAdapter:
     def _analysis_rows(self, scope, origin, *, forecast_metric=None):
         history = {**scope, "as_of_year": origin, "metric": forecast_metric or "PCI"}
         history.pop("year", None)
-        history_rows = self._records(history, with_age=forecast_metric is not None and self.project_id != ROAD)
+        history_rows = self._records(history, with_age=forecast_metric is not None and not self.uses_seed_snapshot)
         cement = {r["segment_id"] for r in history_rows
                   if r["year"] == origin and r.get("pavement_type") == "cement"}
         rows = [r for r in history_rows if r["segment_id"] not in cement and r["state"] != "non_asphalt_excluded"]
@@ -1005,10 +1053,11 @@ class DomainAdapter:
                 return select_rows(super().units(*a, **kw), segment_ids=ids)
 
         overrides = {"decay_model": args["decay_model"]} if args.get("decay_model") else {}
-        with self._regional_read():
-            data, demands = build(ScopedWorkspace(self.manager.projects_root), self.meta,
+        with self._regional_read(), self.manager.regional_projection(self.project_id) as (manager, meta):
+            data, demands = build(ScopedWorkspace(manager.projects_root), meta,
                                   args["library_years"], scope.get("route"), investment_yuan=args.get("budget_yuan"),
                                   strategy=args.get("strategy"), metric=args.get("metric"), **overrides)
+        data["project_id"] = self.project_id
         # Include monitored (non-demand) units in the identity of a scoped plan.
         data["scope_sha256"] = sha256(json.dumps(ids, ensure_ascii=False).encode()).hexdigest()
         return data, demands, self.plan_rows(demands, current)
@@ -1026,7 +1075,7 @@ class DomainAdapter:
 
     def _plan(self, series, args, scope, origin):
         budget, horizon = args.get("budget_yuan"), args.get("library_years", 5)
-        if self.decision_version == "v4" and self.project_id == ROAD:
+        if self.decision_version == "v4" and self.uses_seed_snapshot:
             from ..decision_v4.selector_v4 import load_snapshot
             default_db = MOUNT["database"].resolve()
             if (not self.manager or self.mount or mounted_database().resolve() != default_db
@@ -1062,7 +1111,7 @@ class DomainAdapter:
 
         current = {r["segment_id"]: r for r, _, reason in series if not reason}
         gap = "缺项目单价、宽度及施工连续性资料"
-        if self.manager and current and origin == self.latest_year and self.project_id != ROAD:
+        if self.manager and current and origin == self.latest_year and not self.uses_seed_snapshot:
             try:
                 params = args | dict(library_years=horizon,
                                      metric=requested_metric if requested_metric in {"PQI", "MQI"} else None)
@@ -1106,7 +1155,7 @@ class DomainAdapter:
                 return finish(rows, "L2" if scheduled else "L1", years, data.get("metric", defaults.metric),
                               data.get("strategy") or policy.get("strategy", defaults.strategy),
                               partial=data["counts"].get("待核") or not scheduled, issues=issues)
-        elif self.project_id == ROAD and self.manager and current and origin == self.latest_year and budget and not self.mount:
+        elif self.uses_seed_snapshot and self.manager and current and origin == self.latest_year and budget and not self.mount:
             from ..agent_v5.plan_ledgers import read_ledger
             from ..agent_v5.tools_decision import solve_sectional_portfolio
             from ..decision_v3.lcca_catalog import SCORE
@@ -1117,6 +1166,7 @@ class DomainAdapter:
                     frame, _, _ = read_ledger(WorkspaceManager(tmp), ROAD, result["plan_id"], "01")
                     if not frame.empty:
                         metrics.update(scheduled_sections=len(frame), spend_yuan=result["spend_yuan"], effective_budget_yuan=budget,
+                                       origin=origin, data_version=self.data_version, parameter_version=self.parameter_version,
                                        model="SectionalMILP", weight_regime=result.get("weight_regime", "W_ordinal"))
                         return finish(records(frame), "L2", 1, SCORE, "mandatory_preempt")
                 gap = result.get("conflict", "预算内未形成连续施工段")

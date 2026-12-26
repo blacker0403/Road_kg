@@ -19,7 +19,8 @@ class ContextBudgetError(ValueError):
 def _normative_preview(row):
     """Keep citations and usable jumps ahead of prose. The complete L2 row remains in ArtifactStore."""
     keys = ("artifact_row_index", "standard_code", "clause_id", "clause_number", "clause_title", "review_status",
-            "effective_year", "anchor_verified", "retrieval_channels", "table_headers", "parent_clause_id",
+            "effective_year", "anchor_verified", "verbatim_verified", "retrieval_tier", "subgraph_role", "via_edge",
+            "retrieval_channels", "table_headers", "parent_clause_id",
             "prev_clause_id", "next_clause_id", "excerpt", "table_footnotes")
     view = {k: row[k] for k in keys if row.get(k) not in (None, [], "")}
     if row.get("related_edges"):
@@ -46,6 +47,14 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
                            receipt.artifact_id)
     data = receipt.model_copy(deep=True)
     data.preview = data.preview[:15]
+    if (data.artifact_kind == "inventory" and data.metrics.get("supplemental_tables")
+            and len(data.model_dump_json()) > 2300):
+        # A regional sheet's wrapped headers can exceed the whole page. Preserve the sealed
+        # coverage and parameter summaries, with the full source rows in the local artifact.
+        for row in data.preview:
+            if "role" in row:
+                for field_name in ("headers", "file", "sheet"):
+                    row.pop(field_name, None)
     normative = data.artifact_kind == "normative_refs" and row_char_offset is None
     rule_offset = 0
     if normative:
@@ -56,11 +65,15 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
             rule_offset, field_offset = field_offset, None
             data.preview = data.preview[:1]
             data.preview[0]["matched_rules"] = data.preview[0]["matched_rules"][rule_offset:]
-        if len(data.preview) > 1 and len(data.model_dump_json()) > 2320:
+        if len(data.preview) > 1 and len(data.model_dump_json().encode()) > 2320:
             for row in data.preview:
                 if not row.get("matched_rules") and not row.get("related_edges"):
                     for key in ("parent_clause_id", "prev_clause_id", "next_clause_id"):
                         row.pop(key, None)
+            if len(data.model_dump_json().encode()) > 2320:
+                # Prefer complete citations to repeated L2 prose. Sealed metrics stay intact.
+                for row in data.preview:
+                    row.pop("excerpt", None)
     page = PaginationInfo(offset=offset, limit=limit, total_rows=total, truncated=False)
     clipped = False
     fragment = None
@@ -119,7 +132,8 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
         if fragment is not None:
             page.next_args = dict(artifact_id=data.artifact_id, offset=offset, limit=1, **(options or {}))
             page.next_args["field_offset" if field or normative else "row_char_offset"] = fragment
-        if len(data.model_dump_json()) <= 2500:
+        payload = data.model_dump_json()
+        if len(payload.encode() if data.artifact_kind == "normative_refs" else payload) <= 2500:
             return data
         clipped = True
         if len(data.preview) > 1:
@@ -165,11 +179,18 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
             fields = sanitize_receipt_for_egress(data).preview if knowledge else data.preview
             reduced = {"artifact_row_index": row["artifact_row_index"]} if "artifact_row_index" in row else {}
             for k, v in (fields[0] if fields else {}).items():
-                if k != field and len(canonical(reduced | {k: v})) <= 900:
+                candidate = canonical(reduced | {k: v})
+                if k != field and len(candidate.encode() if normative else candidate) <= 900:
                     reduced[k] = v
             data.preview = [reduced | {"_omitted_fields": len(row) - len(reduced)}]
             fragment = None if knowledge else 0
         elif len(canonical(data.metrics)) > 650:
+            if data.artifact_kind == "inventory":
+                optional = ("versions", "sections", "lanes", "directions", "routes", "years", "state_counts")
+                key = next((k for k in optional if k in data.metrics), None)
+                if key:
+                    del data.metrics[key]
+                    continue
             data.metrics = {k: v for k, v in data.metrics.items() if len(canonical(v)) < 100}
             while len(canonical(data.metrics)) > 650:
                 data.metrics.popitem()

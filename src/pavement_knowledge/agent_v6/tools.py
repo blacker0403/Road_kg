@@ -7,7 +7,7 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 
 from .async_jobs import ACTIVE, AsyncJobManager, JobOptions, job_lineage, validate_job_artifact
 from .context_manager import bounded_receipt
-from .domain_adapter import ROAD, DomainResult
+from .domain_adapter import DomainResult
 from .event_bus import EventBus, thread_key
 from .feature_flags import FeatureFlags
 from .guardrails import (Delivery, KNOWLEDGE_TIERS, failure, inventory_matches, knowledge_matches, measured_matches,
@@ -20,6 +20,7 @@ from .skills import SkillLoader
 from .reviewer_loop import ReviewerLoop, candidate_key
 from .subagents import (REPORT_KINDS, GroupMode, Role, SubagentManager, SubagentResultPacket,
                         SubagentTaskSpec, TaskConstraints, VersionBinding, evidence_facts)
+from .unified_project import runtime_stack_binding
 from .transport import _PRIVATE_FIELDS, _private_delegation, receipt_fields, sanitize_receipt_for_egress
 
 Money = Annotated[float, Field(ge=0)]
@@ -350,10 +351,12 @@ class ToolRegistry:
 
     def _subagent_binding(self, active):
         data, parameter = self.adapter.current_versions()
+        stack = {}
         if self.stack_profile:
             self.stack_profile.check_adapter(self.adapter)
-        return VersionBinding(backend=self.adapter.backend, project_id=self.adapter.project_id,
-            **(self.stack_profile.binding(self.backend, self.adapter.project_id) if self.stack_profile else {}),
+            stack = runtime_stack_binding(self.stack_profile, self.backend, self.adapter.project_id, self.flags,
+                                          has_overlay=getattr(self.adapter, "has_overlay", False))
+        return VersionBinding(backend=self.adapter.backend, project_id=self.adapter.project_id, **stack,
             data_version=data, parameter_version=parameter, scope_digest=active.digest,
             knowledge_version=self.memory.state().knowledge_version if self.memory else "kv_0000")
 
@@ -371,7 +374,7 @@ class ToolRegistry:
                     self.validate_knowledge(self._meta(ref), active)
                 record = self.hitl.request(active_scope=active, **parsed.model_dump(exclude_none=True, exclude={"action"}))
         elif isinstance(parsed, Submit):
-            if (parsed.job_type == "multi_scenario_plan" and self.adapter.project_id == ROAD
+            if (parsed.job_type == "multi_scenario_plan" and self.adapter.uses_seed_snapshot
                     and self.adapter.decision_version == "v4"):
                 return failure(name, "unsupported_strategy",
                                "内置 D4 只支持性能策略。请分别生成同年限的不同预算方案，再调用情景比较。")
@@ -703,6 +706,9 @@ class ToolRegistry:
                 check_ingress(args)
             parsed = model.model_validate(args)
             params = parsed.model_dump(exclude_none=True)
+            if isinstance(parsed, HistoricalCases) and "case_level" not in parsed.model_fields_set:
+                # Keep the published tool schema. A local pair and a reference corridor have different grains.
+                params.pop("case_level")
             active = scope if isinstance(scope, ScopeBinding) else ScopeBinding(**(scope or {}))
             if name == "delegate_subagent":
                 return self._delegate(parsed, active, turn, position)

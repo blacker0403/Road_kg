@@ -20,7 +20,7 @@ from . import plan_summary
 from .guardrails import KNOWLEDGE_TIERS, continue_forecast, horizon_in, requested, view_only
 from .observability import CallUsage
 from .schemas import (REDACTED_YEAR, TREATMENT_CODE, DecisionCheck, DecisionV4Metrics, DecisionV4Option,
-                      DecisionV4Review, FieldSlice,
+                      DecisionV4Review, FieldSlice, Jtg5310Slot, SupplementalRole,
                       ProjectParametersSummary, SupplementalTablesSummary, canonical_treatment_ids,
                       ToolReceipt, real_request, split_handoff, split_host_cards)
 
@@ -183,7 +183,8 @@ _STATS["state_counts"] = _COUNTS
 _LOC = _fields("route section direction lane start_m end_m segment_id source_year")
 _GENERAL = _fields("as_of_year total_segments non_asphalt_excluded quality_blocked_excluded")
 _PROJECT_PARAMETERS = dict.fromkeys(ProjectParametersSummary.model_fields) | {"custom_rate_methods": ()}
-_SUPPLEMENTAL_TABLES = dict.fromkeys(SupplementalTablesSummary.model_fields) | {"roles_present": ()}
+_SUPPLEMENTAL_TABLES = dict.fromkeys(SupplementalTablesSummary.model_fields) | {
+    "roles_present": (), "jtg5310_coverage": dict.fromkeys(get_args(Jtg5310Slot))}
 _PLAN = _fields("algorithm available_sections budget_yuan decay_model demand_count effective_budget_yuan "
                 "forecast_backed horizon_years issue library_years metric model monitored_count plan_level "
                 "price_basis priority_rule requested_budget_yuan requested_horizon scheduled_sections selected_available "
@@ -203,7 +204,7 @@ _METRICS = {
     "project_memory": _fields("knowledge_version confirmed_count proposed_count conflict_count stale_count as_of_year"),
     "historical_cases": _fields("cohort_total parent_corridor_count unit_subcase_count delta_available_count "
         "right_censored_ratio as_of_year excluded_route_count excluded_block_count is_causal_effect_claimed "
-        "is_confirmed_contract_assumed historical_adoption_not_normative_applicability")
+        "is_confirmed_contract_assumed historical_adoption_not_normative_applicability case_source")
         | dict(grade_counts=_fields("A B C D"), pre_pci_quantiles=_QUANTILES,
                observed_pci_delta_quantiles=_QUANTILES, observed_pqi_delta_quantiles=_QUANTILES),
     "inventory": _GENERAL | _fields("data_version parameter_version project_non_asphalt_excluded raw_observed_count "
@@ -211,7 +212,8 @@ _METRICS = {
                                                 lanes=(), routes=(), sections=(), project_parameters_summary=_PROJECT_PARAMETERS,
                                                 supplemental_tables=_SUPPLEMENTAL_TABLES),
     "measured_query": _STATS | dict(record_count=None, group_by=(), by_score_version={"*": _STATS}),
-    "normative_refs": _fields("verified_anchors as_of_year reranked_count"),
+    "normative_refs": _fields("verified_anchors as_of_year reranked_count") | dict(
+        evidence_subgraph=_fields("node_count edge_count expanded_count used_chars packed_by")),
     "project_documents": _fields("eligible_count as_of_year list_only availability_unknown_excluded reranked_count"),
     "cell_trace": _fields("verified_count"),
     "readiness": _GENERAL | _fields("adjacent_pairs baseline_segments") | dict(
@@ -252,12 +254,13 @@ _PREVIEW = {
     "project_documents": _fields("doc_id kind source_year available_year availability_status locator ocr "
         "scope_match topic_guidance knowledge_kind") | dict(matched_terms=(), retrieval_channels=()),
     "historical_cases": _fields("case_id case_level treatment_id decision_cutoff_year after_eval_year "
-        "pre_structure_category pre_pci_band observed_pci_delta case_quality_grade truncation_status"),
+        "pre_structure_category pre_pci_band observed_pci_delta case_quality_grade truncation_status "
+        "case_origin before_eval_year reported_year is_causal_effect_claimed"),
     "inventory": _fields("rows selected record_count total_segments") | dict(years=(), routes=(), state_counts=_COUNTS),
     "measured_query": _STATS | _fields("route section direction lane year segment_id state metric score_version"),
     "cell_trace": _fields("index verified status mismatch_reason count"),
     "normative_refs": _fields("standard_code clause_id clause_number clause_title review_status anchor_verified valid_from kind "
-        "effective_year parent_clause_id prev_clause_id next_clause_id verbatim_verified retrieval_tier")
+        "effective_year parent_clause_id prev_clause_id next_clause_id verbatim_verified retrieval_tier subgraph_role via_edge")
         | dict(tags=(), table_headers=(), related_edges=(_EDGE,), matched_rules=(_RULE,), retrieval_channels=(),
                neighbors=(_fields("clause_id clause_number anchor_verified review_status verbatim_verified retrieval_tier"),)),
     "readiness": _LOC | _fields("adjacent_pairs baseline_available reason"),
@@ -430,7 +433,8 @@ def _published_labels():
 
 # String-valued leaves are opt-in. Numeric slots cannot carry prose disguised as a value.
 _KNOWLEDGE_CODES = {
-    "roles_present": "traffic|structure|section",
+    "roles_present": "|".join(get_args(SupplementalRole)),
+    "case_origin": "project_local|reference_cohort", "case_source": "project_local|reference_cohort",
     "doc_id": r"[a-f0-9]{64}", "case_id": r"case_[a-f0-9]{16}", "event_id": r"mem_[a-f0-9]{32}",
     "knowledge_version": r"kv_[0-9]{4,}", "treatment_id": TREATMENT_CODE,
     "standard_code": r"(?:JTG|GB|DB[0-9]*)(?:/T)? ?[A-Z0-9.-]{3,24}|SYNTH",
@@ -440,7 +444,9 @@ _KNOWLEDGE_CODES = {
     "review_status": "approved|pending_review",
     "retrieval_tier": "approved_normative|verbatim_verified_pending_human_signoff",
     "relation_type": "CONFLICTS_WITH|EXCLUDES|REQUIRES|DEFINES|REFERENCES",
-    "retrieval_channels": "exact|bm25|fts5|dense", "knowledge_kind": "project_document|project_memory",
+    "retrieval_channels": "exact|bm25|fts5|dense|pcst", "knowledge_kind": "project_document|project_memory",
+    "packed_by": "pcst", "subgraph_role": "expanded_edge",
+    "via_edge": r"CEDG_[a-f0-9]{12}|V4_REFERENCE_CLS_[A-Z0-9_]{1,80}",
     "scope_match": "segment|region|route|project", "availability_status": "known|unknown", "case_quality_grade": "[A-D]",
     "case_level": "parent_corridor_case|unit_subcase", "pre_pci_band": r"\[[0-9]{1,3},[0-9]{1,3}[)\]]",
     "pre_structure_category": "bridge|tunnel|subgrade|unknown", "truncation_status": r"[a-z][a-z_]{0,63}",

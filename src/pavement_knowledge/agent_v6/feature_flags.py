@@ -21,6 +21,8 @@ class FeatureFlags(Strict):
     enable_thinking: bool = True
     enable_langsmith: bool = False
     enable_contextual_normative: bool = True
+    default_corpus_version: Literal["v4_1", "v4_2", "v4_3"] = "v4_1"
+    enable_pcst_subgraph: bool = True
     enable_dense_retrieval: bool = True
     enable_reranker: bool = True
     enable_project_documents: bool = True
@@ -56,6 +58,11 @@ class FeatureFlags(Strict):
         if self.enable_experience_bank and self.enable_evolution_overlay:
             data.pop("enable_experience_bank")
             data.pop("enable_evolution_overlay")
+        # Existing sessions predate both selectors. Only an override changes their binding.
+        if self.default_corpus_version == "v4_1":
+            data.pop("default_corpus_version")
+        if self.enable_pcst_subgraph:
+            data.pop("enable_pcst_subgraph")
         return sha256(canonical(data).encode()).hexdigest()
 
     @classmethod
@@ -70,7 +77,7 @@ class FeatureFlags(Strict):
     def ablate(self, key):
         if key == "prompt_variant":
             return self.model_copy(update={key: "compact" if self.prompt_variant == "default" else "default"})
-        if key not in type(self).model_fields or not getattr(self, key):
+        if key not in type(self).model_fields or getattr(self, key) is not True:
             raise ValueError("消融须指定已启用的特性")
         return self.model_copy(update={key: False})
 

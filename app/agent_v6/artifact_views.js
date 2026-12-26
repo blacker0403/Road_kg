@@ -42,6 +42,9 @@ const tableRoles = {
   traffic: "路面交通流量表",
   structure: "路面结构信息表",
   section: "路段基础信息表",
+  distress_detail: "病害明细表",
+  maintenance_history: "建养历史台账表",
+  environment: "自然环境数据表",
 };
 const tableRoleLabel = (role) => {
   const raw = unwrapUntrusted(role);
@@ -178,7 +181,7 @@ const range = (lo, hi) => `[${fmt(lo)}, ${fmt(hi)}]`;
 
 export function renderResearchSummary(root, summary) {
   const { knowledge: k, prediction: p, decision: d } = summary;
-  root.replaceChildren(notice("内置路网只读参考方案 · 参考价 · 需工程复核，不构成行政审批。"));
+  root.replaceChildren(notice("研究快照采用参考价，需工程复核，不构成行政审批。"));
   const knowledge = el("section", null, "research-block");
   const regionRows = Object.entries(k.evidence_regions).flatMap(([kind, group]) =>
     Object.entries(group.counts).map(([region, count]) => ({
@@ -357,6 +360,31 @@ export function groupedColumns(groupBy) {
   ];
 }
 
+const riskLabels = {
+  freeze_thaw: "冻融", high_rainfall: "高降雨", soft_subgrade: "软土路基", hydrology_risk: "水文风险",
+};
+
+function renderFieldCues(root, evidence) {
+  const diagnosis = evidence.distress_diagnosis && typeof evidence.distress_diagnosis === "object"
+    ? evidence.distress_diagnosis : evidence;
+  const cues = [];
+  if (diagnosis.has_alligator_crack) cues.push("龟裂");
+  if (diagnosis.has_patch_trace) cues.push("修补痕迹");
+  if (diagnosis.requires_pretreatment) cues.push("非修补病害需预处理");
+  if (diagnosis.requires_dual_point_coring) cues.push("龟裂处需双点取芯");
+  const risks = Array.isArray(evidence.environment_risk_tags) ? evidence.environment_risk_tags : [];
+  if (!cues.length && !risks.length) return;
+  const box = el("section", null, "field-cues");
+  const group = (label, tags) => {
+    const line = el("div", null, "supplemental-chips");
+    line.append(el("strong", label), ...tags.map((tag) => badge(tag, "warn")));
+    box.append(line);
+  };
+  if (cues.length) group("病害核查", cues);
+  if (risks.length) group("环境风险提示", risks.map((tag) => Object.hasOwn(riskLabels, tag) ? riskLabels[tag] : tag));
+  root.append(box);
+}
+
 function renderInventory(root, snapshot, api) {
   const inventory = findArtifact(snapshot, "inventory");
   const measured = findArtifact(snapshot, "measured_query");
@@ -374,8 +402,9 @@ function renderInventory(root, snapshot, api) {
       m.total_segments != null ? ["路段总数", fmt(m.total_segments)] : ["有效均值", fmt(m.mean)],
     ]));
   }
-  const st = m.supplemental_tables || metrics(inventory).supplemental_tables;
-  if (st && ((st.active_table_count || 0) > 0 || (st.appended_source_count || 0) > 0)) {
+  const inventoryMetrics = metrics(inventory);
+  const st = m.supplemental_tables || inventoryMetrics.supplemental_tables;
+  if (st && (st.active_table_count || st.appended_source_count || st.conflict_count || st.ambiguous_count)) {
     const box = el("section", null, "supplemental-summary");
     const head = el("div", null, "supplemental-summary-head");
     head.append(el("strong", "结构化附表与多年度覆盖"));
@@ -389,24 +418,26 @@ function renderInventory(root, snapshot, api) {
     head.append(countPills);
     const chips = el("div", null, "supplemental-chips");
     const rolesPresent = Array.isArray(st.roles_present) ? st.roles_present : [];
-    if (rolesPresent.includes("traffic") || (st.traffic_matched_rows || 0) > 0) {
-      chips.append(el("span", `交通流量匹配 ${fmt(st.traffic_matched_rows, 0)} 行`, "supplemental-chip"));
+    for (const [role, label] of [
+      ["traffic", "交通流量"], ["structure", "路面结构"], ["section", "路段信息"],
+      ["distress_detail", "病害明细"], ["maintenance_history", "建养历史"], ["environment", "自然环境"],
+    ]) {
+      const count = st[`${role === "distress_detail" ? "distress" : role}_matched_rows`];
+      if (rolesPresent.includes(role) || count > 0) {
+        chips.append(el("span", `${label}匹配 ${fmt(count, 0)} 行`, "supplemental-chip"));
+      }
     }
-    if (rolesPresent.includes("structure") || (st.structure_matched_rows || 0) > 0) {
-      chips.append(el("span", `路面结构匹配 ${fmt(st.structure_matched_rows, 0)} 行`, "supplemental-chip"));
-    }
-    if (rolesPresent.includes("section") || (st.section_matched_rows || 0) > 0) {
-      chips.append(el("span", `路段信息匹配 ${fmt(st.section_matched_rows, 0)} 行`, "supplemental-chip"));
-    }
+    if (st.local_case_count) chips.append(badge(`本地案例 ${fmt(st.local_case_count, 0)} 个`));
     if (st.has_heavy_traffic) chips.append(badge("含重车交通数据"));
     if (st.has_asphalt_thickness) chips.append(badge("沥青面层厚度已关联"));
     if (st.has_service_age) chips.append(badge("服役年限已计算"));
     if ((st.conflict_count || 0) > 0) chips.append(badge(`字段冲突 ${fmt(st.conflict_count, 0)} 条`, "warn"));
     if ((st.ambiguous_count || 0) > 0) chips.append(badge(`边界待核 ${fmt(st.ambiguous_count, 0)} 条`, "warn"));
     box.append(head);
-    if (chips.childElementCount) box.append(chips);
+    if (chips.children.length) box.append(chips);
     root.append(box);
   }
+  renderFieldCues(root, inventory ? inventoryMetrics : m);
   if (trace) {
     root.append(el("h3", "原格核验结果"));
     for (const row of trace.l2_preview) root.append(traceResult({ rows: [row] }));
@@ -438,6 +469,64 @@ function renderInventory(root, snapshot, api) {
   if (!inventory && !measured && !trace) root.append(notice("本轮尚无实测成果。"));
 }
 
+const relationLabels = {
+  CONFLICTS_WITH: "冲突", EXCLUDES: "排除", REQUIRES: "要求", DEFINES: "定义", REFERENCES: "引用",
+};
+const chunkLabels = {
+  table: "表格", paragraph: "段落", description: "用户说明", vision: "视觉摘要",
+  ocr: "OCR 文字", image_metadata: "图片信息",
+};
+
+function renderEvidenceGraph(root, artifact, anchors) {
+  const graph = metrics(artifact).evidence_subgraph;
+  if (!graph || graph.packed_by !== "pcst") return;
+  const box = el("section", null, "supplemental-summary evidence-graph");
+  const head = el("div", null, "supplemental-summary-head");
+  head.append(el("strong", "PCST 证据子图"),
+    el("small", `${fmt(graph.node_count)} 个节点 · ${fmt(graph.edge_count)} 条关系 · 扩展 ${fmt(graph.expanded_count)} 条`));
+  box.append(head);
+  const endpoint = (id) => {
+    const target = anchors.get(id);
+    if (!target) return el("span", id || "关联条款", "source-line");
+    const link = el("a", target.title);
+    link.href = "#" + target.id;
+    return link;
+  };
+  // Older receipts retained just the edge ID. Resolve only endpoints actually recorded in this artifact.
+  for (const edge of graph.edges || []) {
+    const rows = artifact.l2_preview || [];
+    const from = edge.from_id || rows.find((r) => r.related_edges?.some((e) => e.edge_id === edge.edge_id))?.clause_id;
+    const to = edge.to_id || rows.find((r) => r.via_edge === edge.edge_id)?.clause_id;
+    const line = el("div", null, "evidence-edge");
+    const relation = Object.hasOwn(relationLabels, edge.relation_type) ? relationLabels[edge.relation_type] : edge.relation_type;
+    line.append(endpoint(from), el("span", `${relation} →`, "muted"), endpoint(to));
+    if (edge.edge_id) line.title = edge.edge_id;
+    box.append(line);
+  }
+  if (graph.edge_count > graph.edges?.length) box.append(el("small", `此处展示前 ${graph.edges.length} 条关系。`));
+  root.append(box);
+}
+
+function renderDocument(box, row) {
+  const tags = el("div", null, "supplemental-chips");
+  tags.append(badge("项目资料 · 仅供核对"));
+  if (Object.hasOwn(chunkLabels, row.chunk_kind)) tags.append(badge(chunkLabels[row.chunk_kind]));
+  if (row.vision_status === "ok") tags.append(badge("已摘要"));
+  else if (row.vision_status && row.vision_status !== "not_requested") {
+    tags.append(badge(row.vision_status === "endpoint_vision_disabled" ? "待开启 --vision" : "OCR 降级", "warn"));
+  }
+  box.append(tags, el("h3", row.filename || row.doc_id || "项目资料"));
+  if (Array.isArray(row.section_path) && row.section_path.length) {
+    box.append(el("p", row.section_path.map(unwrapUntrusted).join(" › "), "document-section"));
+  }
+  box.append(el("p", `资料可用年 ${row.available_year ?? "待核"}`, "muted"));
+  box.append(el("p", row.local_locator || row.source_locator || row.locator, "source-line"));
+  if (row.text) box.append(el("p", row.text, "clause-text"));
+  if (row.parent_excerpt && row.parent_excerpt !== row.text) {
+    box.append(details("查看上文与下文", el("p", row.parent_excerpt, "clause-text")));
+  }
+}
+
 function renderNormative(root, snapshot) {
   const seen = new Set();
   const results = turnArtifacts(selectedTurn(snapshot))
@@ -446,19 +535,30 @@ function renderNormative(root, snapshot) {
   root.append(heading("规范条款与项目资料", "逐条查看已核验的原文锚点、表注和关联条款。"));
   let count = 0;
   for (const artifact of focusedFirst(results, snapshot.focusArtifactId)) {
+    const anchors = new Map();
+    for (const [i, row] of (artifact.l2_preview || []).entries()) {
+      if (row.clause_id) anchors.set(row.clause_id, {
+        id: `evidence-${count + i + 1}`,
+        title: [row.standard_code || row.standard, row.clause_number].map(unwrapUntrusted).join(" "),
+      });
+    }
+    renderEvidenceGraph(root, artifact, anchors);
     for (const row of artifact.l2_preview || []) {
       count += 1;
       const box = el("article", null, "clause-card");
       if (artifact.artifact_kind === "project_documents") {
-        box.append(badge("非规范资料", "warn"), el("h3", row.filename || row.doc_id || "项目资料"));
-        box.append(el("p", `资料可用年 ${row.available_year ?? "待核"}`, "muted"));
-        box.append(el("p", row.local_locator || row.source_locator || row.locator, "source-line"));
-        if (row.text) box.append(el("p", row.text, "clause-text"));
+        renderDocument(box, row);
       } else {
-        box.append(el("h3", [row.standard_code || row.standard, row.clause_number].map(unwrapUntrusted).join("  ")));
+        const target = anchors.get(row.clause_id);
+        if (target) {
+          box.id = target.id;
+          box.tabIndex = -1;
+        }
+        box.append(el("h3", target?.title || row.standard_code || row.standard || row.clause_title || "规范条款"));
+        if (row.subgraph_role === "expanded_edge") box.append(badge("PCST 关联条款"));
         box.append(badge(row.anchor_verified ? "原文已核验 · anchor_verified" : "原文锚点待核", row.anchor_verified ? "" : "warn"));
         if (row.retrieval_tier) {
-          box.append(badge(`K4.2 · ${evidenceRegions[row.retrieval_tier] || row.retrieval_tier}`,
+          box.append(badge(evidenceRegions[row.retrieval_tier] || row.retrieval_tier,
             row.retrieval_tier === "approved_normative" ? "" : "warn"),
             badge(row.verbatim_verified === true ? "逐字匹配" : "逐字待核"));
         }
@@ -507,6 +607,11 @@ function renderCases(root, snapshot) {
   (artifact.l2_preview || []).forEach((row, i) => {
     const box = el("article", null, "case-card");
     box.append(el("h3", `代表案例 ${String(i + 1).padStart(2, "0")}`), badge(`质量等级 ${row.case_quality_grade || "待核"}`));
+    if ((row.case_origin || m.case_source) === "project_local") {
+      box.append(badge("项目本地案例"), el("p",
+        `前测 ${row.before_eval_year ?? "待核"} 年 → 养护 ${row.reported_year ?? "待核"} 年 → 后测 ${row.after_eval_year ?? "待核"} 年`,
+        "muted"));
+    }
     box.append(el("p", `${unwrapUntrusted(row.treatment_id) || "工法待核"}　前测 PCI ${fmt(row.pre_pci_standard ?? row.pre_pci_band)}`));
     box.append(el("p", `养护后评价年份 ${row.after_eval_year ?? "待核"}　观测 ΔPCI ${fmt(row.observed_pci_delta)}`));
     if (row.summary_text) box.append(details("查看案例摘要", el("p", row.summary_text, "clause-text")));
@@ -572,6 +677,7 @@ function renderScreening(root, snapshot, api) {
       group.open = i === 0;
       group.append(el("p", row.segment_id, "source-line"), levels(row));
       group.append(el("p", `候选状态　${status(row.candidate_state) ?? "待核"}`, "muted"));
+      renderFieldCues(group, row);
       if (row.missing_indicators?.length) group.append(notice(`缺项　${list(row.missing_indicators)}`));
       if (row.conflicting_indicators?.length) group.append(notice(`冲突　${list(row.conflicting_indicators)}`));
       if (row.treatments?.length) {
@@ -870,10 +976,6 @@ function libraryActions(root, snapshot, art, api) {
   const box = el("section", null, "action-card library-actions");
   box.append(el("h3", "人工确认落库与导出"));
   root.append(box);
-  if (pid === "road_kg_default") {
-    box.append(el("p", "默认示范路网为只读论文基线，仅支持单期连片试排预览", "muted"));
-    return;
-  }
   const link = (title, href) => {
     const a = el("a", title, "action-button secondary compact");
     a.href = href;
@@ -889,13 +991,14 @@ function libraryActions(root, snapshot, art, api) {
     const current = ++revision;
     list.replaceChildren(el("p", "正在读取版本…"));
     try {
-      const { libraries } = await api.libraries(pid);
+      const { libraries, historical_libraries: historical = [] } = await api.libraries(pid);
       if (current !== revision) return;
       list.replaceChildren();
-      if (!libraries.length) list.append(el("p", "暂无已存版本。"));
-      for (const item of libraries) {
+      if (!libraries.length) list.append(el("p", "当前数据版本暂无已存方案。"));
+      for (const item of [...libraries, ...historical]) {
         const row = el("div", null, "library-version");
         const label = `${item.origin + 1}–${item.origin + item.horizon} · ${status(item.strategy)} · ${money(item.spend_yuan)}`;
+        if (historical.includes(item)) row.append(badge(`历史数据 ${item.data_version.slice(0, 8)}`));
         row.append(el("span", label), savedLink("导出 CSV", item.id), el("code", item.id));
         list.append(row);
       }
@@ -926,7 +1029,7 @@ function libraryActions(root, snapshot, art, api) {
   save.disabled = Boolean(snapshot.read_only || m.plan_level !== "L2" || !(m.scheduled_sections > 0) ||
     m.selected_available === false || m.is_counterfactual || m.execution_mode === "counterfactual" ||
     !m.data_version || !m.parameter_version);
-  if (save.disabled) message.append(el("p", snapshot.read_only ? "历史版本仅供查阅。" : "仅可保存含拟安排施工段的 L2 地区预览。"));
+  if (save.disabled) message.append(el("p", snapshot.read_only ? "历史版本仅供查阅。" : "仅可保存含拟安排施工段的 L2 项目预览。"));
   bar.append(save, link("导出预览 CSV",
     `/api/v6/sessions/${encodeURIComponent(sid)}/artifacts/${encodeURIComponent(art.artifact_id)}/export.csv`));
   box.append(bar, message, history);

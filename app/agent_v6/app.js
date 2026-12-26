@@ -17,6 +17,7 @@ const state = {
   chatInFlight: false,
   polling: false,
   revision: 0,
+  profileRevision: 0,
 };
 
 const tasks = [
@@ -122,7 +123,50 @@ async function loadHealth() {
 }
 
 function projectName(project) {
-  return project.display_name || (project.project_id === "road_kg_default" ? "默认路网" : project.project_id);
+  return project.display_name || project.project_id;
+}
+
+const knowledgeSlots = [
+  ["inspection", "检测"], ["distress_detail", "病害"], ["section", "路段"], ["structure", "结构"],
+  ["traffic", "交通"], ["maintenance_history", "建养"], ["environment", "环境"],
+];
+
+async function refreshKnowledgeProfile(projectId) {
+  if (projectId !== state.projectId) return;
+  const seq = ++state.profileRevision;
+  const host = $("#knowledge-profile");
+  const head = make("div", null, "coverage-head");
+  head.append(make("strong", "JTG/T 5310-2026"), make("span", "读取中…"));
+  host.replaceChildren(head);
+  try {
+    const profile = await api(`/projects/${encodeURIComponent(projectId)}/knowledge_profile`);
+    if (seq !== state.profileRevision) return;
+    const project = state.projects.find((p) => p.project_id === projectId);
+    if (profile.has_overlay && !project.has_overlay) {
+      // The first save also binds project parameters. Refresh the active
+      // session's version notice without silently switching conversations.
+      await loadProjects(projectId);
+      return;
+    }
+    project.has_overlay = profile.has_overlay;
+    const slots = make("div", null, "coverage-slots");
+    let ready = 0;
+    for (const [key, name] of knowledgeSlots) {
+      const present = profile.readiness[key] === true;
+      if (present) ready += 1;
+      const slot = make("span", name, present ? "coverage-slot is-ready" : "coverage-slot");
+      slot.title = `${name}资料${present ? "已具备" : "待补充"}`;
+      slot.setAttribute("aria-label", slot.title);
+      slots.append(slot);
+    }
+    head.replaceChildren(make("strong", "JTG/T 5310-2026"), make("span", `${ready}/7 类`));
+    host.append(slots);
+    if (profile.conflict_count > 0) {
+      host.append(make("p", `${profile.conflict_count} 项冲突待核对`, "coverage-conflicts"));
+    }
+  } catch {
+    if (seq === state.profileRevision) host.replaceChildren(make("span", "暂时无法读取资料覆盖情况"));
+  }
 }
 
 function showProject() {
@@ -135,7 +179,7 @@ function showProject() {
     ["路线数", project.route_ids?.length],
     ["路段单元", project.unit_count?.toLocaleString("zh-CN")],
     ["数据版本", project.data_version?.slice(0, 8), project.data_version],
-    ["项目参数", project.parameter_version?.slice(0, 8) || "只读挂载", project.parameter_version],
+    ["项目参数", project.parameter_version?.slice(0, 8) || "默认参数", project.parameter_version],
   ];
   const list = make("dl");
   for (const [label, value, version] of stats) {
@@ -146,6 +190,7 @@ function showProject() {
     list.append(metric);
   }
   $("#project-stats").replaceChildren(make("strong", "项目概况"), list);
+  refreshKnowledgeProfile(state.projectId);
 }
 
 function clearConversation() {
@@ -185,7 +230,7 @@ async function loadProjects(preferredId = state.projectId, fresh = false) {
 function sessionOptions() {
   const select = $("#session-select");
   const options = state.sessions.map((s) => new Option(
-    `${s.title} · ${s.mode === "offline" ? "离线" : "Qwen4"} · ${s.stack_profile === "research_v4" ? "V4" : "V3"}`, s.session_id));
+    `${s.title} · ${s.mode === "offline" ? "离线" : "Qwen4"} · ${s.stack_profile === "research_v4" ? "研究 V4" : "标准"}`, s.session_id));
   if (!state.sessionId) options.unshift(new Option("新会话", ""));
   select.replaceChildren(...options);
   select.value = state.sessionId || "";
@@ -485,7 +530,14 @@ function traceCell(artifactId, rowIndex) {
 }
 
 const viewApi = {
-  libraries: (pid, body) => api(`/projects/${encodeURIComponent(pid)}/libraries${body ? "/save_from_artifact" : ""}`, body),
+  libraries: async (pid, body) => {
+    const result = await api(`/projects/${encodeURIComponent(pid)}/libraries${body ? "/save_from_artifact" : ""}`, body);
+    if (body && pid === state.projectId && result.summary?.model === "SectionalMILP") {
+      await refreshKnowledgeProfile(pid);
+      if (pid === state.projectId) feedback(`已保存项目库版本 ${result.library_id}，可从已存版本导出。`);
+    }
+    return result;
+  },
   trace: traceCell,
   artifactPage: (aid, params) => api(`${sessionPath()}/artifacts/${encodeURIComponent(aid)}?${new URLSearchParams(params)}`),
   openArtifact: (turn, aid) => focusTurn(turn, aid),
@@ -691,10 +743,11 @@ function setupEvents() {
     openParametersDialog($("#drawer"), state.projectId,
       () => exclusive(() => loadProjects(state.projectId, true))).catch(report));
   $("#project-materials").addEventListener("click", () =>
-    openMaterialsDialog($("#drawer"), state.projectId).catch(report));
+    openMaterialsDialog($("#drawer"), state.projectId, refreshKnowledgeProfile,
+      $("#mode-select").value === "qwen" && state.health.default_mode === "qwen").catch(report));
   $("#project-tables").addEventListener("click", () =>
     openTablesDialog($("#drawer"), state.projectId,
-      () => exclusive(() => loadProjects(state.projectId, true))).catch(report));
+      () => exclusive(() => loadProjects(state.projectId, true)), refreshKnowledgeProfile).catch(report));
 }
 
 function showRunningDelegations(runs) {
