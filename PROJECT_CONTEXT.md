@@ -1,8 +1,15 @@
 # 项目接续
 
+## 当前状态速览（2026-12-27 · Agent V6.5 本地模型无上限调用模式）
+
+| [链式锁](configs/thesis_evaluation_v3/mainline_agent_v6_unlimited_local_sha256.json) · [验收记录](docs/progress.md#agent-v65-unlimited-local) | 主线封存（未提交待确认） |
+|---|---|
+| 链式封存 | UI 精简（`7e2f9107...`，`9f623b6`，810 项）→ 本地无上限模式（`69fcf1c32f2abf0e4189ffdd4c2da5abea62521cd4ea54ff5753f29e3f562c74`，**812 项 / 176 产物**） |
+| 改动与校验 | `max_calls=None` / `run_server.py` 默认 `--max-calls 0` · 独立审计账本 `v6_qwen_unlimited.sqlite3` 不触碰旧 `v6_qwen.sqlite3` · 前端显示「已用 N 次」· `349 passed in 84.66s` · `--verify-only` `drift=[]` |
+
 ## 当前状态速览（2026-12-27 · Agent V6.5 养护工程师视角 UI 精简）
 
-| [UI 链式锁](configs/thesis_evaluation_v3/mainline_agent_v6_ui_polish_sha256.json) · [验收记录](docs/progress.md#agent-v65-ui-polish) | 主线封存 |
+| [UI 链式锁](configs/thesis_evaluation_v3/mainline_agent_v6_ui_polish_sha256.json) · [验收记录](docs/progress.md#agent-v65-ui-polish) | 主线封存（已推送 `9f623b6`） |
 |---|---|
 | 链式封存 | V6.5（`fc1729ab...`，`9c00403`，808 项）→ UI 精简（`7e2f9107fa473b99f076ae48bdf8ad82c657f33105699397e9d6129e35136f01`，**810 项 / 176 产物**） |
 | 改动与校验 | 隐藏原始 `数据版本`/参数哈希、统一 `数据状态`、`新建会话` 默认 `research_v4`、折叠 `版本组合`/`研究快照` 至「科研对照与高级选项」、修复 WebKit 双箭头 · `324 passed in 79.49s` · `--verify-only` `drift=[]` |

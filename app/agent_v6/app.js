@@ -109,9 +109,14 @@ function updateStatus() {
   const ready = offline || state.health.qwen_ready;
   const mode = offline ? "离线演示" : ready ? "内网 Qwen4" : "Qwen4 未就绪";
   const pill = $("#status-pill");
-  pill.textContent = `${mode} · ${usage.used ?? "—"}/${usage.max_calls}`;
+  const unlimited = usage.max_calls == null;
+  pill.textContent = unlimited
+    ? `${mode} · 已用 ${usage.used ?? 0} 次`
+    : `${mode} · ${usage.used ?? "—"}/${usage.max_calls}`;
   pill.classList.toggle("unavailable", !ready);
-  pill.title = "内网模型已用调用次数 / 额度上限";
+  pill.title = unlimited
+    ? "本地部署模型，不限调用次数（仅本地审计计数）"
+    : "内网模型已用调用次数 / 额度上限";
   $("#mode-help").textContent = ready ? "Enter 发送　Shift + Enter 换行" : "内网未就绪，可切换离线演示";
 }
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 from functools import lru_cache
 from hashlib import sha256
 from html import unescape
@@ -755,14 +756,42 @@ class IntranetQwenTransport(PrivateQwen):
 
     def __init__(self, state_dir, *, session_id="cli", max_calls=12, surge=False, thinking=True, endpoint=None,
                  flags=None, ledger_scope="agent-v6-stage1"):
-        super().__init__(Path(state_dir) / "v6_qwen.sqlite3", endpoint or Endpoint.load(surge=surge),
-                         max_calls=max_calls, scope=ledger_scope)
+        resolved_endpoint = endpoint or Endpoint.load(surge=surge)
+        if max_calls is None:
+            if not ledger_scope:
+                raise ValueError("无效的账本用途。")
+            self.path = qwen.isolated(Path(state_dir) / "v6_qwen_unlimited.sqlite3")
+            self.endpoint, self.limit = resolved_endpoint, None
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with database(self.path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("CREATE TABLE IF NOT EXISTS budget(id INTEGER PRIMARY KEY,scope TEXT,cap INTEGER)")
+                db.execute("INSERT OR IGNORE INTO budget VALUES(1,?,NULL)", (ledger_scope,))
+                if tuple(db.execute("SELECT scope, cap FROM budget WHERE id=1").fetchone()) != (ledger_scope, None):
+                    raise ValueError("不可更换既有账本的用途或额度。")
+                db.execute("""CREATE TABLE IF NOT EXISTS calls(seq INTEGER PRIMARY KEY, started_at TEXT,
+                           session_id TEXT, turn_idx INTEGER, model TEXT, request_hash TEXT, outcome TEXT,
+                           code INTEGER, returned TEXT, finish TEXT, prompt_tokens INTEGER, completion_tokens INTEGER,
+                           total_tokens INTEGER, latency_ms REAL, response_hash TEXT)""")
+        else:
+            super().__init__(Path(state_dir) / "v6_qwen.sqlite3", resolved_endpoint,
+                             max_calls=max_calls, scope=ledger_scope)
         self.session_hash = sha256(session_id.encode()).hexdigest()
         self.thinking = flags.enable_thinking if flags else thinking
         self.parallel_tool_calls = flags.enable_parallel_tool_calls if flags else True
         self.last_usage = CallUsage(model=MODEL)
         self.turn_index = None
         self.physical_calls = 0
+
+    def _reserve(self, sid, turn, body):
+        if self.limit is not None:
+            return super()._reserve(sid, turn, body)
+        with database(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            return db.execute("""INSERT INTO calls(started_at,session_id,turn_idx,model,request_hash,outcome)
+                               VALUES(?,?,?,?,?,'reserved')""",
+                              (datetime.now(timezone.utc).isoformat(), sid, turn, MODEL,
+                               sha256(body).hexdigest())).lastrowid
 
     def check_egress(self, messages):
         _check_egress(messages, self.endpoint.secret)

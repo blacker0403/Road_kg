@@ -690,8 +690,8 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                         evolution_db=None, policy_version=None, projects_root=None):
     if default_mode not in {"qwen", "offline"}:
         raise ValueError("default_mode 必须是 qwen 或 offline")
-    if type(max_calls) is not int or not 1 <= max_calls <= 500:
-        raise ValueError("内网调用额度应为 1 至 500")
+    if max_calls is not None and (type(max_calls) is not int or not 1 <= max_calls <= 500):
+        raise ValueError("内网调用额度应为 1 至 500，或设为 None 表示无上限")
     state_root = Path(state_dir or DEFAULT_STATE).expanduser().resolve()
     manager = UnifiedProjectManager(projects_root)
     if state_root.is_relative_to(manager.projects_root) or manager.projects_root.is_relative_to(state_root):
@@ -700,7 +700,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     default_adapter = DomainAdapter("workspace", manager, ROAD, manager.get_project(ROAD).data_version)
     default_adapter.check_output(state_root)
     registry_path = state_path(state_root, "workbench_sessions.sqlite3")
-    ledger = state_path(state_root, "v6_qwen.sqlite3")
+    ledger = state_path(state_root, "v6_qwen_unlimited.sqlite3" if max_calls is None else "v6_qwen.sqlite3")
     artifacts = ArtifactStore(state_root)
     host_token = secrets.token_hex(32)
     lock = RLock()

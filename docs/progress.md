@@ -3420,3 +3420,11 @@ git diff --check
 
 - **交互精简（面向养护工程师）**：① `项目概况` 移除后端 `数据版本` 哈希及参数哈希 pill，改为 `数据状态`（`已叠加更新` / `已就绪`）与 `项目参数`（`自定义参数` / `默认参数`）；② `新建会话` 默认选中 `research_v4`（历史已保存会话继续忠实展示其 `stack_profile`）；③ 将 `版本组合` 与 `研究快照` 折叠进默认收起的「科研对照与高级选项」(`<details id="research-advanced">`)；④ `#sidebar select` 补齐 `-webkit-appearance: none` 修复 WebKit 双下拉箭头。
 - **链式封存与校验**：严格继承未改的 [mainline_agent_v6_5_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_5_sha256.json)（`fc1729ab...`，`808` active / `176` artifacts），新增 `mainline_agent_v6_ui_polish_sha256.json`（`7e2f9107fa473b99f076ae48bdf8ad82c657f33105699397e9d6129e35136f01`，`810` active / `176` artifacts）；`node --check app/agent_v6/app.js`、`--verify-only`（`"drift": []`）及联合回归 pytest（`test_ui_engineer_view.py`、`test_server_v6.py`、`test_v6_5_release.py`、`test_v6_release.py`、`test_a64_release.py`、`test_a64_stack_unification.py`、`test_ab_release.py`、`test_d4_release.py`、`test_release_integrity.py`）**`324 passed in 79.49s`**。
+
+<a id="agent-v65-unlimited-local"></a>
+## 2026-12-27 · Agent V6.5 本地模型无上限调用模式与链式封存
+
+[无上限模式链式锁](../configs/thesis_evaluation_v3/mainline_agent_v6_unlimited_local_sha256.json) · [测试](../tests/agent_v6/test_unlimited_local_quota.py) · [transport.py](../src/pavement_knowledge/agent_v6/transport.py) · [server_v6.py](../src/pavement_knowledge/agent_v6/server_v6.py) · [run_server.py](../scripts/agent_v6/run_server.py) · [run_cli.py](../scripts/agent_v6/run_cli.py)
+
+- **改动**：为本地部署模型新增无上限审计模式（`max_calls=None`，Web 启动器默认 `--max-calls 0`，CLI 支持 `--max-calls 0`，仍保留 `1..500` 硬上限模式）。使用独立审计账本 `v6_qwen_unlimited.sqlite3`（`cap=NULL`），完全不修改或重置既有有上限 `v6_qwen.sqlite3`（冻结的 `agent_v5/private_qwen.py` 零改动）；前端 `app.js` 在 `max_calls == null` 时显示「已用 N 次」。
+- **链式封存与校验**：严格继承未改的 [mainline_agent_v6_ui_polish_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_ui_polish_sha256.json)（`7e2f9107...`，`810` active / `176` artifacts），新增 `mainline_agent_v6_unlimited_local_sha256.json`（`69fcf1c32f2abf0e4189ffdd4c2da5abea62521cd4ea54ff5753f29e3f562c74`，`812` active / `176` artifacts）；`node --check app/agent_v6/app.js`、`--verify-only`（`"drift": []`）及联合 pytest **`349 passed in 84.66s`**。

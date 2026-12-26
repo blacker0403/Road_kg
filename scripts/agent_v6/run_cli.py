@@ -110,7 +110,7 @@ def main(argv=None):
     parser.add_argument("--flags-json", help="会话特性 JSON 对象或文件路径")
     parser.add_argument("--langsmith", action="store_true", help="仅在线模式按环境配置发送脱敏追踪")
     parser.add_argument("--surge", action="store_true", help="明确允许本地 Surge 固定解析")
-    parser.add_argument("--max-calls", type=int, default=12, help="独立内网账本总额度")
+    parser.add_argument("--max-calls", type=int, default=12, help="独立内网账本总额度（0 表示不限次数）")
     parser.add_argument("--replay-file", type=Path)
     parser.add_argument("--trace-file", "--export-trace", type=Path, help="在仓库外新建本地 JSON 记录")
     governance = parser.add_mutually_exclusive_group()
@@ -220,9 +220,12 @@ def main(argv=None):
         path = state_path(args.trace_file.parent, args.trace_file.name)
         if path.exists():
             parser.error("导出文件已存在，请选择新文件")
+    if args.max_calls < 0:
+        parser.error("内网调用额度不能为负数。")
     flags = FeatureFlags.parse(args.flags_json, langsmith=args.langsmith)
+    max_calls = None if args.max_calls == 0 else args.max_calls
     transport = (OfflineMockTransport(flags=flags) if args.mode == "offline" else
-                 IntranetQwenTransport(args.state_dir, session_id=session_id, max_calls=args.max_calls,
+                 IntranetQwenTransport(args.state_dir, session_id=session_id, max_calls=max_calls,
                                        surge=args.surge, flags=flags))
     runtime = AgentV6Runtime(adapter, args.state_dir, transport, session_id=session_id, flags=flags,
                              stack_profile=args.stack_profile)
