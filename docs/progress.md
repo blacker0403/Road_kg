@@ -3412,3 +3412,11 @@ git diff --check
 - **内网 Qwen `--vision` 复测**：通过 `Endpoint.load(surge=True)` 探测 `GET /v1/models` 返回 HTTP 200（模型 `qwen4-35b-a3b`、`status=unloaded`、`input_modalities=["text"]`）；`summarize_image` 干净降级并返回 `endpoint_vision_disabled`，保留本地 OCR 与元数据及刷新接口。
 - **浏览器端验收（临时 `http://127.0.0.1:18788/` 离线实例）**：默认项目展示为“高速公路养护项目”（无“只读论文基线”/“内置示范”/“经典基线”锁标），`JTG/T 5310-2026 · 6/7 类` 覆盖与 866 项冲突提示正常，七类附表与资料弹窗（含“当前仅在本机处理图片”提示）正常，离线问答及右侧“规范与资料”/“审校轨迹”面板正常，`0` 控制台错误、`24/24` 请求 HTTP 200。（次要观察：规范原文摘要中少量 `<sub>` 标签按纯文本显示，属源 Markdown 文本保留，不影响功能与锚点核验。）
 - **链式封存**：新增 [mainline_agent_v6_5_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_5_sha256.json)（链式继承 `mainline_agent_benchmark_v3_sha256.json` `2bc09116...`，`active=808`、`artifacts=176` 含 4 份 `v4_3` 知识产物，SHA-256 `fc1729ab331f7d2d3304e198302d4f02432a81a3f9ac81fdb81338e57a3887f4`），同步更新 [manifests.py](../src/pavement_knowledge/core/manifests.py) 并新增 [test_v6_5_release.py](../tests/agent_v6/test_v6_5_release.py)。
+
+<a id="agent-v65-ui-polish"></a>
+## 2026-12-27 · Agent V6.5 工作台养护工程师视角 UI 精简与链式封存
+
+[UI 链式锁](../configs/thesis_evaluation_v3/mainline_agent_v6_ui_polish_sha256.json) · [测试](../tests/agent_v6/test_ui_engineer_view.py) · [index.html](../app/agent_v6/index.html) · [app.js](../app/agent_v6/app.js) · [styles.css](../app/agent_v6/styles.css)
+
+- **交互精简（面向养护工程师）**：① `项目概况` 移除后端 `数据版本` 哈希及参数哈希 pill，改为 `数据状态`（`已叠加更新` / `已就绪`）与 `项目参数`（`自定义参数` / `默认参数`）；② `新建会话` 默认选中 `research_v4`（历史已保存会话继续忠实展示其 `stack_profile`）；③ 将 `版本组合` 与 `研究快照` 折叠进默认收起的「科研对照与高级选项」(`<details id="research-advanced">`)；④ `#sidebar select` 补齐 `-webkit-appearance: none` 修复 WebKit 双下拉箭头。
+- **链式封存与校验**：严格继承未改的 [mainline_agent_v6_5_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_5_sha256.json)（`fc1729ab...`，`808` active / `176` artifacts），新增 `mainline_agent_v6_ui_polish_sha256.json`（`7e2f9107fa473b99f076ae48bdf8ad82c657f33105699397e9d6129e35136f01`，`810` active / `176` artifacts）；`node --check app/agent_v6/app.js`、`--verify-only`（`"drift": []`）及联合回归 pytest（`test_ui_engineer_view.py`、`test_server_v6.py`、`test_v6_5_release.py`、`test_v6_release.py`、`test_a64_release.py`、`test_a64_stack_unification.py`、`test_ab_release.py`、`test_d4_release.py`、`test_release_integrity.py`）**`324 passed in 79.49s`**。

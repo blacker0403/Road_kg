@@ -178,15 +178,13 @@ function showProject() {
     ["检测年份", years.length > 1 ? `${years[0]}–${years.at(-1)}` : years[0]],
     ["路线数", project.route_ids?.length],
     ["路段单元", project.unit_count?.toLocaleString("zh-CN")],
-    ["数据版本", project.data_version?.slice(0, 8), project.data_version],
-    ["项目参数", project.parameter_version?.slice(0, 8) || "默认参数", project.parameter_version],
+    ["数据状态", project.has_overlay ? "已叠加更新" : "已就绪"],
+    ["项目参数", project.parameter_version ? "自定义参数" : "默认参数"],
   ];
   const list = make("dl");
-  for (const [label, value, version] of stats) {
+  for (const [label, value] of stats) {
     const metric = make("div");
-    const detail = make("dd", value ?? "待核", version ? "version-pill" : "");
-    if (version) detail.title = version;
-    metric.append(make("dt", label), detail);
+    metric.append(make("dt", label), make("dd", value ?? "待核"));
     list.append(metric);
   }
   $("#project-stats").replaceChildren(make("strong", "项目概况"), list);
@@ -236,7 +234,7 @@ function sessionOptions() {
   select.value = state.sessionId || "";
 }
 
-function showStack(profile = "legacy") {
+function showStack(profile = "research_v4") {
   $("#stack-profile").value = profile;
   $("#research-summary").hidden = profile !== "research_v4";
 }
@@ -256,7 +254,7 @@ async function loadSessions({ fresh = false } = {}) {
   sessionOptions();
   if (state.sessionId) await loadSnapshot();
   else {
-    showStack(state.health.stack_profile);
+    showStack("research_v4");
     clearConversation();
   }
 }
@@ -295,7 +293,7 @@ function applySnapshot(snapshot, { preserve = false, polling = false } = {}) {
   setBusy(state.busy);
   if (!state.chatInFlight) showRunningDelegations(snapshot.subagents);
   $("#mode-select").value = state.snapshot.session.mode;
-  showStack(state.snapshot.session.stack_profile);
+  showStack(state.snapshot.session.stack_profile || "legacy");
   updateStatus();
   if (!chosen) {
     renderFeed();

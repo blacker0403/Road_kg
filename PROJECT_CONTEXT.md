@@ -1,8 +1,15 @@
 # 项目接续
 
+## 当前状态速览（2026-12-27 · Agent V6.5 养护工程师视角 UI 精简）
+
+| [UI 链式锁](configs/thesis_evaluation_v3/mainline_agent_v6_ui_polish_sha256.json) · [验收记录](docs/progress.md#agent-v65-ui-polish) | 主线封存 |
+|---|---|
+| 链式封存 | V6.5（`fc1729ab...`，`9c00403`，808 项）→ UI 精简（`7e2f9107fa473b99f076ae48bdf8ad82c657f33105699397e9d6129e35136f01`，**810 项 / 176 产物**） |
+| 改动与校验 | 隐藏原始 `数据版本`/参数哈希、统一 `数据状态`、`新建会话` 默认 `research_v4`、折叠 `版本组合`/`研究快照` 至「科研对照与高级选项」、修复 WebKit 双箭头 · `324 passed in 79.49s` · `--verify-only` `drift=[]` |
+
 ## 当前状态速览（2026-12-26 · Agent V6.5 通用养护决策知识层与工作台封存）
 
-| [V6.5 链式锁](configs/thesis_evaluation_v3/mainline_agent_v6_5_sha256.json) · [验收记录](docs/progress.md#agent-v65-release) | 主线封存（待推送） |
+| [V6.5 链式锁](configs/thesis_evaluation_v3/mainline_agent_v6_5_sha256.json) · [验收记录](docs/progress.md#agent-v65-release) | 主线封存（已推送 `9c00403`） |
 |---|---|
 | 链式封存 | `agent_benchmark` v3（`2bc09116...`，792 项 / 172 产物）→ V6.5（`fc1729ab331f7d2d3304e198302d4f02432a81a3f9ac81fdb81338e57a3887f4`，**808 项 / 176 产物**，冻结层与 DuckDB 零修改） |
 | 核心升级 | ① 规范 `v4_3` 批量签核 275 条（`3,091` 逐字核验、`207` 隔离、`240` 待审边未启用）+ 在线 `EmbeddedKnowledgeGraph` / PCST；② JTG/T 5310-2026 七类表 + 冲突账本 + 项目本地案例（排除 H1 隔离与计划/未实施记录）；③ 父子分块 + 项目隔离只读 `sqlite-vec`/FTS5（作用域内词法统计）+ 内网视觉摘要适配器；④ 消除内置/地区二元划分，统一 8788 工作台与首次写入 Parquet 副本 |

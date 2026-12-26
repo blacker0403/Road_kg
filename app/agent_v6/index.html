@@ -66,16 +66,19 @@
       <section class="sidebar-card">
         <label for="session-select"><svg><use href="#icon-chat"/></svg>会话记录</label>
         <select id="session-select" aria-label="会话记录"></select>
-        <div class="sidebar-head">
-          <label for="stack-profile"><svg><use href="#icon-stack"/></svg>版本组合</label>
-          <button id="research-summary" class="text-button" hidden>研究快照</button>
-        </div>
-        <select id="stack-profile" aria-describedby="stack-help">
-          <option value="legacy" title="原名「经典基线 V3」。新会话使用 v4.3 规范语料。">标准工作台</option>
-          <option value="research_v4">研究组合 V4</option>
-        </select>
-        <small id="stack-help" class="muted">切换版本会新建会话</small>
         <button id="new-session" class="wide-button primary"><svg><use href="#icon-plus"/></svg>新建会话</button>
+        <details id="research-advanced" class="sidebar-advanced">
+          <summary>科研对照与高级选项</summary>
+          <div class="sidebar-head">
+            <label for="stack-profile"><svg><use href="#icon-stack"/></svg>版本组合</label>
+            <button id="research-summary" class="text-button" hidden>研究快照</button>
+          </div>
+          <select id="stack-profile" aria-describedby="stack-help">
+            <option value="legacy" title="原名「经典基线 V3」。新会话使用 v4.3 规范语料。">标准工作台</option>
+            <option value="research_v4" selected>研究组合 V4</option>
+          </select>
+          <small id="stack-help" class="muted">切换版本会新建会话</small>
+        </details>
       </section>
       <section class="sidebar-card sidebar-stats-card">
         <div id="project-stats"></div>
