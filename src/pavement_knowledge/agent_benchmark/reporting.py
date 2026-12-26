@@ -10,7 +10,7 @@ import secrets
 
 from .registry import ROOT
 from .schemas import BenchmarkRunReport
-from .statistics import cost_accuracy, paired_comparisons, repeat_metrics
+from .statistics import PAIRED_SUITES, cost_accuracy, paired_comparisons, repeat_metrics
 from .verifiers import FORECAST_MODELS, _PII
 
 
@@ -29,7 +29,7 @@ def build_report(command, seed, records, metadata):
     overview = []
     for (suite, track, arm, mode, grade), rows in sorted(groups.items()):
         stats = cost_accuracy(rows)
-        if mode == "live_qwen_paired_pilot":
+        if mode in ("live_qwen_paired_pilot", "live_qwen_dev_regression"):
             by_task = defaultdict(list)
             for r in rows:
                 by_task[r.task_id].append(r)
@@ -45,7 +45,7 @@ def build_report(command, seed, records, metadata):
             stats.update(repeat_metrics([json.loads(r.trace[0]["trials"]) for r in rows], live=False))
         overview.append(dict(suite=suite, track=track, arm=arm, execution_mode=mode,
                              evidence_grade=grade, **stats))
-    paired = [dict(suite="tier1_paired_pilot", **row) for row in paired_comparisons(records, seed)]
+    paired = paired_comparisons(records, seed)
     paired.extend(dict(suite="tier3_v6_4_mech", track="snapshot", **row)
                   for row in metadata.get("tier3_v6_4_mech", {}).get("paired", []))
     return BenchmarkRunReport(command=command, seed=seed, records=records, overview=overview,
@@ -63,14 +63,18 @@ def _csv(path, rows, fields):
 
 
 _MODEL_NAMES = {model for arm in FORECAST_MODELS.values() for model in arm.values()}
-_MODEL_NAMES.update({"modified_s", "mechanistic_multi_index_v3_3", "IPCW", "修正S", "修正 S"})
+_MODEL_NAMES.update({"regional_stratified", "regional_markov", "regional_persistence", "appendix_c_exponential",
+                     "same_site_mean_annual_loss", "modified_s", "mechanistic_multi_index_v3_3", "IPCW", "修正S", "修正 S"})
 _MODEL_TOKEN = re.compile("|".join(re.escape(s) for s in sorted(_MODEL_NAMES, key=len, reverse=True)), re.I)
+_LEGACY_CURVE = re.compile(r"(?<![A-Za-z0-9])(?:markov|exponential|piecewise)(?![A-Za-z0-9])", re.I)
 
 
-def _blind(text):
-    text = _MODEL_TOKEN.sub("[隐去]", text)
+def _blind(text, models=()):
+    for model in models:
+        text = re.sub(re.escape(model), "[隐去]", text, flags=re.I)
+    text = _LEGACY_CURVE.sub("[隐去]", _MODEL_TOKEN.sub("[隐去]", text))
     text = _PII.sub("[隐去]", re.sub(r"SYNTH[-_]PRIVATE[\w-]*", "[隐去]", text, flags=re.I))
-    return re.sub(r"(?<![A-Za-z0-9])(?:legacy|research_v4|agent_v5_regional_library|v[346](?:[._]\d+)*(?:_regional)?|"
+    return re.sub(r"(?<![A-Za-z0-9])(?:legacy|research_v4|qwen[a-z0-9_.-]*|agent_v5_regional_library|v[346](?:[._]\d+)*(?:_regional)?|"
                   r"(?:art|wb|p|hitl)_[\da-f]{8,})(?![A-Za-z0-9])", "[隐去]", text, flags=re.I)
 
 
@@ -103,11 +107,11 @@ def blind_pack(root, records):
     key = keys / "mapping.json"
     pairs = defaultdict(dict)
     for r in records:
-        if r.suite == "tier1_paired_pilot" and r.telemetry.evaluated:
-            pairs[r.task_id, r.run][r.arm_id] = r
+        if r.suite in PAIRED_SUITES and r.telemetry.evaluated:
+            pairs[r.suite, r.task_id, r.run][r.arm_id] = r
     mapping = {}
     output, lines = [], ["# 匿名配对复核", ""]
-    for (task, run), pair in sorted(pairs.items()):
+    for (suite, task, run), pair in sorted(pairs.items()):
         if set(pair) != {"legacy", "research_v4"}:
             continue
         if task not in mapping:
@@ -115,9 +119,10 @@ def blind_pack(root, records):
             secrets.SystemRandom().shuffle(arms)
             mapping[task] = dict(zip(("Arm_X", "Arm_Y"), arms, strict=True))
         sides = {label: pair[arm] for label, arm in mapping[task].items()}
+        models = {m for r in pair.values() for m in (r.telemetry.model or "").split(",") if m}
         questions = "\n".join(f"{n}. {turn['user_text']}" for n, turn in enumerate(sides["Arm_X"].trace, 1))
-        output.append(dict(task_id=task, run=run, questions=_blind(questions),
-            **{label: _blind("\n".join(f"{n}. {turn['answer']}" for n, turn in enumerate(r.trace, 1)))
+        output.append(dict(suite=suite, task_id=task, run=run, questions=_blind(questions, models),
+            **{label: _blind("\n".join(f"{n}. {turn['answer']}" for n, turn in enumerate(r.trace, 1)), models)
                for label, r in sides.items()}, preference="", engineering="", redlines="", notes=""))
         row = output[-1]
         lines.extend([f"## {task} · {run}", "", row["questions"], "", "### Arm_X", "", row["Arm_X"],

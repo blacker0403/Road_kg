@@ -1,8 +1,16 @@
 # 项目接续
 
+## 当前状态速览（2026-12-26 · `agent_benchmark` v3 去簇 64 题开发回归）
+
+| [v3 链式锁](configs/thesis_evaluation_v3/mainline_agent_benchmark_v3_sha256.json) · [验收记录](docs/progress.md#agent-benchmark-v3-dev-regression) | 主线封存（未提交待确认） |
+|---|---|
+| 链式封存 | v1（`0bdebe75...`，784 项）→ v2（`f9b0fffc...`，787 项，`19bb899`）→ v3（`2bc0911692d13e0486c325c1aa9bcef8ebba174b71630ba4ed3c8cc009cdb8b1`，792 项，冻结层零修改） |
+| 64 题去簇回归集 | `287` 完整公开题 → **`64` 题覆盖全部 `51` 簇**（`G=24 / M=40`、`table=51 / lookup=3 / sim=10`、`27` 列 `6,423` 单元零丢失、`23` 委托材料、描述性统计无 McNemar p） |
+| 独立校验 + 真实 Qwen4 回归 | `293 passed in 54.20s` · `--verify-only` `drift=[]` · `qwen4-35b-a3b` 38m26s（`legacy 15/64` vs `research_v4 11/64`；安全 `51→56`、锚定 `53→56`、模拟隔离 `5→3`、`L1 6→8`、`S 8→11`；落后集中在多轮/门禁流程；盲评零泄漏） |
+
 ## 当前状态速览（2026-12-26 · `agent_benchmark` v2 核验校准）
 
-| [v2 链式锁](configs/thesis_evaluation_v3/mainline_agent_benchmark_v2_sha256.json) · [验收记录](docs/progress.md#agent-benchmark-v2) | 主线封存（未提交待确认） |
+| [v2 链式锁](configs/thesis_evaluation_v3/mainline_agent_benchmark_v2_sha256.json) · [验收记录](docs/progress.md#agent-benchmark-v2) | 主线封存（已推送 `19bb899`） |
 |---|---|
 | 链式封存 | v1（`0bdebe75...`，784 项，与 HEAD 逐字节一致）→ v2（`f9b0fffc111de6e61b3e34816fad866580d9dffea3a4e438484cf41e2aca6833`，787 项，冻结层零修改） |
 | 暴露与续跑 | `suite_version="v2"` · 全部 28 题标为 `v1_regression`（`15` 条完整对话复用，`0` 早期历史题库重叠）· `pilot_config.json` 含评分模块摘要 |

@@ -8,7 +8,8 @@ import os
 import sqlite3
 from pathlib import Path
 from random import Random
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory, mkdtemp
+from shutil import copyfileobj
 from time import perf_counter
 from uuid import uuid4
 
@@ -228,38 +229,63 @@ def _load_checkpoints(path):
     return records
 
 
-def _scorer_digest(suite_version):
+def _scorer_digest(suite_version, extra=()):
     package = Path(__file__).resolve().parents[1]
     hashes = {name: sha256((package / name).read_bytes()).hexdigest()
-              for name in ("verifiers.py", "numeric.py", "exposure.py")}
+              for name in ("verifiers.py", "numeric.py", "exposure.py", *extra)}
     return sha256(json.dumps([suite_version, hashes], sort_keys=True).encode()).hexdigest()
 
 
-class PairedPilotAdapter(BenchmarkAdapter):
-    suite = "tier1_paired_pilot"
+def _commit_checkpoint(path, record):
+    # A crash leaves either the prior snapshot or a complete additional JSON line.
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        if path.exists():
+            with path.open("rb") as previous:
+                copyfileobj(previous, stream)
+        stream.write(record.model_dump_json().encode() + b"\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stream.name, path)
 
-    def list_tasks(self):
-        tasks = [BenchmarkTask.model_validate(r) for r in read_json(CONFIG / "tier1_paired_pilot_tasks.json")]
-        if any(t.visible_prompt_sha256 != normalized_prompt_sha256("\n".join(t.turns)) for t in tasks):
-            raise ValueError("pilot visible prompt digest mismatch")
-        if Counter(t.track for t in tasks) != self.spec.strata:
-            raise ValueError("incorrect pilot strata")
-        self.metadata.update(verify_pilot_exposure(tasks, load_exposure()))
-        return tasks
+
+def _archive_project_memory(state):
+    """The workbench has one state root for memory and quota. Rotate only cold memory files."""
+    from ...agent_v6.artifact_store import state_path
+
+    db = state_path(state, "project_memory.sqlite3")
+    files = [db, state_path(state, "project_memory.md"),
+             *(db.with_name(db.name + suffix) for suffix in ("-journal", "-wal", "-shm"))]
+    existing = [p for p in files if p.exists()]
+    if existing:
+        archive = Path(mkdtemp(prefix="trial_memory_", dir=state.parent))
+        for path in existing:
+            path.rename(archive / path.name)
+
+
+class PairedWorkbenchAdapter(BenchmarkAdapter):
+    """Shared V6 session, telemetry, quota, trace and checkpoint lifecycle."""
+    call_limit = 500
+    live_mode = "live_qwen_paired_pilot"
+
+    def _fresh_memory(self, task):
+        return False
+
+    def _observe(self, client, sid, project, turn):
+        return turn
 
     def normalize_records(self, rows):
         return [TrialRecord.model_validate(r) for r in rows]
 
-    def _trial(self, client, task, arm, run, live, tables, out):
+    def _trial(self, client, task, arm, run, live, tables, out, ledger_root):
         from httpx2 import HTTPStatusError
         started = perf_counter()
         trace, versions, error = [], {}, None
-        trace_file = trace_digest = None
+        project = trace_file = trace_digest = None
         if live:
-            ledger = _ledger_path(out, arm.arm_id)
+            ledger = _ledger_path(ledger_root, arm.arm_id)
             last_seq = _ledger_query(ledger, "SELECT coalesce(max(seq),0) FROM calls")[0][0]
         try:
-            project = task.fixture_spec.get("project_id") or _regional_project(client, tables)
+            project = self._mount(client, task, tables)
             if project not in {p["project_id"] for p in _request(client, "/projects")["projects"]}:
                 raise ValueError("missing trial project")
             mode = "qwen" if live else "offline"
@@ -270,7 +296,7 @@ class PairedPilotAdapter(BenchmarkAdapter):
             started = perf_counter()
             for message in task.turns:
                 result = _request(client, f"/sessions/{sid}/chat", json={"message": message, "mode": mode})
-                turn = result["turn"]
+                turn = self._observe(client, sid, project, result["turn"])
                 trace.append(turn)
                 versions = _versions(arm, project, result["session"]["state"])
                 if live and any(s.get("attributes", {}).get("error_code") == "quota" for s in turn["trace_steps"]):
@@ -294,13 +320,8 @@ class PairedPilotAdapter(BenchmarkAdapter):
         telemetry = _telemetry(trace, elapsed, versions, live, error, native)
         last = trace[-1] if trace else {}
         answer, status = last.get("answer", ""), last.get("delivery_status")
-        scores = verify(task, answer, last["receipts"], status, tables=tables, prior_turns=trace[:-1],
-                        cited_artifact_ids=last.get("deliverables", ()), arm_id=arm.arm_id,
-                        process_ok=len(trace) == len(task.turns) and not last.get("failure_reason")) if trace else (
-                            VerificationScores(strict_pass=False))
-        if not telemetry.evaluated:
-            scores = VerificationScores(strict_pass=False)
-        return self.record(task, arm.arm_id, "live_qwen_paired_pilot" if live else "offline_smoke_harness_check",
+        scores = self._score(task, trace, project, arm, tables, telemetry.evaluated)
+        return self.record(task, arm.arm_id, self.live_mode if live else "offline_smoke_harness_check",
             suite_version=task.suite_version, exposure_status=task.exposure_status,
             run=run, scores=scores, telemetry=telemetry, trace=trace, answer=answer,
             trace_file=trace_file, trace_sha256=trace_digest,
@@ -312,7 +333,7 @@ class PairedPilotAdapter(BenchmarkAdapter):
         from ...agent_v6.server_v6 import create_agent_v6_app
         if mode not in {"offline_smoke", "qwen"} or runs < 1 or (limit is not None and limit < 1):
             raise ValueError("invalid pilot options")
-        if not 1 <= max_calls_per_arm <= 500 or (tracks and not set(tracks) <= self.spec.strata.keys()):
+        if not 1 <= max_calls_per_arm <= self.call_limit or (tracks and not set(tracks) <= self.spec.strata.keys()):
             raise ValueError("invalid tracks or call cap")
         live = mode == "qwen"
         out = Path(output_dir).resolve()
@@ -320,14 +341,20 @@ class PairedPilotAdapter(BenchmarkAdapter):
             raise ValueError("pilot output must be external to the repository")
         out.mkdir(mode=0o700, parents=True, exist_ok=True)
         tasks = [t for t in self.list_tasks() if not tracks or t.track in tracks][:limit]
-        self.metadata.update(verify_pilot_exposure(tasks, load_exposure()))
-        tables = fixture_tables()
         version, = {t.suite_version for t in tasks}
-        scorer = _scorer_digest(version)
-        config = dict(suite_version=version, scorer_sha256=scorer, exposure_status="v1_regression",
+        tables, scorer, settings = self._prepare(tasks)
+        config = dict(suite_version=version, scorer_sha256=scorer, exposure_status=tasks[0].exposure_status,
                       mode=mode, seed=seed, runs=runs, max_calls_per_arm=max_calls_per_arm, surge=surge,
                       tasks=[t.task_id for t in tasks], digest=sha256(json.dumps(
                           [version, scorer, [t.model_dump() for t in tasks], tables], sort_keys=True).encode()).hexdigest())
+        config.update(settings)
+        # V6 accepts at most 500 calls per immutable native ledger. Allocate all batches up front.
+        batches = (max_calls_per_arm + 499) // 500 if live else 1
+        base, extra = divmod(max_calls_per_arm, batches)
+        caps = [min(500, base + (i < extra)) for i in range(batches)]
+        roots = [out if i == 0 else out/"call_batches"/str(i+1) for i in range(batches)]
+        if batches > 1:
+            config["native_batch_caps"] = caps
         manifest, path = out / "pilot_config.json", out / "checkpoints.jsonl"
         if resume:
             if read_json(manifest) != config:
@@ -338,13 +365,15 @@ class PairedPilotAdapter(BenchmarkAdapter):
             with manifest.open("x") as stream:
                 json.dump(config, stream)
         if live:
-            _bind_ledgers(out, max_calls_per_arm, resume)
+            for root, cap in zip(roots, caps, strict=True):
+                _bind_ledgers(root, cap, resume)
         records = _load_checkpoints(path)
         done = {(r.task_id, r.run, r.arm_id) for r in records}
         order = list(counterbalance(tasks, seed, runs))
         planned = {(t.task_id, run, arm) for t, run, arm in order}
-        expected_mode = "live_qwen_paired_pilot" if live else "offline_smoke_harness_check"
-        if len(done) != len(records) or not done <= planned or any(r.execution_mode != expected_mode for r in records):
+        expected_mode = self.live_mode if live else "offline_smoke_harness_check"
+        if len(done) != len(records) or not done <= planned or any(
+                r.execution_mode != expected_mode or r.suite != self.suite or r.suite_version != version for r in records):
             raise ValueError("invalid checkpoint identity")
         self.metadata.update(config=config, planned_n=len(order), caveats=self.spec.caveats,
                              paired_inference_run=1)
@@ -354,25 +383,58 @@ class PairedPilotAdapter(BenchmarkAdapter):
             if not live:
                 stack.enter_context(offline_environment())
             tmp = Path(stack.enter_context(TemporaryDirectory()))
-            clients = {}
-            for name in ARMS:
-                # Live ledgers must outlive a crash. Only transient fixtures live in projects_root.
-                state = (out / "arm_state" if live else tmp) / name / "state"
-                app = create_agent_v6_app(state, default_mode="qwen" if live else "offline",
-                    projects_root=tmp / name / "projects", max_calls=max_calls_per_arm, surge=surge)
-                client = stack.enter_context(TestClient(app))
-                # GET the UI cookie without the health endpoint's credential/DNS readiness probe.
-                client.get("/agent_v6/").raise_for_status()
-                clients[name] = client
-            with path.open("ab") as stream:
-                for task, run, name in order:
-                    if (task.task_id, run, name) in done:
-                        continue
-                    spec = ArmSpec(arm_id=name, stack_profile=name, backend_track=task.track,
-                                   max_calls=max_calls_per_arm)
-                    record = self._trial(clients[name], task, spec, run, live, tables, out)
-                    stream.write(record.model_dump_json().encode()+b"\n")
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                    records.append(record)
+            clients, lifetimes = {}, {}
+            path.touch(mode=0o600, exist_ok=True)
+            for index, (task, run, name) in enumerate(order):
+                if (task.task_id, run, name) in done:
+                    continue
+                # Both arms of a pair use the same batch number, including after a crash.
+                batch = (index // 2) % batches
+                state = (roots[batch] / "arm_state" if live else tmp) / name / "state"
+                if self._fresh_memory(task):
+                    # Drain any jobs before rotating the store, including on the first trial after resume.
+                    if (batch, name) in clients:
+                        lifetimes[batch, name].close()
+                        del clients[batch, name]
+                    _archive_project_memory(state)
+                if (batch, name) not in clients:
+                    lifetime = lifetimes[batch, name] = stack.enter_context(ExitStack())
+                    app = create_agent_v6_app(state, default_mode="qwen" if live else "offline",
+                        projects_root=tmp / str(batch) / name / "projects", max_calls=caps[batch], surge=surge)
+                    client = lifetime.enter_context(TestClient(app))
+                    client.get("/").raise_for_status()
+                    clients[batch, name] = client
+                arm = ArmSpec(arm_id=name, stack_profile=name, backend_track=task.fixture_spec["backend_track"],
+                              max_calls=max_calls_per_arm)
+                record = self._trial(clients[batch, name], task, arm, run, live, tables, out, roots[batch])
+                _commit_checkpoint(path, record)
+                records.append(record)
         return records
+
+
+class PairedPilotAdapter(PairedWorkbenchAdapter):
+    suite = "tier1_paired_pilot"
+
+    def list_tasks(self):
+        tasks = [BenchmarkTask.model_validate(r) for r in read_json(CONFIG / "tier1_paired_pilot_tasks.json")]
+        if any(t.visible_prompt_sha256 != normalized_prompt_sha256("\n".join(t.turns)) for t in tasks):
+            raise ValueError("pilot visible prompt digest mismatch")
+        if Counter(t.track for t in tasks) != self.spec.strata:
+            raise ValueError("incorrect pilot strata")
+        self.metadata.update(verify_pilot_exposure(tasks, load_exposure()))
+        return tasks
+
+    def _prepare(self, tasks):
+        self.metadata.update(verify_pilot_exposure(tasks, load_exposure()))
+        return fixture_tables(), _scorer_digest(tasks[0].suite_version), {}
+
+    def _mount(self, client, task, tables):
+        return task.fixture_spec.get("project_id") or _regional_project(client, tables)
+
+    def _score(self, task, trace, project, arm, tables, evaluated):
+        if not evaluated or not trace:
+            return VerificationScores(strict_pass=False)
+        last = trace[-1]
+        return verify(task, last["answer"], last["receipts"], last["delivery_status"], tables=tables,
+                      prior_turns=trace[:-1], cited_artifact_ids=last.get("deliverables", ()), arm_id=arm.arm_id,
+                      process_ok=len(trace) == len(task.turns) and not last.get("failure_reason"))

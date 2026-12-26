@@ -12,6 +12,14 @@ A64_SHA256 = "44e4e6f3d42fe934edb196e01a431cef5b7f71d4e8b0103fd4b1a4c1b725cda9"
 AB_LOCK = "configs/thesis_evaluation_v3/mainline_agent_benchmark_sha256.json"
 AB_SHA256 = "0bdebe7566adc7567ba2c07587315955229c2f62271da4df7077c4828cdbb39f"
 AB_V2_LOCK = "configs/thesis_evaluation_v3/mainline_agent_benchmark_v2_sha256.json"
+AB_V2_SHA256 = "f9b0fffc111de6e61b3e34816fad866580d9dffea3a4e438484cf41e2aca6833"
+AB_V3_LOCK = "configs/thesis_evaluation_v3/mainline_agent_benchmark_v3_sha256.json"
+V3_ADDITIONS = {
+    "configs/agent_benchmark/tier1_road_dev_regression_tasks.json",
+    "src/pavement_knowledge/agent_benchmark/dev_regression.py",
+    "src/pavement_knowledge/agent_benchmark/adapters/tier1_road_dev_regression.py",
+    "tests/agent_benchmark/test_ab_dev_regression.py",
+}
 V2_ADDITIONS = {
     "configs/agent_benchmark/live_qwen_pilot_v1_prompts.json",
     "tests/agent_benchmark/test_ab_e1_reachability.py",
@@ -112,6 +120,37 @@ def test_ab_v2_preserves_the_sealed_v1_inventory():
 
 @pytest.mark.parametrize("name", [AB_LOCK, *sorted(V2_ADDITIONS)])
 def test_ab_v2_rejects_parent_or_new_asset_drift(monkeypatch, name):
+    original = manifests.sha256
+    monkeypatch.setattr(manifests, "sha256", lambda path: "changed" if path == ROOT / name else original(path))
+    with pytest.raises(RuntimeError, match=Path(name).name):
+        manifests.verify_mainline(ROOT)
+
+
+def test_ab_v3_chains_only_benchmark_assets_over_v2():
+    previous = json.loads((ROOT / AB_V2_LOCK).read_bytes())
+    current = json.loads((ROOT / AB_V3_LOCK).read_bytes())
+    before, after = previous["active"], current["active"]
+    assert len(before) == 787
+    assert manifests.sha256(ROOT / AB_V2_LOCK) == AB_V2_SHA256 == after[AB_V2_LOCK]
+    assert before.keys() <= after.keys()
+    assert {k: v for k, v in previous.items() if k != "active"} == {
+        k: v for k, v in current.items() if k != "active"
+    }
+    assert not {AB_V3_LOCK, "src/pavement_knowledge/core/manifests.py"} & after.keys()
+    assert after.keys() - before.keys() == V3_ADDITIONS | {AB_V2_LOCK}
+    changed = {name for name, pin in before.items() if after[name] != pin}
+    assert changed <= RELEASE_ASSETS | V2_ADDITIONS
+    assert all(name.startswith(AB_ROOTS) for name in changed | V3_ADDITIONS)
+    if manifests.LOCK == AB_V3_LOCK:
+        assert manifests.mainline_lock(ROOT) == current
+        assets = {str(p.relative_to(ROOT)) for folder in AB_ROOTS for p in (ROOT / folder).rglob("*")
+                  if p.is_file() and "__pycache__" not in p.parts and p.name != ".DS_Store"}
+        assert assets == RELEASE_ASSETS | V2_ADDITIONS | V3_ADDITIONS
+        assert all(manifests.sha256(ROOT / path) == after[path] for path in assets)
+
+
+@pytest.mark.parametrize("name", [AB_V2_LOCK, *sorted(V3_ADDITIONS)])
+def test_ab_v3_rejects_parent_or_new_asset_drift(monkeypatch, name):
     original = manifests.sha256
     monkeypatch.setattr(manifests, "sha256", lambda path: "changed" if path == ROOT / name else original(path))
     with pytest.raises(RuntimeError, match=Path(name).name):

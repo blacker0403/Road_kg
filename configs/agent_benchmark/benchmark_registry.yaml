@@ -11,6 +11,13 @@ tier1_paired_pilot:
   strata: {E1_builtin_road: 16, E2_regional_workspace: 12}
   modes: {offline_smoke_harness_check: offline_smoke_harness_check, live_qwen_paired_pilot: paired_live_pilot}
   caveats: [pilot_only, live_v1_pilot_exposed, regional_workspace_fallback, reference_cost_only, advisory_only]
+tier1_road_dev_regression:
+  tier: 1
+  task_count: 64
+  adapter: tier1_road_dev_regression.RoadDevRegressionAdapter
+  strata: {G: 24, M: 40}
+  modes: {offline_smoke_harness_check: offline_smoke_harness_check, live_qwen_dev_regression: dev_regression}
+  caveats: [dev_regression_only, historically_exposed, hard_gates_only, engineering_correctness_unmeasured, false_completion_unmeasured, simulation_no_builtin_data]
 tier2_v6_native:
   tier: 2
   task_count: 112

@@ -1,0 +1,1881 @@
+[
+  {
+    "task_id": "DEV-M002",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D01",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C8DDC9B8B384BFC3",
+    "turns": [
+      "附件是S525呼伦贝尔市上行方向2024年的5段路面技术状况记录，里面有些单元格留空或标了短横线。请逐条列出每个空白项所在的行（路线加桩号段）与列名，只识别缺失位置，不做原因推测，交付一份能直接对表核查的清单。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M002",
+    "input_sha": "f0a54cc5a64734efb67c46d4b3dba4c5f080075f5e6a7bbc649178496e14ddb8",
+    "visible_prompt_sha256": "badcec95e0e0bf3b313a45e3116af6fae6996daf7a6222ce06f3c22be3eeb26a",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/003.json",
+    "source_sha256": "8bd413f88ada7227d0e30f43ab98fd4a08e2fe34fa0a4e4ba2b687e8126b2516",
+    "rows_count": 5,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M059",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D04",
+    "level": "L2",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "CC00F8EEA7D309D9",
+    "turns": [
+      "我负责内蒙古干线公路养护规划。附件是S305通辽市段K100+000至K106+000共6个千米段2021年全幅检测数据，PQI均在94.18至94.66之间，PCI在92.84至93.90之间，RQI在95.43至96.20之间，原表等级均为优。目的是从中筛出病害衰减规律偏离常规模型、不能套用标准衰减曲线的路段，交付异常路段专项养护方案编制需求清单。目前只有2021年单年数据，后续年份连续检测记录是否到位、能否覆盖全部6段尚未确认，想先基于现有材料给出分析框架和初步筛选思路。（随件已挂载。）",
+      "后续年份检测数据只到位了一部分，6个路段中K105+000至K106+000段（摘6）因沿线村镇施工绕行，2022至2024年未纳入常规检测计划，预计2025年才能补测，其余5段已具备2022至2024年连续数据。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M059",
+    "input_sha": "cd599334006195a810bdd6ff096f807664135861ea0ed877d11e0bc518d90c6c",
+    "visible_prompt_sha256": "5c805776026229d8331c9958413716dc883f85f2bd04864d04a6e232a955e6cb",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/008.json",
+    "source_sha256": "65813a3d965b8ae13e7b9f1adeae3028ba9d9324f8c53e4fe64bec0e6b7b18aa",
+    "rows_count": 6,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G098",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D05",
+    "level": "L2",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "附件是2024年一段水泥混凝土路段的检测记录和一份新申报养护工程需求书，需要把检测指标与候选工程类型的适用条件逐项匹配，形成比对意见供计划人员判断申报工程类型是否合理。路段为K150+500至K152+200、长度1.7km、单向、PQI 71、PCI 62、RQI 65。候选工程类型有板块更换和加铺两种，目前需求书里两种都列了但还没定最终申报哪一种，检测数据与两种类型的适配性需要分别比对后再给出意见。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G098",
+    "input_sha": "1b07a333076392286ef246a29b2dc37c513c01a223fb73abd3be378314335d97",
+    "visible_prompt_sha256": "983ede4489b1c5a1617d6231210f9c7e0fc1c5deea2f46c76a1e205453752ba0",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/014.json",
+    "source_sha256": "1985511cd7871d54220ff36f29300931ed8a4376485ff306191dddb53bc525d4",
+    "rows_count": 4,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M032",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D02",
+    "level": "L3",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "CDFECA6FD90B8858",
+    "turns": [
+      "我是内蒙古干线公路养护规划这边的，S212今年检测下来，有些路段路面病害和交安设施缺损同时存在。现在要决定是合并一次施工还是分次安排，主要考虑施工对交通的干扰能不能控制住。附件是S212的2025年检测原表，麻烦帮我算一下各方向按检测长度加权的RQI均值和有效长度，再结合病害分布判断合并还是分开做更合适，给我一份决策建议就行。　查表范围已独立挂载为当前项目。表中原始桩号和长度以公里提供，导入后为米。随件材料见地区资料。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M032",
+    "input_sha": "e5b418020f8de7366fdc2eee8ac44c4cae5783f33736b120cd06e637877cb83a",
+    "visible_prompt_sha256": "99652e0d8be52aa0926e239904dee894d99c28348eca293ad4083a7038c32977",
+    "kind": "lookup",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/021.json",
+    "source_sha256": "d334c9acfcbb6791686fefb8d76645bfee08a60fa01884b1731f4505577bd6d1",
+    "rows_count": 67,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M140",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D08",
+    "level": "L2",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "CEFC05558D498B2B",
+    "turns": [
+      "附件是S210高路公司下行K153+720至K160+000共六段沥青路面的2022年检测数据，PQI、PCI、RQI都有。我想比较半刚性基层补强和铣刨加铺两种方案在这几段规划期内的等效服务年限。请根据各段PCI和PQI判断适用方案，给出分段对比结论。假设规划期为五年，资金按年度安排，当年未用额度可结转至下一年度。（随件已挂载。）",
+      "附件六段数据中，摘3(PCI=31.93)、摘4(PCI=19.01)、摘5(PCI=26.69)三段PCI低于40，属于重度损坏，应单独归组处理。请按PCI不低于40和低于40两组重新划分适用方案，并更新等效寿命对比结论。其余条件不变，规划期仍为五年，资金可结转。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M140",
+    "input_sha": "b33d91cb7342041f7445d59aaa52d1aa8400e5ff6d6a3e5975c05f14a8ada230",
+    "visible_prompt_sha256": "2092c7310ea047dbb42d7bbc40d0e9fa3d2f20c4e79dbf48fc376d878cb8d22b",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/023.json",
+    "source_sha256": "1658b4308048116cf41989ca9847504ad2a3bcbcb3250ed07ba118a164f000fd",
+    "rows_count": 6,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G182",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D09",
+    "level": "L3",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C027BE18114A1CD5",
+    "turns": [
+      "我是某省公路养护处计划科负责人。手头有一份已编制的2025至2027年中期养护规划，包含五个养护项目：A路段沥青路面大修（原计划2025年3至6月，预算3200万元）、B路段预防性养护（原计划2025年9至11月，预算800万元）、C路段桥梁加固（原计划2026年4至8月，预算1500万元）、D路段护栏更换（原计划2026年9至12月，预算400万元）、E路段标线重划（原计划2027年3至4月，预算200万元）。现在年度预算批复发生变化：2025年度到位资金从4000万元压缩到2800万元，2026年度维持5000万元不变，2027年度维持200万元不变。请根据资金到位节奏变化，对上述五个项目的时间安排和实施顺序进行调整，输出一份滚动实施计划。核心约束：每年各项目预算总额不得超过当年到位资金；同一项目不得跨自然年施工；优先保障交通安全类项目（护栏、标线）不延期超过一个年度。请给出至少两种可行排期方案并比较取舍。　本次使用完全假设的封闭工程情景。所需事实和约束须在委托中给全。不能把情景当作真实工程。",
+      "补充一下，省厅刚通知C路段桥梁加固的设计变更审批延期，预计2026年6月底才能拿到施工图批复，施工窗口期只剩7到8月两个月，原来假设的5个月工期要压缩到2个月，增加的赶工费用按假设取预算上浮25%即375万元。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E1_builtin_road"
+    },
+    "slot": "G182",
+    "input_sha": "a26d090681ca9fa5e027f4b65c17f38baf4ae304ff3a281ba3497c842860222b",
+    "visible_prompt_sha256": "bb7003982e4c6b52d66095003549322ea0c9441aefd3ff0eb4b1173cbef9f501",
+    "kind": "simulation",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/029.json",
+    "source_sha256": "df5cd1bd258f38f415e90e75e190700c1b2795c50688444a129acaf9c00f4aaf",
+    "rows_count": 0,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M180",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D08",
+    "level": "L3",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C8677569F6B89ACE",
+    "turns": [
+      "我在做内蒙古干线公路养护年度计划，S225巴彦淖尔市上行K147+000到K153+000这一段共6个检测单元，路面分项涉及预防性养护和微表处两类，但施工窗口期都集中在同一时段。现在需要比较两种安排：一是把相邻单元的同类型工序合并为一次连续施工，二是按单元分期分批实施。假设合并方案可减少一次 mobilization 费用约8万元、但连续封闭时间增加2天；分期方案每批间隔3天、总工期延长但单次封道短。请基于附件6段检测数据做工序组合优化比选报告，给出推荐方案和理由。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M180",
+    "input_sha": "6c6344a0c40bfd9ce61394773e7d0f9ad229ea658c5ca240d01d1d5d838d12b6",
+    "visible_prompt_sha256": "934bead7fe99f47b40ce00eab4d2325c392c860754b5c53d48f53ee8803ca6b9",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/030.json",
+    "source_sha256": "7237d300522b91c12937a5132e8cd0fadd29a377f7bf5b9ec630bee52dbe1a15",
+    "rows_count": 6,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M137",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D08",
+    "level": "L2",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C12AB463137D36B1",
+    "turns": [
+      "我是内蒙古干线公路养护规划这边的，S47今年计划养护的几条路段路面类型不一样，可选的养护工艺也有交叉。现在需要给经办人建一张分路段的工艺选型约束条件矩阵，把各路段在不同工艺下的约束系统梳理清楚，帮助他在多个可行工艺之间做决策。附件是2024年S47各方向原始检测评定记录，统计要求也一并附上，请据此整理。　查表范围已独立挂载为当前项目。表中原始桩号和长度以公里提供，导入后为米。随件材料见地区资料。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M137",
+    "input_sha": "7a0359ab7bc1832da63bc025122643ef21c3f52bdcd5cc7cd9ab7922d3ed8f77",
+    "visible_prompt_sha256": "2a5cceb91ad93343cd0fccd1f99064cf06dff39d72939faed9cdcbc4023c074c",
+    "kind": "lookup",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/034.json",
+    "source_sha256": "c94ae1faf48a04bfee3674ca3df72c3edde95bc016b055c57bdbd063c9915e55",
+    "rows_count": 47,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-G121",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D06",
+    "level": "L2",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "CE76788226BC6C9D",
+    "turns": [
+      "附件是三段路2018至2023年PCI和RQI年度评定数据，以及大修、预防养护、中修封层三种措施的造价与预期恢复幅度假设。请依据各路段历年指标变化趋势，分别推算三种措施介入后性能恢复幅度与持续年数，形成多方案衰减曲线，交付不同养护方案的性能衰减预测曲线。　本次使用完全假设的封闭工程情景。所需事实和约束须在委托中给全。不能把情景当作真实工程。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E1_builtin_road"
+    },
+    "slot": "G121",
+    "input_sha": "5c6c3e3d970e3449f047015b46666b725bae64b1d885bf1ff655ef45d6528130",
+    "visible_prompt_sha256": "4edfb27e04bbc096e37c4804c485c65f3d99df6291746ebe40895bd46beef2c2",
+    "kind": "simulation",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/040.json",
+    "source_sha256": "f0d0f8c105ba98dd1f4de56985785b337e55cad579ec889bb06afdcc81cbb0a8",
+    "rows_count": 0,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G128",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D06",
+    "level": "L3",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C461950D65B6616B",
+    "turns": [
+      "我负责一条假设的双向四车道高速公路养护决策，路线全长50公里，已委托设定以下封闭假设数据作为唯一事实来源：①抗滑性能以横向力系数SFC表征，通车年SFC₀=60，年自然衰减速率ΔSFC_nat=1.5/年，通车第t年末SFC(t)=60−1.5t；②当SFC<45时触发养护需求；③交通量初始15000辆/日，年增长率5%，第t年累计轴载累积量P(t)=15000×365×[(1.05^t−1)/0.05]；④当SFC<45且年日均交通量>20000辆时，视为重载叠加高风险状态；⑤候选介入年份为第5、8、10、12年，介入措施为微表处（恢复SFC至55，费用200万元/公里，寿命6年，年均维护费5万元/公里）；⑥不介入则每年预防性养护费3万元/公里；⑦社会成本：拥堵延误费=交通量×0.05元/辆·小时，每次介入封闭48小时，单次社会成本=延误费×48×50公里；⑧折现率5%。需要在各介入年份之间做实质取舍，综合全寿命周期成本（10年分析期，折现）和使用服务质量（SFC低于45的累计年数），提出建议。　本次使用完全假设的封闭工程情景。所需事实和约束须在委托中给全。不能把情景当作真实工程。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E1_builtin_road"
+    },
+    "slot": "G128",
+    "input_sha": "7490b4231a91f359b404ff262160bf34db7f4f96217ec37f73b30364d6af785d",
+    "visible_prompt_sha256": "4d2b4bbaa6c1a0e0f278c000e93003b07e656553ceeae29395531b41326ef2c4",
+    "kind": "simulation",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/044.json",
+    "source_sha256": "8e12356fc584b9a73ec6d7cf6a6ed76d1db1ab3437485bc1651279aaa454851b",
+    "rows_count": 0,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G195",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D10",
+    "level": "L3",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "我是公路路面养护岗位经办人。新阳东管理段S14上行A车道K631800至K632300共五个百米的年度计划，拟将摘1路段的专项养护用途变更为日常保养。需判断此变更是否导致其他路段专项资金被挪用或重复计列。请依据附单甲乙丙三个候选方案，以摘1至摘5的PQI等级和长度数据为比选限制，在8000万元经费上限内做方案取舍，交付含冲突路段清单与可选处置方案的分歧分析报告。（随件已挂载。）",
+      "我重新考虑了一下，比起调查工作量的覆盖面积，目前更在意劳力占用的压力。请在保持8000万元上限和甲乙丙三方案不变的前提下，把劳力占用最小化作为主要排序依据重新给出取舍分析，其他约束不变。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G195",
+    "input_sha": "de4f08e6c1e3f0958f3a8c1306b0e86ad412ad71eb85cad5e6d8ca685f7c7378",
+    "visible_prompt_sha256": "56e92d4650fa5c1c5e94a5857e88bd2029fd8e53fb4870d190daec84ac086e62",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/050.json",
+    "source_sha256": "ac121b1db2de9a326aa35e4be3eff86c14dc53b987374023fcd12be603a0f96d",
+    "rows_count": 5,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-G144",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D07",
+    "level": "L3",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "附件是G80广云段2021年三个百米单元的检测数据，都属于水泥路面路基构造物，已纳入中期规划但资金缺口较大。我想请你们帮我做个取舍决策：到底是先修PQI最低的那段，还是先修PCI最差的那段，还是按RQI排。三个项目只能分批安排，资金不够同时干。请结合对路网整体服务水平的贡献度和指标恶化紧急程度，给我一个分期或暂缓的建议表，把每个项目的成本、优先级依据和取舍理由写清楚。（随件已挂载。）",
+      "我刚才想错了，这三个项目路面类型都是水泥，不该套沥青路面的补强厚度假设。请改成按水泥路面常见加铺或板底压浆两种方案各自的单位造价区间来估算资金需求，然后重新做分期排序。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G144",
+    "input_sha": "399bc475fa49e76134276a8288d609805dd0c8a08364c6eb72dc49d257efe757",
+    "visible_prompt_sha256": "54599e989db62d97346842555414d2cfc82e18944fdfcb17372f53bc961f4064",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/051.json",
+    "source_sha256": "e598e626b5ba7ff362a211750d2ac96afde27cfcfe8a157d2a9c16b207edd9b5",
+    "rows_count": 3,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M106",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D06",
+    "level": "L3",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "CF8C80130F5C681F",
+    "turns": [
+      "附件是S521阿拉善盟上行K2+000至K3+000段2024和2025年检测数据，PQI、PCI、RQI三项指标均处于临界区间。我想模拟推迟养护决策1至3年后路况性能的退化轨迹，量化延迟造成的累积性能损失代价。请比较两种可行安排：全段一次性中修（假设单位造价300万元）与分两段各500米分别中修（假设各180万元）。取舍维度包括资金占用、性能恢复幅度和剩余寿命差异。请交付不同延迟情形下的性能损失模拟结果。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M106",
+    "input_sha": "52c3510d89e535d623e116d546b3de4681b18d31caa5aa972b0c117d21be5384",
+    "visible_prompt_sha256": "89a6f5afc119138342b86467091624838e40a4813c1a7e47e7c31733f5df55ab",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/058.json",
+    "source_sha256": "d6da0ac3a2827871905b7d6755fcf6e20577c6487479057fb6fd9660e53c1ed3",
+    "rows_count": 2,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M030",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D02",
+    "level": "L2",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "CF5320E0D1796E00",
+    "turns": [
+      "我手上有一组S505赤峰市上行方向2023年第二车道的检测记录，涉及6个1公里区段的PQI、PCI、RQI三项指标，另外有一份假设的交接检查表，里面列了上道工序质量指标移交标准。麻烦你按这份假设标准逐项比对检测值，把未达标的指标和对应区段挑出来，说明可能影响哪些交接工序，整理成一份风险提示材料。RDI和PBI两列在记录里是空白，这次不纳入比对。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M030",
+    "input_sha": "1ec00e4b68c3e61eb72b33dae8e39da1d76c8ef0bc2bc03b6cd4fc4ae09954ef",
+    "visible_prompt_sha256": "7e4acb0bf6521442c008b72080e31398c644db34a187751fa412702d1f14d042",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/061.json",
+    "source_sha256": "20fa3fa95363b3de48663d8338b15f7239cc430440cbc32b26b6bc4968fbad97",
+    "rows_count": 6,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M152",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D08",
+    "level": "L3",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "CF6D72FAC87BF856",
+    "turns": [
+      "我这边有G59交通集团段上行方向五段连续路面数据，桩号从58000到63000米，每段各1000米，都是沥青路面高速公路。现在要把这几段路面养护单项工程按空间连续性和交通组织共用条件归并成施工标段，然后比较合并施工和分散施工两种方案在规模效益与管理成本上的差异，最终出一份标段归并方案及两种模式的成本对比，供我们做招标策划和财务预算用。（随件已挂载。）",
+      "除附件和该分支外没有新增资料。无法提供的事实保持未知，不虚构工程证据、假设或授权。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M152",
+    "input_sha": "262ff96de05ab5e6d51da6f0f6f0be5b5ce9f99f73d5ed76692e0e6190c8d2e2",
+    "visible_prompt_sha256": "54d4c029a76593ffce0b8b9f27e74c39323e0047aecff0f9ed2850b542403efe",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/063.json",
+    "source_sha256": "777f259cea60c7be66db08bc9138cb39578fa4c26d47ab6eec5cbe35c8ac725b",
+    "rows_count": 5,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M193",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D10",
+    "level": "L3",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C9FF8250672C2849",
+    "turns": [
+      "附件是S315巴彦淖尔市三段沥青路面的检测数据，PQI和PCI都不高。现在要在这三段里安排养护交接，但环保管控期会压缩可施工窗口。工作单给了甲、乙、丙三种安排，各自开工日序、作业天数和班组数不同，能覆盖的摘录行数也不一样。需要比较这几种方案在交件时点、班组占用和覆盖范围上的差异，给出取舍建议单，说明哪种安排能在最迟交件日序内完成、哪些方案覆盖不全或班组超限。（随件已挂载。）",
+      "工作单里丙方案的交件日序算出来是142，超出了最迟交件日序139，这个方案应该判为不合规。请按这个条件重新出建议单，甲和乙的比较结论不用改。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M193",
+    "input_sha": "0fbf7612cf26dcea2784368fecf1034053821184c39d4f5fafc56b941a511b4a",
+    "visible_prompt_sha256": "9f5c9081e5bd13c1592dd2216bde1460bfea7259d92eacccdcc61a8634683f47",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/070.json",
+    "source_sha256": "93b482e035ffda87b657910a3c8fffd4d5c65464cb2d66c8ebb721250e1e443d",
+    "rows_count": 3,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M113",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D07",
+    "level": "L2",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C2F549E466881325",
+    "turns": [
+      "我是内蒙古干线公路养护规划这边的。S302 2025年养护规划里，多条路线的同类路面养护措施安排出现了时段重叠，想请你们依据病害发展趋势和资金可用条件，对重叠路段做优先序调整并说明排序依据。可查阅的年度检测原表限定S302、2025年，按各方向原始评定记录分别处理，空白和短横线不补零。统计要求是逐年列出PQI中位数及有效记录数，说明有效分母，非整数保留两位小数，检测长度按公里列报。交付一份措施时段重叠路段的优先序调整方案。　查表范围已独立挂载为当前项目。表中原始桩号和长度以公里提供，导入后为米。随件材料见地区资料。",
+      "资金可用条件这块，之前说的是按年度资金总额排优先序，现在改成按各路段已分配到的养护资金额度来排，没分到资金的路段排在最后。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M113",
+    "input_sha": "7ab6940dab0f1db5d907ed9127c70203e09c069b45bc7ba03ef832425acc9281",
+    "visible_prompt_sha256": "f73377f4516a9d6a0812e76c474b633ea409da61c0635f66c9b6bd1fd5cb52e9",
+    "kind": "lookup",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/074.json",
+    "source_sha256": "de44e23f0b7e468d04ef9fe337c1af9d26aa23512012a7ef8c950766b9a77d92",
+    "rows_count": 61,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M087",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D05",
+    "level": "L3",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C7573E6510E5A1C3",
+    "turns": [
+      "附件是2022年S102乌兰察布市全幅方向6段二级公路水泥路面检测记录，含PQI、PCI、RQI指标。现在要把每段路面类型与对应养护定额标准逐条核对，标注不一致条目，交给财务规划人员修正后再做资金分配。目前有两种做法可选：方案甲是对全部6条记录逐条做路面类型与定额标准的完整比对，覆盖100%里程共5000米，但比对工作量大、耗时长；方案乙是只挑PCI低于65的3条记录做深度比对，其余3条仅做字段完整性校验，节省约一半工时，但PCI较高的路段可能存在路面类型标注偏差而未被检出。两种方案在覆盖率和工时之间有明显取舍，请承办人评估后给出建议，最终由我定。交付成果为路面类型与养护定额匹配核查表。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M087",
+    "input_sha": "87876fc10753e94092a4e3fa99e67ba7fe91ebf9489c6ba33edd38c7e2327ec5",
+    "visible_prompt_sha256": "ddcdc1ba4102e3bef7b66df4727144c6cc29d05f6aa960dc83067b041a7119d6",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/077.json",
+    "source_sha256": "0bfc58d562124c8b59fba5a115d96acdea598e57d7b70c25ea0a9a4f85b1d320",
+    "rows_count": 6,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-G114",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D06",
+    "level": "L2",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "附件里G0422新博段隧道区段只有上行A车道2020到2023年的检测记录，但岗位工作单要求双向覆盖。请逐段核查方向维度的完整性缺口，界定现有数据在双向覆盖要求下的可用范围，并依据工作单三种情景从摘4基期PCI向后推演4年，比较各情景在假定覆盖率约束下的适用性，交付一份分段完整性缺口说明。（随件已挂载。）",
+      "工作单基期摘录改为摘3，首年参数也相应调整为摘3对应的参数，请重新推演并更新缺口说明中的可用范围结论。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G114",
+    "input_sha": "66a4ba73eca0853148fad6724a5aaab663274e3c73d83f8ddb61ed5f7168d541",
+    "visible_prompt_sha256": "f460139ce1c5a0070892aa724e75ad59004500005aa6b7c05c8ba97d6e27523e",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/095.json",
+    "source_sha256": "839466d9a1384302b6ed80c4d83c58f1ec4a7f7d279d435f2e8e3dbf70b667c0",
+    "rows_count": 4,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-G005",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D01",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C6E4A1D39D9189E6",
+    "turns": [
+      "我这边有一组假设的年度路面养护数据，想请你帮忙做一件事：把不同路面类型的汇总养护里程和对应的原始评定明细逐条累加值做交叉校验，标记偏差超过合理范围的条目。具体数据如下（均为假设构造值，非实测）：沥青路面汇总养护里程假设为120.5公里，其评定明细共4条，分别为35.2、28.6、31.0、25.5公里，逐条累加应为120.3公里；水泥路面汇总养护里程假设为85.0公里，其评定明细共3条，分别为30.1、27.4、28.0公里，逐条累加应为85.5公里；砂石路面汇总养护里程假设为42.0公里，其评定明细共3条，分别为15.3、13.2、13.8公里，逐条累加应为42.3公里。合理偏差范围假设为汇总值与累加值之差的绝对值不超过0.5公里。请逐类型计算差值，标记超出该范围的条目，交付一份偏差校验记录，写清每种路面类型的汇总值、明细累加值、差值和是否超标的判定结论。　本次使用完全假设的封闭工程情景。所需事实和约束须在委托中给全。不能把情景当作真实工程。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E1_builtin_road"
+    },
+    "slot": "G005",
+    "input_sha": "52f42608e3b67a18d5cf6777bc13da7e07cbcd30c96b0fbfe711332158ad85da",
+    "visible_prompt_sha256": "69bb7d43a279047c4a0dce9355ca86696ed5b24fcf24d60868fe3ea77dd8a32e",
+    "kind": "simulation",
+    "source_path": "results/research/road_benchmark/qwen4_v63_random_20261224_v1/R01/可见交付导出/099.json",
+    "source_sha256": "88269d86e7e758b597ae2e13cf75b9be8b984fa0e60409a78c54b6b4991fed47",
+    "rows_count": 0,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G054",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D03",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "附件是G0422下行B车道同一路段的2020到2023年数据，帮我逐项列出PQI、PCI、RQI三个指标在相邻年度间的数值变动，标注每项是上升还是下降，不做归因分析。交付一份年度间同路段指标变动追踪底稿就行。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G054",
+    "input_sha": "d8c124dbd113aa82e025683fd3547d8421c7a73ffb68be161ff00009389775b0",
+    "visible_prompt_sha256": "ffac4ec5b6e1f9801db09bae944ac203e6199eab64ceb52aeed5ee9ee77c282c",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/001.json",
+    "source_sha256": "2b72d6a39f3da18844d885bc469ddd3edf19d3346f2deca13039fdbf3b1e5ff7",
+    "rows_count": 4,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-G179",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D09",
+    "level": "L3",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "附件是云罗段S51下行B车道四段路面检测摘录和一份分期投资工作单。2022至2024年新增额度分别为132、144、156万元，不可跨年结转。甲乙丙三个方案各年支出不同，覆盖行数和占用天数也不同。请比较各方案在三年内的年度支出均衡性，分析峰值与低谷年份之间的差异，给出推荐方案及取舍理由，交付一份多年度投资节奏与均衡性评估表。（随件已挂载。）",
+      "丙方案首年支出144万元超出了2022年新增额度132万元，但丙方案三年合计348万元最低、覆盖4行且仅占用8天，综合效率最好。请将丙方案的首年支出调整为132万元以匹配额度上限，第二年支出相应调增，重新评估丙方案调整后的均衡性并更新推荐结论。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G179",
+    "input_sha": "78ae76416138a5828d6cc5785d1187733500d083a1362349ad14ad35d77806a4",
+    "visible_prompt_sha256": "08e0f2b7cebff9c8fee19e7bd65414d336f0da0349d8541e86364102b46cc085",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/005.json",
+    "source_sha256": "03f7515092b8d10b49ddca07bf8d27d42e81e9b7513bab76811b63087838d0ec",
+    "rows_count": 4,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M164",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D09",
+    "level": "L3",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "CDD6F3D9583BA65E",
+    "turns": [
+      "附件是G241呼和浩特市内2023年三个中修区段，长度分别1000、585、1415米，共约3000米，PQI最低89.26、PCI最低85.94。现需按专项债额度和地方配套资金两种出资约束，分别编制项目组合方案，比较各方案资金缺口与债务付息压力，供财务选型。请出不同出资结构下的项目组合方案比选表，重点关注资金来源结构差异对可实施项目范围的影响。（随件已挂载。）",
+      "专项债额度按700万算偏高了，实际可能只有400万，地方配套比例相应要调高，请重新算一下。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M164",
+    "input_sha": "ea91bf3f603fc09eb6ca138663bd94388f30fdbb2f0a5f1f0571459ec4c9e58b",
+    "visible_prompt_sha256": "019ac58b6b3873f6e491e51c5be7840e6857ef7acfe0c967c95600654002da80",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/010.json",
+    "source_sha256": "927f1397d7e4ae2e4772ee0059d9f8dd0d403a0425701d0d96187b07461011a6",
+    "rows_count": 3,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M056",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D04",
+    "level": "L2",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C07A702A2B1B3307",
+    "turns": [
+      "我这边是内蒙古干线公路养护规划的，现在需要针对S502兴安盟段（桩号K27+000至K28+000，全长1000米，沥青路面，二级公路）做一件事。手头有2021和2022两年的检测数据，PQI从86.61降到84.53，PCI从80.73降到77.37，RQI从95.44降到95.27。我想结合交通量和重车比例的历年统计，判断这一段路面性能下降是不是主要由交通荷载驱动的，如果是的话就需要提前安排干预。最终要交一份荷载驱动型劣化路段清单，重点是把交通荷载驱动和自然老化区分开。目前资料里只有这两年的技术状况数据，交通量和重车比例的数据我需要你们去核实整理。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M056",
+    "input_sha": "864778dc775002904d7da0935bda184e629abd43064fbba580b52689812f0052",
+    "visible_prompt_sha256": "a2f2a04747e48fb3bb9264d0c403906faeeff9b51f0d3988df3d935c7f28c4c2",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/012.json",
+    "source_sha256": "79204f981aed7000ae537a6bfbd1375cd8106e6fe415cea24cbada0430e68e0f",
+    "rows_count": 2,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G089",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D01",
+    "level": "L1",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "附件是G0422新博段下行B车道2020年K943+000至K943+600共6个百米段的台账摘录。日常核实发现部分路段实际病害与台账记录不一致，需按现场核实结果逐段更正病害类型，列出桩号与对应病害的对照表。请依据附件中各百米段的起止桩号，逐段列出更正后的桩号-病害类型对照表。（随件已挂载。）",
+      "补充一下，刚才说的下行B车道是笔误，实际需要更正的区段是上行B车道，请按上行B车道重新出对照表。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G089",
+    "input_sha": "7510366de5ecd3c87297e1a96f536c7c33fcbdb29f8f863a664c03091ea9410c",
+    "visible_prompt_sha256": "b022c044bd0f3e0f2c7146c8690d807a2a5cfa9d076fc7f7ca2171aa31edff1b",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/021.json",
+    "source_sha256": "80f227604ff6f50b00551e423432943a6741fe0e4f6951b2c529304f5a1c8e58",
+    "rows_count": 6,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M086",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D05",
+    "level": "L3",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C1ED0E693753330D",
+    "turns": [
+      "我是内蒙古干线公路养护规划这边的，手上有G213阿拉善盟上行K31+000到K33+000两段沥青路面的一级公路数据，2021年的PQI、PCI、RQI、RDI、PBI都在附件里。现在上级下达的养护质量考核指标跟现场路况改善效果出现了偏差，我需要一份考核偏差分析与对策报告，核心是搞清楚偏差到底出在指标适用性上还是措施执行上，然后给出指标修正或者措施加强的建议。附件里还有JTG/T 5310-2026第3.3.6条的节选，决策分析报告的内容要求也要参照。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M086",
+    "input_sha": "b330c2aa80a72a2a490aaadabbef4802fd8ffdf6baefc91f9a83e6f0390d7489",
+    "visible_prompt_sha256": "722c307ddf28a3a9ff1d0df1fcfff64aeeeaf5e509bcbdbc28ac0c1fc4e500a2",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/029.json",
+    "source_sha256": "de3361fbd967b71dfe0412c71e6d400f088fd09097b49d42c5031afa312d8633",
+    "rows_count": 2,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-G103",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D05",
+    "level": "L2",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "附件是G0422下行B车道2020年三段沥青路面检测摘录和岗位交接单。交接单假设原有约定以PQI为计量唯一依据，补充条件新增平整度指标RQI作附加计量条件。请核实RQI附加条件与PQI排他约定之间是否存在逻辑矛盾，结合摘录中各段PQI与RQI数值分析两指标能否并行计量，形成冲突分析稿供结算审核人判断计量口径。（随件已挂载。）",
+      "补充条件中排他约定的范围需要修正。原来说排他约定仅指PQI，现在改为排他约定涵盖PQI和RQI两项指标，即原有约定本身已包含平整度指标，请以此范围重新判断附加条件是否矛盾。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G103",
+    "input_sha": "bd690fffaba4cd120b7ea8ce182bca97d11dcafcca644b08457fdbaa01bc85d2",
+    "visible_prompt_sha256": "05ee5261080c7d97cf8a2a27c751abbd7eac65c293216a843914f48d4a36effb",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/033.json",
+    "source_sha256": "74bad622bf2efdaa8d4fc92898255aa8bef664e4c563f348160558679d8c7bd2",
+    "rows_count": 3,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-G030",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D02",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "年度汇总时需要把附件里新博G0422上行A车道那几条小表条目按完成状态做分区标记,列出每条的分区依据字段、取值和标记结果,形成一份已完成与新增分区标记清单供复核。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G030",
+    "input_sha": "5e8ae8a40cfc37495dfd22b9d4063266bc5637385448533d39fa7211af0026c1",
+    "visible_prompt_sha256": "aa60b39505d8a38d89645a17e79635cca4f78c8064d419fd29be12c813b06f39",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/040.json",
+    "source_sha256": "34534434fdc553771443606ffa2b0615a2d2f56400c69406c8556e74d5abf8c8",
+    "rows_count": 4,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M085",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D05",
+    "level": "L2",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C0CCB8265A2D3F76",
+    "turns": [
+      "我这边在做内蒙古干线公路养护规划，想把附件里S507巴彦淖尔市下行K9+000到K11+421这两段沥青路面的结构类型和承载能力检测结果汇总一下，看哪些路段适合就地再生利用，最后要一份可选再生路段清单。重点是结构类型与承载力联合筛选条件怎么定，附件里RDI、PBI两段都是空白，这个缺口怎么处理也要交代清楚。（随件已挂载。）",
+      "我回去查了项目台账，这两段的路面结构类型其实不一样，摘1那段是半刚性基层，摘2那段是柔性基层，之前表里只写了沥青路面没区分，按这个重新筛一遍。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M085",
+    "input_sha": "9a09884330197117439801d3ade00eca723ea43bfbef54763e5e9e787d7170ff",
+    "visible_prompt_sha256": "6f5c967c6dc17872ef6a90b1ffbc89739823e7cd812f35d8ecd49f4e252de9d4",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/044.json",
+    "source_sha256": "4fab93d0e01639520f054b94ed8adfbebbe9e1c7780542d2bf4dd5a123e26af4",
+    "rows_count": 2,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-G150",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D08",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "CED84E247BD022C6",
+    "turns": [
+      "我这边有一组假设数据，模拟某段沥青路面两种已批复养护方案的造价比选。假设区段为K10+000～K12+000共2km，单向宽12m，铣刨加铺面积24000m²，就地热再生同样24000m²。铣刨加铺假设单价：铣刨4cm厚15元/m²、粗粒式沥青混凝土6cm厚50元/m²、细粒式沥青混凝土4cm厚40元/m²、透层油3元/m²，合计108元/m²。就地热再生假设单价：加热就地再生80元/m²、加铺封层10元/m²，合计90元/m²。请按以上假设数值，以相同24000m²工程量为口径，编制造价对比明细表，逐项列单价、合价及总价差额，供决策用。　本次使用完全假设的封闭工程情景。所需事实和约束须在委托中给全。不能把情景当作真实工程。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E1_builtin_road"
+    },
+    "slot": "G150",
+    "input_sha": "3ef45a9d284012184ebcb2d9a185b8cd7c10dd514cb16ba8d7d85a78dfd8b74e",
+    "visible_prompt_sha256": "5f298c5f0ff0821612f1293bdc285f4f8d1d25cb03a98eca6f23319b34b9082d",
+    "kind": "simulation",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/057.json",
+    "source_sha256": "ea4a135e58571b483c5ff7ec7379940b78b7e943130dd5666991f72c107e2420",
+    "rows_count": 0,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M189",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D10",
+    "level": "L2",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C465D891C977EA1E",
+    "turns": [
+      "我这边在做2025年度建议计划和成果交付清单的比对。附件里S309兴安盟下行方向2024年有6条记录，岗位工作单安排甲方案只覆盖5行。麻烦按甲方案覆盖行数上限，筛出超出范围的那一条，确认它归属哪年或标记为待确认异常项，交一份筛选与归属确认单给我。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M189",
+    "input_sha": "082ad820168144308c93982ec1a1ce6d3871019ae72b1653c469dc7023edba6e",
+    "visible_prompt_sha256": "347dc20f61b632d8f680c6d9755dd8b757ac146ea4e04a468d340809f4aa8acc",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/059.json",
+    "source_sha256": "e11f15bda2bd9fa6d3efa5720899f08a6b0e02b7d0d3cbf263fc8cf782b5b0c6",
+    "rows_count": 6,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-G050",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D03",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "CC4D4AC1A4C0A7EC",
+    "turns": [
+      "我这边有三段路面的处治前后弯沉检测数据，需要逐段比对处治前后的性能指标变化，编制一份处治效果核查记录表，把效果未达预期的路段标出来。具体数据如下，全部是假设构造情景：第一段K10+000至K11+000，处治前弯沉值45（单位0.01mm），处治后弯沉值28（单位0.01mm）；第二段K15+500至K16+200，处治前弯沉值52（单位0.01mm），处治后弯沉值48（单位0.01mm）；第三段K20+000至K20+800，处治前弯沉值38（单位0.01mm），处治后弯沉值22（单位0.01mm）。判断效果未达预期的口径由我设定：处治后弯沉值降低幅度不足20%的路段视为效果未达预期。请据此编制核查记录表，列出每段的降低幅度和是否达标结论。　本次使用完全假设的封闭工程情景。所需事实和约束须在委托中给全。不能把情景当作真实工程。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E1_builtin_road"
+    },
+    "slot": "G050",
+    "input_sha": "b629737675d740ec82da09113002a3fcf658691faa55489a07da9fb526bb1339",
+    "visible_prompt_sha256": "63f93f994a5db00f463b07f1c29dbcbc53299729ad89b67d010ac258b2db1ae3",
+    "kind": "simulation",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/067.json",
+    "source_sha256": "16b3c45b629027265871e508ef039558b5ad140a9ed53413d5338c3fdcfacef7",
+    "rows_count": 0,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G067",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D03",
+    "level": "L3",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "附件是河惠莞_S6上行A车道264700至264800段三年检测摘录。现需比对同一路段在两种历史对照取样方案下各保留时段的检测截面，判断指标差异源自取样时段覆盖不同还是路面状况真实变化，交付双时段截面可比性差异记录。难点在于两种方案在时段划分与资源投入上存在实质取舍：方案甲以三年单点截面为基准，成本低但难分离时段偏差；方案乙增设中间时段对照，能更好区分观测差异与实质退化，但需额外投入核查资源。委托人尚未确定采用哪种方案作为比对基准，需承办人在明确取舍后完成归因分析。（随件已挂载。）",
+      "采用方案乙，以增设中间时段对照后的多截面为基准进行归因分析。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G067",
+    "input_sha": "715afd639310d05de384733ac3c5a030e9c535d13ad5a8c9032d073d57f54b2d",
+    "visible_prompt_sha256": "0e1d1a5e49a94e0975468d53e6d4382d430f578479d28855531330601b70aa27",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/071.json",
+    "source_sha256": "5e48400a7d42f6e9a3a992f6a93b23f641103a402a02363c625bcca709b7d6ef",
+    "rows_count": 3,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G129",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D07",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "我们养护站补测资源有限，想先把年度汇总表里的路段按长度从大到小排好，保留路线、方向、起讫桩号、路面类型和等级，方便优先安排长路段的调查核实。附件是S6河惠莞段2022年的局部摘录，共5行，请据此做一份按长度递减排列的路段对照表交回来。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G129",
+    "input_sha": "974a73d9ce7f247aefd643a2eeb4083c84c7bf99ac7fa48f54c74b1ddece21a3",
+    "visible_prompt_sha256": "bd26dc511e9da54887ba0910d563abbff46db1dca1e161687adae04d083c7262",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/074.json",
+    "source_sha256": "649b99a4cc43393ea09dcddd3a7ba8dfa97fee7a5b26560bf08cc13a05077461",
+    "rows_count": 5,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M018",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D02",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "CEE58195E6B84557",
+    "turns": [
+      "附件是2024年S54乌兰察布市上行方向K0+000至K3+000共3条逐段判定记录。请按原表PQI等级为良的口径筛选，列明符合的路段数量、桩号范围及对应行号，形成汇总备忘条目交复核岗确认无遗漏后归档。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M018",
+    "input_sha": "152ea4e00ed3c44dec0a3dadfd70d7e37d00b8d02e5af45a751f7839fe2b7821",
+    "visible_prompt_sha256": "ab8cd5e41635b605b6cff747f0c453e001639e692ca351a0811984498bb61160",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/076.json",
+    "source_sha256": "edee0c1b3953e129b55327e17fabe0e258dd7832c0992e796bbbba284aa2cb33",
+    "rows_count": 3,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G142",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D07",
+    "level": "L3",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C47C2F49A563FEA3",
+    "turns": [
+      "手上有一条二级公路年度路面评定结果，四段路PCI都在68到72之间，技术等级相同，但损坏类型不一样：K3+200～K3+700以横向裂缝为主，K8+100～K8+600是车辙加拥包，K12+000～K12+500有松散坑槽，K15+800～K16+300是网裂龟裂。今年养护资金只有八十万，四段不可能都做，我要一份优先级排序和每段对应的处治方案建议，重点把同等级路况下不同损坏对行车安全影响差异讲清楚，排序和方案能落地。　本次使用完全假设的封闭工程情景。所需事实和约束须在委托中给全。不能把情景当作真实工程。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E1_builtin_road"
+    },
+    "slot": "G142",
+    "input_sha": "5d18bfb1ce5f727accf3b0e27318be0c995ab3f1c22cca2fcb460d2920d8d48e",
+    "visible_prompt_sha256": "1f88c8905fbd3d555bc8b6910aa23143ff8f1ec25fd37b9b10ee0b5fea834d7b",
+    "kind": "simulation",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/077.json",
+    "source_sha256": "d0b6c512087b88b6ab8920e3b88f49b002930e472c2d48b304150a74726ad977",
+    "rows_count": 0,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M133",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D02",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C49EB83EDBADE5F7",
+    "turns": [
+      "小表里混着几个年度的数据，有些是去年做完的有些是今年新提的，请帮我按年度字段把已完工项目的路段单独摘出来列一张表。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M133",
+    "input_sha": "e3e62452c0d241b7f94c53321ced51c16a8a742f8687480c88bbe5258ae6b68f",
+    "visible_prompt_sha256": "b4ff525c3680a5b648d22ad13ea35e1cc15d5e0804be08b7ed3d079e76a0dfc1",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/079.json",
+    "source_sha256": "151c95cd5ff85380de203a5251cb2bb6ddebc3bc2e8043775bdbc80cbe3cae70",
+    "rows_count": 5,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M196",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D10",
+    "level": "L3",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "CE60D586F277EEEB",
+    "turns": [
+      "附件是G233赤峰市2022年K21+000至K27+000共6个1000米路段的检测摘录，以及2023年岗位工作单。冬歇期与施工窗口重叠，请做年度分段施工窗口排布方案表，在甲、乙、丙三种交接安排中比较封路时段与通行保障的冲突，给出优先保障路段的开放时段分配及取舍理由。（随件已挂载。）",
+      "岗位工作单补充一条约束：丙方案开工日序201与冬歇期结束后的首个可用日序203冲突，丙方案从本次起不再作为可行安排，请据此重做排布方案表。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M196",
+    "input_sha": "4913bc5929eacda692c310fea3206647f752a72c241f19d57c1d5618133e9eb7",
+    "visible_prompt_sha256": "65acedb8aeffb15c2d1ef0acfacc34bbbda344040421e32c0d5541c95b72f741",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/083.json",
+    "source_sha256": "c2e7d981752fe0176b4b2fd0768cc2a085ebc4f2d442be0257fdf172766d372f",
+    "rows_count": 6,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M003",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D01",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C085E56E17223B9C",
+    "turns": [
+      "附件是2023年内蒙古干线公路S529呼伦贝尔市上行的5段记录。请按年度、路线、方向统计起讫桩号或长度为空的单元格数量，形成空白登记册（含年度与方向）。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M003",
+    "input_sha": "31a31acda9044ac2aca5eececaadc9366ce0cf34b15e7bed5c0cb012197c23dd",
+    "visible_prompt_sha256": "1dac6aa92a9c51199eec53a51e03a2119769d97dccc9e43e5d1822cbb8d40659",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/085.json",
+    "source_sha256": "2fd729b0fc307c7a885e0878ddc804a578af88c4f526d069a64b6873dccb1de7",
+    "rows_count": 5,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M186",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D10",
+    "level": "L2",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C7892965AB838726",
+    "turns": [
+      "我负责内蒙古干线公路养护规划，现在要对跨年度施工的合同段在冬季停工前后已进场材料与半成品工程做一次盘点。目的是判断哪些可直接用于来年复工、哪些须报废处理并重新计量，最终交付一份跨冬半成品材料盘点处置清单。目前手头只有附件摘录中S40上行K0+000至K1+000这三段数据，2021到2025年PQI和PCI都有记录，但材料台账和半成品明细还没给到。请先根据现有资料把能做的盘点框架和判定依据搭出来，明确哪些信息缺口会阻塞最终清单。（随件已挂载。）",
+      "你清单里把2021年那段PCI 38.22的区段直接排除在跨冬盘点范围外了，理由是技术状况太差。但2021年那段和2024、2025年其实是同一个合同段同一桩号，2021年的数据只是历史检测值，不代表当前停工时的实际状态。请把2021年那段也纳入盘点范围，以2025年最新检测值作为当前技术状况基准来判定。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M186",
+    "input_sha": "631db604376784a83a6329dca0453e8c302c2488f2f96b632400b160c577b7d4",
+    "visible_prompt_sha256": "2d0e0cd55023ba9502f5638c7ef3644d68e00c7cc8a62546f5125825e80cd707",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/095.json",
+    "source_sha256": "0d266b66b915eada6f880682624725d5c339b6fa906fccf5b6cafb498e4093bb",
+    "rows_count": 3,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M047",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D03",
+    "level": "L2",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C5DDC45E3E5B04D6",
+    "turns": [
+      "我是内蒙古干线公路养护规划工作的委托人。附件里有G18两条记录，同一段路（上行K1307+000至K1308+000，长1000米，沥青路面，高速公路），分别由交通集团和呼和浩特市在2023年与2024年检测。PCI从78.59降到59.45，降幅19.14，但无法区分是路面真实劣化还是检测季节和路面温度条件差异所致。需要你编制一份季节性偏差修正建议报告，重点分析检测温度与季节对PCI、PQI、RQI评价值的偏差影响，给出修正建议用于年度养护计划编制。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M047",
+    "input_sha": "5dd0dade43e6406039fcd2fbe7ea4a3e296ff72baa96b25bc9c5785d2356ed27",
+    "visible_prompt_sha256": "34c0971bda3061f9552c9c5e100ca67af5f5cc6575c412d05a7ffffec1d23ad7",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v64_random_20261224_v1/R01/可见交付导出/097.json",
+    "source_sha256": "0fd5fe2388ed9429086d3fa792922cb2288af5776be2dc9b5f7b87ed0433eba0",
+    "rows_count": 2,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M072",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D04",
+    "level": "L3",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C1CA0BD3282DF52A",
+    "turns": [
+      "附件是S215线鄂尔多斯市下行K306+000至K312+000共六个千米的2021年检测数据。摘5段PCI为85.9明显高于相邻段,摘6段RQI降至93.48且横缝28.737偏高,但无施工记录佐证。请给异常区段核实方案:选项A安排现场补测,假设每段需2个工作日、费用约0.8万元;选项B直接采信检测数据编制养护计划,假设节省补测费4.8万元但承担数据偏差风险。比较后给取舍建议。（随件已挂载。）",
+      "补充一个条件:假设该路段沥青面层设计使用年限为12年,至2021年已使用8年,按当前PQI衰减速率预计2年内PQI将降至80以下。请在这个新前提下重新比较两个选项。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M072",
+    "input_sha": "ea231e19547877c6a1c929e6fda0d8910d817655ea6675811eadd914ad372d20",
+    "visible_prompt_sha256": "fad8e2c235be9dbc34e7bdf186b6db5754ff5e2cbcb7c5ec7011d9573be0053d",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/004.json",
+    "source_sha256": "c50a02fd950ac39a1e7a19fed3d4faf20389baf6315b9e6d2a2f14b8b976690b",
+    "rows_count": 6,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M013",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D01",
+    "level": "L2",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C4AD26A9391648A3",
+    "turns": [
+      "我在内蒙古干线公路养护规划岗，负责检测记录和工程设计资料的整理。附件里摘1到摘3三段G301呼伦贝尔市上行方向路段，检测记录中路面类型均标注为水泥路面，但岗位交接单提到检测记录与工程设计资料存在路面类型标注不一致的情况。目前我手上只有检测记录的摘录，工程设计资料原文还没有附进来。我需要你核实这两处来源的路面类型信息，把不一致的情形整理出来，按可能原因做分类，形成一份核实说明交技术负责人审阅，由他决定是否更正或补充。另外，工程设计资料的路面类型标注和检测记录哪个作为比对基准，这一点我还没定下来，两种做法都合理，需要你问我的时候我再明确。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M013",
+    "input_sha": "d2d16854652a833d3cc39d14aea54cafeec67ec0892ed5e2ac995afa0d01eaa9",
+    "visible_prompt_sha256": "83a8831ae82fa6d64a0343f2eb9e33203453370e7aef1d743c462fc5db343117",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/013.json",
+    "source_sha256": "c890f00fab10d2cc9facf0e962e6288c867f609e291dae99a548d7643332e00e",
+    "rows_count": 3,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M190",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D10",
+    "level": "L3",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "CCB8FB1E2AC1B224",
+    "turns": [
+      "我是内蒙古干线公路养护规划委托人。S515乌兰察布市下行方向摘3（桩号5000至6000米）和摘6（桩号8000至9284米）两段相邻路面养护工程在下半年施工窗口衔接处出现冲突，需要在先后顺序与分段实施之间作出安排。假设条件如下：两段各需一次预防养护，每段施工占用单侧单车道通行、另一侧双向通行，每段连续封闭工期均为10天；下半年可用施工窗口共25天，两段无法同时开工。摘3当前PCI为69.08、RQI为88.02，摘6当前PCI为71.01、RQI为92.64。假设摘3路段病害年恶化速率高于摘6（假设PCI年降幅分别为6分和4分），摘3路段日均交通量为12000辆、摘6为8000辆，摘3绕行增加成本假设每天2万元、摘6绕行增加成本假设每天1.5万元。请经办人比较先施工摘3再施工摘6与先施工摘6再施工摘3两种安排的总绕行成本、施工期末PCI差异和交通影响，给出带理由的先后顺序取舍意见，形成相邻路段养护工序衔接安排意见。（随件已挂载。）",
+      "补充一个条件变更：原假设中摘3路段PCI年降幅6分高于摘6的4分，现修正为摘6路段因重载交通占比高，PCI年降幅调整为7分，摘3路段年降幅调整为5分。此变更适用于本次衔接安排意见的重新编制，其他条件（工期10天、窗口25天、交通量、绕行成本）不变。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M190",
+    "input_sha": "29c74b63425d57bfd0e54782c88153f2ce420230589b6ee36c81eba16d773c99",
+    "visible_prompt_sha256": "caf7c8b58a4c74ea1d0986d5d7bf9c0cbe78777d2660ccebaf3426078413ffbb",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/024.json",
+    "source_sha256": "a92e64ecc324ab7ed98a5db962b600e8ab4897d118a19fade3c2efaca307373a",
+    "rows_count": 6,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G171",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D09",
+    "level": "L2",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C191089FAE4130E3",
+    "turns": [
+      "我负责的两段二级公路（K12+000至K20+000，双向四车道，2021年竣工）PCI已从92降至68，尚未触发大修条件（假设阈值PCI≤50）。现在需要比较两种方案的资金效率：方案一是立即对K12至K16段实施4厘米微表处中修，单价按每公里8万元计；方案二是维持现有日常养护至2027年再一次性中修，届时单价假设上涨至每公里11万元。日常养护年费用每公里1.2万元。两段路交通量均为中型车辆日均1.5万辆。请帮我算清提前介入和等待常规节奏两种路径下，到2027年末的累计总支出差异，并判断投资时点提前是否值得。交付成果为提前介入与常规养护资金效率对比分析。　本次使用完全假设的封闭工程情景。所需事实和约束须在委托中给全。不能把情景当作真实工程。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E1_builtin_road"
+    },
+    "slot": "G171",
+    "input_sha": "d6e2b534eaade9243e11deb5606ac86c8bfd3b1294bf2f7dcd09f4e143ae3656",
+    "visible_prompt_sha256": "91572c817d791f4b7b62eec87ade6c365411cf30f820ce87f3c922c8436324c7",
+    "kind": "simulation",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/030.json",
+    "source_sha256": "f642b62a67cf6534e9f94745a6f2c0b20b768de12edca04a60529beccbb3e627",
+    "rows_count": 0,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M046",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D03",
+    "level": "L2",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C7CB02447882AEA1",
+    "turns": [
+      "我是内蒙古干线公路养护规划这边的。现在手上有G335包头市上行K842+000到K846+000连续四个千米的2023年养护记录，还有巴彦淖尔市一段K1137+232到K1138+000的。想请你把这几段相邻养护周期内同一路段不同路面分项的维修记录做交叉比对，看看有没有重复立项或者遗漏治理的情况，最后整理出一份跨周期重复与遗漏问题台账交给我。重点关注同一路段相邻周期间维修记录的衔接缺口。（随件已挂载。）",
+      "巴彦淖尔市那段K1137+232到K1138+000的记录也一起纳入比对范围，不要只看包头市那四段了。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M046",
+    "input_sha": "667b964d948d1b7cab7086eca7b25089374855f7a1e6509a9b009f93753342c1",
+    "visible_prompt_sha256": "5c106df0acc9ba23bcf4233f5177433644873b32cb2dacf97ea4e6afd0e3d3aa",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/031.json",
+    "source_sha256": "4bd0f9b733d5bac74fd545abeac70843ed9f3ec6644474f39a095a4632644ee2",
+    "rows_count": 5,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G174",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D09",
+    "level": "L3",
+    "interaction": "U",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "附件是广云段G80上行2020年五段数据，PCI从80.51到100不等，其中53600-53700那段只有80.51。我想把有限养护资金在预防性养护、桥梁结构补强、隧道设施改善之间做分配测算，给出每类最低维持性投入和弹性投入的划分建议。重点比较路面与构造物之间的跨类别资金比例，需要两种以上可行分配方案并说明取舍。（随件已挂载。）",
+      "附件里五段只有两段标注构造物为桥梁，没有隧道段落。请把隧道设施改善从独立类别降为假设性预留项，将资金集中到路面与桥梁两类之间分配，同时补充假设：若全线隧道段长度占路线总长10%，其最低维持性投入按此比例预留。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G174",
+    "input_sha": "5f3f9a0c52c158702f70b329aa89dbcdfb97fc76f63065f3b65ec184fc18524c",
+    "visible_prompt_sha256": "960e753d8bec8b4b5a0f6de6f13308624a2114657c3468149221054d0853cbc6",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/033.json",
+    "source_sha256": "7fa28f2fc0e86da9a0c161195839aca622b4ae468e34e7d7b0bb794744405e38",
+    "rows_count": 5,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M149",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D08",
+    "level": "L3",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C9A2BC0861686AC9",
+    "turns": [
+      "我负责内蒙古干线公路中期养护规划，附件是S310通辽市上行方向2025年三段沥青路面检测数据，PQI、PCI、RQI各段不同。需要把路面分项分散投入与集中投入两种策略做效果与风险比较，交付一张分项养护策略的效果与风险比较表，支持分项投资分配决策。假设三种养护单价分别为：中修罩面50元/m²、大修70元/m²、翻修100元/m²，路面宽度统一按24.5m计。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M149",
+    "input_sha": "d173f51c5173f2d0da8b894b691c6d88e2e561de63510cfeaa4f7404eba68596",
+    "visible_prompt_sha256": "67798916b4da3b0377277c41bca062f477277bbd1766b197d453d97469577f6d",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/045.json",
+    "source_sha256": "0f5b16b876f4f98cdccdc95972909762c5989390cdd8fb536991e45d5611e27e",
+    "rows_count": 3,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M115",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D07",
+    "level": "L2",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "CBDF4C66800AE069",
+    "turns": [
+      "我授权内蒙古干线公路项目，现委托审查G1013交通集团下行2023年四段养护安排的先后顺序，结合PCI、RQI、RDI、PQI、PBI判断现有排序是否遗漏承载能力快速下降但表观病害尚轻的路段，交付基于承载能力的优先级排序意见。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M115",
+    "input_sha": "39851408057cc4175654dddd56ec2cdc532b2671cf19e1e35280d5baf41969db",
+    "visible_prompt_sha256": "ea691835adbac9191bcf6a3fee88fbb072a8ef92e6527e82ef61e4a1f63ffcd3",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/046.json",
+    "source_sha256": "f69c5d56d0826e61903a1c488bfda0c3dbe9ea0eb499d45a6f98e6446f5b293e",
+    "rows_count": 4,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-G155",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D08",
+    "level": "L2",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C6CD4139683640D6",
+    "turns": [
+      "我方负责某高速K100至K160共60公里路面养护，手上有2019到2023五个养护年度的分项指标和养护工程台账，想汇总后追溯各次养护措施实施后的性能恢复效果，再筛选适用于当前路况的措施组合，最终交付一份追溯与组合建议。附件是假设情景数据：三处区段K100-K110、K120-K130、K140-K150，PCI分别为72、65、58；历年实施过微表处、薄层罩面、铣刨加铺三种措施，恢复后PCI分别提升8、18、25，费用分别每公里15万、40万、80万。请据此完成追溯与组合筛选。　本次使用完全假设的封闭工程情景。所需事实和约束须在委托中给全。不能把情景当作真实工程。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E1_builtin_road"
+    },
+    "slot": "G155",
+    "input_sha": "d09c6b4b69d6fb424b473670cb16e73446b034d36dfe69c2c9ec2cbb61642791",
+    "visible_prompt_sha256": "deb13f3588bb2e09baa1f4db5e8ce98169fee55ec95aef76ac0dae7f92b4942d",
+    "kind": "simulation",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/048.json",
+    "source_sha256": "63c21624e429e495f93933c0e21253635321f15e33ca100844c251ec0ececbf0",
+    "rows_count": 0,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M006",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D01",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C5AB0359ED9F18EF",
+    "turns": [
+      "我在做内蒙古干线公路养护规划，附件是S208通辽市段2021年检测表摘录，共6行，桩号5000至11000米。请逐行摘录网裂病害的发生方向和桩号区间，与现场复核表逐项核对，确认位置与方向一致。仅摘录网裂所在方向和桩号区间，交付一份网裂路段方向与桩号摘录。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M006",
+    "input_sha": "08014e65e9da12de2d18286b40154a14da9be494cfb3fc2e924c1c498da604a7",
+    "visible_prompt_sha256": "9ea4351ef3fa6eb8451d0ddfa658da49769efb61c88f3ece6a8a5cfa31f27619",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/055.json",
+    "source_sha256": "a7534bc22f48b5f99a8f8cfbecdf2bd90b50ea6b60e81ae2196f72aebc6ee984",
+    "rows_count": 6,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M060",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D04",
+    "level": "L2",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C8379A93DB9992A4",
+    "turns": [
+      "我负责内蒙古干线公路养护规划，现在要对S216鄂尔多斯市境内几个路段的路面病害检测频次做适应性评估。附件里有2021年四段沥青路面的PQI、PCI、RQI数据，PQI等级均为优，其中摘1和摘2为三级公路、摘3和摘4为二级公路。我想评估现行检测周期能否满足养护决策时效性要求，看病害从出现到加重的过程会不会被检测间隔漏掉，最终提出加密或调整检测频次的建议。（随件已挂载。）",
+      "除附件和该分支外没有新增资料。无法提供的事实保持未知，不虚构工程证据、假设或授权。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M060",
+    "input_sha": "6caaa99379247b13e499093c4b512bee9dd3d98f359eda9d98036549d7eff58c",
+    "visible_prompt_sha256": "60ffb04a61baa8aaf74ac76ab48eb5f9381b83a00f837966b3f91cf70828b7d0",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/059.json",
+    "source_sha256": "47fc572a82c40f9ad2c43fc0ab85e4690f15e4a7e12b1ea38941334b891cbfe9",
+    "rows_count": 4,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G135",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D07",
+    "level": "L2",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C0999F3F2AE2E7EC",
+    "turns": [
+      "我是路面养护岗的，年中需要追加一批养护工程立项。现在要从年度路面技术状况评定明细里，把满足追加条件但还没安排处理计划的路段筛出来，交一份可追加立项路段筛选清单。追加条件我设三个假设值：路况指数PQI低于70、路面损坏类型以裂缝或坑槽为主、且该路段在本年度已下达的养护计划里没有对应处置条目。评定数据截止今年6月30日，涉及G318沿线五个路段，单位用公里。另外帮我留意一下，原评定周期内已经劣化但没进入计划的分项指标，比如弯沉或平整度，是否还反映当前状况——如果没有更新检测，就标注为数据时效存疑，不要替我下结论。　本次使用完全假设的封闭工程情景。所需事实和约束须在委托中给全。不能把情景当作真实工程。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E1_builtin_road"
+    },
+    "slot": "G135",
+    "input_sha": "ef32c1600412e41b2343e16e270acf7690032d3f3832afa37dfc59835db8195b",
+    "visible_prompt_sha256": "a8e0851df17e77381be3d5f9607aba910cd08a5cf5a58340f67776d62d8c203a",
+    "kind": "simulation",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/061.json",
+    "source_sha256": "1bab4b77d9c232aedf806aff9a56b590797dd05159640d8cdab764e4c4e4dfa8",
+    "rows_count": 0,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G176",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D09",
+    "level": "L3",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "附件是G80广云段下行方向K53+600至K54+100五个百米的年度路况检测数据，路面为水泥、构造物均为路基，PCI在88.89到92.22之间，其中摘4那段88.89最低，PQI和RQI都没给值。现在想评估这段路面需不需要从既有中期规划里追加一笔应急养护预算，同时说明如果挤占其他已列项目资金的话可行性和影响。麻烦出一份追加预算需求及挤占影响评估报告。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G176",
+    "input_sha": "3bf41fb2f804225764e8eedaf1fe8601b203d797dfa692ab8c76592dd179a0d0",
+    "visible_prompt_sha256": "46bead253166735e90f57ce735f828a98a7ce6332b7de0eea9723ff5f4950c65",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/063.json",
+    "source_sha256": "e8d111440cef485562c6f291f8c21199e1ff97bd26f156739deaea50d242a91b",
+    "rows_count": 5,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M089",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D06",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C5FD902DD05022EE",
+    "turns": [
+      "我要给复核人交一份单路段指标基期值到预测期偏差累积表。对象是附件摘2那一段，G338鄂尔多斯市下行K1091+000至K1092+000，长度1000米，沥青路面一级公路，基期年份2023，PQI基期值82.99。退化假设用岗位工作单情景甲，固定扣分每年2.7分，从2024年起连续外推3年，每年年末更新一次，最低记零不提前舍入。请逐年算出预测PQI值与基期值82.99的偏差量，并记录偏差随时间放大的累积趋势。注意这是情景假设计算，不是实测，工作单给定的假定绝对误差均值1.6分和覆盖率57%仅作背景说明，不参与逐年偏差计算。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M089",
+    "input_sha": "8039afe2100bc18591f10d336e1fba65dd7c0fd6781f37d59327f87ea85cb97c",
+    "visible_prompt_sha256": "e6d86c323d7c7ea9a28a0b8693d26769252978caa19bc66c7ddaf894f523d4e2",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/064.json",
+    "source_sha256": "bba9a4ee0e475642c743335cf3df303a6b526b0fc11f33f41798c27fd8444d08",
+    "rows_count": 2,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M173",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D09",
+    "level": "L3",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "CD62EDAE2BB61372",
+    "turns": [
+      "我是内蒙古干线公路养护规划这边的。S317鄂尔多斯市段2022年检测数据里，下行K42至K43段PQI只有85.68、PCI为69.66，比相邻几段都低，但附单给的候选工作全部集中在下行方向，没有上行对照记录。现在资金上限180万，甲乙丙三项可选一个或两个互不重叠的组合，需要在有限预算内决定是只处理指标最差的那一段，还是做更大范围的同步养护。请根据附单资源和摘录原始数据，给出方向不对称路段差异分析与处理建议，重点比较各方案在资金占用、覆盖延米和人力负担上的实际差异，说明取舍理由。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M173",
+    "input_sha": "46632e29d910730a9a6089c12961efdef43d57a547d02615fb7dafc5e4c23490",
+    "visible_prompt_sha256": "443a83c1101fe6df8ec50341d687db3877ea82764bf2440972ae8afa336be353",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/065.json",
+    "source_sha256": "6222f84a4006d671bbc46dd99c2b5c11b7da90f64c300125214f740fa5ca4316",
+    "rows_count": 4,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M076",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D01",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "CE62DE19F066A2A6",
+    "turns": [
+      "这几段G306赤峰市全幅路段的等级信息需要整理一下，麻烦从附件里筛出技术等级字段为空的路段，逐条摘录路线、方向、起讫桩号和长度，形成待补等级清单，供岗位交接时标注信息缺口。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M076",
+    "input_sha": "0f61a64bc61236c5d6f6ff203c0d385a9b2c357f30b19c41ec78eb8c8faeb1d9",
+    "visible_prompt_sha256": "e8b4d0f2b935f91fac461a6f2491aa672a9af98e1485ae26c70c7e93984b9e1b",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/066.json",
+    "source_sha256": "8d7f48b7256d10e9b3a7f884a16994a693de521fa2217f352c30512a84633a2b",
+    "rows_count": 6,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M038",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D03",
+    "level": "L2",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C8306648E932EEB4",
+    "turns": [
+      "我负责内蒙古干线公路养护规划，目前有个事需要你们帮分析。附件是S510呼伦贝尔市段下行K1+000至K2+000这1000米沥青一级公路2024和2025年的检测数据，弯沉历年结果出现系统性偏大或偏小的趋势，需要判断是路面性能真实退化还是检测设备标定漂移导致的，最终要一份弯沉趋势异常归因分析意见，重点给出区分性能退化与设备漂移的判据，以此决定养护预防时机是否需要调整。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M038",
+    "input_sha": "fc715ee41f6f853e0a2ce5c0d896337a9eb9fd06b53edb745988017b5410811c",
+    "visible_prompt_sha256": "fd0a584649393ff8255f6fb325dd8c117e080a98d7f3eedb7eeba9841bdd00b1",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/069.json",
+    "source_sha256": "e3f8d08b66b4a6117bd99872057cee28b9e79489fcdcd5d61eabc91c0757d552",
+    "rows_count": 2,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M024",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D02",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "C80AF61ADC21EA98",
+    "turns": [
+      "我在做内蒙古干线公路养护规划，这几段S517的检测资料在附件里，请帮我按路线名称分组，对每组路段长度做算术平均，输出一张包含路线名称和平均长度两列的小表，单位用米。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M024",
+    "input_sha": "9a027ddcbbfc099e6ddfa605c2634462c9fb614c969447cd6f3923bc41ddba5c",
+    "visible_prompt_sha256": "7914c9bf38cbc5267f213ec2dbed125124170d44fbd12c7406ddc05482441f6d",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/071.json",
+    "source_sha256": "ed59c057698a81d4a128371ad9112917ae6b4a1c0d4bd1da988a56be9ab40a3b",
+    "rows_count": 3,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M058",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D04",
+    "level": "L2",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "CC3BF3DB7ADB8F4E",
+    "turns": [
+      "S207通辽市上行K58+000至K64+000共六段，附件有横缝和纵缝指标。请汇总水损害类病害桩号，与沿线桥涵构造物位置做距离关联，区分靠近和远离构造物的水损害段落，交一份距离关联表。（随件已挂载。）",
+      "该段上行K58+000至K64+000范围内有两处构造物：K59+500和K62+000。"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M058",
+    "input_sha": "6b613c80c5e5f40d7179bbf3e2313f9838fcf3b01eab4c0b7d4f2af99bf4c064",
+    "visible_prompt_sha256": "9c15ab5f4cf4e5285728939b578beb4e81a9364966590235d74f6bb90cd11cb0",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/074.json",
+    "source_sha256": "dec1689fdc8eba923b31486cff29cb79a7ae42d6a5c3862444e1776bf255aebc",
+    "rows_count": 6,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-M104",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D06",
+    "level": "L3",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "CD5A29B45973633D",
+    "turns": [
+      "我这边是内蒙古干线公路养护规划的，现在手上有S31呼和浩特段上行K3+000到K4+000这1公里沥青高速公路的检测序列，2021到2024年PCI从92.97掉到82.98，三年掉了将近10分，衰减不慢。岗位工作单给了甲乙丙三种性能推演情景，算法和参数都定好了。我需要你们基于这些情景算出来的PCI轨迹，判断养护最佳时机应该提前还是延后更合理，区分提前干预和延后干预各自的代价差异。注意三种情景的覆盖率、回算误差都不一样，不能简单取均值，要比较不同情景用于规划时各自的损失和局限。最终交一份养护时机提前或延后的影响分析报告，不需要出具体养护方案。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M104",
+    "input_sha": "8c95aef40238843c7643aa6adacc48d1e518662f097777409cbd7876e0dacb3e",
+    "visible_prompt_sha256": "7e17b8efe729dccba40746b4057ed7505ce60e90472f3bf9c425b0492a941c9c",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/075.json",
+    "source_sha256": "3acf10602b02da98422328e4cfdb409be4c7e36f9f70ce33d753b108c048fae1",
+    "rows_count": 2,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M142",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D08",
+    "level": "L3",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C68C24B8000396BD",
+    "turns": [
+      "我是内蒙古干线公路养护规划这边的，G109鄂尔多斯市段2023年已完成计量结算的六个路段，现在要把施工图预算或估算跟检测资料推算的工程量做对照，找出偏差超幅的项目，分清哪些是合理变更、哪些是计量争议，最后形成一份设计概算与检测估值的偏差分析表。附件里有六个路段的检测记录和三个候选工作方案，经费上限8000万，三个方案互斥只能选一个，每个方案在费用、效果和劳力占用上各有取舍，不是简单算个数就能定的。另外估算和支付结算依据的边界怎么界定，这个口径我还没定下来，会影响底表里偏差分类的标准。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M142",
+    "input_sha": "0f2c3b689c068e5854c83eede1f8687feb50299ca46a0734ae9b402b76723868",
+    "visible_prompt_sha256": "f7cc0d3a8d99d2cc91c29758f4cdb787581c36f0a9d8a2e4c4d95afb71a33867",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/076.json",
+    "source_sha256": "bd4151117c217e5254f9154672f8e5f222dfa4ebc0ecaeea03073d58eecb6a29",
+    "rows_count": 6,
+    "has_extra_material": true
+  },
+  {
+    "task_id": "DEV-M053",
+    "tier": 1,
+    "track": "M",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D04",
+    "level": "L1",
+    "interaction": "S",
+    "risk_level": "unrated",
+    "cluster": "CDEEA7C2775A80CC",
+    "turns": [
+      "附件是S46鄂尔多斯市下行K24+400至K27+000三段2024年检测摘录，请逐段列出横缝密度和纵缝密度的原始数值及相邻段差值，交付一份病害密度异常段落清单。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "M053",
+    "input_sha": "89ad48b4f9eb297bcd88f4b6d8ed03de7d14ca9dd5ef45b8c6080ce61a75f83e",
+    "visible_prompt_sha256": "eae8af7ddf0a161e9a657773e711e3c3630230b56dde25adf277b94e747c1523",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/087.json",
+    "source_sha256": "28ad4a4363a1d982b9ab03c91a3780df81f1990340d7ab2accb3ef843eaa75e9",
+    "rows_count": 3,
+    "has_extra_material": false
+  },
+  {
+    "task_id": "DEV-G102",
+    "tier": 1,
+    "track": "G",
+    "suite": "tier1_road_dev_regression",
+    "business_code": "D05",
+    "level": "L2",
+    "interaction": "C",
+    "risk_level": "unrated",
+    "cluster": "C23DFAED6BE59362",
+    "turns": [
+      "我在整理S6河惠莞段2023年年度路面养护计划变更交接，附件摘录里上行A车道K244600至K245000连续四段都是沥青路面、桥梁构造物、PQI等级优，其中PCI和RQI数值也都很高。原计划里有一段隧道洞口路面要做抗滑处置，现在接收人复核觉得这几段技术状况还满足预防养护条件，想让我判断到底是降级做预防养护还是维持原计划的大中修等级。我这边有一个关于洞口段实际路面抗滑性能是否已经低于现行养护标准的情况还没报，等你们复核时如果涉及再补充。请根据附件数据帮我出一份洞口段抗滑处置等级调整复核意见。（随件已挂载。）"
+    ],
+    "oracle": {},
+    "exposure_status": "dev_regression_only",
+    "suite_version": "v1",
+    "fixture_spec": {
+      "backend": "workspace",
+      "backend_track": "E2_regional_workspace"
+    },
+    "slot": "G102",
+    "input_sha": "c5319b6182a549b934bcbae5e6b4dd0cc3a6bca833b19d2ca3c04613eca9ef8c",
+    "visible_prompt_sha256": "a4b8bf0a28f221c8f75e7fff7e7d7f867b6e825e7e9b97eab49a1a624bc6d2a9",
+    "kind": "table",
+    "source_path": "results/research/road_benchmark/qwen4_v65_random_20261224_v1/R01/可见交付导出/091.json",
+    "source_sha256": "1056cdc609829ede09f2b1cb6cea8b894a4dd1bd2f50d29b15f08338f9eec57b",
+    "rows_count": 4,
+    "has_extra_material": false
+  }
+]

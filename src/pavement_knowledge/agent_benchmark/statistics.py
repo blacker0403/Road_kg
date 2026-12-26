@@ -85,7 +85,7 @@ def cost_accuracy(records):
         tokens_per_success=(p+g)/result["passed"] if result["passed"] and None not in (p, g) else None)
 
 
-def comparison(a, b, pairs, seed):
+def comparison(a, b, pairs, seed, *, task_test=True):
     # (cluster, pass_a, pass_b), including failures on the planned denominator.
     n = len(pairs)
     gains = sum(y and not x for _, x, y in pairs)
@@ -93,7 +93,8 @@ def comparison(a, b, pairs, seed):
     delta = [int(y)-int(x) for _, x, y in pairs]
     clusters = [c for c, _, _ in pairs]
     return dict(a=a, b=b, matched_pairs=n, only_a=losses, only_b=gains, delta=sum(delta)/n,
-                clusters=len(set(clusters)), mcnemar_p=exact_mcnemar(losses, gains),
+                clusters=len(set(clusters)), mcnemar_p=exact_mcnemar(losses, gains) if task_test else None,
+                holm_p=None,
                 bootstrap_ci95=cluster_paired_bootstrap(delta, clusters, seed=seed))
 
 
@@ -103,20 +104,26 @@ def correct_family(rows):
     return rows
 
 
+PAIRED_SUITES = ("tier1_paired_pilot", "tier1_road_dev_regression")
+
+
 def paired_comparisons(records, seed):
     groups = defaultdict(lambda: defaultdict(dict))
     for r in records:
-        if r.suite == "tier1_paired_pilot":
-            # A prespecified first-run pair avoids treating retries as independent trials.
-            if r.run == 1:
-                groups[r.track][r.arm_id][r.task_id] = r
-    rows = []
-    for track, arms in groups.items():
+        # A prespecified first-run pair avoids treating retries as independent trials.
+        if r.suite in PAIRED_SUITES and r.run == 1:
+            groups[r.suite, r.track][r.arm_id][r.task_id] = r
+    families = defaultdict(list)
+    for (suite, track), arms in groups.items():
         for a, b in combinations(sorted(arms), 2):
             ka, kb = arms[a], arms[b]
             pairs = [(ka[k].cluster, ka[k].scores.strict_pass, kb[k].scores.strict_pass)
                      for k in sorted(ka.keys() & kb.keys())]
             if pairs:
-                rows.append(dict(track=track, run=1, unmatched=len(ka.keys() ^ kb.keys()),
-                                 **comparison(a, b, pairs, seed)))
-    return correct_family(rows)
+                # The historical sample deliberately repeats one source cluster. Its tasks are dependent.
+                stats = comparison(a, b, pairs, seed, task_test=suite == "tier1_paired_pilot")
+                families[suite].append(dict(suite=suite, track=track, run=1,
+                                            unmatched=len(ka.keys() ^ kb.keys()), **stats))
+    if "tier1_paired_pilot" in families:
+        correct_family(families["tier1_paired_pilot"])
+    return [row for family in families.values() for row in family]

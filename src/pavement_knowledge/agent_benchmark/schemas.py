@@ -18,6 +18,7 @@ class ExecutionMode(StrEnum):
     OFFLINE_MECHANISM = "offline_mechanism"
     OFFLINE_SMOKE_HARNESS_CHECK = "offline_smoke_harness_check"
     LIVE_QWEN_PAIRED_PILOT = "live_qwen_paired_pilot"
+    LIVE_QWEN_DEV_REGRESSION = "live_qwen_dev_regression"
 
 
 class Contract(BaseModel):
@@ -63,7 +64,7 @@ class ArmSpec(Contract):
     arm_id: str
     stack_profile: Literal["legacy", "research_v4"]
     backend_track: Literal["E1_builtin_road", "E2_regional_workspace"]
-    max_calls: int = Field(ge=1, le=500)
+    max_calls: int = Field(ge=1, le=2000)
     policy_version: str = "pol_0000"
 
 

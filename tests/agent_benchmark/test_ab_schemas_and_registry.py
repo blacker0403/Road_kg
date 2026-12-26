@@ -12,8 +12,9 @@ from pavement_knowledge.agent_benchmark.registry import get_adapter, load_regist
 def test_registry_has_exact_sources_and_counts():
     registry = load_registry()
     assert {k: v.task_count for k, v in registry.items()} == {
-        "tier1_road_history": 400, "tier1_paired_pilot": 28, "tier2_v6_native": 112, "tier3_v6_4_mech": 48}
-    assert len(EvidenceGrade) == 5 and len(ExecutionMode) == 4
+        "tier1_road_history": 400, "tier1_paired_pilot": 28, "tier1_road_dev_regression": 64,
+        "tier2_v6_native": 112, "tier3_v6_4_mech": 48}
+    assert len(EvidenceGrade) == 5 and len(ExecutionMode) == 5
     for name, spec in registry.items():
         tasks = get_adapter(name).list_tasks()
         assert len({t.task_id for t in tasks}) == len(tasks) == spec.task_count
@@ -30,7 +31,7 @@ def test_pilot_contract_prevents_cross_backend_and_scripted_turns():
         with pytest.raises(ValidationError):
             BenchmarkTask.model_validate(task.model_dump() | patch)
     with pytest.raises(ValidationError):
-        ArmSpec(arm_id="a", stack_profile="legacy", backend_track=task.track, max_calls=501)
+        ArmSpec(arm_id="a", stack_profile="legacy", backend_track=task.track, max_calls=2001)
 
 
 def test_historical_and_mechanism_verdicts_cannot_be_upgraded():
