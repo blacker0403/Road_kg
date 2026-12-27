@@ -344,7 +344,7 @@ export function openManageDialog(dialog, projects, onDone) {
       if (deleted) controls.append(button("恢复", () => change("restore")));
       else {
         controls.append(button("改名", () => change("rename")));
-        if (!project.seed_backed) controls.append(button("移入回收站", () => change("delete")));
+        controls.append(button("移入回收站", () => change("delete")));
       }
       box.append(name, info, controls, error);
       content.append(box);
@@ -468,7 +468,7 @@ export async function openParametersDialog(dialog, projectId, onDone) {
   const rates = node("section");
   renderRates(rates, data.catalog, params, update);
   const details = node("details", null, "detail-block");
-  details.append(node("summary", "高级参数 JSON 预览"), preview);
+  details.append(node("summary", "项目参数明细"), preview);
   form.append(rates, details);
   update();
   formActions(dialog, form, "保存参数", async () => {
@@ -756,7 +756,7 @@ export async function openMaterialsDialog(dialog, projectId, onChanged, allowVis
       meta.append(node("span", indexLabel, item.vector_indexed ? "material-meta-item is-indexed" : "material-meta-item"));
       if (item.sha256) {
         const hash = node("span", item.sha256.slice(0, 8), "material-meta-item material-hash");
-        hash.title = `SHA-256: ${item.sha256}`;
+        hash.title = `文件校验码 ${item.sha256}`;
         meta.append(hash);
       }
 
@@ -2053,7 +2053,7 @@ export async function openTablesDialog(dialog, projectId, onDone, onStaged) {
     }
     if (item.source_sha256) {
       const hash = node("span", item.source_sha256.slice(0, 8), "material-meta-item material-hash");
-      hash.title = `SHA-256: ${item.source_sha256}`;
+      hash.title = `文件校验码 ${item.source_sha256}`;
       meta.append(hash);
     }
     card.append(head, meta);

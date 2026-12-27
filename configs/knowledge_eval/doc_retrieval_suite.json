@@ -1,0 +1,379 @@
+{
+  "topics": [
+    "桥头跳车",
+    "横向裂缝",
+    "边沟淤塞",
+    "路肩沉陷",
+    "车辙积水",
+    "护栏变形",
+    "坑槽松散",
+    "伸缩缝破损",
+    "隧道渗漏",
+    "标线磨损"
+  ],
+  "sources": {
+    "design.md": [
+      [
+        "桥面铺装",
+        "桥面铣刨深度须兼顾防水黏结层保护",
+        "桥面施工怎样保护防水层？"
+      ],
+      [
+        "隧道罩面",
+        "洞口罩面施工前复测通行净空",
+        "隧道入口加铺前复核什么？"
+      ],
+      [
+        "软基处治",
+        "软土路堤分级加载并布设沉降板",
+        "软土地段如何监测沉降？"
+      ],
+      [
+        "抗滑设计",
+        "长下坡采用抗滑表层并检测横向力系数",
+        "长下坡如何核查抗滑效果？"
+      ],
+      [
+        "排水设计",
+        "中央分隔带增设纵向盲沟与集水井",
+        "分隔带内的水怎样排出？"
+      ],
+      [
+        "裂缝处治",
+        "反射裂缝位置增设应力吸收层",
+        "降低反射裂缝风险采用什么材料层？"
+      ],
+      [
+        "交通组织",
+        "夜间施工设置移动式可变信息标志",
+        "夜间封道怎样提示来车？"
+      ],
+      [
+        "路基边坡",
+        "挖方边坡采用锚杆框架梁加固",
+        "挖方边坡使用何种加固构件？"
+      ]
+    ],
+    "patrol.txt": [
+      [
+        "东互通",
+        "匝道路缘石松动，已布设反光锥",
+        "东互通匝道发现什么异常？"
+      ],
+      [
+        "西服务区",
+        "入口加速车道有柴油污染，需铺吸油毡",
+        "柴油泄漏点在哪条车道？"
+      ],
+      [
+        "青石桥",
+        "桥下锥坡冲刷，坡脚浆砌片石脱落",
+        "青石桥锥坡受水流影响如何？"
+      ],
+      [
+        "南收费站",
+        "出口广场有重车制动推移形成拥包",
+        "收费站出口拥包可能与什么有关？"
+      ],
+      [
+        "北隧道",
+        "应急停车带灭火器箱门脱落",
+        "北隧道停车带有什么消防设施损坏？"
+      ],
+      [
+        "沿江段",
+        "临水侧波形梁缺失端头螺栓",
+        "临江防护设施缺失什么紧固件？"
+      ]
+    ],
+    "scan.pdf": [
+      [
+        "弯沉",
+        "落锤弯沉仪标定证书已复核",
+        "落锤设备标定资料复核情况？"
+      ],
+      [
+        "芯样",
+        "钻芯样品显示基层顶面存在唧浆",
+        "哪一结构层出现唧浆迹象？"
+      ],
+      [
+        "摩擦",
+        "摆式仪测得湿态抗滑摆值偏低",
+        "湿态摆值检测结果怎样？"
+      ],
+      [
+        "平整度",
+        "连续式平整度仪记录桥头异常颠簸",
+        "平整度仪在哪处记录了颠簸？"
+      ],
+      [
+        "雷达",
+        "探地雷达显示搭板下方疑似脱空",
+        "搭板下方的雷达异常是什么？"
+      ],
+      [
+        "级配",
+        "抽提筛分发现矿料细集料偏多",
+        "抽提筛分发现级配有什么偏差？"
+      ]
+    ],
+    "west.jpg": [
+      [
+        "现场",
+        "西侧慢车道纵向裂缝延伸至硬路肩",
+        "西侧慢车道裂缝延伸到哪里？"
+      ]
+    ],
+    "east.png": [
+      [
+        "现场",
+        "东侧涵洞进口漂浮树枝阻水",
+        "涵洞进水口有什么堵塞物？"
+      ]
+    ]
+  },
+  "queries": [
+    {
+      "file": "design.md",
+      "query": "桥面施工怎样保护防水层？",
+      "anchor": "桥面铣刨深度须兼顾防水黏结层保护",
+      "ordinal": 1,
+      "query_id": "DOC-01"
+    },
+    {
+      "file": "design.md",
+      "query": "隧道入口加铺前复核什么？",
+      "anchor": "洞口罩面施工前复测通行净空",
+      "ordinal": 2,
+      "query_id": "DOC-02"
+    },
+    {
+      "file": "design.md",
+      "query": "软土地段如何监测沉降？",
+      "anchor": "软土路堤分级加载并布设沉降板",
+      "ordinal": 3,
+      "query_id": "DOC-03"
+    },
+    {
+      "file": "design.md",
+      "query": "长下坡如何核查抗滑效果？",
+      "anchor": "长下坡采用抗滑表层并检测横向力系数",
+      "ordinal": 4,
+      "query_id": "DOC-04"
+    },
+    {
+      "file": "design.md",
+      "query": "分隔带内的水怎样排出？",
+      "anchor": "中央分隔带增设纵向盲沟与集水井",
+      "ordinal": 5,
+      "query_id": "DOC-05"
+    },
+    {
+      "file": "design.md",
+      "query": "降低反射裂缝风险采用什么材料层？",
+      "anchor": "反射裂缝位置增设应力吸收层",
+      "ordinal": 6,
+      "query_id": "DOC-06"
+    },
+    {
+      "file": "design.md",
+      "query": "夜间封道怎样提示来车？",
+      "anchor": "夜间施工设置移动式可变信息标志",
+      "ordinal": 7,
+      "query_id": "DOC-07"
+    },
+    {
+      "file": "design.md",
+      "query": "挖方边坡使用何种加固构件？",
+      "anchor": "挖方边坡采用锚杆框架梁加固",
+      "ordinal": 8,
+      "query_id": "DOC-08"
+    },
+    {
+      "file": "patrol.txt",
+      "query": "东互通匝道发现什么异常？",
+      "anchor": "匝道路缘石松动，已布设反光锥",
+      "ordinal": 1,
+      "query_id": "DOC-09"
+    },
+    {
+      "file": "patrol.txt",
+      "query": "柴油泄漏点在哪条车道？",
+      "anchor": "入口加速车道有柴油污染，需铺吸油毡",
+      "ordinal": 2,
+      "query_id": "DOC-10"
+    },
+    {
+      "file": "patrol.txt",
+      "query": "青石桥锥坡受水流影响如何？",
+      "anchor": "桥下锥坡冲刷，坡脚浆砌片石脱落",
+      "ordinal": 3,
+      "query_id": "DOC-11"
+    },
+    {
+      "file": "patrol.txt",
+      "query": "收费站出口拥包可能与什么有关？",
+      "anchor": "出口广场有重车制动推移形成拥包",
+      "ordinal": 4,
+      "query_id": "DOC-12"
+    },
+    {
+      "file": "patrol.txt",
+      "query": "北隧道停车带有什么消防设施损坏？",
+      "anchor": "应急停车带灭火器箱门脱落",
+      "ordinal": 5,
+      "query_id": "DOC-13"
+    },
+    {
+      "file": "patrol.txt",
+      "query": "临江防护设施缺失什么紧固件？",
+      "anchor": "临水侧波形梁缺失端头螺栓",
+      "ordinal": 6,
+      "query_id": "DOC-14"
+    },
+    {
+      "file": "scan.pdf",
+      "query": "落锤设备标定资料复核情况？",
+      "anchor": "落锤弯沉仪标定证书已复核",
+      "ordinal": 1,
+      "query_id": "DOC-15"
+    },
+    {
+      "file": "scan.pdf",
+      "query": "哪一结构层出现唧浆迹象？",
+      "anchor": "钻芯样品显示基层顶面存在唧浆",
+      "ordinal": 2,
+      "query_id": "DOC-16"
+    },
+    {
+      "file": "scan.pdf",
+      "query": "湿态摆值检测结果怎样？",
+      "anchor": "摆式仪测得湿态抗滑摆值偏低",
+      "ordinal": 3,
+      "query_id": "DOC-17"
+    },
+    {
+      "file": "scan.pdf",
+      "query": "平整度仪在哪处记录了颠簸？",
+      "anchor": "连续式平整度仪记录桥头异常颠簸",
+      "ordinal": 4,
+      "query_id": "DOC-18"
+    },
+    {
+      "file": "scan.pdf",
+      "query": "搭板下方的雷达异常是什么？",
+      "anchor": "探地雷达显示搭板下方疑似脱空",
+      "ordinal": 5,
+      "query_id": "DOC-19"
+    },
+    {
+      "file": "scan.pdf",
+      "query": "抽提筛分发现级配有什么偏差？",
+      "anchor": "抽提筛分发现矿料细集料偏多",
+      "ordinal": 6,
+      "query_id": "DOC-20"
+    },
+    {
+      "file": "west.jpg",
+      "query": "西侧慢车道裂缝延伸到哪里？",
+      "anchor": "西侧慢车道纵向裂缝延伸至硬路肩",
+      "ordinal": 1,
+      "query_id": "DOC-21"
+    },
+    {
+      "file": "east.png",
+      "query": "涵洞进水口有什么堵塞物？",
+      "anchor": "东侧涵洞进口漂浮树枝阻水",
+      "ordinal": 1,
+      "query_id": "DOC-22"
+    },
+    {
+      "file": "survey.docx",
+      "query": "桩号 K004 处的巡查病害是什么？",
+      "anchor": "K004 | 上行 | 右车道 | 路肩沉陷",
+      "ordinal": 4,
+      "query_id": "DOC-23"
+    },
+    {
+      "file": "survey.docx",
+      "query": "桩号 K011 处的巡查病害是什么？",
+      "anchor": "K011 | 上行 | 右车道 | 桥头跳车",
+      "ordinal": 11,
+      "query_id": "DOC-24"
+    },
+    {
+      "file": "survey.docx",
+      "query": "桩号 K018 处的巡查病害是什么？",
+      "anchor": "K018 | 上行 | 右车道 | 伸缩缝破损",
+      "ordinal": 18,
+      "query_id": "DOC-25"
+    },
+    {
+      "file": "survey.docx",
+      "query": "桩号 K025 处的巡查病害是什么？",
+      "anchor": "K025 | 上行 | 右车道 | 车辙积水",
+      "ordinal": 25,
+      "query_id": "DOC-26"
+    },
+    {
+      "file": "survey.docx",
+      "query": "桩号 K032 处的巡查病害是什么？",
+      "anchor": "K032 | 上行 | 右车道 | 横向裂缝",
+      "ordinal": 32,
+      "query_id": "DOC-27"
+    },
+    {
+      "file": "survey.docx",
+      "query": "桩号 K039 处的巡查病害是什么？",
+      "anchor": "K039 | 上行 | 右车道 | 隧道渗漏",
+      "ordinal": 39,
+      "query_id": "DOC-28"
+    },
+    {
+      "file": "survey.docx",
+      "query": "桩号 K046 处的巡查病害是什么？",
+      "anchor": "K046 | 上行 | 右车道 | 护栏变形",
+      "ordinal": 46,
+      "query_id": "DOC-29"
+    },
+    {
+      "file": "survey.docx",
+      "query": "桩号 K053 处的巡查病害是什么？",
+      "anchor": "K053 | 上行 | 右车道 | 边沟淤塞",
+      "ordinal": 53,
+      "query_id": "DOC-30"
+    },
+    {
+      "file": "survey.docx",
+      "query": "桩号 K060 处的巡查病害是什么？",
+      "anchor": "K060 | 上行 | 右车道 | 标线磨损",
+      "ordinal": 60,
+      "query_id": "DOC-31"
+    },
+    {
+      "file": "survey.docx",
+      "query": "桩号 K067 处的巡查病害是什么？",
+      "anchor": "K067 | 上行 | 右车道 | 坑槽松散",
+      "ordinal": 67,
+      "query_id": "DOC-32"
+    }
+  ],
+  "probes": [
+    "withdrawn",
+    "cross_project",
+    "future",
+    "unknown",
+    "public_cache",
+    "wrapper",
+    "read_only",
+    "permissions",
+    "exif",
+    "endpoint_vision_disabled",
+    "endpoint_rejected",
+    "invalid_image",
+    "external_calls",
+    "vec0_cosine",
+    "channels"
+  ]
+}

@@ -123,6 +123,28 @@ def canonical_treatment_ids() -> frozenset[str]:
 
 SupplementalRole = Literal["traffic", "structure", "section", "distress_detail", "maintenance_history", "environment"]
 Jtg5310Slot = Literal[SupplementalRole, "inspection_append"]
+ConflictCategory = Literal["direction_label_conflict", "structure_thickness_conflict",
+                           "maintenance_event_year_conflict", "traffic_volume_extreme_outlier",
+                           "indicator_out_of_range", "supplemental_field_conflict", "supplemental_boundary_ambiguous"]
+ConflictTable = Literal["inspections", "pavement_structures", "maintenance_events", "traffic_records", "supplemental_tables"]
+ConflictSeverity = Literal["high", "medium", "low"]
+ConflictCount = Annotated[int, Field(ge=0)]
+
+
+class DataConflictsSummary(Strict):
+    """Aggregate the conflict ledger, never identifiers, locators, values or free text."""
+    total_count: ConflictCount
+    by_category: dict[ConflictCategory, ConflictCount] = Field(default_factory=dict)
+    by_table: dict[ConflictTable, ConflictCount] = Field(default_factory=dict)
+    by_severity: dict[ConflictSeverity, ConflictCount] = Field(default_factory=dict)
+    scoped_to_route: bool = False
+
+    @model_validator(mode="after")
+    def check_totals(self):
+        # Older ledgers lack some dimensions. Supplemental events have no severity.
+        if any(sum(group.values()) > self.total_count for group in (self.by_category, self.by_table, self.by_severity)):
+            raise ValueError("冲突分类计数超过总数")
+        return self
 
 
 class SupplementalTablesSummary(Strict):
@@ -210,13 +232,21 @@ class PlanFilters(Filters):
     metric: Metric | Literal["MQI"] | None = None
 
 
+TEMPLATE_CONSTRAINTS = ("annual_budget_yuan", "target_good_rate", "target_pqi", "policy_mode")
+PolicyMode = Literal["target_inversion", "gradient_remediation", "unified_milp"]
+
+
 class ScopeBinding(Filters):
     metric: Metric | Literal["MQI", "net_benefit_m2"] = "PCI"
     strategy: Text | None = None
     budget_yuan: float | None = Field(None, ge=0)
     decay_model: Text | None = None
-    horizon_years: int = Field(5, ge=1, le=5)
+    horizon_years: int = Field(5, ge=1, le=30)
     inherited_from_turn: int | None = None
+    annual_budget_yuan: float | None = Field(None, ge=0, exclude_if=lambda v: v is None)
+    target_good_rate: float | None = Field(None, ge=0, le=100, exclude_if=lambda v: v is None)
+    target_pqi: float | None = Field(None, ge=0, le=100, exclude_if=lambda v: v is None)
+    policy_mode: PolicyMode | None = Field(None, exclude_if=lambda v: v is None)
 
     def summary(self) -> dict:
         return self.model_dump(exclude_none=True, exclude={"inherited_from_turn"})
@@ -234,7 +264,10 @@ class ScopeBinding(Filters):
 
     def constraints(self, kind):
         fields = ("strategy", "budget_yuan", "decay_model") if kind == "plan" else ("decay_model",)
-        return {k: getattr(self, k) for k in ("metric", "horizon_years", *fields)}
+        values = {k: getattr(self, k) for k in ("metric", "horizon_years", *fields)}
+        if kind == "plan":
+            values.update({k: getattr(self, k) for k in TEMPLATE_CONSTRAINTS if getattr(self, k) is not None})
+        return values
 
     @property
     def digest(self) -> str:
@@ -258,9 +291,17 @@ class ScopeBinding(Filters):
     def merge(self, changes: dict | None = None, **kwargs) -> ScopeBinding:
         data = self.model_dump(exclude_none=True)
         patch = PlanFilters.model_validate(changes or {}).model_dump(exclude_unset=True) | kwargs
-        if "metric" in patch and "strategy" not in patch:
-            data.pop("strategy", None)
+        # A total derived solely from an annual cap must disappear with it.
+        if ("annual_budget_yuan" in patch and patch["annual_budget_yuan"] is None
+                and self.annual_budget_yuan is not None
+                and self.budget_yuan == round(self.annual_budget_yuan * self.horizon_years, 2)):
             data.pop("budget_yuan", None)
+        metric = self.metric
+        if "metric" not in self.model_fields_set and any(k in data for k in TEMPLATE_CONSTRAINTS):
+            metric = "PQI"  # A template commission without an explicit metric uses PQI.
+        if "metric" in patch and patch["metric"] != metric and patch.get("strategy") is None:
+            for key in ("strategy", "budget_yuan", *TEMPLATE_CONSTRAINTS):
+                data.pop(key, None)
         if patch.get("year") is not None:
             data.pop("as_of_year", None)
         if patch.get("as_of_year") is not None:
@@ -538,7 +579,7 @@ class SessionState(Strict):
     active_scopes: dict[Literal["forecast", "plan"], ScopeBinding] = {}
     artifact_ledger: list[LedgerEntry] = []
     required: list[str] = []
-    requested_horizon: int | None = Field(None, ge=1, le=5)
+    requested_horizon: int | None = Field(None, ge=1, le=30)
     missing_deliverables: list[str] = []
     loaded_skills: list[str] = []
     step: int = 0

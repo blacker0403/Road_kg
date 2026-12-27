@@ -30,7 +30,7 @@ from weakref import WeakValueDictionary, proxy
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
@@ -38,8 +38,10 @@ from starlette.concurrency import run_in_threadpool
 from ..agent_v5 import library_store, project_management, project_parameters, quality_targets, regional_materials, server_uploads
 from ..agent_v5.config_v5 import ROAD
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
-from .unified_project import UnifiedProjectManager, knowledge_profile, runtime_stack_binding, sectional_library
-from ..agent_v6_4.stack_unification import STACK_PROFILES, get_stack_profile, load_research_stack_summary
+from .unified_project import (UnifiedProjectManager, forecast_model_profile, knowledge_profile,
+                              runtime_stack_binding, sectional_library, seed_identity)
+from ..agent_v6_4.stack_unification import (STACK_PROFILES, ResearchDomainAdapter, get_stack_profile,
+                                            load_research_stack_summary)
 from . import document_pipeline, plan_summary, supplemental_tables, vision_summarizer
 from .artifact_store import ArtifactStore, connect, state_path
 from .async_jobs import AsyncJobManager
@@ -52,8 +54,9 @@ from .guardrails import horizon_in
 from .hitl_queue import HitlQueue
 from .knowledge_index import _directory, _read_json, _write_material_json
 from .loop import AgentV6Runtime
+from .planning_text import _PlanConfirmation, _ROUTE_CODE, _planning_scope, budget_controls
 from .project_memory import ProjectMemoryStore
-from .schemas import ARTIFACT_REF, ScopeBinding, SessionState, Strict, real_request, split_handoff
+from .schemas import ARTIFACT_REF, TEMPLATE_CONSTRAINTS, ScopeBinding, SessionState, Strict, real_request, split_handoff
 from .session_store import SessionStore, verify_trace
 from .skills import SkillLoader
 from .subagents import SubagentManager
@@ -69,7 +72,8 @@ DEFAULT_STATE = Path.home() / "Library/Application Support/RoadAgent/V6_Workbenc
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'self'")
-SESSION_FIELDS = ("session_id", "project_id", "title", "mode", "created_at", "updated_at", "stack_profile")
+SESSION_FIELDS = ("session_id", "project_id", "title", "mode", "created_at", "updated_at", "stack_profile",
+                  "forecast_version", "decision_version")
 PANEL_KINDS = {
     "inventory_measured": {"inventory", "measured_query", "cell_trace"},
     "normative_docs": {"normative_refs", "project_documents"},
@@ -99,6 +103,14 @@ class NewSession(Strict):
     project_id: str
     mode: Literal["qwen", "offline"] | None = None
     stack_profile: Literal["legacy", "research_v4"] = "legacy"
+    forecast_version: Literal["v3_1", "v3_3", "v3_4"] | None = None
+    decision_version: Literal["v3", "v4", "v4_1"] | None = None
+
+
+class TrainForecast(Strict):
+    expected_version: str = Field(min_length=1, max_length=128)
+    origin: int | None = Field(None, ge=1900, le=2099)
+    allow_zero_shot_transfer: bool = False
 
 
 class ChatBody(Strict):
@@ -214,6 +226,25 @@ def _receipt_text(receipt, scope):
         if not rows:
             return "本次试算没有返回可列入方案的路段。"
         horizon = m["horizon_years"]
+        if m.get("decision_version") == "v4_1":
+            mode = {"target_inversion": "目标反演", "gradient_remediation": "梯度治差",
+                    "unified_milp": "多期连片优化"}[m["policy_mode"]]
+            parts = [f"{horizon} 年期{mode}方案"]
+            if m.get("effective_budget_yuan") is not None:
+                parts.append(f"有效预算 {m['effective_budget_yuan']:,.2f} 元")
+            if m["scheduled_sections"]:
+                parts.append(f"拟安排 {m['scheduled_sections']:,} 个施工段，涉及 {m['scheduled_units']:,} 个单元")
+            else:
+                parts.append("本次未安排养护")
+            parts.append(f"按参考单价估算支出 {m['spend_yuan']:,.2f} 元")
+            panel = m["yearly_panel"]
+            if all(y["kpi_status"] == "pass" for y in panel):
+                outcome = "规划期各年目标均已达标。"
+            elif any(y["kpi_status"] == "fail" for y in panel):
+                outcome = "部分年度目标未达标，请核对年度看板中的路率、均值和资金缺口。"
+            else:
+                outcome = "部分年度目标待判定，请结合路况指标上下界复核。"
+            return "，".join(parts) + "。" + outcome
         gap = f"本次仅覆盖 {horizon} 年，未覆盖所请求的 {m['requested_horizon']} 年。" if m.get("requested_horizon") else ""
         if m.get("plan_level") == "L1":
             if m.get("monitored_count"):
@@ -348,16 +379,62 @@ def _d4_plan_args(request):
     return [{"library_years": years, "budget_yuan": v} for v in budgets or tiers[:2]]
 
 
+def _nonplanning_request(text):
+    return any(s in text for s in ("后台", "异步", "作业", "补参", "补充输入", "缺失输入", "记忆", "备注", "前提",
+                                    "审校", "委托", "筛查", "补测", "工法适用"))
+
+
 def _d4_request(text):
-    if any(s in text for s in ("后台", "异步", "作业", "补参", "补充输入", "缺失输入", "记忆", "备注", "前提",
-                               "审校", "委托", "筛查", "补测", "工法适用")):
+    if _nonplanning_request(text):
         return False
     return (any(s in text for s in ("方案", "预算", "规划", "养护计划"))
             or any(s in text for s in ("比较", "对比", "敏感")) and any(s in text for s in ("元", "万", "¥", "￥")))
 
 
+def _v41_request(text):
+    if _nonplanning_request(text):
+        return False
+    return _d4_request(text) or any(word in text for word in (
+        "项目库", "目标反演", "反推资金", "梯度治差", "梯度治理", "逐年治差", "分年治差",
+        "融合决策", "养护决策", "连片优化", "统一优化", "目标优良率", "目标优等率"))
+
+
+def _route_workbench(text, *, route_ids=None):
+    """Extract a closed set of planning controls from a local, offline request."""
+    if re.search("MQI", text, re.I):
+        raise _PlanConfirmation("融合决策模板按 PQI 规划，不支持 MQI 目标，请确认评定口径。")
+    text = re.sub(r"(国道|省道)\s*(?=\d{1,5}(?:线|公路|[^\d年]|$))",
+                  lambda m: "G" if m[1] == "国道" else "S", text)
+    scope = _planning_scope(text, route_ids)
+    text = _ROUTE_CODE.sub(" ", text)
+    text = re.sub(r"(?<=[0-9一二两三四五六七八九十])\s+年", "年", text)
+    years = horizon_in(text, strict=True)
+    args = {"library_years": years or 5}
+    if scope:
+        args["scope"] = scope
+    gap = r"\s*(?:(?:目标|达到|不低于|至少|为|是|约|提高到|控制在|≥|>=|[=:：])\s*)*"
+    for field, label in (("target_good_rate", r"(?:优良|优等)路?率"),
+                         ("target_pqi", r"(?:平均\s*)?PQI(?:\s*(?:均值|平均值))?")):
+        match = re.search(label + gap + r"([+-]?\d+(?:\.\d+)?)", text, re.I)
+        if match:
+            args[field] = float(match[1])
+    args.update(budget_controls(text))
+    if any(s in text for s in ("梯度", "逐年治差", "分年治差")):
+        args["policy_mode"] = "gradient_remediation"
+    elif any(s in text for s in ("统一优化", "连片优化", "统一排程")):
+        args["policy_mode"] = "unified_milp"
+    elif any(s in text for s in ("反演", "反推", "达标", "目标", "质量优先", "优良率", "优等率", "优良路率", "优等路率")):
+        args["policy_mode"] = "target_inversion"
+    elif "target_good_rate" not in args and "target_pqi" not in args:
+        args["policy_mode"] = "unified_milp"
+    from .tools import PlanV41
+    PlanV41.model_validate(args)
+    return args
+
+
 def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_total=None, voi_budget=None, evidence=None,
-                    research_road=False):
+                    research_road=False, forecast_version=None, decision_version=None, seed_snapshot=False,
+                    plan_route_ids=None):
     """Route this request only. Actual results and delivery checks come from V6."""
     start = max(i for i, msg in enumerate(messages) if real_request(msg))
     request = _request_text(messages[start])
@@ -386,6 +463,13 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
     def mentions(*words):
         return any(word in request for word in words)
 
+    def forecast_scope():
+        if research_road or forecast_version in ("v3_3", "v3_4"):
+            metrics = "RQI|RDI|SRI|PQI|PCI" + ("|PBI" if forecast_version == "v3_4" else "")
+            if metric := re.search(rf"(?<![A-Z])({metrics})(?![A-Z])", request.upper()):
+                return {"scope": {"metric": metric[0]}}
+        return {}
+
     def plan_budget(years):
         amount = planning_total if years == 5 and planning_total is not None else budget
         return 100000 if amount is None else amount
@@ -397,6 +481,8 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
             job = {"job_type": job_type, "horizon_years": years}
             if job_type == "multi_scenario_plan":
                 job["budget_yuan"] = plan_budget(years)
+            elif forecast_version == "v3_4":
+                job.update(forecast_scope())
             return task("async_hitl_workflow", ("submit_background_job", job))
         if mentions("补参", "补充输入", "缺失输入"):
             return task("async_hitl_workflow", ("request_human_confirmation", {
@@ -411,7 +497,10 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
         if mentions("筛查", "补测", "工法适用"):
             return task("normative_treatment_screening", ("screen_treatments_and_voi", {
                 "voi_budget_yuan": 10000 if voi_budget is None else voi_budget}))
-        if research_road and _d4_request(request):
+        if decision_version == "v4_1" and _v41_request(request):
+            return task("portfolio_plan_and_budget_tradeoff", (
+                "generate_maintenance_plan", _route_workbench(request, route_ids=plan_route_ids)))
+        if (research_road and decision_version is None or seed_snapshot and decision_version == "v4") and _d4_request(request):
             args = _d4_plan_args(request)
             return task("portfolio_plan_and_budget_tradeoff", *(("generate_maintenance_plan", a) for a in args))
         if mentions("方案", "预算", "规划"):
@@ -423,8 +512,7 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
             return task("portfolio_plan_and_budget_tradeoff", *plans)
         if mentions("预测", "五年", "衰减"):
             args = {"horizon_years": horizon_in(request) or 5}
-            if research_road and (metric := re.search(r"(?<![A-Z])(RQI|RDI|SRI|PQI|PCI)(?![A-Z])", request.upper())):
-                args["scope"] = {"metric": metric[0]}
+            args.update(forecast_scope())
             return task("five_year_deterioration_forecast", ("run_performance_forecast", args))
         if mentions("案例", "历史工程"):
             return call(("search_historical_cases", {"case_level": "all", "top_k": 5}))
@@ -558,6 +646,37 @@ def _has_table(path, table):
         return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
 
 
+class _ResearchOverrideAdapter(ResearchDomainAdapter):
+    """Verify the sealed base as usual, and delegate only explicitly selected tools."""
+
+    def __init__(self, manager, project_id, version, **overrides):
+        options = self.stack_profile.adapter_options("workspace", project_id)
+        super().__init__("workspace", manager, project_id, version, **options)
+        self._overrides = overrides
+        self._selected = DomainAdapter("workspace", manager, project_id, version, **(options | overrides))
+
+    def execute(self, tool_name, args, scope, **kwargs):
+        key = {"run_performance_forecast": "forecast_version", "generate_maintenance_plan": "decision_version"}
+        if key.get(tool_name) in self._overrides:
+            self.stack_profile.check_adapter(self)
+            if (self._selected.current_versions() != (self.data_version, self.parameter_version)
+                    or any(getattr(self._selected, k) != v for k, v in self._overrides.items())):
+                raise ValueError("stale_version_conflict")
+            return self._selected.execute(tool_name, args, scope, **kwargs)
+        return super().execute(tool_name, args, scope, **kwargs)
+
+
+def _session_flags(corpus, forecast, decision=None, prompt_variant="default"):
+    return FeatureFlags(prompt_variant=prompt_variant, default_corpus_version=corpus,
+                        default_forecast_version=forecast or "v3_1",
+                        pin_forecast_version=forecast in ("v3_1", "v3_3"),
+                        default_decision_version=decision or "v3", pin_decision_version=decision in ("v3", "v4"))
+
+
+def _public_session(row):
+    return {k: v for k, v in row.items() if k not in ("forecast_version", "decision_version") or v is not None}
+
+
 class _SessionHistory(SessionStore):
     """Open the persisted prefix, never regenerate it from today's project or transport."""
 
@@ -571,12 +690,24 @@ class _SessionHistory(SessionStore):
         binding, prefix = json.loads(saved[0]), saved[1]
         self.backend = binding["backend"]
         profile = get_stack_profile(row["stack_profile"])
-        self.flags = (FeatureFlags(default_corpus_version="v4_3") if profile.name == "legacy"
-                      and binding.get("corpus_version") == "v4_3" else FeatureFlags())
+        corpus = "v4_3" if profile.name == "legacy" and binding.get("corpus_version") == "v4_3" else "v4_1"
+        selectors = (corpus, row["forecast_version"], row["decision_version"])
+        self.flags = _session_flags(*selectors)
+        if row["mode"] == "qwen":
+            # Older Qwen sessions keep their default prefix. Only an exact binding selects the new prompt.
+            workbench = _session_flags(*selectors, prompt_variant="workbench")
+            if binding.get("flags_sha256") == workbench.flags_sha256:
+                self.flags = workbench
         self.stack = runtime_stack_binding(profile, self.backend, row["project_id"], self.flags,
                                            has_overlay=binding.get("has_overlay", False))
         if (self.backend != "workspace" or binding["project_id"] != row["project_id"]
                 or binding.get("stack_profile", "legacy") != profile.name
+                or binding.get("enable_universal_forecast_v3_4") != self.stack.get("enable_universal_forecast_v3_4")
+                or binding.get("pin_forecast_version") != self.stack.get("pin_forecast_version")
+                or binding.get("enable_template_decision_v4_1") != self.stack.get("enable_template_decision_v4_1")
+                or binding.get("pin_decision_version") != self.stack.get("pin_decision_version")
+                or binding.get("decision_version") != self.stack.get("decision_version")
+                or binding.get("flags_sha256") != self.flags.flags_sha256
                 or any(binding.get(k) != v for k, v in self.stack.items())
                 or binding["offline"] != (row["mode"] == "offline")):
             raise HTTPException(409, "会话记录与项目绑定不符。")
@@ -584,9 +715,10 @@ class _SessionHistory(SessionStore):
         self.tenant = self.backend, row["project_id"]
         self.thread = thread_key(*self.tenant, self.sid)
         self.versions = binding["data_version"], binding["parameter_version"]
-        self.snapshot = dict(flags_sha256=binding.get("flags_sha256", FeatureFlags().flags_sha256),
+        self.system_prompt = json.loads(prefix)[0]["content"]
+        self.snapshot = dict(flags_sha256=binding["flags_sha256"],
                              prefix_sha256=sha256(prefix).hexdigest(),
-                             prompt_sha256=sha256(json.loads(prefix)[0]["content"].encode()).hexdigest())
+                             prompt_sha256=sha256(self.system_prompt.encode()).hexdigest())
 
     def turns_and_inputs(self):
         with connect(self.path, read_only=True) as db:
@@ -694,11 +826,9 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         raise ValueError("内网调用额度应为 1 至 500，或设为 None 表示无上限")
     state_root = Path(state_dir or DEFAULT_STATE).expanduser().resolve()
     manager = UnifiedProjectManager(projects_root)
+    # Validate both roots before creating state, even when every project is in the trash.
     if state_root.is_relative_to(manager.projects_root) or manager.projects_root.is_relative_to(state_root):
         raise ValueError("会话状态和工程项目须使用相互独立的目录。")
-    # Verify the read-only boundary before creating even the session registry.
-    default_adapter = DomainAdapter("workspace", manager, ROAD, manager.get_project(ROAD).data_version)
-    default_adapter.check_output(state_root)
     registry_path = state_path(state_root, "workbench_sessions.sqlite3")
     ledger = state_path(state_root, "v6_qwen_unlimited.sqlite3" if max_calls is None else "v6_qwen.sqlite3")
     artifacts = ArtifactStore(state_root)
@@ -716,6 +846,12 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         if "stack_profile" not in {r[1] for r in db.execute("PRAGMA table_info(workbench_sessions)")}:
             db.execute("""ALTER TABLE workbench_sessions ADD COLUMN stack_profile TEXT NOT NULL DEFAULT 'legacy'
                           CHECK(stack_profile IN ('legacy','research_v4'))""")
+        if "forecast_version" not in {r[1] for r in db.execute("PRAGMA table_info(workbench_sessions)")}:
+            db.execute("""ALTER TABLE workbench_sessions ADD COLUMN forecast_version TEXT DEFAULT NULL
+                          CHECK(forecast_version IN ('v3_1','v3_3','v3_4'))""")
+        if "decision_version" not in {r[1] for r in db.execute("PRAGMA table_info(workbench_sessions)")}:
+            db.execute("""ALTER TABLE workbench_sessions ADD COLUMN decision_version TEXT DEFAULT NULL
+                          CHECK(decision_version IN ('v3','v4','v4_1'))""")
         db.execute("""CREATE TABLE IF NOT EXISTS workbench_bindings(
             session_id TEXT PRIMARY KEY, data_version TEXT NOT NULL, parameter_version TEXT NOT NULL,
             policy_version TEXT NOT NULL, experience_version TEXT NOT NULL, project_json TEXT NOT NULL)""")
@@ -737,18 +873,19 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                 raise HTTPException(404, "项目不存在或已移至回收站。") from None
 
     def project_view(meta):
-        data = meta.model_dump(mode="json")
         if meta.data_source == "read_only_mount":
-            data.update(display_name=meta.display_name or "高速公路养护项目", management_version=meta.data_version)
+            meta = seed_identity(meta)
+        data = meta.model_dump(mode="json")
         return dict(data, seed_backed=manager.seed_backed(meta.project_id), has_overlay=manager.has_overlay(meta.project_id))
 
     def project_inventory():
         with lock:
-            projects = [manager.get_project(ROAD)]
-            trash = []
-            for meta in project_management.imported(manager):
+            projects, trash = [], []
+            for meta in manager.project_identities():
                 if meta.deleted_at:
                     trash.append(meta)
+                elif meta.data_source == "read_only_mount":
+                    projects.append(meta)
                 else:
                     projects.append(project_parameters.effective_metadata(manager.project_dir(meta.project_id), meta))
             return {"projects": [project_view(m) for m in projects], "trash": [project_view(m) for m in trash]}
@@ -768,17 +905,24 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
 
     def _session_adapter(row, version):
         profile = get_stack_profile(row["stack_profile"])
+        options = {k: row[k] for k in ("forecast_version", "decision_version") if row[k] is not None}
         try:
+            if options:
+                if profile.name == "research_v4":
+                    return _ResearchOverrideAdapter(manager, row["project_id"], version, **options)
+                base = profile.adapter_options("workspace", row["project_id"])
+                return DomainAdapter("workspace", manager, row["project_id"], version, **(base | options))
             return profile.build_adapter("workspace", manager, row["project_id"], version)
         except (OSError, ValueError, KeyError) as exc:
             if profile.name == "research_v4" and (not isinstance(exc, ValueError) or "SHA-256" in str(exc)):
                 raise HTTPException(503, "研究快照缺失或 SHA-256 校验失败。") from None
             raise
 
-    def _freeze(session_id, meta, mode, stack_profile):
+    def _freeze(session_id, meta, mode, stack_profile, forecast_version, decision_version):
         # Mirror the sealed runtime's prefix and binding without opening any model transport.
         # Its base policy is implicit in SessionStore. The workbench records all four versions.
-        flags = FeatureFlags(default_corpus_version="v4_3") if stack_profile == "legacy" else FeatureFlags()
+        flags = _session_flags("v4_3" if stack_profile == "legacy" else "v4_1", forecast_version, decision_version,
+                               prompt_variant="workbench" if mode == "qwen" else "default")
         policy = session_policy(state_root, session_id, evolution_db, policy_version)
         skills = SkillLoader(overlay_dir=policy.overlay_dir, enable_experience=flags.enable_experience_bank,
                              enable_patches=flags.enable_evolution_overlay)
@@ -820,9 +964,10 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                 project["display_name"] = meta.display_name
         return project, current, reason
 
-    def _runtime(row, meta, flags):
+    def _runtime(row, meta, history):
         # Called only under the per-session lock. Never hold the project lock across inference.
         session_id = row["session_id"]
+        flags = history.flags
         with lock:
             cached = runtimes.get(session_id)
         if cached:
@@ -830,12 +975,18 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         adapter = _session_adapter(row, meta.data_version)
         adapter.check_output(state_root)
         if row["mode"] == "offline":
+            routes = tuple(meta.route_ids)
+            if row["decision_version"] == "v4_1":
+                routes += tuple(manager.imported_names(meta)[0])
             script = partial(_workbench_demo, session_id=session_id,
+                             forecast_version=row["forecast_version"], decision_version=row["decision_version"],
                              research_road=row["stack_profile"] == "research_v4" and adapter.uses_seed_snapshot,
+                             seed_snapshot=adapter.uses_seed_snapshot, plan_route_ids=routes,
                              budget=getattr(meta.parameters, "budget_yuan", None),
                              planning_total=meta.parameters.planning.total_yuan if meta.parameters else None,
                              voi_budget=getattr(meta.parameters, "voi_budget_yuan", None))
             transport = _WorkbenchTransport(script=script, flags=flags)
+            transport.plan_routes = routes
         else:
             try:
                 transport = IntranetQwenTransport(state_root, session_id=session_id, max_calls=max_calls,
@@ -843,6 +994,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             except (ValueError, OSError):
                 raise HTTPException(503, "内网 Qwen4 配置或额度不可用，请检查配置或新建离线会话。") from None
         runtime = AgentV6Runtime(adapter, state_root, transport, session_id=session_id, flags=flags,
+                                 saved_system_prompt=history.system_prompt,
                                  evolution_db=evolution_db, policy_version=policy_version, stack_profile=row["stack_profile"])
         if isinstance(transport, _WorkbenchTransport):
             live = proxy(runtime)
@@ -897,7 +1049,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                 meta, _, reason = _project_status(history)
                 if reason:
                     raise HTTPException(409, reason)
-                runtime = _runtime(row, meta, history.flags)
+                runtime = _runtime(row, meta, history)
                 if runtime.registry.adapter.current_versions() != history.versions:
                     raise HTTPException(409, "项目数据或参数已更新，请新建会话。")
             yield runtime
@@ -998,7 +1150,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         state.setdefault("enable_pcst_subgraph", history.flags.enable_pcst_subgraph)
         if hasattr(project, "model_dump"):
             project = project_view(project)
-        return {"session": row, "project": project, "turns": turns, "read_only": bool(reason), "read_only_reason": reason,
+        return {"session": _public_session(row), "project": project, "turns": turns, "read_only": bool(reason), "read_only_reason": reason,
                 "hitl_requests": hitl, "memory": _MemoryHistory(history).view(), "jobs": jobs, "subagents": subagents,
                 "state": state, "llm_usage": _usage(ledger, max_calls), "panels": selected["panels"] if selected else [],
                 "active_panel_hint": selected["active_panel_hint"] if selected else None,
@@ -1126,6 +1278,8 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         # V5 removes the staging directory on success. Keep a separate, same-volume
         # copy so a rejected mapping can be retried and only verified bytes are published.
         with lock:
+            # The V5 importer reopens its own manager and cannot see V6 seed identities.
+            project_management.available_name(manager, getattr(body, "display_name", None) or project_id)
             source = server_uploads.staged_file(manager, body)
             with TemporaryDirectory(dir=source.parent.parent) as temp:
                 saved = copyfile(source, Path(temp) / source.name)
@@ -1146,7 +1300,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
 
     def imported_id(project_id):
         if manager.seed_backed(clean_project_id(project_id)):
-            raise HTTPException(422, "不能替换、删除或恢复项目的原始数据源。")
+            raise HTTPException(422, "不能替换项目的原始数据源。")
         return project_id
 
     def editable_meta(project_id):
@@ -1157,6 +1311,44 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     def profile(project_id: str):
         meta = project_meta(project_id)
         return knowledge_profile(manager.project_dir(project_id), meta)
+
+    @app.get(API + "/projects/{project_id}/forecast_model")
+    def forecast_model(project_id: str):
+        return forecast_model_profile(manager, project_meta(project_id))
+
+    @app.post(API + "/projects/{project_id}/forecast_model/train")
+    def train_forecast_model(project_id: str, body: TrainForecast, request: Request):
+        from ..prediction_v3_4.model_cache import load_cached_forecast
+        from ..prediction_v3_4.universal_selector import run_universal_forecast
+
+        meta, deletion = begin_material_write(project_id, request)
+        if not request.headers.get("origin"):
+            raise HTTPException(403, "请从当前工作台提交训练请求。")
+        if body.expected_version != meta.data_version:
+            raise HTTPException(409, "项目数据版本已变化，请刷新后重新核对。")
+        origin = body.origin if body.origin is not None else max(meta.years)
+        if origin not in meta.years:
+            raise HTTPException(422, "起报年须有项目实测记录。")
+        with table_publication(meta, deletion):
+            meta = manager.ensure_overlay(project_id)
+        maturity = forecast_model_profile(manager, meta, origin=origin)
+        if not maturity["eligible_origin_units"]:
+            raise HTTPException(422, "起报年没有可用于建模的实测单元。")
+        if maturity["years_available"] == 1 and not body.allow_zero_shot_transfer:
+            raise HTTPException(422, "本地训练需要多年有效观测。单年项目须显式启用跨路网参考。")
+        with table_publication(meta, deletion), supplemental_tables.publish_lock():
+            panel = manager.units(project_id, history=True)
+        binding = dict(project_dir=manager.project_dir(project_id), project_id=project_id,
+                       data_version=meta.data_version, origin=origin, allow_zero_shot_transfer=body.allow_zero_shot_transfer)
+        # Fit outside the project lock. Both arms use the same versioned cache as interactive and async tools.
+        selected, _ = run_universal_forecast(panel, metric="PCI", horizon_years=1, by_identity=True, **binding)
+        with table_publication(meta, deletion):
+            cached = load_cached_forecast(**binding, strict=True)
+            if cached.model_cache_sha256 != selected["model_cache_sha256"]:
+                raise HTTPException(409, "模型缓存已变化，请刷新后重新核对。")
+        summary = {k: selected.get(k) for k in ("selected_model", "data_maturity_tier", "feature_tier",
+                   "calibration_mode", "model_cache_sha256", "cache_hit", "year1_coupling_gap")}
+        return dict(summary, fitted_parameters=cached.metadata.get("fitted_parameters", {}))
 
     @app.post(API + "/projects/{project_id}/confirm_mapping")
     def confirm_mapping(project_id: str, body: server_uploads.Confirmation):
@@ -1175,14 +1367,18 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     @app.post(API + "/projects/{project_id}/delete")
     def delete(project_id: str, body: project_management.Change):
         with lock:
-            deleted = project_management.change(manager, imported_id(project_id), "delete", body)
+            meta = editable_meta(project_id)
+            if body.expected_version != meta.management_version:
+                raise project_management.ProjectConflict("项目状态已变化，请重新核对。")
+            manager.ensure_overlay(project_id)
+            deleted = project_management.change(manager, project_id, "delete", body)
             last_deletion[project_id] = deleted.management_version
             return deleted
 
     @app.post(API + "/projects/{project_id}/restore")
     def restore(project_id: str, body: project_management.Rename):
         with lock:
-            return project_management.change(manager, imported_id(project_id), "restore", body)
+            return project_management.change(manager, clean_project_id(project_id), "restore", body)
 
     @app.get(API + "/project_parameters")
     def parameter_catalog():
@@ -1502,7 +1698,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             args.append(clean_project_id(project_id))
         with connect(registry_path, read_only=True) as db:
             rows = db.execute(query + " ORDER BY updated_at DESC", args)
-            return {"sessions": [dict(zip(SESSION_FIELDS, row)) for row in rows]}
+            return {"sessions": [_public_session(dict(zip(SESSION_FIELDS, row))) for row in rows]}
 
     @app.post(API + "/sessions")
     def new_session(body: NewSession):
@@ -1510,13 +1706,17 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             meta = project_meta(body.project_id)
             sid = "wb_" + uuid4().hex
             mode = body.mode or default_mode
-            frozen = _freeze(sid, meta, mode, body.stack_profile)
+            if (mode == "qwen" and body.decision_version != "v4" and manager.seed_backed(body.project_id)
+                    and not manager.has_overlay(body.project_id)):
+                meta = manager.ensure_overlay(body.project_id)
+            frozen = _freeze(sid, meta, mode, body.stack_profile, body.forecast_version, body.decision_version)
             now = _now()
             with connect(registry_path) as db:
-                db.execute("INSERT INTO workbench_sessions VALUES(?,?,?,?,?,?,?)",
-                           (sid, body.project_id, "新会话", mode, now, now, body.stack_profile))
+                db.execute("INSERT INTO workbench_sessions VALUES(?,?,?,?,?,?,?,?,?)",
+                           (sid, body.project_id, "新会话", mode, now, now, body.stack_profile, body.forecast_version,
+                            body.decision_version))
                 db.execute("INSERT INTO workbench_bindings VALUES(?,?,?,?,?,?)", frozen)
-            return registry_row(sid)
+            return _public_session(registry_row(sid))
 
     @app.get(API + "/sessions/{session_id}")
     def get_session(session_id: str, turn: int | None = Query(None, ge=1)):
@@ -1534,7 +1734,28 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                 # Open dialogue has no host-mandated deliverable. The gate still checks every claim.
                 if row["mode"] == "qwen":
                     result = runtime.run_turn(body.message, required=[])
-                elif row["stack_profile"] == "research_v4" and runtime.registry.adapter.uses_seed_snapshot and _d4_request(body.message):
+                elif row["decision_version"] == "v4_1" and _v41_request(body.message):
+                    try:
+                        adapter = runtime.registry.adapter
+                        args = _route_workbench(body.message, route_ids=runtime.transport.plan_routes)
+                        scope = dict(args.get("scope", {}))
+                        if (origin := scope.get("as_of_year")) is not None:
+                            available = adapter.meta.years
+                            if adapter.uses_seed_snapshot:
+                                from ..decision_v4_1 import load_config
+                                available = (load_config()["seed_network"]["as_of_year"],)
+                            if origin not in available:
+                                raise _PlanConfirmation("所选基期没有可用的规划数据，请确认项目检测年份。")
+                    except _PlanConfirmation as exc:
+                        raise HTTPException(422, str(exc)) from None
+                    except ValueError:
+                        raise HTTPException(422, "请核对规划年限（1 至 30 年）、非负预算和 0 至 100 的目标值。") from None
+                    scope.update({k: args[k] for k in TEMPLATE_CONSTRAINTS if args.get(k) is not None})
+                    result = runtime.run_turn(body.message, scope=scope or None, required=["plan"],
+                                              requested_horizon=args["library_years"])
+                elif ((row["decision_version"] == "v4" or row["stack_profile"] == "research_v4"
+                       and row["decision_version"] is None) and runtime.registry.adapter.uses_seed_snapshot
+                      and _d4_request(body.message)):
                     plans = _d4_plan_args(body.message)
                     # Reject an unsupported tier before opening a turn. Bind single-plan ceilings at the host.
                     scope = ({"budget_yuan": plans[0]["budget_yuan"]}
@@ -1583,9 +1804,49 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         return Response(content, media_type="text/csv", headers={
             "Content-Disposition": f'attachment; filename="{stem}.csv"'})
 
+    def committed_template(session_id, artifact_id):
+        from .decision_template import template_from_artifact
+        meta, rows = committed_plan(session_id, artifact_id)
+        return template_from_artifact(rows, meta.key_metrics)
+
+    @app.get(API + "/sessions/{session_id}/artifacts/{artifact_id}/template_view")
+    def template_view(session_id: str, artifact_id: str, offset: int = Query(0, ge=0),
+                      limit: int = Query(15, ge=1, le=200), treated_only: bool = False,
+                      route: str | None = Query(None, min_length=1, max_length=160),
+                      year: int | None = Query(None, ge=1901, le=2230)):
+        # The two control tables describe the entire committed run. Pagination
+        # and filters affect the project library only, never the KPI denominator.
+        library = committed_template(session_id, artifact_id)
+        if year is not None and year not in library["years"]:
+            raise HTTPException(422, "实施年份不在本次规划期内。")
+        selected = [r for r in library["unit_schedule"]
+                    if (not treated_only or r["scheduled_year"] is not None)
+                    and (route is None or r["route_id"] == route)
+                    and (year is None or r["scheduled_year"] == year)]
+        total = len(selected)
+        library.update(unit_schedule=selected[offset:offset+limit], total=total, total_rows=total,
+                       offset=offset, limit=limit, next_offset=offset+limit if offset+limit < total else None)
+        return library
+
+    @app.get(API + "/sessions/{session_id}/artifacts/{artifact_id}/export.xlsx")
+    def export_decision_template(session_id: str, artifact_id: str):
+        from ..decision_v4_1.template_exporter import export_template_xlsx
+        library = committed_template(session_id, artifact_id)
+        content = export_template_xlsx(library)
+        name = f"decision-template-{library['years'][0]}-{library['years'][-1]}.xlsx"
+        stream = BytesIO(content)
+        return StreamingResponse(iter(lambda: stream.read(65536), b""),
+                                 media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                 headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                          "Content-Length": str(len(content))})
+
     @app.get(API + "/sessions/{session_id}/artifacts/{artifact_id}/export.csv")
     def export_preview(session_id: str, artifact_id: str):
-        _, rows = committed_plan(session_id, artifact_id)
+        meta, rows = committed_plan(session_id, artifact_id)
+        if meta.key_metrics.get("decision_version") == "v4_1":
+            from ..decision_v4_1.template_exporter import export_template_csv
+            from .decision_template import template_from_artifact
+            return csv_response(export_template_csv(template_from_artifact(rows, meta.key_metrics)), "decision-template")
         columns = dict(segment_id="单元编号", route="路线", direction="方向", lane="车道", start_m="起点桩号（米）",
                        end_m="终点桩号（米）", construction_section="施工段", baseline_pci="基期 PCI",
                        year="列示年份", demand_year="首次需求年")

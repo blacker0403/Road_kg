@@ -3428,3 +3428,84 @@ git diff --check
 
 - **改动**：为本地部署模型新增无上限审计模式（`max_calls=None`，Web 启动器默认 `--max-calls 0`，CLI 支持 `--max-calls 0`，仍保留 `1..500` 硬上限模式）。使用独立审计账本 `v6_qwen_unlimited.sqlite3`（`cap=NULL`），完全不修改或重置既有有上限 `v6_qwen.sqlite3`（冻结的 `agent_v5/private_qwen.py` 零改动）；前端 `app.js` 在 `max_calls == null` 时显示「已用 N 次」。
 - **链式封存与校验**：严格继承未改的 [mainline_agent_v6_ui_polish_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_ui_polish_sha256.json)（`7e2f9107...`，`810` active / `176` artifacts），新增 `mainline_agent_v6_unlimited_local_sha256.json`（`69fcf1c32f2abf0e4189ffdd4c2da5abea62521cd4ea54ff5753f29e3f562c74`，`812` active / `176` artifacts）；`node --check app/agent_v6/app.js`、`--verify-only`（`"drift": []`）及联合 pytest **`349 passed in 84.66s`**。
+
+<a id="knowledge-eval-v1"></a>
+## 2026-12-27 · `knowledge_eval` v1 现行知识层统一测评系统、36 例 H1 参考案例泄漏闭环与链式封存
+
+[链式锁](../configs/thesis_evaluation_v3/mainline_knowledge_eval_v1_sha256.json) · [技术报告](../results/research/knowledge_eval_v1/knowledge_eval_report.md) · [汇总 JSON](../results/research/knowledge_eval_v1/summary.json) · [源码](../src/pavement_knowledge/knowledge_eval/) · [CLI](../scripts/knowledge_eval/run_knowledge_eval.py) · [案例修复](../src/pavement_knowledge/agent_v6/case_prototypes.py)
+
+- **六模块统一测评体系（K-E1 ~ K-E6，纯本地零外部模型）**：新建 `src/pavement_knowledge/knowledge_eval/`、`configs/knowledge_eval/`（4 份配置）、`scripts/knowledge_eval/run_knowledge_eval.py` 与 `tests/knowledge_eval/`（4 份测试文件）。覆盖规范治理与三层零泄漏（K-E1）、96 题多通道检索与在线 PCST 消融（K-E2）、JTG/T 5310-2026 §4.4 七类表与六类冲突账本（K-E3）、父子分块与 `sqlite-vec`/FTS5 私有文档检索及视觉降级（K-E4）、历史案例双源路由与防泄漏（K-E5）、`Exp-K1+`/`Exp-K2+` 连续性复验与专家双盲表（K-E6）。
+- **真实生产缺陷捕获与 8/8 `review-astra` 修复**：① 首轮 K-E5 `GUARD-17` 发现 `case_prototypes.py` 返回广云 G80 2025 H1 隔离案例 `INSP_047216`；独立审查进一步确认 `paired_pqi_inspection_id`（+10 例）与 `parent_case_id` 父走廊传播（+17 例，含 `CASE_PAR_MEVT_00425`）。修复将 H1 阻断键从 654 扩展至 **1,308**，在路线排除、分位数及预览前过滤，清洁 B 级参考队列从 `1,730` 修正为 **`1,694`**（走廊 `303→286`，`p50=96.3975`；子案例 `1,427→1,408`，`p50=95.64`），同步更新 `test_case_prototypes.py` 与 `test_unified_5310_tables.py:321`。② `runner.py` 改为预检与暂存目录原子替换（保护既有结果与盲评母版）。③ `eval_k6_continuity.py` 将 A/B 方法置换解耦至 `secrets.SystemRandom()` 并仅记录 `mapping_sha256`（`mapping.json` 权限 `0o600`）。④ `eval_k3_tables.py` 移除循环依赖改用独立原始病害判据，并在分层抽样前剔除 H1 观测（重合 `11/128 → 0/128`，分歧 `0/128`）。⑤ `eval_k2_normative.py` 拆分 `node_complete_rate` 与 `edge_chain_hit_rate`（端到端多跳 M6 节点 `50%` vs 有向链 `20%`，M4 有向链 `0%`；M6 与 M5 持平）。⑥ `runner.py` `_provenance()` 绑定实际 `mounted_database()` 与 PCST/本体/规则 YAML 摘要。
+- **真实 Apple Silicon MPS 全量实测（`full-mps`, `196.95s`, 退出码 `0`）**：PyTorch `2.15.0`，`PYTORCH_ENABLE_MPS_FALLBACK=0`，`bge-m3` 与 `bge-reranker-v2-m3` 均为 `mps / torch.float16 / fallbacks=0`，**`63/63` 硬门禁 PASS**，DuckDB SHA-256 保持 `8c1da9faa8f313dca2059fe98ec7b13d2741a0cac5b9996664bcc8b4be3f23a5`。
+  - K-E1：3,091/3,091 锚点 0 失配、275 签核绑定一致、207 隔离/240 待审边/135 时序探针 0 泄漏。
+  - K-E2（80 计分题）：`M1` R@10 `84.58%` / `M2` `84.58%` / `M3` `86.67%` / `M4` **`88.96%`**（MRR `0.7796`, nDCG@10 `0.7917`）；`common_60` `M4` 跨版 `v4_1 41.67% → v4_2_approved 58.33% → v4_3 95.00%`（Δ=+53.33 pp, p<0.0001）；Oracle 种子多跳 `M6` 节点 `100%` / 有向链 `90%`（M4 `0%`）。
+  - K-E3：七类归一化 `100%`、38 项区间对齐与六类冲突 F1=`1.0`、可逆撤回哈希 `100%`、128 实测病害独立判据 `0` 分歧、环境否定词 `0` 误报。
+  - K-E4（32 题）：表头保留 `18/18`、丢行 `0`、`D1 FTS5` R@1 `93.75%` / `D2 vec0` `78.13%` / `D3 RRF` `90.63%` / `D4 Rerank` **`100%`**；15/15 安全/隔离/EXIF/视觉降级探针全过，公共 `.npy` 缓存写入 `0`。
+  - K-E5（40 题 + 52 探针）：双源 R@5/nDCG@5 均为 `1.000`，直接 PQI (9) + 配对 PCI (10) + 关联父案例 (17) H1 泄漏 **`0`**，时空/路由/分位数/因果声明错误均为 **`0`**。
+  - K-E6：A1–A4 公理 `0` 违规、`14,090` 运营单元、`1,203` 留出样本、`30` VoI 前沿点；盲评 `24` 对（20 多跳 + 4 隐式，`11` 对含差异、`0` 已填、`0` 泄漏、`mapping_sha256=1cadeba6c7f6b2c3eecb5559ced331b65bd77c4f85241ce880f9efbf0930c830`）。
+- **链式封存与独立校验**：新增 `mainline_knowledge_eval_v1_sha256.json`（严格继承未改的 `mainline_agent_v6_unlimited_local_sha256.json` `69fcf1c3...`，`active=834`、`artifacts=176`，SHA-256 `b3d2e9e40caa9ea55d63e9e10b69583e443024b7f08f4b4e6619471895a5aff9`），同步更新 `manifests.py` 信任锚；独立联合 pytest **`157 passed in 34.65s`**（0 FutureWarnings）、Phase E `--verify-only` **`"drift": []`**（9 份 F0 清单 830 项完整）。
+
+
+<a id="prediction-v3-4"></a>
+## 2026-12-27 · Prediction v3.4 方案一通用自适应性能预测升级、规范附录 C 横向对比与工作台接入
+
+[链式锁](../configs/thesis_evaluation_v3/mainline_prediction_v3_4_sha256.json) · [设计文档](prediction_v3_4_universal_design.md) · [横向报告](../results/research/prediction_v3_4/prediction_v3_4_report.md) · [基准脚本](../scripts/prediction_v3_4/run_prediction_v3_4_benchmark.py) · [源码](../src/pavement_knowledge/prediction_v3_4/) · [测试](../tests/prediction_v3_4/)
+
+- **方案一通用双期限架构（新建版本化包 `prediction_v3_4`，冻结预测包 `v3_1/v3_2/v3_3` 零修改）**：
+  - **动态因果特征装配（`dynamic_features.py`）**：兼容内置覆盖副本与任意外部导入/V6.5 七类附表项目，严格执行 `as_of_year ≤ origin`、`available_year ≤ as_of_year` 及交通/结构/病害/养护/环境证据年截断，自动屏蔽厚度冲突与水泥/H1 质量隔离观测，按项目实际可用列动态分级（`tier_0_minimal` → `tier_1_base` → `tier_2_engineering` → `tier_3_rich_knowledge`）并自动构造同年同结构纵横邻域特征。
+  - **短期自适应分布模型（`adaptive_short_term.py`）**：L3（≥3 年、≥2 转移周期、≥30 对）在项目本地自动训练 `regional_three_state_v3_4`（CatBoost 三态 + PCHIP + POT 极值尾 + 全局高斯 Copula + 非对称风险 CQR + 层次风险校准 + `RouteModeOOD`，空间块不足自动降级并披露 `temporal_only_asymmetric_cqr`）；L2（2 年、≥30 对且空间分区齐备）自动训练 `regional_three_state_lite_v3_4`；L1（1 年冷启动）默认保守 `regional_persistence`，仅显式传 `allow_zero_shot_transfer=True` 时启用跨路网通用先验 `zero_shot_transfer_v3_4`（强制 `HIGH_UNSEEN_ROUTE_MODE` + 1.25× 区间扩宽）。完整五指标强制子集一致 `joint_any_exceed_prob ≥ prob_lt_threshold`，`pci_fallback` 严禁推算 PQI 或联合概率。
+  - **长期路龄锚定修正 S 与首年衔接审计（`adaptive_long_term.py`）**：复现并推广 JTG 5421-2018 附录 C 式 (C.2.5-1) 的四项改进（真实路龄与实测双锚定、水平+非负年损失双目标最小二乘、年度留存逆概率加权、多指标分层与 PQI 合成），支持满分起点自然衰减（0 单调上升），混龄自动走 `regional_stratified`、缺龄走 `regional_markov`/负指数，并独立输出同址 `year1_coupling_gap` 而不拼接两条估量。
+  - **原子校验缓存与统一选择器（`model_cache.py`、`universal_selector.py`）**：在 `<project_dir>/models/prediction_v3_4/<cache_key>/` 通过 `dir_fd` + `O_NOFOLLOW` + `fcntl.flock` + `renameatx_np` 原子发布并绑定 SHA-256；支持进度回调与协作取消，数据版本变更或范围不符自动失效重算，篡改在严格读取时拒绝。
+- **Agent V6 与 8788 工作台无损集成**：在保持 **19 工具**、默认冻结前缀 SHA-256（`18c300256d7e0354b015b6675f4e564db02cac70c63dc9193e31434d5c1efbf2`）及既有 `FeatureFlags().flags_sha256` / `v3_1` / `v3_3` / `research_v4` 默认行为逐字节不变的前提下，为 `DomainAdapter`、`FeatureFlags`、`VersionBinding`、`runtime_stack_binding`、`transport.py` 白名单、`server_v6.py`（`forecast_version="v3_4"` 会话参数及 `GET /forecast_model`、`POST /forecast_model/train` 受控端点）与 `app/agent_v6/`（零 `innerHTML`/内联样式、P3.4 成熟度/特征层/缓存/首年差徽章及高级抽屉预测引擎选择器）补齐端到端接入；真实内置路网覆盖副本（44,540 年度配对）实测本地训练约 47s，五年预测命中同一缓存约 0.34s 返回。
+- **离线横向基准（`run_prediction_v3_4_benchmark.py`，seed=42，两次全量 JSON 逐字节一致）**：独立 4 路 160 单元合成外部测试床（2020–2025、32 降级单元）上，短期 2024→2025 `tier_3_rich_knowledge` 取得 PCI MAE `2.098149` / RMSE `4.492616` / Top-10% 劣化捕获 `62.50%`（vs 持平 `2.981000` / `5.144460` / `10.00%`、附录 C 修正 S `2.739778` / `5.029136` / `15.00%`、旧修正 S `3.591641` / `5.588417` / `6.25%`）；长期 2021 起报四期等权修正 S 取得最低 MAE（PCI `3.624928`、PQI `1.516429`，全部 72 组上升次数 0），缓存命中相对冷启动加速 89×–704×，并与内置七路 `v3_3` 实测分列对账。
+- **链式封存与独立复验**：新增 `configs/thesis_evaluation_v3/mainline_prediction_v3_4_sha256.json`（严格继承 `mainline_knowledge_eval_v1_sha256.json` `b3d2e9e4...`，`active=847`、`artifacts=176`，SHA-256 `d3396c4c99319328984c5c1bb0a7fcc67742c770e8ef981935be965794efead7`），更新 `core/manifests.py` 并新增 `tests/prediction_v3_4/test_v3_4_release.py`；执行 Phase E `--verify-only` **`drift=[]`**（9 份 F0 清单 830 项完整）、4 份前端 JS `node --check` 退出码 `0`、联合回归 pytest **`268 passed in 215.46s`**（0 失败、0 跳过、0 FutureWarning）。
+
+<a id="decision-v4-1"></a>
+## 2026-12-27 · Decision v4.1 模板融合决策引擎、任意年限同构输出与 8788 工作台接入
+
+[链式锁](../configs/thesis_evaluation_v3/mainline_decision_v4_1_sha256.json) · [配置](../configs/decision_v4_1/decision_v4_1.yaml) · [引擎源码](../src/pavement_knowledge/decision_v4_1/) · [模板适配](../src/pavement_knowledge/agent_v6/decision_template.py) · [口令解析](../src/pavement_knowledge/agent_v6/planning_text.py) · [测试](../tests/decision_v4_1/)
+
+- **融合模板工程能力（新建独立版本包 `decision_v4_1`，冻结 `decision_v3`/`decision_v4`/`agent_v5`/`prediction_v3_*` 及 DuckDB 零修改）**：
+  - **预防 + 修复统一稀疏启停整数规划（`_section_milp.py`、`rolling_unified_planner.py`）**：支持任意规划年限 $H \in [1, 30]$（整数严格校验），通过连续单元启停变量 $x_{i,t,m}/z_{i,t,m}$ 统一求解预防性养护（超薄罩面、微表处、雾封层、同步碎石封层等）与结构性修复（单层/双层铣刨挖补），每年基于多指标自然衰减轨迹重筛新劣化单元并强制连片最小施工长度（豁免物理孤岛），在所有三种模式（`target_inversion` 优良/优等路率与平均 PQI 达标反演、`gradient_remediation` 逐年递进梯度治差、`unified_milp` 预算上限下全期净绩效最大化）中均落实多工法竞争、安全专项优先双层约束（含整段安全支出上限）及无预算耦合时的按车道分块分解。大路网耦合预算模型采用随变量规模自适应的求解限时（30–180s）及无初始可行解时的宽松容差重试，避免长周期大路网中途截断。
+  - **严格工程边界与反防御性不确定性表达（`network_loader.py`、`rolling_unified_planner.py`）**：强制隔离水泥路面、桥隧特殊构造物与 H1 质量阻断观测；精确计算含未覆盖/未评估单元的 Manski 路况达标率与平均 PQI 上下界 $[lo, hi]$；区分“路面类型明确合法别名（含原表 `沥青砼`、`沥青表面处治`、`沥青贯入式碎、砾石`）”与“否定/冲突/待核标签（如 `非沥青路面`、`沥青/水泥待核`）”；需求判定、资金安排与 L2 项目级核验状态完全解耦（不因获资反向覆盖已核验 L2 证据）；追加预算反演采用离散整数工单精确重算与安全优先同预算复核，返回三态（`None` 未反演 / `"infeasible"` 不可行 / 精确元数），绝不对各年反事实缺口简单相加。
+  - **行政上报口径汇总与任意年限通用模板导出（`admin_summary.py`、`template_exporter.py`）**：按 `管养单位 × 行政类别（高速公路/国道/省道/县乡及其他） × 公路技术等级` 汇总里程、占比与资金；通用适配器 `build_template_library` 兼容 `v3`/`v4`/`v4_1`/地区项目库与任意规划年限 $H \in [1, 30]$，导出四表带活公式 `.xlsx`（含防公式注入转义、非通配符精确汇总公式、按年 6 列同构滚动明细）与 `.csv`。
+- **Agent V6 与 8788 工作台全链路接入（零破坏冻结契约）**：
+  - 在保持 **19 工具**、默认冻结前缀 SHA-256（`18c300256d7e0354b015b6675f4e564db02cac70c63dc9193e31434d5c1efbf2`）及 `FeatureFlags()` / `v4_3` `flags_sha256` 逐字节不变的前提下，新增 `FeatureFlags.default_decision_version="v4_1"` 选项与 `PlanV41` 请求校验、会话级决策引擎切换、中文预算金额与基期/路线/区间歧义澄清机制（`planning_text.py`）、跨轮次预算上限显式撤销、导入审计合法路面别名精确恢复、以及全量工具回执与状态栏 2,500 UTF-8 字节出口上限和子代理嵌套补测包空间标识递归脱敏。
+  - 工作台新增 `GET /api/v6/sessions/{sid}/artifacts/{aid}/template_view` 与 `export.xlsx` 只读接口；结果区统一呈现“年度目标与资金控制看板 + 行政上报口径汇总表 + 逐年滚动 6 列明细（含安全复核与项目级核验缺口）”及一键「导出决策模板 (.xlsx)」按钮，全面采用通俗道路工程表述，零 `innerHTML` 与内联样式。
+- **两轮独立代码审查闭环**：首轮 `review-astra`（`ultra` 只读）检出 27 项（12 P1 + 15 P2）并在 Pass A/B 全部闭环；二轮独立复核另检出 12 项可复现 P1（嵌套补测包 `segment_id` 脱敏、重复 PQI 清空预算、30 年第 21 年整数费用容差、未获资安全复核需求投影、否定路面类型隔离、工作台导入 `沥青砼` 恢复、L2 核验证据保真、无前缀路线名解析、无“年”字多基期歧义、预算区间拆拆、中文金额解析、跨轮撤销年度上限），全部完成根因修复并补齐回归测试。
+- **真实路网与模板工作簿实测**：
+  - 广东七条高速公路（只读加载 14,170 单元：14,090 沥青 + 80 水泥隔离，147 安全专项复核）：
+    - 1 年期 1,000 万统一优化：`certified`（`gap=1.0e-5`），523 单元 / 149 施工段，预防 `47.328 km` + 修复 `5.028 km`，支出 `999.895` 万元；
+    - 5 年期 5,000 万统一优化：`certified`（`gap=7.0e-6`），1,197 单元 / 454 施工段，预防 `30.500 km` + 修复 `89.327 km`，支出 `4,999.8005` 万元（2026–2030 逐年滚动安排 `3,744.45` / `469.28` / `405.83` / `186.60` / `193.65` 万元），导出 4 表活公式 `.xlsx`（`5,290,945` 字节）；
+    - 8 年期 8,000 万统一优化：`certified`（`gap=2.7e-7`），1,420 单元 / 530 施工段，预防 `25.600 km` + 修复 `116.527 km`，支出 `7,999.995` 万元（2026–2033 连续 8 年均有实际滚动安排）；
+    - 5 年目标反演（98.5% / PQI 92.0）：175 单元 / 58 施工段，`302.6625` 万元；3 年梯度治差：56 单元 / 20 施工段，`110.125` 万元。
+  - 参考工作簿（`data/8、/决策设计模板.xlsx`，436 单元：428 沥青 + 8 水泥，5 行政分组）：梯度治差 5 年安排 237 单元 / 137 施工段（预防 `213.895 km` + 修复 `1.189 km`，`2,765.7602` 万元，五年全达标）；目标反演 5 年安排 60 单元 / 11 施工段（预防 `55.326 km`，`676.9186` 万元）。
+- **链式封存与独立验证**：新增 `configs/thesis_evaluation_v3/mainline_decision_v4_1_sha256.json`（严格继承 `mainline_prediction_v3_4_sha256.json` `d3396c4c...`，`active=860`、`artifacts=176`，SHA-256 `697200450e7d4b4292ea67482dc6b63ee108edfa82b7829518d22a2d3e9e2be7`），更新 `core/manifests.py` 并新增 `tests/decision_v4_1/test_v4_1_release.py`；`manifests.verify_mainline` **`drift=[]`** 且 9 份 F0 归档清单（830 项）`all_intact=True`；DuckDB 摘要保持 `8c1da9faa8f313dca2059fe98ec7b13d2741a0cac5b9996664bcc8b4be3f23a5`；4 份前端 JS `node --check` 全过且 `innerHTML`/内联样式均为 `0`；封存后核心及发布测试 **`490 passed in 274.44s`**（`-W error::FutureWarning`），跨 12 测试包联合回归 **`853 passed`**（仅余 1 项历史 `tests/decision_v4/test_d4_pipeline_and_v6_opt_in.py::test_manifest_and_frozen_inputs` 针对旧版 V6 源码哈希的固定校验，按设计不修改历史清单）。注：`scripts/thesis_evaluation_v3/run_thesis_evaluation_v3.py --verify-only` 额外检测到用户置于原始目录的 `data/raw/示例/决策设计模板.xlsx`（与 `data/8、/决策设计模板.xlsx` 同内容），按受控资产规范未触动，由用户自行移出后即可全绿。
+
+<a id="agent-v6-prompt-polish"></a>
+## 2026-12-27 · Agent V6 工作台自然对话提示词、冲突分类盘点与未完成引导升级
+
+[链式锁](../configs/thesis_evaluation_v3/mainline_agent_v6_prompt_polish_sha256.json) · [工作台提示词](../configs/agent_v6/prompts/workbench.md) · [feature_flags.py](../src/pavement_knowledge/agent_v6/feature_flags.py) · [server_v6.py](../src/pavement_knowledge/agent_v6/server_v6.py) · [loop.py](../src/pavement_knowledge/agent_v6/loop.py) · [unified_project.py](../src/pavement_knowledge/agent_v6/unified_project.py) · [domain_adapter.py](../src/pavement_knowledge/agent_v6/domain_adapter.py) · [回归测试](../tests/agent_v6/test_workbench_prompt.py)
+
+- **问题根因与三项修复**：
+  1. **自然对话提示词与历史兼容**：新增 `prompt_variant="workbench"` 与 `configs/agent_v6/prompts/workbench.md`，将给用户看的正文与机器读取的交付格式分离，禁止在问候/闲聊中复述提示词、状态栏或主动汇报“未执行查询/无后台作业/无待确认卡”，并引导询问项目概况和待核对冲突时先做项目盘点、答复时给足工程含义与下一步建议。`server_v6.py` 仅为新建 `mode="qwen"` 会话启用，兼容历史 `default` 与前序 `workbench` 会话重启续聊；默认 `system_prompt.md`、离线演示、19 工具与冻结前缀（`18c30025...`）逐字节不变。
+  2. **866 项冲突可查可见**：在 `schemas.py`、`unified_project.py`、`domain_adapter.py`、`transport.py`、`context_manager.py` 统一接入只读脱敏的 `data_conflicts_summary`（全项目 866 项：方向标注冲突 640、结构层厚度冲突 214、养护事件年份冲突 9、交通量极端异常 2、指标超界 1；支持按路线筛选及与附表冲突合并，并保证盘点回执在 2,279 B 预算内不丢失核心统计）；`knowledge_profile` 同步返回 `conflict_breakdown`，前端 `app.js` 侧栏悬停提示与 `artifact_views.js` 盘点面板新增「数据冲突待核对分类」展示（零 `innerHTML` 与内联样式）。
+  3. **未完成与拦截通俗引导**：重写 `loop.py` 的停止读取提醒、`_format_incomplete_answer` 与 `_blocked`，以平实中文交代中断原因、已查到的去重成果（含冲突分类）与尚未完成项，并给出具体可执行的下一步提问或排查建议，替代原先晦涩的“本轮未完成交付。最后一步保留给交付，未执行额外工具调用。”。
+- **链式封存与独立验证**：严格继承未改的 `mainline_decision_v4_1_sha256.json`（`69720045...`，`860` active），更新 `mainline_agent_v6_prompt_polish_sha256.json`（`f727ac5cc7fab2fd70cb6b3e1917a257df48321e4c7f20f60206c5136a990033`，`863` active / `176` artifacts）；`node --check app/agent_v6/app.js app/agent_v6/artifact_views.js` 通过；独立联合回归 **`432 passed in 127.81s`**（`-W error::FutureWarning`，仅排除 1 项历史 V6.4 O2 源码哈希固定断言）；`manifests.verify_mainline` **`drift=[]`** 且 9 份 F0 清单（830 项）完整。
+
+<a id="agent-v6-peer-projects"></a>
+## 2026-12-27 · Agent V6 平级项目管理与工作台对话交付 6 项缺陷闭环
+
+[链式锁](../configs/thesis_evaluation_v3/mainline_agent_v6_peer_projects_sha256.json) · [server_v6.py](../src/pavement_knowledge/agent_v6/server_v6.py) · [unified_project.py](../src/pavement_knowledge/agent_v6/unified_project.py) · [guardrails.py](../src/pavement_knowledge/agent_v6/guardrails.py) · [loop.py](../src/pavement_knowledge/agent_v6/loop.py) · [tools.py](../src/pavement_knowledge/agent_v6/tools.py) · [artifact_views.js](../app/agent_v6/artifact_views.js) · [平级测试](../tests/agent_v6/test_peer_projects.py) · [前端测试](../tests/agent_v6/test_peer_workbench_ui.py) · [交付测试](../tests/agent_v6/test_workbench_delivery.py)
+
+- **平级项目管理与交互副本物化**：
+  - `project_management.py`、`unified_project.py`、`server_v6.py`、`project_dialogs.js`、`app.js`、`index.html` 取消对 `road_kg_default`（`高速公路养护项目`）不可删除、不可恢复的特殊限制，支持与其他导入项目完全一致的改名、移入回收站、从回收站恢复、全空项目启动与引导、以及方案一本地模型训练。
+  - 在线交互模式（`mode="qwen"` 且未显式指定冻结 `decision_version="v4"`）新建会话时自动物化本地副本并绑定地区项目库（`agent_v5_regional_library`）与地区预测（`v3_3_regional`），使 1 年/5 年任意预算试排（含 2,000 万元）、参数修改与保存项目库全部可用，同时离线研究对照与原始事实库 DuckDB 保持零改动。
+- **真实 5 轮在线对话暴露的 6 项根因修复**：
+  1. `guardrails.py` 与 `loop.py` 修正人工确认卡展示与流转逻辑：发起/批准确认卡时保留模型正文答复，仅在驳回、过期或违规提前宣称已批准/派工时拦截；已批准/已收到的确认卡在事件通知后不再延续污染后续轮次。
+  2. `artifact_views.js` 的 `turnArtifacts` 按成果编号去重并优先保留原始生成回执，消除“同一方案因分页查验被渲染成方案 1～4”的界面重复，同时完整保留审计明细。
+  3. `tools.py`、`guardrails.py` 与 `verifiers.py` 区分项目记忆的规划适用年份与实测因果截断年，允许检索 2026 年规划期预算前提而不放松历史案例、项目资料与规范条款的实测截止年边界。
+  4. `context_manager.py`、`transport.py` 与 `decision_v4/selector_v4.py` 改进规划分页查验的摘要保留与不支持预算档位的明晰提示。
+  5. `guardrails.py` 透传项目记忆版本变更等安全校验原因；`loop.py` 在交付校验驳回且将进入最后一步时追加停读收尾提醒，并按已查成果类型给出针对性下一步建议。
+  6. `configs/agent_v6/prompts/workbench.md` 与 `feature_flags.py` 明确正文仅写于 `answer`、纯解释性追问不绑定旧方案字段，并保留对既有历史在线会话提示词（`cc651c96...` / `8f772dd4...`）的续读兼容。
+- **链式封存与独立验证**：新增 [mainline_agent_v6_peer_projects_sha256.json](../configs/thesis_evaluation_v3/mainline_agent_v6_peer_projects_sha256.json)（严格继承 `mainline_agent_v6_prompt_polish_sha256.json` `f727ac5c...`，`active=867`、`artifacts=176`，SHA-256 `4780fa0a7a87f5c870c9180a2f823afd96c0b960a51c260e2c5ca412c0723e3f`），更新 `core/manifests.py` 信任锚；前端 JS `node --check` 全部通过；独立运行专项回归 **`202 passed`**、主线与工作台发布联合回归 **`404 passed`**；`manifests.verify_mainline` **`drift=[]`** 且 9 份 F0 归档清单（830 项）`all_intact=True`，事实库摘要保持 `8c1da9faa8f313dca2059fe98ec7b13d2741a0cac5b9996664bcc8b4be3f23a5`。

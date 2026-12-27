@@ -1,4 +1,4 @@
-import { artifactLabels, panelLabels, renderPanel, renderResearchSummary, selectedTurn, sourceLabel, turnArtifacts } from "./artifact_views.js";
+import { artifactLabels, conflictLabels, panelLabels, renderPanel, renderResearchSummary, selectedTurn, sourceLabel, turnArtifacts } from "./artifact_views.js";
 import { renderMarkdown } from "./markdown.js";
 import { openImportDialog, openManageDialog, openMaterialsDialog, openParametersDialog, openTablesDialog, request, setHostToken } from "./project_dialogs.js";
 
@@ -18,6 +18,8 @@ const state = {
   polling: false,
   revision: 0,
   profileRevision: 0,
+  forecastRevision: 0,
+  forecastModel: null,
 };
 
 const tasks = [
@@ -75,14 +77,17 @@ function report(error) {
 
 function setBusy(busy) {
   state.busy = busy;
+  const noProject = !state.projectId;
+  for (const control of document.querySelectorAll("#manage-project, #import-project")) control.disabled = busy;
   const controls = "#new-session, #history-new, #mode-select, #project-select, #session-select, #stack-profile, " +
-    "#manage-project, #import-project, #project-parameters, #project-materials, #project-tables";
-  for (const control of document.querySelectorAll(controls)) control.disabled = busy;
+    "#forecast-version, #decision-version, #forecast-model-train, " +
+    "#project-parameters, #project-materials, #project-tables";
+  for (const control of document.querySelectorAll(controls)) control.disabled = busy || noProject;
   const readOnly = Boolean(state.snapshot?.read_only);
   for (const control of document.querySelectorAll("#send, #quick-toggle, .starter")) {
-    control.disabled = busy || readOnly;
+    control.disabled = busy || noProject || readOnly;
   }
-  input.disabled = readOnly;
+  input.disabled = noProject || readOnly;
   $("#history-banner").hidden = !readOnly;
   $("#history-reason").textContent = state.snapshot?.read_only_reason || "";
   $("#composer").setAttribute("aria-busy", String(busy));
@@ -117,7 +122,8 @@ function updateStatus() {
   pill.title = unlimited
     ? "本地部署模型，不限调用次数（仅本地审计计数）"
     : "内网模型已用调用次数 / 额度上限";
-  $("#mode-help").textContent = ready ? "Enter 发送　Shift + Enter 换行" : "内网未就绪，可切换离线演示";
+  $("#mode-help").textContent = !state.projectId ? "请先恢复或导入项目" :
+    ready ? "Enter 发送　Shift + Enter 换行" : "内网未就绪，可切换离线演示";
 }
 
 async function loadHealth() {
@@ -136,10 +142,62 @@ const knowledgeSlots = [
   ["traffic", "交通"], ["maintenance_history", "建养"], ["environment", "环境"],
 ];
 
+async function refreshForecastModel() {
+  const seq = ++state.forecastRevision;
+  const projectId = state.projectId;
+  const status = $("#forecast-model-status");
+  const train = $("#forecast-model-train");
+  state.forecastModel = null;
+  train.hidden = true;
+  if (!projectId) {
+    status.textContent = "请先恢复或导入项目";
+    return;
+  }
+  if (!$("#research-advanced").open) return;
+  status.textContent = "正在读取方案一模型状态…";
+  try {
+    const model = await api(`/projects/${encodeURIComponent(projectId)}/forecast_model`);
+    if (seq !== state.forecastRevision || projectId !== state.projectId) return;
+    state.forecastModel = model;
+    const tier = model.data_maturity_tier.split("_")[0];
+    const message = model.cached_ready ? "缓存就绪" :
+      tier === "L1" ? "单年持平初筛" : "可在本地训练";
+    status.textContent = `方案一模型 · ${tier} · ${message}`;
+    train.hidden = tier === "L1" || !model.data_version;
+  } catch {
+    if (seq === state.forecastRevision) status.textContent = "暂时无法读取方案一模型状态";
+  }
+}
+
+async function trainForecastModel() {
+  const model = state.forecastModel;
+  if (!model) return;
+  $("#forecast-model-status").textContent = "正在本地训练方案一模型…";
+  try {
+    const result = await api(`/projects/${encodeURIComponent(state.projectId)}/forecast_model/train`,
+      { expected_version: model.data_version });
+    feedback(result.cache_hit ? "已命中当前项目的模型缓存。" : "本地训练完成，模型缓存已更新。");
+  } finally {
+    if (model.seed_backed && !model.has_overlay) await loadProjects();
+    else await refreshForecastModel();
+  }
+}
+
+export function conflictNotice(profile) {
+  const note = make("p", `${profile.conflict_count} 项冲突待核对`, "coverage-conflicts");
+  note.title = conflictLabels(profile.conflict_breakdown).join("、") || "暂无分类明细";
+  note.setAttribute("aria-label", `${note.textContent}。${note.title}`);
+  return note;
+}
+
 async function refreshKnowledgeProfile(projectId) {
   if (projectId !== state.projectId) return;
   const seq = ++state.profileRevision;
   const host = $("#knowledge-profile");
+  if (!projectId) {
+    host.replaceChildren();
+    return;
+  }
   const head = make("div", null, "coverage-head");
   head.append(make("strong", "JTG/T 5310-2026"), make("span", "读取中…"));
   host.replaceChildren(head);
@@ -167,7 +225,7 @@ async function refreshKnowledgeProfile(projectId) {
     head.replaceChildren(make("strong", "JTG/T 5310-2026"), make("span", `${ready}/7 类`));
     host.append(slots);
     if (profile.conflict_count > 0) {
-      host.append(make("p", `${profile.conflict_count} 项冲突待核对`, "coverage-conflicts"));
+      host.append(conflictNotice(profile));
     }
   } catch {
     if (seq === state.profileRevision) host.replaceChildren(make("span", "暂时无法读取资料覆盖情况"));
@@ -176,7 +234,16 @@ async function refreshKnowledgeProfile(projectId) {
 
 function showProject() {
   const project = state.projects.find((p) => p.project_id === state.projectId);
-  $("#project-select").value = state.projectId;
+  $("#welcome-project").hidden = !project;
+  $("#welcome-empty").hidden = Boolean(project);
+  $("#project-select").value = state.projectId || "";
+  refreshKnowledgeProfile(state.projectId);
+  refreshForecastModel();
+  if (!project) {
+    $("#project-badge").textContent = "暂无可用项目";
+    $("#project-stats").replaceChildren();
+    return;
+  }
   $("#project-badge").textContent = projectName(project);
   const years = project.years || [];
   const stats = [
@@ -193,7 +260,6 @@ function showProject() {
     list.append(metric);
   }
   $("#project-stats").replaceChildren(make("strong", "项目概况"), list);
-  refreshKnowledgeProfile(state.projectId);
 }
 
 function clearConversation() {
@@ -219,7 +285,8 @@ async function loadProjects(preferredId = state.projectId, fresh = false) {
   state.trash = data.trash;
   const select = $("#project-select");
   select.replaceChildren(...state.projects.map((p) => new Option(projectName(p), p.project_id)));
-  const target = state.projects.some((p) => p.project_id === preferredId) ? preferredId : state.projects[0].project_id;
+  const target = state.projects.some((p) => p.project_id === preferredId) ? preferredId : state.projects[0]?.project_id ?? null;
+  if (!target) select.append(new Option("暂无可用项目", ""));
   if (target !== state.projectId || fresh) {
     state.sessionId = null;
     input.value = "";
@@ -234,7 +301,7 @@ function sessionOptions() {
   const select = $("#session-select");
   const options = state.sessions.map((s) => new Option(
     `${s.title} · ${s.mode === "offline" ? "离线" : "Qwen4"} · ${s.stack_profile === "research_v4" ? "研究 V4" : "标准"}`, s.session_id));
-  if (!state.sessionId) options.unshift(new Option("新会话", ""));
+  if (!state.sessionId) options.unshift(new Option(state.projectId ? "新会话" : "暂无会话", ""));
   select.replaceChildren(...options);
   select.value = state.sessionId || "";
 }
@@ -249,8 +316,7 @@ export function automaticSession(sessions, defaultMode) {
 }
 
 async function loadSessions({ fresh = false } = {}) {
-  const data = await api(`/sessions?project_id=${encodeURIComponent(state.projectId)}`);
-  state.sessions = data.sessions;
+  state.sessions = state.projectId ? (await api(`/sessions?project_id=${encodeURIComponent(state.projectId)}`)).sessions : [];
   if (!state.sessions.some((s) => s.session_id === state.sessionId)) {
     const mode = state.health.default_mode;
     state.sessionId = fresh ? null : automaticSession(state.sessions, mode)?.session_id || null;
@@ -260,18 +326,31 @@ async function loadSessions({ fresh = false } = {}) {
   if (state.sessionId) await loadSnapshot();
   else {
     showStack("research_v4");
+    $("#forecast-version").value = "";
+    $("#decision-version").value = "";
     clearConversation();
   }
 }
 
 async function createSession(mode = $("#mode-select").value) {
-  const session = await api("/sessions", { project_id: state.projectId, mode, stack_profile: $("#stack-profile").value });
+  if (!state.projectId) return;
+  const options = { project_id: state.projectId, mode, stack_profile: $("#stack-profile").value };
+  if ($("#forecast-version").value === "v3_4") options.forecast_version = "v3_4";
+  if ($("#decision-version").value === "v4_1") options.decision_version = "v4_1";
+  const session = await api("/sessions", options);
   clearConversation();
   state.sessionId = session.session_id;
   state.sessions.unshift(session);
   $("#mode-select").value = session.mode;
   showStack(session.stack_profile);
+  $("#forecast-version").value = session.forecast_version === "v3_4" ? "v3_4" : "";
+  $("#decision-version").value = session.decision_version === "v4_1" ? "v4_1" : "";
   sessionOptions();
+  const project = state.projects.find((p) => p.project_id === session.project_id);
+  if (session.mode === "qwen" && project?.seed_backed && !project.has_overlay) {
+    // The first interactive session binds editable parameters and a new model profile.
+    await loadProjects(session.project_id);
+  }
   if (narrow.matches) toggleSidebar(false);
   updateStatus();
 }
@@ -299,6 +378,12 @@ function applySnapshot(snapshot, { preserve = false, polling = false } = {}) {
   if (!state.chatInFlight) showRunningDelegations(snapshot.subagents);
   $("#mode-select").value = state.snapshot.session.mode;
   showStack(state.snapshot.session.stack_profile || "legacy");
+  const decision = snapshot.state?.decision_version ?? snapshot.session.decision_version;
+  $("#decision-version").value = decision === "v4_1" ? "v4_1" : "";
+  const version = snapshot.state?.forecast_version ?? snapshot.session.forecast_version;
+  $("#forecast-version").value = version === "v3_4" ? "v3_4" : "";
+  if (version === "v3_4" && !state.forecastModel?.cached_ready &&
+      chosen?.panels.includes("forecast")) refreshForecastModel();
   updateStatus();
   if (!chosen) {
     renderFeed();
@@ -346,7 +431,7 @@ function focusTurn(number, artifactId = null, forcedPanel = null) {
   if (!turn) return;
   state.revision += 1;
   selectTurn(turn, artifactId);
-  const receipt = artifactId && turn.receipts.find((r) => r.artifact_id === artifactId);
+  const receipt = artifactId && turnArtifacts(turn).find((r) => r.artifact_id === artifactId);
   const panel = forcedPanel || receipt?.panel_id || turn.active_panel_hint || turn.panels[0];
   if (!panel || !turn.panels.includes(panel)) {
     closeWorkspace();
@@ -437,7 +522,7 @@ function renderFeed(preserve = false) {
     focus.dataset.status = turn.delivery_status || "";
     header.append(focus);
     const content = make("div", null, "answer-text");
-    content.append(renderMarkdown(turn.answer || "本轮未完成交付。"));
+    content.append(renderMarkdown(turn.answer || "这次没有生成完整答复，请缩小查询范围后重试。"));
     answer.append(content);
     const chips = make("div", null, "artifact-chips");
     for (const r of turnArtifacts(turn)) {
@@ -543,6 +628,7 @@ const viewApi = {
   },
   trace: traceCell,
   artifactPage: (aid, params) => api(`${sessionPath()}/artifacts/${encodeURIComponent(aid)}?${new URLSearchParams(params)}`),
+  templateView: (aid, params) => api(`${sessionPath()}/artifacts/${encodeURIComponent(aid)}/template_view?${new URLSearchParams(params)}`),
   openArtifact: (turn, aid) => focusTurn(turn, aid),
   decideHitl: (id, body) => govern(`/hitl/${encodeURIComponent(id)}/decide`, body),
   decideMemory: (id, body) => govern(`/memory/${encodeURIComponent(id)}/decide`, body),
@@ -570,7 +656,7 @@ async function exportTrace() {
 
 function submitMessage(message) {
   const text = message.trim();
-  if (!text || state.busy || state.snapshot?.read_only) return;
+  if (!text || !state.projectId || state.busy || state.snapshot?.read_only) return;
   showQuickMenu(false);
   exclusive(async () => {
     if (!state.sessionId) await createSession();
@@ -715,15 +801,22 @@ function setupEvents() {
   });
   $("#new-session").addEventListener("click", newSession);
   $("#history-new").addEventListener("click", newSession);
-  $("#stack-profile").addEventListener("change", () => exclusive(async () => {
+  const changeVersion = () => exclusive(async () => {
     const previous = state.sessions.find((s) => s.session_id === state.sessionId);
     try {
       await createSession();
     } catch (error) {
       showStack(previous?.stack_profile);
+      $("#forecast-version").value = previous?.forecast_version === "v3_4" ? "v3_4" : "";
+      $("#decision-version").value = previous?.decision_version === "v4_1" ? "v4_1" : "";
       throw error;
     }
-  }));
+  });
+  $("#stack-profile").addEventListener("change", changeVersion);
+  $("#forecast-version").addEventListener("change", changeVersion);
+  $("#decision-version").addEventListener("change", changeVersion);
+  $("#research-advanced").addEventListener("toggle", refreshForecastModel);
+  $("#forecast-model-train").addEventListener("click", () => exclusive(trainForecastModel));
   $("#research-close").addEventListener("click", () => $("#research-dialog").close());
   $("#research-summary").addEventListener("click", () => exclusive(async () => {
     const summary = await api("/research_stack/summary");

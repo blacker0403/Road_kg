@@ -18,12 +18,19 @@ from ..agent_v5.orchestration_v5_4.privacy import PRIVATE_KEYS, _CREDENTIAL, _PA
 from ..agent_v5.orchestration_v5_5 import private_qwen as qwen
 from ..agent_v5.orchestration_v5_5.private_qwen import Endpoint, InferenceError, MODEL, PrivateQwen, database
 from . import plan_summary
-from .guardrails import KNOWLEDGE_TIERS, continue_forecast, horizon_in, requested, view_only
+from .guardrails import (KNOWLEDGE_TIERS, PLAN_INPUT_ERRORS, continue_forecast, failure, horizon_in,
+                         plan_input_failure, requested, view_only)
 from .observability import CallUsage
-from .schemas import (REDACTED_YEAR, TREATMENT_CODE, DecisionCheck, DecisionV4Metrics, DecisionV4Option,
+from .schemas import (ARTIFACT_REF, REDACTED_YEAR, TREATMENT_CODE, ConflictCategory, ConflictSeverity, ConflictTable,
+                      DataConflictsSummary, DecisionCheck, DecisionV4Metrics, DecisionV4Option,
                       DecisionV4Review, FieldSlice, Jtg5310Slot, SupplementalRole,
                       ProjectParametersSummary, SupplementalTablesSummary, canonical_treatment_ids,
-                      ToolReceipt, real_request, split_handoff, split_host_cards)
+                      ScopeBinding, ToolReceipt, real_request, split_handoff, split_host_cards)
+from .status_bar import STATUS_BYTES, public_scope
+
+
+TOOL_CONTENT_BYTES = 2500
+STATUS_RECEIPT_BYTES = TOOL_CONTENT_BYTES - STATUS_BYTES - 1  # newline before the status bar
 
 
 def wire_bytes(value) -> bytes:
@@ -177,6 +184,44 @@ def _fields(names):
     return dict.fromkeys(names.split())
 
 
+@lru_cache(maxsize=1)
+def _public_inventory_routes():
+    """Only IDs in the published seed, never labels from a regional upload or a DB override."""
+    import duckdb
+    from ..agent_v5 import MOUNT
+
+    if not MOUNT["database"].is_file():
+        return frozenset()
+    with duckdb.connect(str(MOUNT["database"]), read_only=True) as db:
+        return frozenset(row[0] for row in db.execute("SELECT route_id FROM routes").fetchall())
+
+
+def _inventory_route(value):
+    return isinstance(value, str) and value in _public_inventory_routes()
+
+
+def resumed_inventory_message(message):
+    """Retire old location fields from the next request only. Keep the original wire log intact."""
+    content = message.get("content") or ""
+    if message.get("role") != "tool" or "inventory" not in content:
+        return message
+    try:
+        data, end = json.JSONDecoder(object_pairs_hook=qwen._unique).raw_decode(content)
+        receipt = ToolReceipt.model_validate(data)
+    except (ValueError, RecursionError):
+        return message  # Normal preflight will reject malformed input.
+    if receipt.artifact_kind != "inventory" or "data_conflicts_summary" in receipt.metrics:
+        return message
+    for key in ("sections", "directions", "lanes"):
+        receipt.metrics.pop(key, None)
+    for part in (receipt.metrics, *receipt.preview):
+        if isinstance(part.get("routes"), list):
+            part["routes"] = list(dict.fromkeys(r for r in part["routes"] if _inventory_route(r)))
+    if data == receipt.model_dump(mode="json"):
+        return message
+    return dict(message, content=receipt.model_dump_json() + content[end:])
+
+
 _COUNTS = _fields("observed observed_zero missing_not_tested not_provided blank conflict not_available_at_origin "
                   "non_asphalt_excluded quality_blocked_excluded unavailable missing invalid")
 _STATS = _fields("count mean min max total observed missing missing_count raw_observed_count quality_blocked_excluded")
@@ -186,6 +231,8 @@ _GENERAL = _fields("as_of_year total_segments non_asphalt_excluded quality_block
 _PROJECT_PARAMETERS = dict.fromkeys(ProjectParametersSummary.model_fields) | {"custom_rate_methods": ()}
 _SUPPLEMENTAL_TABLES = dict.fromkeys(SupplementalTablesSummary.model_fields) | {
     "roles_present": (), "jtg5310_coverage": dict.fromkeys(get_args(Jtg5310Slot))}
+_DATA_CONFLICTS = dict(total_count=None, scoped_to_route=None, by_category=dict.fromkeys(get_args(ConflictCategory)),
+                       by_table=dict.fromkeys(get_args(ConflictTable)), by_severity=dict.fromkeys(get_args(ConflictSeverity)))
 _PLAN = _fields("algorithm available_sections budget_yuan decay_model demand_count effective_budget_yuan "
                 "forecast_backed horizon_years issue library_years metric model monitored_count plan_level "
                 "price_basis priority_rule requested_budget_yuan requested_horizon scheduled_sections selected_available "
@@ -209,9 +256,9 @@ _METRICS = {
         | dict(grade_counts=_fields("A B C D"), pre_pci_quantiles=_QUANTILES,
                observed_pci_delta_quantiles=_QUANTILES, observed_pqi_delta_quantiles=_QUANTILES),
     "inventory": _GENERAL | _fields("data_version parameter_version project_non_asphalt_excluded raw_observed_count "
-        "record_count scoped_exclusions") | dict(state_counts=_COUNTS, years=(), versions=(), directions=(),
-                                                lanes=(), routes=(), sections=(), project_parameters_summary=_PROJECT_PARAMETERS,
-                                                supplemental_tables=_SUPPLEMENTAL_TABLES),
+        "record_count scoped_exclusions") | dict(state_counts=_COUNTS, years=(), versions=(), routes=(_inventory_route,),
+                                                project_parameters_summary=_PROJECT_PARAMETERS,
+                                                supplemental_tables=_SUPPLEMENTAL_TABLES, data_conflicts_summary=_DATA_CONFLICTS),
     "measured_query": _STATS | dict(record_count=None, group_by=(), by_score_version={"*": _STATS}),
     "normative_refs": _fields("verified_anchors as_of_year reranked_count") | dict(
         evidence_subgraph=_fields("node_count edge_count expanded_count used_chars packed_by")),
@@ -236,6 +283,7 @@ _ITEMS = {
     "plan": _fields("year method method_id treatment_id cost_yuan estimate_yuan category status benefit score"),
 }
 _DELTA = _GENERAL | _PLAN | _fields("valid_values forecastable_segments candidate_count spent_yuan voi_objective")
+_DELTA.update(dict.fromkeys(("annual_budget_yuan", "target_good_rate", "target_pqi"), plan_summary.number))
 _GRADE_VALUE = object()  # A numeric threshold or an enumerated list of eligible systems.
 _CONDITION = _fields("field operator unit deontic_level pretreatment_code resolved_by threshold l2_core_required") | dict(
     value=(), value_from=_fields("field offset"), supersedes_codes=(),
@@ -257,7 +305,8 @@ _PREVIEW = {
     "historical_cases": _fields("case_id case_level treatment_id decision_cutoff_year after_eval_year "
         "pre_structure_category pre_pci_band observed_pci_delta case_quality_grade truncation_status "
         "case_origin before_eval_year reported_year is_causal_effect_claimed"),
-    "inventory": _fields("rows selected record_count total_segments") | dict(years=(), routes=(), state_counts=_COUNTS),
+    "inventory": _fields("rows selected record_count total_segments") | dict(
+        years=(), routes=(_inventory_route,), state_counts=_COUNTS),
     "measured_query": _STATS | _fields("route section direction lane year segment_id state metric score_version"),
     "cell_trace": _fields("index verified status mismatch_reason count"),
     "normative_refs": _fields("standard_code clause_id clause_number clause_title review_status anchor_verified valid_from kind "
@@ -342,20 +391,288 @@ def _decision_v4_fields(receipt):
         field_slice=dict(field=lambda v: v == "options", offset=_index, total=_index, items=(option,)))
 
 
+_V41_MODES = ("target_inversion", "gradient_remediation", "unified_milp")
+_V41_FLAGS = ("advisory_only", "not_causal_lift", "is_reference_cost_only", "not_administrative_approval")
+
+
+@lru_cache(maxsize=1)
+def _decision_methods():
+    from ..decision_v4_1 import load_config
+    return frozenset(load_config()["treatments"])
+
+
+def _decision_v4_1_summary(receipt):
+    """Never interpolate a project label, method alias, or model-supplied header."""
+    return f"plan · v4.1 · {receipt.status}"
+
+
+def _decision_v4_1_fields(receipt):
+    from ..decision_v4_1.admin_summary import ADMIN_CLASS_ORDER, GRADE_ORDER
+
+    def amount(v):
+        # Check integers without first coercing an arbitrarily large integer to float.
+        return type(v) is int and v >= 0 or type(v) is float and plan_summary.number(v) and v >= 0
+
+    def optional_amount(v):
+        return v is None or amount(v)
+
+    def score(v):
+        return v is None or amount(v) and v <= 100
+
+    def method(v):
+        return v is None or isinstance(v, str) and v in _decision_methods()
+
+    def year(v):
+        return _index(v) and 1901 <= v <= 2230
+
+    panel = dict.fromkeys(("rate_pct", "rate_lo_pct", "rate_hi_pct", "target_rate_pct", "mean_pqi",
+                           "mean_lo", "mean_hi", "target_mean_pqi", "trigger_pci", "coverage_pct"), score)
+    panel.update(dict.fromkeys(("shortfall_pp", "shortfall_km", "preventive_km", "rehab_km",
+                                "spend_yuan", "preventive_cost_yuan", "rehab_cost_yuan"), amount))
+    panel.update(year=year, target_met=lambda v: v is None or type(v) is bool,
+                 kpi_status=("pass", "fail", "undetermined").__contains__,
+                 rate_label=("优等路率", "优良路率", "优等/优良路率").__contains__,
+                 additional_budget_needed_yuan=lambda v: v == "infeasible" or optional_amount(v),
+                 cap_yuan=optional_amount)
+    group = dict(admin_class=ADMIN_CLASS_ORDER.__contains__, highway_grade=GRADE_ORDER.__contains__,
+                 treated_km=amount, spend_yuan=amount, preventive_km=amount, rehab_km=amount)
+    metrics = dict.fromkeys(_V41_FLAGS, lambda v: v is True)
+    metrics.update(dict.fromkeys(("scheduled_units", "scheduled_sections", "total_segments", "demand_count",
+                                  "monitored_count", "unmet_safety_recheck_count",
+                                  "non_asphalt_excluded", "quality_blocked_excluded"), _index))
+    metrics.update(dict.fromkeys(("spend_yuan", "total_cost_yuan", "preventive_km", "rehab_km",
+                                  "preventive_cost_yuan", "rehab_cost_yuan"), amount))
+    metrics.update(decision_version=lambda v: v == "v4_1", policy_mode=_V41_MODES.__contains__,
+                   plan_level=("L1", "L2").__contains__, metric=lambda v: v == "PQI",
+                   strategy=(*_V41_MODES, "quality", "economy", "performance").__contains__,
+                   decay_model=("modified_s", "exponential", "weibull_template").__contains__,
+                   knowledge_kind=lambda v: v == "decision_analysis",
+                   normative_review_status=lambda v: v == "pending_review",
+                   as_of_year=lambda v: _index(v) and 1900 <= v <= 2200,
+                   horizon_years=lambda v: _index(v) and 1 <= v <= 30,
+                   library_years=lambda v: _index(v) and 1 <= v <= 30, years=(year,),
+                   mip_gap=amount, solver_status=("certified", "time_limit_incumbent", "deterministic_rolling").__contains__,
+                   budget_yuan=optional_amount, effective_budget_yuan=optional_amount,
+                   annual_budget_yuan=optional_amount, target_good_rate=score, target_pqi=score,
+                   extrapolated_after_year=lambda v: v is None or year(v),
+                   yearly_panel=(panel,), admin_summary=dict(rows=(group,)))
+    preview = dict(artifact_row_index=_index, year=lambda v: v is None or year(v),
+                   scheduled_year=lambda v: v is None or year(v), method_id=method,
+                   allocated_yuan=amount, status=("拟安排", "待核", "储备", "监测").__contains__)
+    return metrics, preview
+
+
+def decision_v41_cursor(args, receipt):
+    if args is None:
+        return None
+    _, fields = _decision_v4_1_fields(receipt)
+    filters = args.get("filters", {})
+    if (set(args) - {"artifact_id", "offset", "limit", "filters", "sort_by", "descending"}
+            or args.get("artifact_id") != receipt.artifact_id or not _index(args.get("offset"))
+            or not _index(args.get("limit")) or not 1 <= args["limit"] <= 15
+            or not isinstance(filters, dict) or len(filters) > 4
+            or any(k not in fields or not fields[k](v) for k, v in filters.items())
+            or "sort_by" in args and (not isinstance(args["sort_by"], str) or args["sort_by"] not in fields)
+            or "descending" in args and type(args["descending"]) is not bool):
+        raise ValueError("融合决策模板分页字段无效。")
+    return args
+
+
+def valid_decision_v41_header(receipt, *, wire=True):
+    m = receipt.metrics
+    origin, h = m.get("as_of_year"), m.get("horizon_years")
+    if (not receipt.ok or receipt.error or receipt.artifact_kind != "plan"
+            or receipt.tool_name not in ("generate_maintenance_plan", "inspect_artifact")
+            or not re.fullmatch(r"art_[a-f0-9]{16}", receipt.artifact_id or "")
+            or receipt.summary != _decision_v4_1_summary(receipt)
+            or receipt.status not in ("complete", "partial")
+            or not _index(origin) or not 1900 <= origin <= 2200 or not _index(h) or not 1 <= h <= 30
+            or type(m.get("library_years")) is not int or m["library_years"] != h
+            or not all(m.get(k) is True for k in _V41_FLAGS)
+            or m.get("normative_review_status") != "pending_review" or m.get("policy_mode") not in _V41_MODES
+            or m.get("knowledge_kind") != "decision_analysis"):
+        return False
+    years = list(range(origin+1, origin+h+1))
+    panel = m.get("yearly_panel")
+    after = m.get("extrapolated_after_year")
+    targets = {"pass": True, "fail": False, "undetermined": None}
+    if (m.get("years") != years or not isinstance(panel, list) or not panel or len(panel) > h
+            or after is not None and after not in years[:-1]
+            or any(not isinstance(p, dict) for p in panel)
+            or [p.get("year") for p in panel] != years[-len(panel):]
+            or any(not isinstance(p.get("kpi_status"), str) or p["kpi_status"] not in targets
+                   or "target_met" not in p or p["target_met"] is not targets[p["kpi_status"]] for p in panel)
+            or any(r.get("scheduled_year") != r.get("year")
+                   or r.get("year") is not None and r["year"] not in years for r in receipt.preview)):
+        return False
+    page = receipt.pagination
+    if page:
+        if not 1 <= page.limit <= 15 or page.offset < 0 or page.total_rows < 0 or len(receipt.preview) > page.limit:
+            return False
+        cursor = page.offset + len(receipt.preview)
+        if wire and (page.truncated != (cursor < page.total_rows)
+                     or page.truncated != (page.next_args is not None)
+                     or page.next_args and (page.next_args.get("offset") != cursor
+                                            or page.next_args.get("limit") != page.limit)):
+            return False
+        try:
+            decision_v41_cursor(page.next_args, receipt)
+        except ValueError:
+            return False
+    return True
+
+
+def _v41_totals(admin):
+    """Collapse all management units before transmission, even for a single-unit project."""
+    totals = {}
+    for row in admin.get("rows", []):
+        road, grade = row.get("admin_class"), row.get("highway_grade")
+        if road is None or grade is None:
+            continue
+        group = totals.setdefault((road, grade), dict(admin_class=road, highway_grade=grade))
+        for key in ("treated_km", "spend_yuan", "preventive_km", "rehab_km"):
+            if row.get(key) is not None:
+                group[key] = round(group.get(key, 0) + row[key], 2 if key == "spend_yuan" else 3)
+    return {"rows": list(totals.values())}
+
+
+def _bound_v41(receipt, byte_limit=TOOL_CONTENT_BYTES):
+    """Prefer a complete terminal-year KPI row over partial numeric fields in many years."""
+    receipt.summary = _decision_v4_1_summary(receipt)
+    m = receipt.metrics
+    m["admin_summary"] = _v41_totals(m.get("admin_summary", {}))
+    for key in ("annual_budget_yuan", "target_good_rate", "target_pqi"):
+        if m.get(key) is None:
+            m.pop(key, None)
+    page = receipt.pagination
+    if not valid_decision_v41_header(receipt, wire=False):
+        raise ValueError("融合决策回执的版本、年度或适用性声明无效。")
+    optional = iter(("quality_blocked_excluded", "non_asphalt_excluded", "total_segments",
+                     "budget_yuan", "strategy", "decay_model", "monitored_count", "demand_count"))
+    while True:
+        if page:
+            cursor = page.offset + len(receipt.preview)
+            page.truncated = cursor < page.total_rows
+            if page.truncated:
+                page.next_args = dict(page.next_args or {}, artifact_id=receipt.artifact_id,
+                                      offset=cursor, limit=page.limit)
+            else:
+                page.next_args = None
+        if len(receipt.model_dump_json().encode()) <= byte_limit:
+            return receipt
+        if len(receipt.preview) > 1:
+            receipt.preview.pop()
+        elif len(m["yearly_panel"]) > 1:
+            m["yearly_panel"].pop(0)
+        elif key := next(optional, None):
+            m.pop(key, None)
+        elif len(m["admin_summary"]["rows"]) > 1:
+            m["admin_summary"]["rows"].pop()
+        else:
+            raise ValueError("融合决策摘要超过回执上限。")
+
+
+def _v34_summary(receipt):
+    total = receipt.pagination.total_rows if receipt.pagination else receipt.metrics.get("total_segments")
+    count = f" · {total} 行" if _index(total) else ""
+    return f"forecast{count} · {receipt.status}"
+
+
+def _v34_forecast_fields(receipt, preview):
+    """Bind each public explanation to its route, including the distinct frozen S curve."""
+    from ..prediction_v3_3.model_selector import AGE, ANNUAL, MECHANISTIC, ROUTES
+    from ..prediction_v3_4.adaptive_short_term import CLUSTERED, FULL, LITE, SPATIAL, TEMPORAL, TRANSFER
+    from ..prediction_v3_4.universal_selector import EXPONENTIAL, MARKOV, METRICS, PERSISTENCE, STRATIFIED, UNIVERSAL_ROUTES
+
+    summary = receipt.metrics
+    selected, metric = summary.get("selected_model"), summary.get("metric")
+    frozen = summary.get("data_maturity_tier") == "L0_seed_frozen"
+    models = (ANNUAL, AGE, MECHANISTIC) if frozen else (
+        FULL, LITE, TRANSFER, AGE, MARKOV, STRATIFIED, EXPONENTIAL, PERSISTENCE)
+    if (selected not in models or not isinstance(metric, str) or metric not in METRICS
+            or receipt.summary and receipt.summary != _v34_summary(receipt)):
+        # Never grant a legacy scalar allowlist to an unknown route or an untrusted header.
+        return {}, {"field_slice": {}}
+    route = (ROUTES if frozen else UNIVERSAL_ROUTES)[selected]
+
+    def digest(v):
+        return isinstance(v, str) and bool(re.fullmatch("[0-9a-f]{64}", v))
+
+    def score(v):
+        return type(v) in (int, float) and 0 <= v <= 100
+
+    def probability(v):
+        return type(v) in (int, float) and 0 <= v <= 1
+
+    fixed = route | dict(metric=metric, model=selected, forecast_release_version="v3_4",
+                         availability="按检测年截断，资料实际可用时间未知时不假设当年已知")
+    metrics = {k: (v,).__contains__ for k, v in fixed.items()}
+    metrics.update(dict.fromkeys((*_GENERAL, "forecastable_segments", "missing_baseline_segments",
+                                  "valid_values", "joint_risk_segments", "active_feature_count",
+                                  "training_pairs", "training_years"), _index))
+    metrics.update(advisory_only=lambda v: v is True, horizon_years=lambda v: _index(v) and 1 <= v <= 5,
+                   decay_model=(None, "markov", "modified_s", "exponential").__contains__,
+                   joint_any_exceed_prob=probability, model_coverage_counts=dict.fromkeys(models, _index))
+    if frozen:
+        metrics.update(data_maturity_tier=lambda v: v == "L0_seed_frozen", feature_tier=lambda v: v == "frozen",
+                       forecast_snapshot_sha256=digest, traffic_growth=("baseline", "low", "medium", "high").__contains__)
+    else:
+        metrics.update(
+            data_maturity_tier=("L1_cold_start", "L2_two_year_local", "L3_multi_year_adaptive").__contains__,
+            feature_tier=("tier_0_minimal", "tier_1_base", "tier_2_engineering", "tier_3_rich_knowledge").__contains__,
+            calibration_mode=(CLUSTERED, TEMPORAL, SPATIAL).__contains__,
+            cache_hit=lambda v: type(v) is bool, model_cache_sha256=digest,
+            requested_decay_model=lambda v: v == "modified_s",
+            year1_coupling_gap=dict(metric=lambda v: v == metric, n=lambda v: _index(v) and v > 0,
+                                    annual_mean=score, natural_mean=score, mean_abs_gap=score,
+                                    mean_gap=lambda v: type(v) in (int, float) and -100 <= v <= 100,
+                                    within_annual_cqr=probability))
+        if selected in (FULL, LITE):
+            metrics["ood_warning_level"] = ("HIGH_UNSEEN_ROUTE_MODE", "LOW_SUPPORT", "COVARIATE_SHIFT").__contains__
+        elif selected == TRANSFER:
+            metrics.update(ood_warning_level=lambda v: v == "HIGH_UNSEEN_ROUTE_MODE",
+                           transfer_warning=lambda v: v == "cross_network_prior_only_uncalibrated_locally")
+        elif selected == PERSISTENCE:
+            metrics.update(data_status=lambda v: v == "insufficient_local_pairs",
+                           uncertainty=lambda v: v == "HIGH_UNSEEN_ROUTE_MODE",
+                           transfer_unavailable=lambda v: v == "no_pre_origin_transfer_pairs")
+        elif selected in (AGE, MARKOV, EXPONENTIAL, STRATIFIED):
+            status = "stratified" if selected == STRATIFIED else "local_pairs"
+            metrics["data_status"] = lambda v: v == status
+
+    point = {metric.lower() + suffix: score for suffix in ("", "_min", "_max", "_q50")}
+    point.update(year=_index, joint_any_exceed_prob=probability)
+    if selected == STRATIFIED:
+        point["selected_model"] = (AGE, MARKOV).__contains__
+    if metric == "PCI":
+        point["prob_lt_threshold"] = probability
+    return metrics, preview | dict(
+        yearly=(point,), advisory_only=lambda v: v is True, knowledge_kind=lambda v: v == "model_prediction",
+        adjacent_pairs=_index, as_of_year=_index, reason=(None, "missing_baseline", "ambiguous_baseline",
+            "quality_blocked_excluded", "not_available_at_origin", "no_model_support", "no_adjacent_pair").__contains__,
+        field_slice=dict(field=lambda v: v == "yearly", offset=_index, total=_index, items=(point,)))
+
+
 def receipt_fields(receipt):
     kind = receipt.artifact_kind
+    if kind == "plan" and receipt.metrics.get("decision_version") == "v4_1":
+        return _decision_v4_1_fields(receipt)
     if kind == "plan" and receipt.metrics.get("decision_version") == "v4":
         return _decision_v4_fields(receipt)
     metrics = _METRICS.get(kind, {})
-    if kind == "inventory" and "supplemental_tables" in receipt.metrics:
-        try:
-            SupplementalTablesSummary.model_validate(receipt.metrics["supplemental_tables"])
-        except ValueError:
-            # The runtime and independent wire verifier both use this allowlist. A forged
-            # role or a prose-valued count invalidates the entire optional summary.
-            metrics = {k: v for k, v in metrics.items() if k != "supplemental_tables"}
+    if kind == "inventory":
+        for key, model in (("supplemental_tables", SupplementalTablesSummary),
+                           ("data_conflicts_summary", DataConflictsSummary)):
+            if key in receipt.metrics:
+                try:
+                    model.model_validate(receipt.metrics[key])
+                except ValueError:
+                    # Validate the whole object before projection, including unexpected keys.
+                    metrics = {k: v for k, v in metrics.items() if k != key}
     preview = _PREVIEW.get(kind, {})
-    if kind == "forecast" and "selected_model" in receipt.metrics:
+    if kind == "forecast" and receipt.metrics.get("forecast_release_version") == "v3_4":
+        metrics, preview = _v34_forecast_fields(receipt, preview)
+    elif kind == "forecast" and "selected_model" in receipt.metrics:
         # Only the selector's fixed receipt vocabulary can cross the wire. The verifier
         # uses this same shape, including the numeric leaves on each yearly path.
         from ..prediction_v3_3.model_selector import ROUTES
@@ -529,8 +846,49 @@ def _workflow_view(row, kind):
     return view
 
 
-def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
+def _bound_inventory(view, byte_limit):
+    """Reserve room for the status bar. The artifact still holds all sources and versions."""
+    limit = min(STATUS_RECEIPT_BYTES, byte_limit)
+
+    def fits():
+        return len(view.model_dump_json().encode()) <= limit
+
+    if fits():
+        return view
+    view.metrics.pop("versions", None)
+    if fits():
+        return view
+    # A partial source row with a cursor past it would silently skip evidence.
+    view.preview, view.pagination = [], None
+    for key in ("parameter_version", "data_version", "raw_observed_count", "quality_blocked_excluded"):
+        if fits():
+            return view
+        view.metrics.pop(key, None)
+    if not fits() and "supplemental_tables" in view.metrics:
+        summary = SupplementalTablesSummary.model_validate(view.metrics["supplemental_tables"])
+        compact = view.metrics["supplemental_tables"] = summary.model_dump(exclude_defaults=True)
+        # These presence flags are also encoded in the matched counts and JTG coverage.
+        for key in ("has_distress_detail", "has_maintenance_history", "has_environment_data"):
+            if not fits():
+                compact.pop(key, None)
+        covered = {role for role, present in summary.jtg5310_coverage.items() if present and role != "inspection_append"}
+        if not fits() and covered == set(summary.roles_present):
+            compact.pop("roles_present", None)
+        if not fits():
+            # Keep coverage and table counts even with a fully populated unit price catalog.
+            for key in list(compact):
+                if key.endswith("_matched_rows"):
+                    compact.pop(key)
+    return view
+
+
+def sanitize_receipt_for_egress(receipt: ToolReceipt, *, byte_limit=TOOL_CONTENT_BYTES) -> ToolReceipt:
     """Idempotent public view. The local artifact retains the original records and locators."""
+    if (receipt.tool_name == "generate_maintenance_plan" and receipt.error
+            and receipt.error.code in PLAN_INPUT_ERRORS):
+        return plan_input_failure(receipt.error.code)
+    if receipt.artifact_kind == "forecast" and receipt.metrics.get("forecast_release_version") == "v3_4":
+        receipt = receipt.model_copy(update={"summary": _v34_summary(receipt)})
     metrics, preview = receipt_fields(receipt)
     rows = [_project(row, preview) for row in receipt.preview]
     for index, row in enumerate(rows, receipt.pagination.offset if receipt.pagination else 0):
@@ -543,6 +901,15 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
     data = receipt.model_dump(mode="json")
     data.update(metrics=_project(receipt.metrics, metrics), preview=[r for r in rows if r], provenance=[],
                 issues=[dict(code=i.code, message=i.code) for i in receipt.issues if i.code in _ISSUES])
+    if receipt.artifact_kind == "inventory":
+        # Retain the fixed legacy label when validating already-sent inventory receipts.
+        if receipt.summary != "盘点" and not re.fullmatch(rf"inventory · [0-9]+ 行 · {receipt.status}", receipt.summary):
+            data["summary"] = f"inventory · {receipt.status}"
+        for part in (data["metrics"], *data["preview"]):
+            if "routes" in part:
+                part["routes"] = list(dict.fromkeys(r for r in part["routes"] if r is not None))
+    if data["metrics"].get("decision_version") == "v4_1":
+        return _bound_v41(ToolReceipt.model_validate(data), byte_limit)
     if data["metrics"].get("decision_version") == "v4":
         if (not receipt.ok or receipt.tool_name not in {"generate_maintenance_plan", "inspect_artifact"}
                 or receipt.artifact_kind != "plan" or receipt.error):
@@ -585,7 +952,38 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt) -> ToolReceipt:
         data["summary"] = f"{receipt.artifact_kind} · {receipt.status}"
         if page := data["pagination"]:
             page["next_args"] = knowledge_cursor(page["next_args"])
-    return ToolReceipt.model_validate(data)
+    result = ToolReceipt.model_validate(data)
+    if receipt.artifact_kind == "inventory" and "data_conflicts_summary" in result.metrics:
+        return _bound_inventory(result, byte_limit)
+    return result
+
+
+def tool_content(receipt: ToolReceipt, byte_limit=TOOL_CONTENT_BYTES) -> str:
+    """Fit the actual wire envelope without cutting JSON or changing local evidence."""
+    if receipt.artifact_kind == "inventory" and "data_conflicts_summary" in receipt.metrics:
+        receipt = sanitize_receipt_for_egress(receipt, byte_limit=byte_limit)
+    content = receipt.model_dump_json()
+    if len(content.encode("utf-8")) <= byte_limit:
+        return content
+    view = receipt.model_copy(deep=True)
+    page = view.pagination
+    while len(view.preview) > 1:
+        view.preview.pop()
+        if page:
+            page.truncated = True
+            page.next_args = dict(page.next_args or {}, artifact_id=view.artifact_id,
+                                  offset=page.offset + len(view.preview), limit=page.limit)
+        content = view.model_dump_json()
+        if len(content.encode("utf-8")) <= byte_limit:
+            return content
+    # Scalar summaries remain available even if a single row cannot fit.
+    # Never advertise a continuation that would skip the omitted row.
+    if view.artifact_id:
+        view.preview, view.pagination = [], None
+        content = view.model_dump_json()
+        if len(content.encode("utf-8")) <= byte_limit:
+            return content
+    return failure(view.tool_name, "receipt_too_large", "结果过长，请缩小查询范围。", retryable=True).model_dump_json()
 
 
 # Host identifiers only. User request bodies never go through this mask.
@@ -681,6 +1079,31 @@ def private_tool_arguments(reply, secret=None):
 SPECIALIST_INTRO = "你是道路养护只读专家 {role}。"
 
 
+def _private_handoff_scope(body):
+    """Reject a replayed specialist prompt containing any local selector."""
+    if not body.lstrip().startswith("{"):
+        return False
+    try:
+        task = json.loads(body, object_pairs_hook=qwen._unique)
+    except json.JSONDecodeError:
+        return False  # ordinary free text is checked by the existing ingress policy
+    except (ValueError, RecursionError):
+        return True
+    if not isinstance(task, dict) or "input_artifact_ids" not in task or task.get("role") not in (
+            "evidence_auditor", "normative_case_analyst", "delivery_reviewer"):
+        return False
+    review = task.get("review_scopes", {})
+    if not isinstance(review, dict) or any(not ARTIFACT_REF.fullmatch(aid) for aid in review):
+        return True
+    scopes = [task.get("scope"), *review.values()]
+    if "execution_scope" in task:
+        scopes.append(task["execution_scope"])
+    try:
+        return any(value != public_scope(ScopeBinding.model_validate(value), template=True) for value in scopes)
+    except ValueError:
+        return True
+
+
 def _check_egress(messages, secret=None):
     """Apply the same projection at the wire boundary, including restored conversations."""
     if secret and secret.encode() in wire_bytes(messages):
@@ -699,7 +1122,7 @@ def _check_egress(messages, secret=None):
                             and messages[0]["content"].startswith(SPECIALIST_INTRO.format(role="delivery_reviewer"))
                             and content.startswith("<user_request>") and content.endswith("</user_request>"))
                 private = _private_delegation(value[0], secret) if reviewer else _private_ingress(value[0])
-                if (private or _host_private(value[1])
+                if (private or _private_handoff_scope(value[0]) or _host_private(value[1])
                         or _private_assistant(decisions, secret) or _host_private(card)):
                     raise InferenceError("privacy")
             except (ValueError, RecursionError):
@@ -707,6 +1130,8 @@ def _check_egress(messages, secret=None):
             if secret and any(secret in text for text in value):
                 raise InferenceError("privacy")
         elif msg["role"] == "tool":
+            if len(content.encode("utf-8")) > TOOL_CONTENT_BYTES:
+                raise InferenceError("privacy")
             try:
                 value, end = json.JSONDecoder(object_pairs_hook=qwen._unique).raw_decode(content)
                 if not isinstance(value, dict) or _host_private(content[end:]) or _host_private(value):

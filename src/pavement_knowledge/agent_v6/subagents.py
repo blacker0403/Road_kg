@@ -26,10 +26,11 @@ from .guardrails import Delivery, failure, measured_matches
 from .observability import CallUsage
 from .reviewer_loop import (Category, ReviewFinding, ReviewVerdict, candidate_key, offline_review,
                             validate_review, verified_references)
-from .schemas import ArtifactID, ScopeBinding, Strict, Text, canonical
+from .schemas import SPATIAL, ArtifactID, ScopeBinding, Strict, Text, canonical
+from .status_bar import public_scope
 from .transport import (InferenceError, IntranetQwenTransport, OfflineMockTransport, SPECIALIST_INTRO,
                         _check_egress, _private_assistant_strict,
-                        sanitize_receipt_for_egress, wire_bytes)
+                        sanitize_receipt_for_egress, tool_content, wire_bytes)
 
 Role = Literal["evidence_auditor", "normative_case_analyst", "delivery_reviewer"]
 GroupMode = Literal["single", "all_required", "first_valid_winner"]
@@ -49,6 +50,21 @@ ROLE_SHORT = {"evidence_auditor": "evidence", "normative_case_analyst": "normati
 ROLE_LIMITS = {"evidence_auditor": (5, 6), "normative_case_analyst": (5, 6), "delivery_reviewer": (5, 5)}
 BUDGET_NOTICE = "<budget_notice>剩余最后 1 步，禁止再调用工具，请立即仅输出严格 JSON 结论对象。</budget_notice>"
 HEX = r"^[a-f0-9]{64}$"
+
+
+_SPATIAL_SELECTORS = frozenset((*SPATIAL, "routes", "sections", "directions", "lanes", "route_id",
+                                 "route_code", "route_name", "management_unit", "direction_code", "lane_code",
+                                 "start_stake_m", "end_stake_m", "unit_id", "segment_ids"))
+
+
+def _without_spatial_selectors(value):
+    """Keep engineering facts, including package costs, at every nesting level."""
+    if isinstance(value, dict):
+        return {key: _without_spatial_selectors(item) for key, item in value.items()
+                if key not in _SPATIAL_SELECTORS}
+    if isinstance(value, list):
+        return [_without_spatial_selectors(item) for item in value]
+    return value
 
 
 def _identifier(prefix):
@@ -81,15 +97,41 @@ class VersionBinding(Strict):
 
     has_overlay: bool = Field(False, exclude_if=lambda v: not v)
     enable_pcst_subgraph: bool | None = Field(None, exclude_if=lambda v: v is None)
+    enable_universal_forecast_v3_4: bool | None = Field(None, exclude_if=lambda v: v is None)
+    pin_forecast_version: bool = Field(False, exclude_if=lambda v: not v)
+    enable_template_decision_v4_1: bool | None = Field(None, exclude_if=lambda v: v is None)
+    pin_decision_version: bool = Field(False, exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def check_stack(self):
         profile = get_stack_profile(self.stack_profile)
-        flags = (FeatureFlags(default_corpus_version=self.corpus_version, enable_pcst_subgraph=self.enable_pcst_subgraph)
-                 if self.enable_pcst_subgraph is not None else FeatureFlags())
+        options = {}
+        if self.enable_pcst_subgraph is not None:
+            options.update(default_corpus_version=self.corpus_version, enable_pcst_subgraph=self.enable_pcst_subgraph)
+        if self.enable_universal_forecast_v3_4 is True:
+            if self.backend != "workspace":
+                raise ValueError("stale_version_conflict")
+            options["default_forecast_version"] = "v3_4"
+        if self.pin_forecast_version:
+            if self.forecast_version not in ("v3_1", "v3_3") or self.enable_universal_forecast_v3_4 is not None:
+                raise ValueError("stale_version_conflict")
+            options.update(default_forecast_version=self.forecast_version, pin_forecast_version=True)
+        if self.enable_template_decision_v4_1 is True:
+            if self.backend != "workspace":
+                raise ValueError("stale_version_conflict")
+            options["default_decision_version"] = "v4_1"
+        if self.pin_decision_version:
+            if self.decision_version not in ("v3", "v4") or self.enable_template_decision_v4_1 is not None:
+                raise ValueError("stale_version_conflict")
+            options.update(default_decision_version=self.decision_version, pin_decision_version=True)
+        flags = FeatureFlags(**options)
         stack = runtime_stack_binding(profile, self.backend, self.project_id, flags, has_overlay=self.has_overlay)
         if (self.has_overlay != stack.get("has_overlay", False)
                 or self.enable_pcst_subgraph != stack.get("enable_pcst_subgraph")
+                or self.enable_universal_forecast_v3_4 != stack.get("enable_universal_forecast_v3_4")
+                or self.pin_forecast_version != stack.get("pin_forecast_version", False)
+                or self.enable_template_decision_v4_1 != stack.get("enable_template_decision_v4_1")
+                or self.pin_decision_version != stack.get("pin_decision_version", False)
                 or any(getattr(self, key) != stack.get(key, getattr(profile, key)) for key in
                        ("corpus_version", "forecast_version", "decision_version", "orchestration_version"))):
             raise ValueError("stale_version_conflict")
@@ -152,9 +194,21 @@ class SubagentTaskSpec(Strict):
         object.__setattr__(self, "max_tool_calls", self.max_tool_calls or calls)
         return self
 
+    def local_scopes(self):
+        return self.model_dump(mode="json", exclude_none=True,
+                               include={"scope", "execution_scope", "review_scopes"})
+
     def handoff(self):
-        return self.model_dump(mode="json", exclude_none=True, exclude={
-            "binding", "parent_prefix_sha256", "canary_guid", "depth", "timeout_seconds"})
+        # The specialist receives the commission's public controls. The host
+        # applies the original spatial filters to every child tool invocation.
+        view = self.model_dump(mode="json", exclude_none=True, exclude={
+            "binding", "parent_prefix_sha256", "canary_guid", "depth", "timeout_seconds",
+            "scope", "execution_scope", "review_scopes"})
+        view["scope"] = public_scope(self.scope, template=True)
+        if self.execution_scope is not None:
+            view["execution_scope"] = public_scope(self.execution_scope, template=True)
+        view["review_scopes"] = {aid: public_scope(scope, template=True) for aid, scope in self.review_scopes.items()}
+        return view
 
 
 class VerifiedFact(Strict):
@@ -574,6 +628,9 @@ class SubagentManager:
                     forced_reclaim INTEGER NOT NULL DEFAULT 0, outcome TEXT, error_code TEXT, wire_sha256 TEXT,
                     report_artifact_id TEXT UNIQUE, created_at REAL NOT NULL, deadline REAL NOT NULL, finished_at REAL,
                     missing_evidence TEXT NOT NULL DEFAULT '[]');
+                CREATE TABLE IF NOT EXISTS subagent_scopes (
+                    subagent_id TEXT PRIMARY KEY REFERENCES subagent_runs(subagent_id),
+                    scopes_json TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS subagent_turn ON subagent_groups(thread,turn);
                 CREATE INDEX IF NOT EXISTS subagent_group ON subagent_runs(group_id);
                 CREATE TABLE IF NOT EXISTS subagent_cancel_intents (
@@ -726,6 +783,8 @@ class SubagentManager:
                     (run.sid, gid, run.spec.role, sha256(wire_bytes(initial)).hexdigest(), run.usage.prefix_sha256,
                      run.spec.parent_prefix_sha256, run.spec.binding.digest, canonical(run.spec.binding.model_dump()),
                      time(), time()+run.spec.timeout_seconds))
+                # Separate local authority from wire logs and public run listings.
+                db.execute("INSERT INTO subagent_scopes VALUES(?,?)", (run.sid, canonical(run.spec.local_scopes())))
                 self.cancellation_tree.register(run.sid, gid)
         runs = [r for r, _ in prepared]
         with self._lock:
@@ -818,6 +877,9 @@ class SubagentManager:
                      artifact_kind=receipt.artifact_kind, artifact_id=receipt.artifact_id)
         self._checkpoint(run)
         receipt = sanitize_receipt_for_egress(receipt)
+        # Nested orders and selected packages can echo the local execution scope.
+        receipt.metrics = _without_spatial_selectors(receipt.metrics)
+        receipt.preview = _without_spatial_selectors(receipt.preview)
         if receipt.ok and receipt.artifact_id:
             visible.add(receipt.artifact_id)
         return receipt
@@ -868,7 +930,7 @@ class SubagentManager:
                 receipt = self._execute_tool(run, registry, call, visible)
                 if receipt.ok and receipt.artifact_id:
                     checked.add(receipt.artifact_id)
-                message = dict(role="tool", tool_call_id=call["id"], content=canonical(receipt.model_dump(mode="json")))
+                message = dict(role="tool", tool_call_id=call["id"], content=tool_content(receipt))
                 self._guard([message], spec, client)
                 self._record(run, "tool", step=step, body=message)
                 messages.append(message)

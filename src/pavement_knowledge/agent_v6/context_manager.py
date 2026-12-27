@@ -8,8 +8,9 @@ from .schemas import (ARTIFACT_REF, FieldSlice, PaginationInfo, ToolReceipt, can
 from .feature_flags import FeatureFlags, render_prompt_snapshot
 from .guardrails import KNOWLEDGE_TIERS
 from .skills import SkillLoader
-from .status_bar import render_status
-from .transport import decision_v4_cursor, sanitize_receipt_for_egress, wire_bytes
+from .status_bar import public_scope, render_status
+from .transport import (STATUS_RECEIPT_BYTES, TOOL_CONTENT_BYTES, decision_v4_cursor, sanitize_receipt_for_egress,
+                        tool_content, wire_bytes)
 
 
 class ContextBudgetError(ValueError):
@@ -41,12 +42,37 @@ def _normative_preview(row):
 def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=None, row_char_offset=None,
                     field_offset=None):
     """L1. Move the cursor by rows actually shown, not by the requested page size."""
+    if receipt.artifact_kind == "plan" and receipt.metrics.get("decision_version") == "v4_1":
+        if field_offset is not None or row_char_offset is not None:
+            raise ValueError("融合决策明细按单元分页。")
+        page = PaginationInfo(offset=offset, limit=limit, total_rows=total, truncated=False,
+                              next_args=dict(artifact_id=receipt.artifact_id, offset=offset, limit=limit,
+                                             **(options or {})))
+        # Leave room for the newline and even the longest status bar before
+        # discarding the filter/sort options of what looks like a final page.
+        return sanitize_receipt_for_egress(receipt.model_copy(update={"pagination": page}),
+                                           byte_limit=STATUS_RECEIPT_BYTES)
+    byte_limit = TOOL_CONTENT_BYTES
     if receipt.artifact_kind == "plan" and receipt.metrics.get("decision_version") == "v4":
         # Validate even on the last page, where no continuation is emitted.
         decision_v4_cursor(dict(artifact_id=receipt.artifact_id, offset=offset, limit=limit, **(options or {})),
                            receipt.artifact_id)
+        if (receipt.tool_name == "inspect_artifact" and limit > 1
+                and field_offset is None and row_char_offset is None):
+            # Options repeat the section's review fields for each alternative. Keep the
+            # full section review here and expose the alternatives via field_offset.
+            receipt = sanitize_receipt_for_egress(receipt)
+            for row in receipt.preview:
+                row.pop("options", None)
+            byte_limit = STATUS_RECEIPT_BYTES
     data = receipt.model_copy(deep=True)
     data.preview = data.preview[:15]
+    if data.artifact_kind == "project_documents" and len(data.preview) > 1 and row_char_offset is None:
+        # Repeating a whole chunk in its parent excerpt can push the next hit's
+        # availability qualification off the page. Keep distinct context intact.
+        for row in data.preview:
+            if row.get("text") and row.get("parent_excerpt") == row["text"]:
+                row.pop("parent_excerpt")
     if (data.artifact_kind == "inventory" and data.metrics.get("supplemental_tables")
             and len(data.model_dump_json()) > 2300):
         # A regional sheet's wrapped headers can exceed the whole page. Preserve the sealed
@@ -132,8 +158,10 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
         if fragment is not None:
             page.next_args = dict(artifact_id=data.artifact_id, offset=offset, limit=1, **(options or {}))
             page.next_args["field_offset" if field or normative else "row_char_offset"] = fragment
+        if data.artifact_kind == "inventory" and "data_conflicts_summary" in data.metrics:
+            return sanitize_receipt_for_egress(data, byte_limit=STATUS_RECEIPT_BYTES)
         payload = data.model_dump_json()
-        if len(payload.encode() if data.artifact_kind == "normative_refs" else payload) <= 2500:
+        if len(payload.encode("utf-8")) <= byte_limit:
             return data
         clipped = True
         if len(data.preview) > 1:
@@ -180,7 +208,7 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
             reduced = {"artifact_row_index": row["artifact_row_index"]} if "artifact_row_index" in row else {}
             for k, v in (fields[0] if fields else {}).items():
                 candidate = canonical(reduced | {k: v})
-                if k != field and len(candidate.encode() if normative else candidate) <= 900:
+                if k != field and len(candidate.encode("utf-8")) <= 900:
                     reduced[k] = v
             data.preview = [reduced | {"_omitted_fields": len(row) - len(reduced)}]
             fragment = None if knowledge else 0
@@ -273,32 +301,39 @@ def _trim_preview(message):
     if not isinstance(data, dict) or not data.get("preview"):
         return message
     data["preview"] = []
+    if (data.get("metrics") or {}).get("decision_version") == "v4_1":
+        # Removing the preview also removes its row-relative continuation.
+        data["pagination"] = None
     if "provenance" in data:
         data["provenance"] = []
     return dict(message, content=canonical(data) + content[end:])
 
 
 class ContextManager:
-    def __init__(self, tools=None, *, token_budget=65536, skills=None, token_counter=None, flags=None, overlay_dir=None):
+    def __init__(self, tools=None, *, token_budget=65536, skills=None, token_counter=None, flags=None, overlay_dir=None,
+                 saved_system_prompt=None):
         if tools is None:
             from .tools import export_openai_tools
             tools = export_openai_tools(flags)
         self.flags = flags or FeatureFlags()
-        self.prompt_snapshot = snapshot = render_prompt_snapshot(self.flags, skills or SkillLoader(), tools, overlay_dir)
+        self.prompt_snapshot = snapshot = render_prompt_snapshot(self.flags, skills or SkillLoader(), tools, overlay_dir,
+                                                                  saved_system_prompt=saved_system_prompt)
         self.system = {"role": "system", "content": snapshot.system_prompt}
         self.tools = snapshot.tools
         self.prefix_bytes = snapshot.prefix_bytes
         self.prefix_sha256 = snapshot.prefix_sha256
-        if not self.flags.enable_status_bar:
-            self.user = partial(self.user, status=False)
-            self.observations = partial(self.observations, status=False)
+        template = self.flags.default_decision_version == "v4_1"
+        self.render_status = partial(render_status, template=template)
+        self.user = partial(self.user, status=self.flags.enable_status_bar, template=template)
+        self.observations = partial(self.observations, status=self.flags.enable_status_bar, template=template)
+        self.handoff = partial(self.handoff, template=template)
         self.token_budget = token_budget
         # Local, deterministic estimate when a backend tokenizer is unavailable.
         self.count = token_counter or (lambda raw: (len(raw) + 1) // 2)
 
     @staticmethod
-    def user(text, state, *, status=True, memory_card="", experience_card="", event_batch=None):
-        suffix = "\n" + render_status(state) if status else ""
+    def user(text, state, *, status=True, memory_card="", experience_card="", event_batch=None, template=False):
+        suffix = "\n" + render_status(state, template=template) if status else ""
         prefix = "".join(card + "\n" for card in (experience_card, memory_card) if state.turn == 1 and card)
         events = event_batch.render() if event_batch else ""
         body = escape_untrusted(text)
@@ -306,18 +341,21 @@ class ContextManager:
                 + ("\n" + events if events else "") + suffix}
 
     @staticmethod
-    def observations(pairs, state, *, private=False, status=True):
+    def observations(pairs, state, *, private=False, status=True, template=False):
         messages = []
-        for cid, receipt in pairs:
-            if private:
-                receipt = sanitize_receipt_for_egress(receipt)
-            messages.append(dict(role="tool", tool_call_id=cid, content=receipt.model_dump_json()))
-        if status:
-            messages[-1]["content"] += "\n" + render_status(state)
+        pairs = list(pairs)
+        suffix = "\n" + render_status(state, template=template) if status else ""
+        for i, (cid, receipt) in enumerate(pairs):
+            tail = suffix if i == len(pairs) - 1 else ""
+            limit = TOOL_CONTENT_BYTES - len(tail.encode("utf-8"))
+            if private or receipt.metrics.get("decision_version") == "v4_1":
+                receipt = sanitize_receipt_for_egress(receipt, byte_limit=limit)
+            content = tool_content(receipt, limit)
+            messages.append(dict(role="tool", tool_call_id=cid, content=content + tail))
         return messages
 
     @staticmethod
-    def handoff(messages, state):
+    def handoff(messages, state, *, template=False):
         """L4. Portable handoff keeps the decisions, not the private reasoning stream."""
         if messages and messages[0]["role"] == "system":
             messages = messages[1:]
@@ -336,7 +374,7 @@ class ContextManager:
         recent["artifact_ids"] = ids
         archived["artifact_ids"] = 0
         result = dict(binding=[state.project_id, state.data_version, state.parameter_version],
-                      active_scope=state.active_scope.summary(), loaded_skills=state.loaded_skills,
+                      active_scope=public_scope(state.active_scope, template=template), loaded_skills=state.loaded_skills,
                       archived=archived, **recent)
         # The ledger and original wire remain complete in local storage.
         if len(wire_bytes(result)) > 10_000:

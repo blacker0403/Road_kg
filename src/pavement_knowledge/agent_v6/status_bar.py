@@ -3,8 +3,11 @@ from html import escape
 from hashlib import sha256
 
 from .guardrails import (KNOWLEDGE_TIERS, empty_lookup, inventory_matches, knowledge_matches, measured_matches,
-                         supports_delivery, valid_read_basis)
-from .schemas import LedgerEntry, ScopeBinding, SessionState
+                         supports_delivery, valid_read_basis, valid_template_years)
+from .schemas import TEMPLATE_CONSTRAINTS, LedgerEntry, ScopeBinding, SessionState
+
+
+STATUS_BYTES = 220
 
 
 def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState:
@@ -54,7 +57,11 @@ def refresh(state: SessionState, artifacts, *, latest_year=None) -> SessionState
                      and metrics.get("valid_values", 0) > 0)
         if kind in {"forecast", "plan"}:
             years = metrics.get("horizon_years")
-            valid &= years == actual.horizon_years
+            valid &= type(years) is int and years == actual.horizon_years
+            if kind == "plan" and metrics.get("decision_version") == "v4_1":
+                valid &= valid_template_years(metrics, years)
+            elif kind == "forecast":
+                valid &= actual.horizon_years <= 5
             if kind in state.required and state.requested_horizon:
                 valid &= years == state.requested_horizon
         if not match and kind in newer:
@@ -79,7 +86,15 @@ def _short(text, limit=22):
     return value if len(value.encode()) <= limit else "#" + sha256(value.encode()).hexdigest()[:10]
 
 
-def render_status(state: SessionState) -> str:
+def public_scope(scope, *, template=False):
+    """Keep the actual segment selection bound locally by its digest."""
+    if not template:
+        return scope.summary()
+    keys = ("horizon_years", "as_of_year", "year", "metric", "budget_yuan", "all_segments", *TEMPLATE_CONSTRAINTS)
+    return {k: getattr(scope, k) for k in keys if getattr(scope, k) is not None}
+
+
+def render_status(state: SessionState, *, template=False) -> str:
     """220 UTF-8 bytes also bounds token count for byte-fallback Qwen/DeepSeek."""
     scope = state.active_scope
     version = "/".join(_short(v) for v in (state.project_id, state.data_version, state.parameter_version))
@@ -102,15 +117,16 @@ def render_status(state: SessionState) -> str:
     parts.extend(counts)
     def xml():
         return "<agent_status>" + " ".join(parts) + "</agent_status>"
-    if len(xml().encode()) > 220:
+    if len(xml().encode()) > STATUS_BYTES:
         parts = [f"RO {_short(version, 10)} t{state.turn} step={state.step} calls={state.tool_calls}",
                  f"scope={scope.digest[:8]}@{inherit or 0} need={_short(gaps)} skills={_short(skills)}", *counts]
-    if len(xml().encode()) > 220:
+    if len(xml().encode()) > STATUS_BYTES:
         parts = [f"RO scope={scope.digest[:8]}", *map(_short, counts)]
-    details = [f"{k}={escape(str(v))}" for k, v in scope.summary().items()]
+    details = [f"{k}={escape(str(v))}" for k, v in public_scope(scope, template=template).items()]
     items = [f"{r.artifact_id}:{r.artifact_kind}:{r.status}:{int(r.scope_match)}:{r.row_count}"
              for r in reversed(state.artifact_ledger)]
-    for part in [*items[:1], *details, *items[1:]]:
-        if len(xml().encode()) + 1 + len(part.encode()) <= 220:
+    fields = [*details, *items] if template else [*items[:1], *details, *items[1:]]
+    for part in fields:
+        if len(xml().encode()) + 1 + len(part.encode()) <= STATUS_BYTES:
             parts.append(part)
     return xml()

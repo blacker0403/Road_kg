@@ -317,3 +317,74 @@ def test_backend_bound_artifact_cannot_be_reused_across_memory_tenants(tmp_path)
     with pytest.raises(ValueError):
         budget(other, source_artifact_ids=[ref.artifact_id])
     assert budget(registry.memory, source_artifact_ids=[ref.artifact_id]).status == "proposed"
+
+
+@pytest.mark.parametrize("profile", ["legacy", "research_v4"])
+def test_planning_year_memory_is_deliverable_without_moving_the_survey_cutoff(tmp_path, profile):
+    from pavement_knowledge.agent_v6.guardrails import knowledge_matches
+    from pavement_knowledge.agent_v6.verifiers import CausalBoundaryVerifier, ResponseFidelityVerifier, VerificationContext
+    from test_s01_replay_loop import calls, finish
+    from test_workbench_prompt import _runtime
+
+    script = [calls(("lookup", "search_project_memory", dict(as_of_year=2026, kind="annual_budget_cap"))),
+              finish("2026 年预算上限为 2000 万元。", "project_memory")]
+    with _runtime(tmp_path, script, profile=profile) as rt:
+        store = rt.registry.memory
+        approve(store, budget(store, 20_000_000, valid_from_year=2026, valid_until_year=2026))
+        scope = ScopeBinding(as_of_year=2025, horizon_years=1)
+        current = rt.registry.call("search_project_memory", {}, scope=scope)
+        assert current.status == "empty" and current.metrics["as_of_year"] == 2025
+        result = rt.run_turn("查 2026 年的预算前提。", scope=scope.summary(), required=["project_memory"])
+        assert result.delivery_status == "complete" and not result.gate_failures
+        assert result.state.active_scope.as_of_year == 2025
+        receipt, = result.receipts
+        assert receipt.metrics["as_of_year"] == 2026 and receipt.metrics["confirmed_count"] == 1
+        assert receipt.preview[0]["premise"]["budget_yuan"] == 20_000_000
+        assert receipt.preview[0]["status"] == "confirmed"
+        assert result.state.validated_artifact_ids == [receipt.artifact_id]
+        meta = rt.registry._meta(receipt.artifact_id)
+        assert meta.scope_summary["as_of_year"] == 2025 and meta.key_metrics["as_of_year"] == 2026
+        assert knowledge_matches(meta, scope) and not knowledge_matches(meta, scope.merge(route="G2"))
+        assert not knowledge_matches(meta, scope.merge(as_of_year=2024))
+        again = rt.registry.call("inspect_artifact", dict(artifact_id=receipt.artifact_id), scope=scope)
+        assert again.ok and again.preview[0]["premise"] == receipt.preview[0]["premise"]
+        ctx = VerificationContext(rt.artifacts, rt.sessions.trace(), {}, None, {}, {1: {"as_of_year": 2025}})
+        assert not CausalBoundaryVerifier().verify(ctx)
+        assert not ResponseFidelityVerifier().verify(ctx)
+        # A different future date on the wire is not covered by the sealed query.
+        ctx.trace["turns"][0]["receipts"][0]["metrics"]["as_of_year"] = 2027
+        assert "future_receipt" in {error.code for error in CausalBoundaryVerifier().verify(ctx)}
+
+
+@pytest.mark.parametrize("tool", ["lookup_normative_clauses", "search_project_documents", "search_historical_cases"])
+@pytest.mark.parametrize("year, expected", [(None, 2025), (2026, 2025), (2024, 2024)])
+def test_document_case_and_normative_queries_keep_the_survey_cutoff(tmp_path, monkeypatch, tool, year, expected):
+    from test_workbench_prompt import _runtime
+
+    with _runtime(tmp_path, []) as rt:
+        monkeypatch.setattr(rt.registry.adapter, "execute", lambda name, params, scope, **kw: params["as_of_year"])
+        params = {"as_of_year": year} if year else {}
+        assert rt.registry._knowledge(tool, params, ScopeBinding(as_of_year=2025), 1) == expected
+
+
+def test_stale_memory_identifies_the_artifact_and_sanitizes_untrusted_validation_errors(tmp_path):
+    from pavement_knowledge.agent_v6.guardrails import CompletionGate
+    from test_s01_replay_loop import calls, finish
+    from test_workbench_prompt import _runtime
+
+    with _runtime(tmp_path, [calls(("m", "search_project_memory", {})), finish("已核对。", "project_memory")]) as rt:
+        store = rt.registry.memory
+        approve(store, budget(store))
+        result = rt.run_turn("核对预算。", required=["project_memory"])
+        aid, = result.state.validated_artifact_ids
+        approve(store, budget(store, 900))
+        delivery = json.dumps(dict(answer="沿用前提。", deliverables=["project_memory"], artifact_ids=[aid]))
+        _, reason, _, code = rt.gate.evaluate(delivery, result.state)
+        assert code == "missing_artifact" and reason.startswith("引用的成果缺失或校验失败")
+        assert aid in reason and "项目记忆版本已变化，请重新核对当前前提" in reason
+
+        def bad_value(meta, scope):
+            raise ValueError("未公开工程名称 /private/example.csv")
+
+        gate = CompletionGate(rt.artifacts, validate_knowledge=bad_value)
+        assert gate.evaluate(delivery, result.state) == ("", "引用的成果缺失或校验失败。", False, "missing_artifact")

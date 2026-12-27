@@ -241,7 +241,7 @@ def test_projects_multisheet_parameters_and_management(client):
     projects = ok(client.get(PROJECTS))
     assert [p["project_id"] for p in projects["projects"]] == [DEFAULT] and not projects["trash"]
     assert ok(client.get(API + "/project_parameters"))["catalog"]
-    assert client.post(PROJECTS + "/" + DEFAULT + "/delete", json={"expected_version": ""}).status_code == 422
+    assert client.post(PROJECTS + "/" + DEFAULT + "/delete", json={"expected_version": ""}).status_code == 409
     book = Workbook()
     for i, year in enumerate((2024, 2025)):
         sheet = book.active if i == 0 else book.create_sheet()

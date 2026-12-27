@@ -1,16 +1,64 @@
-"""Normative L1 has a byte budget even when Chinese quotations fit the character limit."""
+"""L1 previews must fit the byte budget without advancing past unseen rows."""
 from collections import Counter
+import json
 
 import pytest
 
+from pavement_knowledge.agent_v5 import ROAD
 from pavement_knowledge.agent_v6.artifact_store import ArtifactStore
-from pavement_knowledge.agent_v6.context_manager import bounded_receipt
+from pavement_knowledge.agent_v6.context_manager import ContextManager, bounded_receipt
 from pavement_knowledge.agent_v6.domain_adapter import DomainAdapter
 from pavement_knowledge.agent_v6.feature_flags import FeatureFlags
-from pavement_knowledge.agent_v6.schemas import ToolReceipt
+from pavement_knowledge.agent_v6.schemas import DecisionV4Metrics, SessionState, ToolReceipt
 from pavement_knowledge.agent_v6.tools import ToolRegistry
-from pavement_knowledge.agent_v6.transport import sanitize_receipt_for_egress
+from pavement_knowledge.agent_v6.transport import TOOL_CONTENT_BYTES, _check_egress, sanitize_receipt_for_egress
 from test_aci_tools import make_s03
+
+
+@pytest.mark.parametrize("years,budget", [(1, 5_000_000), (5, 20_000_000)])
+def test_inspect_frozen_plan_pages_preserve_rows_reviews_and_option_drilldown(tmp_path, years, budget):
+    adapter = DomainAdapter("workspace", tmp_path / "projects", ROAD, decision_version="v4")
+    registry = ToolRegistry(adapter, ArtifactStore(tmp_path / "state"), "plan_pages")
+    state = SessionState(session_id=registry.session_id, **registry.binding)
+    plan = registry.call("generate_maintenance_plan", dict(library_years=years, budget_yuan=budget))
+    assert plan.ok and plan.preview[0]["options"]
+    original = registry.store.read(registry.session_id, plan.artifact_id)
+    args = dict(artifact_id=plan.artifact_id, limit=15)
+    offset = 0
+    while offset < len(original):
+        page = registry.call("inspect_artifact", args | dict(offset=offset))
+        assert page.ok and len(page.preview) >= min(2, len(original) - offset)
+        assert DecisionV4Metrics.model_validate(page.metrics) == DecisionV4Metrics.model_validate(plan.metrics)
+        assert page == sanitize_receipt_for_egress(page)
+        message, = ContextManager.observations([("call", page)], state, private=True)
+        _check_egress([message])
+        assert len(message["content"].encode()) <= TOOL_CONTENT_BYTES
+        sent, _ = json.JSONDecoder().raw_decode(message["content"])
+        assert ToolReceipt.model_validate(sent) == page
+        for index, row in enumerate(page.preview, offset):
+            assert row["artifact_row_index"] == index
+            assert row.keys() == {"artifact_row_index", "section_index", "year", "method_id", "allocated_yuan",
+                                  "pricing_level", "l2_verified", "l2_missing", "normative_review_status"}
+            assert all(row[k] == original[index][k] for k in row if k != "artifact_row_index")
+        offset += len(page.preview)
+        assert page.pagination.next_args == (args | dict(offset=offset) if offset < len(original) else None)
+
+    detail = registry.call("inspect_artifact", args | dict(offset=1, field_offset=0))
+    assert detail.ok and detail.preview[0]["field_slice"]["items"] == original[1]["options"]
+    assert registry.store.read(registry.session_id, plan.artifact_id) == original
+
+
+def test_document_preview_keeps_availability_when_parent_repeats_chunk():
+    rows = [dict(text="私有原文" * 60, parent_excerpt="私有原文" * 60, availability_status=status)
+            for status in ("known", "unknown")]
+    raw = ToolReceipt(ok=True, tool_name="search_project_documents", status="complete", summary="项目资料",
+                      artifact_id="art_1111111111111111", artifact_kind="project_documents", preview=rows)
+    assert len(raw.model_dump_json().encode()) > TOOL_CONTENT_BYTES
+    page = bounded_receipt(raw, total=2)
+    assert not page.pagination.truncated and raw.preview == rows
+    public = sanitize_receipt_for_egress(page)
+    assert [r["availability_status"] for r in public.preview] == ["known", "unknown"]
+    assert "私有原文" not in public.model_dump_json()
 
 
 def test_multibyte_trim_does_not_remove_citation_or_advance_past_unseen_rows():

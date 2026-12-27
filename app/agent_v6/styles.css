@@ -3758,9 +3758,26 @@ a.action-button:active {
   flex-basis: 100%;
 }
 
-#stack-profile {
+#stack-profile, #forecast-version {
   width: 100%;
   font-size: 12px;
+}
+
+.forecast-readiness {
+  display: grid;
+  justify-items: start;
+  padding: 8px 10px;
+  background: var(--surface-subtle);
+  border-radius: 8px;
+}
+
+#forecast-model-status {
+  color: var(--ink-body);
+  line-height: 1.55;
+}
+
+#forecast-model-train {
+  margin: 3px 0 0 -8px;
 }
 
 .sidebar-advanced {
@@ -3859,4 +3876,104 @@ a.action-button:active {
 .field-cues strong {
   min-width: 6em;
   color: var(--ink-body);
+}
+
+/* The year, road or managing unit stays visible as the table scrolls. */
+.decision-template {
+  min-width: 0;
+  max-width: 100%;
+  margin-block: 18px;
+}
+.decision-template h3 {
+  margin: 22px 0 8px;
+  color: var(--brand-deep);
+  font-size: 14px;
+}
+.decision-template .table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scroll-padding-inline-start: 100px;
+}
+.decision-template .table-wrap:focus-visible {
+  outline: 2px solid var(--edge-focus);
+  outline-offset: 2px;
+}
+.decision-template .data-table {
+  width: max-content;
+  min-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.decision-template :is(td, th) {
+  vertical-align: middle;
+  text-align: right;
+  white-space: nowrap;
+}
+.decision-template :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  max-width: clamp(92px, 20vw, 164px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-right: 1px solid var(--edge);
+  color: var(--brand);
+  font-weight: 650;
+  text-align: left;
+  background: var(--surface);
+}
+.decision-template th:first-child {
+  z-index: 2;
+  background: var(--soft-strong);
+}
+.decision-template tbody tr:hover td:first-child {
+  background: var(--soft);
+}
+.decision-template .decision-admin :is(td, th):nth-child(-n+3) {
+  text-align: left;
+}
+.decision-template .with-total tbody tr:last-child td {
+  border-top: 1px solid var(--edge);
+  background: var(--surface-muted);
+  color: var(--brand-deep);
+  font-weight: 660;
+}
+/* Seven identification columns precede the six fields in each annual block. */
+.decision-template .decision-schedule :is(td, th):nth-child(6n+8) {
+  border-left: 2px solid var(--edge);
+}
+.decision-schedule th:nth-child(6n+8) {
+  color: var(--brand);
+  background: var(--soft-strong);
+}
+.decision-schedule th:nth-last-child(-n+3) {
+  background: var(--brand);
+  color: white;
+}
+.decision-template .page-controls {
+  flex-wrap: wrap;
+  row-gap: 9px;
+}
+.decision-treated {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--brand);
+}
+.decision-template .decision-treated input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--teal);
+}
+.decision-template .page-controls select {
+  width: auto;
+  max-width: 100%;
+}
+@media (max-width: 600px) {
+  .decision-template :is(th, td) { padding: 8px; }
+  .decision-template .page-controls input[type="search"] { flex-basis: 110px; }
+  .decision-template .page-label { flex: 1 0 auto; text-align: right; }
 }

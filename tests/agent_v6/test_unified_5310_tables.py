@@ -318,7 +318,7 @@ def test_later_maintenance_is_censored_and_cross_kilometre_exclusions_use_the_en
     assert search(exclude_spatial_block_id="S14_KM2").metrics["cohort_total"] == 2
     assert search(exclude_route_id="S14", exclude_spatial_block_id="S14_KM1").metrics["excluded_block_count"] == 0
     assert search_historical_cases(local_cases_path=local, as_of_year=2018).metrics["case_source"] == "reference_cohort"
-    assert search_historical_cases(local_cases_path=local, case_source="reference_cohort").metrics["cohort_total"] == 303
+    assert search_historical_cases(local_cases_path=local, case_source="reference_cohort").metrics["cohort_total"] == 286
     assert not search_historical_cases(case_source="project_local").rows
 
 

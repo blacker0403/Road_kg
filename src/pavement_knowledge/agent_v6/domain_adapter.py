@@ -29,7 +29,7 @@ from ..agent_v5 import MOUNT, ROAD, ROOT, mounted_database
 from ..agent_v5.workspace_manager import WorkspaceManager, json_value, records, select_rows
 from . import plan_summary, supplemental_tables
 from .guardrails import untrusted_source
-from .unified_project import UnifiedProjectManager, seed_quality_keys
+from .unified_project import UnifiedProjectManager, project_conflicts_summary, seed_quality_keys
 from .schemas import DecisionV4Metrics, ProjectParametersSummary, SPATIAL, SupplementalTablesSummary, canonical_treatment_ids
 
 _LOCATION = ("route", "section", "direction", "lane", "start_m", "end_m")
@@ -265,12 +265,12 @@ def _series(rows, origin):
 class DomainAdapter:
     def __init__(self, backend, source, project_id: str, data_version: str | None = None, *, mount: RoadMount | None = None,
                  duckdb_path=None, dense_provider=None, reranker_provider=None, standards=None, exclude_route_id=None,
-                 exclude_spatial_block_id=None, forecast_version: Literal["v3_1", "v3_3"] = "v3_1",
-                 decision_version: Literal["v3", "v4"] = "v3"):
-        if decision_version not in ("v3", "v4"):
+                 exclude_spatial_block_id=None, forecast_version: Literal["v3_1", "v3_3", "v3_4"] = "v3_1",
+                 decision_version: Literal["v3", "v4", "v4_1"] = "v3"):
+        if decision_version not in ("v3", "v4", "v4_1"):
             raise ValueError("未知决策版本")
         self.decision_version = decision_version
-        if forecast_version not in ("v3_1", "v3_3"):
+        if forecast_version not in ("v3_1", "v3_3", "v3_4"):
             raise ValueError("未知预测版本")
         self.forecast_version = forecast_version
         self.mount = mount
@@ -298,6 +298,10 @@ class DomainAdapter:
             self.data_version, self.parameter_version = str(version), "not_provided"
             self.latest_year = max(f["year"] for f in self.data["facts"])
         elif backend == "workspace":
+            if (forecast_version == "v3_4" or decision_version == "v4_1") and not getattr(self, "stack_profile", None):
+                # A directly constructed opt-in adapter still needs a delegation binding.
+                from ..agent_v6_4.stack_unification import get_stack_profile
+                self.stack_profile = get_stack_profile("legacy")
             self.manager = source if isinstance(source, UnifiedProjectManager) else UnifiedProjectManager(source)
             self.meta = self._workspace_meta()
             self.seed_backed = self.manager.seed_backed(project_id)
@@ -369,6 +373,8 @@ class DomainAdapter:
             mapped, missing = {}, {}
         else:
             frame, mapped, missing = self._regional_observations()
+            if with_age and self.forecast_version == "v3_4":
+                frame = self._v34_eligible_panel(frame)
         frame = select_rows(frame, [scope["route"]] if scope.get("route") else None,
                             [scope["segment_id"]] if scope.get("segment_id") else None)
         if scope.get("as_of_year"):
@@ -403,6 +409,9 @@ class DomainAdapter:
                 row.update(_inspection_cues(r))
             if with_age:
                 row["service_age_years"] = r.get("service_age_years")
+                if self.forecast_version == "v3_4":
+                    row.update(score_version=r.get("score_version"), available_year=r.get("available_year"),
+                               quality_blocked=bool(r.get("quality_blocked")))
             if trace and not self.uses_seed_snapshot:
                 row.update({k: r.get(k) for k in ("source_file", "source_sheet", "source_locator")})
             if self.seed_backed:
@@ -478,9 +487,10 @@ class DomainAdapter:
                     local = supplemental_tables.local_cases_path(self.manager, self.meta)
                     return search_historical_cases(duckdb_path=self.duckdb_path, local_cases_path=local, **params)
             return search_historical_cases(duckdb_path=self.duckdb_path, **params)
-        if tool_name == "generate_maintenance_plan" and self.decision_version == "v4" and self.uses_seed_snapshot:
+        template = self.decision_version == "v4_1" or getattr(flags, "default_decision_version", None) == "v4_1"
+        if tool_name == "generate_maintenance_plan" and (template or self.decision_version == "v4" and self.uses_seed_snapshot):
             origin = scope.get("as_of_year", scope.get("year", self.latest_year))
-            result = self._plan([], args, scope, origin)
+            result = self._plan([], args, scope, origin, template=template)
             self._check_binding()
             return result
         if tool_name == "trace_source_cells":
@@ -494,19 +504,22 @@ class DomainAdapter:
             rows = self._records(scope)
             result = self._inventory(rows, scope) if tool_name == "inspect_project_inventory" else _query(rows, args)
         else:
-            v33 = (tool_name == "run_performance_forecast" and self.forecast_version == "v3_3"
-                   and self.manager is not None)
+            selected_forecast = (tool_name == "run_performance_forecast" and self.manager is not None
+                                 and self.forecast_version in ("v3_3", "v3_4"))
             metric = scope.get("metric", "PCI")
-            if v33 and metric not in {"PCI", "RQI", "RDI", "SRI", "PQI"}:
-                raise ValueError("v3.3 仅支持 PCI、RQI、RDI、SRI、PQI")
+            if selected_forecast and metric not in {"PCI", "RQI", "RDI", "SRI", "PQI"}:
+                if self.forecast_version == "v3_3":
+                    raise ValueError("v3.3 仅支持 PCI、RQI、RDI、SRI、PQI")
+                if metric != "PBI":
+                    raise ValueError("v3.4 仅支持 PCI、RQI、RDI、SRI、PBI、PQI")
             if (tool_name in {"assess_planning_readiness", "run_performance_forecast"}
-                    and not v33 and metric != "PCI"):
+                    and not selected_forecast and metric != "PCI"):
                 raise ValueError("当前预测与规划就绪评估只支持标准 PCI")
             # A one-year request is a valid historical forecast origin when the
             # caller supplied ``year``.  It is never allowed to leak a future
             # observation into the feature window.
             origin = scope.get("as_of_year", scope.get("year", self.latest_year))
-            rows, cement = self._analysis_rows(scope, origin, forecast_metric=metric if v33 else None)
+            rows, cement = self._analysis_rows(scope, origin, forecast_metric=metric if selected_forecast else None)
             series = list(_series(rows, origin))
             if tool_name in {"screen_treatments_and_voi", "generate_maintenance_plan"}:
                 series = [s for s in series if s[2] != "quality_blocked_excluded"]
@@ -514,7 +527,7 @@ class DomainAdapter:
                 result = self._readiness(series, args, origin)
             elif tool_name == "run_performance_forecast":
                 result = self._forecast(series, args, origin, progress=progress, metric=metric,
-                                        history=rows if v33 else None)
+                                        history=rows if selected_forecast else None)
             elif tool_name == "screen_treatments_and_voi":
                 result = self._screen(series, args, origin, progress=progress)
             elif tool_name == "generate_maintenance_plan":
@@ -582,6 +595,11 @@ class DomainAdapter:
                     sheets.append(dict(file=source["filename"], sheet=spec.get("sheet_name") or
                                        Path(source["filename"]).suffix[1:].upper(), role=source["role"],
                                        sha256=source["source_sha256"], headers=list(spec["mapping"])))
+        if self.seed_backed or summary.get("conflict_count") or summary.get("ambiguous_count"):
+            seed_path = (self.mount.database if self.mount else mounted_database()) if self.seed_backed else None
+            conflicts = project_conflicts_summary(summary, seed_path=seed_path, route=scope.get("route"))
+            if conflicts is not None:
+                extra["data_conflicts_summary"] = conflicts
         for sheet in sheets:
             for key in ("file", "sheet", "headers"):
                 if key in sheet:
@@ -660,6 +678,69 @@ class DomainAdapter:
             raise ValueError("当前地区资料不支持指定模型，请省略 decay_model 使用数据分层选择")
         return selection, curves
 
+    def _v34_eligible_panel(self, frame):
+        """Apply the same host holdout before fitting and before building output series."""
+        if self.exclude_route_id is not None:
+            frame = frame.loc[frame.route_id.ne(self.exclude_route_id)]
+        block = self.exclude_spatial_block_id
+        if block is None:
+            return frame
+        excluded = pd.Series(False, index=frame.index)
+        for column in ("spatial_block_id", "spatial_eval_block_id"):
+            if column in frame:
+                excluded |= frame[column].eq(block).fillna(False)
+        # The training adapter pads kilometre numbers, the case library does not.
+        # Also withhold straddling units and unlocated units on the affected route.
+        if match := re.fullmatch(r"(.+)_KM(\d+)", block):
+            route, km = match[1], int(match[2])
+            overlap = frame.route_id.eq(route)
+            if "start_m" in frame and "end_m" in frame:
+                overlap &= (frame.start_m.isna() | frame.end_m.isna()
+                            | (frame.start_m.lt((km + 1) * 1000) & frame.end_m.gt(km * 1000)))
+            excluded |= overlap
+        elif block.endswith("_unlocated"):
+            unlocated = frame.route_id.eq(block.removesuffix("_unlocated"))
+            if "start_m" in frame:
+                unlocated &= frame.start_m.isna()
+            excluded |= unlocated
+        return frame.loc[~excluded]
+
+    def _v34_curves(self, history, metric, origin, horizon, args, *, progress=None):
+        from ..prediction_v3_4.universal_selector import run_universal_forecast
+
+        transfer = args.get("allow_zero_shot_transfer", False)
+        if type(transfer) is not bool:
+            raise ValueError("跨路网冷启动必须显式指定布尔值")
+        request = dict(metric=metric, origin=origin, horizon_years=horizon, progress=progress,
+                       traffic_growth=args.get("traffic_growth", "baseline"), stress_test=args.get("stress_test", False),
+                       ipcw=args.get("ipcw", False), decay_model=args.get("decay_model"),
+                       allow_zero_shot_transfer=transfer)
+        if self.uses_seed_snapshot:
+            if self.mount or mounted_database().resolve() != MOUNT["database"].resolve():
+                raise ValueError("v3.4 运营快照仅绑定内置路网")
+            selection, curves = run_universal_forecast(None, seed_snapshot=True, **request)
+            selection["feature_tier"] = "frozen"
+        else:
+            # The caller's history is a single indicator in the requested display scope.
+            # Train both arms on the full, version-bound project, then join by _SERIES_KEY.
+            with self._regional_read():
+                panel = self.manager.units(self.project_id, history=True)
+            panel = self._v34_eligible_panel(panel)
+            # A holdout fit must never replace the shared full-project cache.
+            shared = self.exclude_route_id is None and self.exclude_spatial_block_id is None
+            selection, curves = run_universal_forecast(
+                panel, by_identity=True, project_id=self.project_id, data_version=self.data_version,
+                project_dir=self.manager.project_dir(self.project_id) if shared else None, **request)
+            selection["training_years"] = selection["years_available"]
+        # Only expose the forecast summary, never feature lists or cache internals.
+        fields = ("selected_model", "selection_rationale", "normative_basis", "research_reference_basis",
+                  "normative_review_status", "forecast_release_version", "forecast_snapshot_sha256",
+                  "traffic_growth", "requested_decay_model", "data_status", "uncertainty",
+                  "data_maturity_tier", "feature_tier", "active_feature_count", "training_pairs", "training_years",
+                  "calibration_mode", "cache_hit", "model_cache_sha256", "ood_warning_level", "transfer_warning",
+                  "transfer_unavailable", "year1_coupling_gap", "model_coverage_counts")
+        return {key: selection[key] for key in fields if key in selection}, curves
+
     def _forecast(self, series, args, origin, *, progress=None, metric="PCI", history=None):
         horizon = args.get("horizon_years", 5)
         curves, model, issues = {}, "same_site_mean_annual_loss", []
@@ -668,13 +749,28 @@ class DomainAdapter:
             raise ValueError("S03 仅支持同址相邻年衰减基线，请省略地区模型参数")
         selection = {}
         if history is not None:
-            selection, curves = self._v33_curves(history, metric, origin, horizon, args)
+            if self.forecast_version == "v3_4":
+                fit_progress = progress
+                if progress and series:
+                    # Reserve the final tenth for joining rows, including cancellation checks.
+                    report = progress
+                    fit_progress = lambda done, total: report(9 * done, 10 * total)
+                    progress = lambda done, total: report(9 * total + done, 10 * total)
+                selection, curves = self._v34_curves(history, metric, origin, horizon, args, progress=fit_progress)
+            else:
+                selection, curves = self._v33_curves(history, metric, origin, horizon, args)
             model = selection["selected_model"]
         elif self.manager and any(not reason for _, _, reason in series):
             curves, model, traffic_scenarios = self._workspace_curves(origin, horizon, args)
         rows = []
         for r, losses, reason in _with_progress(series, progress):
             yearly = []
+            if (self.forecast_version == "v3_4" and not self.uses_seed_snapshot and metric == "PQI"
+                    and reason == "missing_baseline" and r["year"] == origin
+                    and tuple(r[k] for k in _SERIES_KEY) in curves):
+                # The engine can synthesize PQI from the supported component profile.
+                # Keep the unreported measured baseline null.
+                reason = None
             if not reason and self.store:
                 if losses:
                     # No-new-maintenance scenario. Improvements contribute zero loss.
@@ -1073,7 +1169,67 @@ class DomainAdapter:
             rows.append(json_value(row))
         return rows
 
-    def _plan(self, series, args, scope, origin):
+    def _template_plan(self, args, scope, origin):
+        from ..agent_v5.project_parameters import pricing_geometry
+        from ..decision_v4_1 import validate_horizon
+        from ..decision_v4_1.network_loader import load_seed_network_units, units_from_regional_frame
+        from ..decision_v4_1.rolling_unified_planner import run_unified_rolling_plan
+        from .decision_template import (decision_metrics, overlay_review_fields, planning_inputs, regional_paths,
+                                        restore_pavement_aliases)
+
+        if scope.get("metric") == "MQI" or args.get("metric") == "MQI":
+            raise ValueError("融合决策模板按 PQI 规划，不支持 MQI 目标。")
+        if not self.manager or origin not in self.meta.years or scope.get("year", origin) != origin:
+            raise ValueError("融合决策模板需要所选基年的工作台检测数据。")
+        horizon = validate_horizon(args["library_years"] if args.get("library_years") is not None
+                                   else scope.get("horizon_years", 5))
+        parameters = None if self.uses_seed_snapshot else self.meta.parameters
+        config, request = planning_inputs(args, scope, origin, horizon, parameters)
+        if self.uses_seed_snapshot:
+            default = MOUNT["database"].resolve()
+            if self.mount or mounted_database().resolve() != default or (
+                    self.duckdb_path and Path(self.duckdb_path).resolve() != default):
+                raise ValueError("内置规划仅支持原始路网挂载。")
+            units = load_seed_network_units(as_of_year=origin, horizon_years=horizon)
+        else:
+            with self._regional_read():
+                panel = self.manager.units(self.project_id, history=True, filters=[("as_of_year", "<=", origin)])
+                panel = restore_pavement_aliases(panel, self.manager.project_dir(self.project_id))
+            panel = self._v34_eligible_panel(panel).copy()
+            if "available_year" in panel:
+                panel = panel.loc[panel.available_year.isna() | panel.available_year.le(origin)].copy()
+            if "conflict" in panel:
+                panel.loc[panel.conflict.eq(True), "quality_blocked"] = True
+            frame = pricing_geometry(panel.loc[panel.as_of_year.eq(origin)].copy(), parameters.width_m)
+            if frame.empty:
+                raise ValueError("基年没有可用的项目单元。")
+            if self.has_overlay:
+                frame = overlay_review_fields(frame, config, origin)
+            eligible = panel
+            if "quality_blocked" in panel:
+                eligible = panel.loc[~panel.quality_blocked.eq(True).fillna(False)]
+            if "pavement_type" in eligible:
+                eligible = eligible.loc[~eligible.pavement_type.eq("cement").fillna(False)]
+            paths, model = regional_paths(self, eligible, request)
+            units = units_from_regional_frame(frame, natural_paths_by_unit=paths)
+            for unit in units:
+                if unit.management_unit == "未填管养单位" and self.meta.display_name:
+                    unit.management_unit = self.meta.display_name
+                if unit.natural_paths:
+                    unit.forecast_model, unit.forecast_origin = model, origin
+
+        scoped = [u for u in units if _matches(
+            dict(segment_id=u.segment_id, route=u.route_id, section=u.management_unit, year=origin,
+                 direction=u.direction, lane=u.lane, start_m=u.start_m, end_m=u.end_m), scope)]
+        if not scoped:
+            raise ValueError("所选路线、方向、车道或桩号范围内没有基年单元。")
+        result = run_unified_rolling_plan(scoped, request, config)
+        metrics = decision_metrics(result, request, args)
+        return DomainResult(result.unit_schedule, metrics, knowledge_kind="decision_analysis")
+
+    def _plan(self, series, args, scope, origin, *, template=False):
+        if template or self.decision_version == "v4_1":
+            return self._template_plan(args, scope, origin)
         budget, horizon = args.get("budget_yuan"), args.get("library_years", 5)
         if self.decision_version == "v4" and self.uses_seed_snapshot:
             from ..decision_v4.selector_v4 import load_snapshot
@@ -1141,7 +1297,10 @@ class DomainAdapter:
                     metrics.update(selected_available=False, spend_yuan=None)
                     issues.append(dict(code=data.get("issue") or "strategy_unavailable", message="所选策略无可用解，支出待核"))
                 metrics["forecast_backed"] = years > 1 and not unsupported
-                metrics.update(plan_summary.summary(data), scope_sha256=data["scope_sha256"])
+                # Library replay needs the bound data version locally, including the
+                # seed's 64-character digest. The public wire uses its own allowlist.
+                metrics.update(plan_summary.summary(data), scope_sha256=data["scope_sha256"],
+                               data_version=self.data_version)
                 if data.get("is_counterfactual") or data.get("execution_mode") == "counterfactual":
                     metrics["is_counterfactual"] = True
                 if not rows and data["demand_count"] == 0:

@@ -18,12 +18,14 @@ from .guardrails import (CircuitBreaker, CompletionGate, Delivery, continue_fore
 from .observability import LangSmithTraceSink, LocalTraceSink, TraceEmitter, TurnRecorder
 from .reviewer_loop import candidate_key
 from .subagents import SubagentBudget
-from .schemas import Commission, SPATIAL, ScopeBinding, SessionState, TurnResult, canonical, split_experience_hints, split_host_cards
+from .schemas import (Commission, DataConflictsSummary, SPATIAL, TEMPLATE_CONSTRAINTS, ScopeBinding, SessionState, TurnResult,
+                      canonical, split_experience_hints, split_host_cards)
 from .session_store import SessionStore
-from .status_bar import refresh, render_status
+from .status_bar import refresh
 from .tools import ToolRegistry
 from .unified_project import runtime_stack_binding
-from .transport import InferenceError, IntranetQwenTransport, ModelTransport, OfflineMockTransport, private_tool_arguments, wire_bytes
+from .transport import (InferenceError, IntranetQwenTransport, ModelTransport, OfflineMockTransport,
+                        private_tool_arguments, resumed_inventory_message, wire_bytes)
 
 
 def _unique(items):
@@ -33,6 +35,99 @@ def _unique(items):
     return result
 
 
+_RESULT_NAMES = {
+    "inventory": "项目盘点", "measured_query": "实测记录", "normative_refs": "规范条款",
+    "project_documents": "项目资料", "historical_cases": "历史案例", "project_memory": "项目备忘",
+    "readiness": "预测与规划条件核查", "forecast": "路况预测", "screening": "养护措施初筛",
+    "plan": "养护规划", "scenario_plan": "多情景规划", "comparison": "方案比较",
+    "cell_trace": "原表核验", "preflight_audit": "数据核查", "subagent_report": "专项分析",
+    "review_report": "复核意见", "background_job": "后台任务进度", "hitl_request": "人工确认",
+}
+_CONFLICT_NAMES = {
+    "direction_label_conflict": "方向标注冲突", "structure_thickness_conflict": "结构层厚度冲突",
+    "maintenance_event_year_conflict": "养护事件年份冲突", "traffic_volume_extreme_outlier": "交通量极端异常",
+    "indicator_out_of_range": "指标超出范围", "supplemental_field_conflict": "附表字段冲突",
+    "supplemental_boundary_ambiguous": "附表边界待核对",
+}
+_STOP_READING = ("请停止读取，不要再调用任何工具。立即按要求作答，用通俗中文说明已查到什么、"
+                 "哪些内容未查到或尚未核实，并给出具体可行的下一步建议。")
+
+
+def _retrieved_summary(receipts):
+    """Use only known result kinds and aggregate counts. Never quote a row, summary or error."""
+    found, empty = {}, {}
+    for receipt in receipts:
+        kind = receipt.artifact_kind
+        if not receipt.ok or kind not in _RESULT_NAMES:
+            continue
+        if receipt.status == "empty":
+            empty[kind] = _RESULT_NAMES[kind]
+        elif receipt.status in ("complete", "partial"):
+            # A second read or page of the same result must not double the counts.
+            found[kind] = receipt.metrics
+    labels = []
+    for kind, metrics in found.items():
+        label = "项目盘点（来源清单）" if kind == "inventory" else _RESULT_NAMES[kind]
+        key = {"measured_query": "record_count", "historical_cases": "cohort_total"}.get(kind)
+        count = metrics.get(key)
+        if type(count) is int and count >= 0:
+            label += f" {count} 条"
+        labels.append(label)
+    lines = []
+    if labels:
+        lines.append("已查到" + "、".join(labels) + "。可点开下方的结果标签，在右侧面板查看。")
+    if summary := found.get("inventory", {}).get("data_conflicts_summary"):
+        try:
+            conflicts = DataConflictsSummary.model_validate(summary)
+        except ValueError:
+            conflicts = None
+        if conflicts and conflicts.total_count:
+            scope = "所选路线" if conflicts.scoped_to_route else "全项目"
+            groups = [f"{_CONFLICT_NAMES[key]} {n} 项" for key, n in
+                      sorted(conflicts.by_category.items(), key=lambda item: -item[1]) if n]
+            lines.append(f"{scope}有 {conflicts.total_count} 项数据冲突待核对" +
+                         ("，其中" + "、".join(groups) if groups else "") + "。这些是核对项，不能直接当作路段数。")
+    unmatched = [label for kind, label in empty.items() if kind not in found]
+    if unmatched:
+        lines.append("本次未查到匹配的" + "、".join(unmatched) + "。")
+    return lines
+
+
+def _format_incomplete_answer(state, receipts, rejections, *, prefix=None):
+    reason = rejections[-1] if rejections else ""
+    found = {r.artifact_kind for r in receipts if r.ok and r.status in ("complete", "partial")}
+    if "plan" in found:
+        tip = "可以先问“按现有规划说明各年预算、预计支出和未安排的路段”。"
+    elif "readiness" in found:
+        tip = "可以先问“哪些路段具备规划条件，还需要补充哪些资料？”"
+    else:
+        tip = "先选一条路线、一个年份和一项指标，例如“只汇总这条路线最近一年的 PCI 实测情况”。"
+    if reason == "本轮工具调用预算不足":
+        why = "继续查询会超出本轮的查询次数预算，剩下的查询没有执行。"
+    elif reason == "quota":
+        why, tip = "本次会话的可用额度已用完，暂时无法继续回答。", "请确认可用额度，恢复后再重试。"
+    elif reason == "timeout" or reason.startswith("http_") or reason in {"network", "transport"}:
+        why = "等待服务响应超时，回答中断了。" if reason == "timeout" else "服务暂时无法正常响应，回答中断了。"
+        tip = "请稍后重试。也可以把问题分开，先查一条路线或一个年份。"
+    elif reason in {"context", "oversize"}:
+        why = "本次要处理的内容太多，没能整理出完整回答。"
+    elif reason in {"invalid", "incomplete", "wrong_model", "原生工具调用结构无效"}:
+        why, tip = "服务返回的内容不完整，暂时无法据此作答。", "请重试，或先让我概括已查到的资料。"
+    elif not reason and prefix is not None:
+        why = "这次只记录了单步操作，还没有完整结论。"
+    elif not reason or "最后一步" in reason:
+        why = "本轮已到最后一步，来不及完成其余查询和核对。"
+        if "inventory" in found and not found.intersection({"plan", "readiness"}):
+            tip = "可以先问“只汇总刚才盘点中待核对的项目”，再指定一条路线逐项核对。"
+    else:
+        why = "现有结果还不足以核实完整答复，暂时无法给出可靠结论。"
+    lines = [why, *_retrieved_summary(receipts)]
+    if state.missing_deliverables:
+        missing = dict.fromkeys(_RESULT_NAMES.get(k, "其他请求的结果") for k in state.missing_deliverables)
+        lines.append("尚未完成" + "、".join(missing) + "。")
+    return "\n".join([*lines, "下一步，" + tip, *job_notices(state, receipts)])
+
+
 class AgentV6Runtime:
     _session_policy = staticmethod(session_policy)
 
@@ -40,7 +135,7 @@ class AgentV6Runtime:
                  max_steps=8, max_tool_calls_per_turn=12, token_budget=65536, max_concurrent_jobs=2,
                  flags: FeatureFlags | None = None, emitter: TraceEmitter | None = None,
                  reviewer_transport=None, subagent_transport_factory=None, canary_guid=None, subagent_budget=None,
-                 evolution_db=None, policy_version=None, stack_profile: ProfileName = "legacy"):
+                 evolution_db=None, policy_version=None, stack_profile: ProfileName = "legacy", saved_system_prompt=None):
         if min(max_steps, max_tool_calls_per_turn) <= 0:
             raise ValueError("预算必须为正")
         adapter.check_output(state_dir)
@@ -61,12 +156,15 @@ class AgentV6Runtime:
         self.registry = ToolRegistry(adapter, self.artifacts, session_id, flags=self.flags,
                                      overlay_dir=self.policy.overlay_dir, stack_profile=profile,
                                      max_concurrent_jobs=max_concurrent_jobs)
+        # A caller can opt in on the adapter alone. Bind discovery, delegation
+        # and the persisted session to the same effective version as execution.
+        self.flags = self.registry.flags
         self.gate = CompletionGate(self.artifacts, validate_knowledge=self.registry.validate_knowledge,
                                    hitl=self.registry.hitl, jobs=self.registry.jobs)
         self.reviewer_loop = self.registry.reviewer_loop
         self.reviewer_loop.reviewer_transport = reviewer_transport
         self.context = ContextManager(token_budget=token_budget, skills=self.registry.skills, flags=self.flags,
-                                      overlay_dir=self.policy.overlay_dir)
+                                      overlay_dir=self.policy.overlay_dir, saved_system_prompt=saved_system_prompt)
         self.subagent_budget = subagent_budget
         if manager := self.registry.subagents:
             manager.parent_prefix_sha256 = self.context.prefix_sha256
@@ -321,9 +419,12 @@ class AgentV6Runtime:
         self.messages = clean
         self.state = state = prior.model_copy(update=dict(turn=self.state.turn, step=self.state.step,
             tool_calls=self.state.tool_calls, required=[], requested_horizon=None, missing_deliverables=[]))
-        reason = {"privacy": "外送检查未通过", "context_budget": "当前轮次超过上下文预算",
-                  "prefix_drift": "系统提示或工具定义已变化"}[code]
-        result = TurnResult(answer=f"本轮未完成交付。{reason}。", delivery_status="incomplete",
+        answer = {
+            "privacy": "为保护项目资料和个人信息，本次请求已停止。请移除个人信息、凭据、文件路径和原表内容，只描述要查询的范围和指标后重试。",
+            "context_budget": "对话和资料的总长度超出了本轮可处理的内容预算。请把问题分开，每次只查一条路线或一个年份。也可以新建会话后重试。",
+            "prefix_drift": "当前服务版本与本会话开始时不一致，已暂停本次请求。请新建会话，重新选择项目和查询范围后再试。",
+        }[code]
+        result = TurnResult(answer=answer, delivery_status="incomplete",
                             state=state, gate_failures=[code])
         self.sessions.checkpoint(result, clean)
         return result
@@ -375,6 +476,8 @@ class AgentV6Runtime:
         event_batch = None
         prior = self.state
         clean = self.messages
+        if prior.turn and getattr(self.transport, "private", True):
+            clean = [resumed_inventory_message(message) for message in clean]
         if frozen is not None:
             messages, saved, manifest = json.loads(frozen)
             state = SessionState.model_validate(saved)
@@ -436,8 +539,16 @@ class AgentV6Runtime:
             if requested_horizon is None and set(needs).intersection({"forecast", "plan"}):
                 requested_horizon = horizon_in(text)
             patch = dict(scope or {})
-            options = {k: patch.pop(k) for k in ("budget_yuan", "strategy", "horizon_years", "decay_model") if k in patch}
+            keys = ("budget_yuan", "strategy", "horizon_years", "decay_model")
+            template = self.flags.default_decision_version == "v4_1" and "plan" in needs
+            options = {k: patch.pop(k) for k in (keys + TEMPLATE_CONSTRAINTS if template else keys) if k in patch}
+            commissions = dict(main.active_scopes)
+            if template and "annual_budget_yuan" in options:
+                # A new annual ceiling replaces an earlier plan's derived envelope.
+                options.setdefault("budget_yuan", None)
             active = main.active_scope.merge(patch, **options, inherited_from_turn=None if scope else main.turn or None)
+            if template and options:
+                commissions["plan"] = active
             if self.registry.jobs:
                 self.last_route = self.registry.jobs.safe_point(active_scope=active if scope and not independent_read else None,
                     interrupt=interrupt, independent_read=independent_read)
@@ -452,7 +563,7 @@ class AgentV6Runtime:
             self.state = state = SessionState(session_id=prior.session_id, **self.registry.binding,
                 **self._versions, activated_experience_ids=activated,
                 turn=turn, active_scope=active, scope_bound=explicit_scope,
-                active_scopes=main.active_scopes, loaded_skills=prior.loaded_skills,
+                active_scopes=commissions, loaded_skills=prior.loaded_skills,
                 main_commission=main if independent_read and not interrupt else None,
                 required=needs, requested_horizon=requested_horizon,
                 max_steps=self.max_steps, max_tool_calls_per_turn=self.max_calls)
@@ -468,7 +579,11 @@ class AgentV6Runtime:
                 if self.registry.hitl:
                     queue = self.registry.hitl
                     event_batch = queue.project_batch(event_batch)
-                    existing = [rid for rid in prior.review_request_ids if queue.is_current(queue.get(rid))]
+                    # A resolved card is delivered through its durable event until
+                    # checkpoint acknowledgement. Only active restrictions persist.
+                    existing = [rid for rid in prior.review_request_ids
+                                if (rec := queue.get(rid))["status"] in {"pending", "rejected", "expired"}
+                                and queue.is_current(rec)]
                     notified = [e.correlation for e in event_batch.events
                                 if e.event_type in {"hitl.decision", "hitl.expired"}]
                     state.review_request_ids = list(dict.fromkeys(existing + state.review_request_ids + notified))
@@ -576,9 +691,9 @@ class AgentV6Runtime:
                     return self._blocked(prior, clean)
                 receipts.extend(batch)
                 pending = [*candidate, reply, *observations]
-                if self.governor and (state.step + 1 == self.max_steps or self.governor.remaining == 1):
-                    pending.append({"role": "user", "content":
-                        "<delivery_check>请停止读取，按已核验成果交付并说明未核实项。</delivery_check>"})
+                if ((self.governor or self.flags.prompt_variant == "workbench") and state.step + 1 == self.max_steps
+                        or self.governor and self.governor.remaining == 1):
+                    pending.append({"role": "user", "content": f"<delivery_check>{_STOP_READING}</delivery_check>"})
                 if prefix is not None and not replaying:
                     break
                 continue
@@ -604,7 +719,7 @@ class AgentV6Runtime:
                     feedback = None
                     state.review_risk = "unverified"
                 if feedback:
-                    suffix = "\n" + render_status(state) if self.flags.enable_status_bar else ""
+                    suffix = "\n" + self.context.render_status(state) if self.flags.enable_status_bar else ""
                     pending = [*candidate, reply, {"role": "user", "content": feedback + suffix}]
                     continue
                 if state.active_review_round:
@@ -621,7 +736,7 @@ class AgentV6Runtime:
             if not rejection and self.governor:
                 started = perf_counter()
                 try:
-                    errors, partial = check_runtime_delivery(self.governor, self.registry, state,
+                    errors, partial = check_runtime_delivery(self.governor, self.registry.engineering_evidence(), state,
                         Delivery.parse(content), receipts, host_scope, partial)
                 except (ValueError, KeyError, OSError):
                     errors = ("unverified_evidence",)
@@ -645,16 +760,14 @@ class AgentV6Runtime:
                 break
             codes.append(code)
             rejections.append(rejection)
-            suffix = "\n" + render_status(state) if self.flags.enable_status_bar else ""
+            suffix = "\n" + self.context.render_status(state) if self.flags.enable_status_bar else ""
+            reminder = "下一步是本轮最后一步。" + _STOP_READING if state.step + 1 == self.max_steps else ""
             pending = [*candidate, reply, {"role": "user", "content":
-                f"<delivery_check>{escape(rejection)}</delivery_check>" + suffix}]
+                f"<delivery_check>{escape(rejection)}{reminder}</delivery_check>" + suffix}]
             if prefix is not None and not replaying:
                 break
         if status == "incomplete":
-            missing = "、".join(state.missing_deliverables)
-            reason = rejections[-1] if rejections else "单步决策已记录" if prefix is not None else "已达本轮步数上限"
-            answer = f"本轮未完成交付。{reason}" + (f" 仍缺 {missing}。" if missing else "")
-            answer = "\n".join([answer, *job_notices(state, receipts)])
+            answer = _format_incomplete_answer(state, receipts, rejections, prefix=prefix)
             self.messages = [*pending, {"role": "assistant", "content": answer}]
         state.active_review_round = 0
         state.coordinator_peak_prompt_tokens = self.recorder.event.coordinator_peak_prompt_tokens

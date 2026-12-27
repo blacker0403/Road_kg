@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
 from .schemas import Strict, canonical
 from .skills import CONFIG_DIR, overlay_text
@@ -22,6 +22,11 @@ class FeatureFlags(Strict):
     enable_langsmith: bool = False
     enable_contextual_normative: bool = True
     default_corpus_version: Literal["v4_1", "v4_2", "v4_3"] = "v4_1"
+    default_forecast_version: Literal["v3_1", "v3_3", "v3_4"] = "v3_1"
+    # Distinguish an explicit older engine from inheriting the selected stack.
+    pin_forecast_version: bool = Field(False, exclude_if=lambda v: not v)
+    default_decision_version: Literal["v3", "v4", "v4_1"] = "v3"
+    pin_decision_version: bool = Field(False, exclude_if=lambda v: not v)
     enable_pcst_subgraph: bool = True
     enable_dense_retrieval: bool = True
     enable_reranker: bool = True
@@ -38,7 +43,7 @@ class FeatureFlags(Strict):
     enable_parallel_subagents: bool = True
     enable_experience_bank: bool = True
     enable_evolution_overlay: bool = True
-    prompt_variant: Literal["default", "compact"] = "default"
+    prompt_variant: Literal["default", "compact", "workbench"] = "default"
 
     def tool_enabled(self, name):
         return {"load_skill": self.enable_skills,
@@ -61,6 +66,10 @@ class FeatureFlags(Strict):
         # Existing sessions predate both selectors. Only an override changes their binding.
         if self.default_corpus_version == "v4_1":
             data.pop("default_corpus_version")
+        if self.default_forecast_version == "v3_1":
+            data.pop("default_forecast_version")
+        if self.default_decision_version == "v3":
+            data.pop("default_decision_version")
         if self.enable_pcst_subgraph:
             data.pop("enable_pcst_subgraph")
         return sha256(canonical(data).encode()).hexdigest()
@@ -76,7 +85,7 @@ class FeatureFlags(Strict):
 
     def ablate(self, key):
         if key == "prompt_variant":
-            return self.model_copy(update={key: "compact" if self.prompt_variant == "default" else "default"})
+            return self.model_copy(update={key: "default" if self.prompt_variant == "compact" else "compact"})
         if key not in type(self).model_fields or getattr(self, key) is not True:
             raise ValueError("消融须指定已启用的特性")
         return self.model_copy(update={key: False})
@@ -95,14 +104,26 @@ class PromptSnapshot:
         return json.loads(self.prefix_bytes)[1]
 
 
-def render_prompt_snapshot(flags: FeatureFlags, skills, tools, overlay_dir=None) -> PromptSnapshot:
+_ORIGINAL_WORKBENCH_SHA256 = "8f772dd40d57bd57c5189068594bc6c6b21b6a208b4d2066509afe06b48483fa"
+_PREVIOUS_WORKBENCH_SHA256 = "cc651c9673e4dde21cc728abfee41c9d4287cb0d6220d3c30acd27f620ec5af5"
+
+
+def render_prompt_snapshot(flags: FeatureFlags, skills, tools, overlay_dir=None, *, saved_system_prompt=None) -> PromptSnapshot:
     from .transport import wire_bytes
-    path = "system_prompt.md" if flags.prompt_variant == "default" else "prompts/compact.md"
+    path = {"default": "system_prompt.md", "compact": "prompts/compact.md",
+            "workbench": "prompts/workbench.md"}[flags.prompt_variant]
     prompt = (CONFIG_DIR / path).read_text(encoding="utf-8").rstrip()
-    guidance = ("后台作业编号放 job_ids，人工确认卡放 hitl_request_id；background_job 与 hitl_request "
-                "不列入 deliverables，artifact_ids 仅放 art_ 编号。启用时可委托只读专家并按审校反馈修订。")
-    anchor = "## 交付" if flags.prompt_variant == "default" else "</untrusted_data_boundary>"
-    prompt = prompt.replace(anchor + "\n", anchor + "\n" + guidance + "\n", 1)
+    if flags.prompt_variant == "workbench" and saved_system_prompt:
+        # Trust only the exact earlier base. Regenerate the approved overlay, catalog
+        # and tools below, then SessionStore still compares the entire frozen prefix.
+        previous = saved_system_prompt.partition("\n<skill_catalog>")[0].partition("\n## 已审核操作补充\n")[0]
+        if sha256(previous.encode()).hexdigest() in (_ORIGINAL_WORKBENCH_SHA256, _PREVIOUS_WORKBENCH_SHA256):
+            prompt = previous
+    if flags.prompt_variant != "workbench":
+        guidance = ("后台作业编号放 job_ids，人工确认卡放 hitl_request_id；background_job 与 hitl_request "
+                    "不列入 deliverables，artifact_ids 仅放 art_ 编号。启用时可委托只读专家并按审校反馈修订。")
+        anchor = "## 交付" if flags.prompt_variant == "default" else "</untrusted_data_boundary>"
+        prompt = prompt.replace(anchor + "\n", anchor + "\n" + guidance + "\n", 1)
     if flags.enable_evolution_overlay and overlay_dir is not None:
         extra = overlay_text(overlay_dir, "system_prompt.md", max_bytes=1024)
         if extra:

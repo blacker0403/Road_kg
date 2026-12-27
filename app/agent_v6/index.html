@@ -77,7 +77,21 @@
             <option value="legacy" title="原名「经典基线 V3」。新会话使用 v4.3 规范语料。">标准工作台</option>
             <option value="research_v4" selected>研究组合 V4</option>
           </select>
-          <small id="stack-help" class="muted">切换版本会新建会话</small>
+          <label for="forecast-version"><svg><use href="#icon-chart"/></svg>预测引擎</label>
+          <select id="forecast-version" aria-describedby="stack-help">
+            <option value="">随版本组合</option>
+            <option value="v3_4">方案一通用自适应 (v3.4)</option>
+          </select>
+          <label for="decision-version"><svg><use href="#icon-route"/></svg>养护决策</label>
+          <select id="decision-version" aria-describedby="stack-help">
+            <option value="">随版本组合</option>
+            <option value="v4_1">融合目标决策模板 (v4.1)</option>
+          </select>
+          <small id="stack-help" class="muted">切换版本组合、预测或决策方式会新建会话</small>
+          <div class="forecast-readiness">
+            <small id="forecast-model-status" role="status">正在读取方案一模型状态…</small>
+            <button type="button" class="text-button" id="forecast-model-train" hidden>本地训练/刷新缓存</button>
+          </div>
         </details>
       </section>
       <section class="sidebar-card sidebar-stats-card">
@@ -115,9 +129,15 @@
       </g>
     </svg>
         </div>
-        <h1>今天要核对哪一段路？</h1>
-        <p id="welcome-intro">从路况、规范或预算开始，沿着证据查看工程结果。</p>
-        <div class="starter-grid" id="starters"></div>
+        <div id="welcome-project">
+          <h1>今天要核对哪一段路？</h1>
+          <p id="welcome-intro">从路况、规范或预算开始，沿着证据查看工程结果。</p>
+          <div class="starter-grid" id="starters"></div>
+        </div>
+        <div id="welcome-empty" role="status" hidden>
+          <h1>暂无可用项目</h1>
+          <p>请在侧栏打开「管理项目」，从回收站恢复项目，或选择「导入新项目」。</p>
+        </div>
       </div>
       <div id="feed" role="log" aria-label="对话记录" aria-live="polite" hidden></div>
       <div class="compose-wrap">

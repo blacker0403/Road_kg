@@ -117,7 +117,8 @@ def load_snapshot(horizon_years=5, budget_yuan=None, *, root=None):
     match = candidates[candidates.plan_id == doc["reference_plans"][str(horizon_years)]] if budget_yuan is None else (
         candidates[candidates.budget_yuan == budget_yuan])
     if len(match) != 1:
-        raise ValueError("预算不在所选年限的决策快照内")
+        points = "、".join(str(value).removesuffix(".0") for value in sorted(candidates.budget_yuan.unique()))
+        raise ValueError(f"预算不在所选年限的决策快照内。{horizon_years} 年期支持的预算为 {points} 元。")
     plan = match.iloc[0]
     schedule = pd.read_csv(BytesIO(files[SCHEDULE]))
     backup = {r.segment_ids: r for r in schedule.itertuples()

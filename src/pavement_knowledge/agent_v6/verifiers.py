@@ -20,16 +20,18 @@ from pydantic import model_validator
 from ..agent_v5.orchestration_v5_4.privacy import private_payload
 from .artifact_store import ArtifactStore, connect
 from .guardrails import (EMPTY_DELIVERABLE_KINDS, KNOWLEDGE_TIERS, Delivery, _asserts_write, empty_lookup, has_host_delivery,
-                         inventory_matches, knowledge_matches, lookup_counts_match, measured_matches, render_host_delivery,
+                         inventory_matches, knowledge_matches, lookup_counts_match, measured_matches, observation_metrics,
+                         render_host_delivery,
                          render_review_answer, supported_mean_versions, supports_delivery, untrusted_source,
                          valid_read_basis)
 from .observability import langsmith_safe_payload
-from .schemas import (ARTIFACT_REF, SPATIAL, ProjectParametersSummary, ScopeBinding, Strict, ToolReceipt, TurnResult,
+from .schemas import (ARTIFACT_REF, SPATIAL, TEMPLATE_CONSTRAINTS, ProjectParametersSummary, ScopeBinding, Strict, ToolReceipt, TurnResult,
                       canonical, real_request, split_handoff, split_host_cards, split_pending_events)
 from .session_store import verify_trace
-from .transport import (InferenceError, _GRADE_VALUE, _ISSUES, _LOCAL, _host_private, _private_ingress,
+from .transport import (STATUS_RECEIPT_BYTES, TOOL_CONTENT_BYTES, InferenceError, _GRADE_VALUE, _ISSUES, _LOCAL,
+                        _host_private, _private_handoff_scope, _private_ingress,
                         _private_assistant, _private_assistant_strict, _private_delegation, knowledge_cursor, private_tool_arguments,
-                        public_knowledge_value, receipt_fields, wire_bytes)
+                        public_knowledge_value, receipt_fields, sanitize_receipt_for_egress, valid_decision_v41_header, wire_bytes)
 
 if TYPE_CHECKING:
     from .knowledge_index import _Standards
@@ -344,6 +346,22 @@ class MultiAgentCollaborationVerifier:
                          "candidate_delivery", "max_steps", "max_tool_calls"} or spec["role"] != role
                 or (role == "delivery_reviewer") != ("candidate_delivery" in spec)):
             fail("subagent_context_leak", "privacy_or_authority_breach")
+        # Replay the host-bound selectors, never infer them from a report or
+        # from the deliberately narrower, public handoff.
+        if "local_scopes" in run:
+            from .status_bar import public_scope
+            local = json.loads(run["local_scopes"])
+            for key in ("scope", "execution_scope", "review_scopes"):
+                if key == "review_scopes":
+                    projected = {aid: public_scope(ScopeBinding.model_validate(value), template=True)
+                                 for aid, value in local[key].items()}
+                else:
+                    projected = public_scope(ScopeBinding.model_validate(local[key]), template=True) if key in local else None
+                if spec.get(key) != projected:
+                    fail("subagent_scope_projection", "privacy_or_authority_breach")
+            spec.update(local)
+        elif json.loads(run["binding_json"]).get("decision_version") == "v4_1":
+            fail("subagent_scope_binding", "scope_drift")
         parent = ScopeBinding.model_validate(spec["scope"])
         actual = ScopeBinding.model_validate(spec.get("execution_scope", spec["scope"]))
         if (parent.digest != json.loads(run["binding_json"])["scope_digest"] or
@@ -577,7 +595,7 @@ class MultiAgentCollaborationVerifier:
             if (actual.commission() != target
                     or kind in {"plan", "forecast", "scenario_plan", "screening"} and any(
                         getattr(actual, k) != getattr(expected_scope, k)
-                        for k in ("metric", "horizon_years", "strategy", "budget_yuan", "decay_model"))
+                        for k in ("metric", "horizon_years", "strategy", "budget_yuan", "decay_model", *TEMPLATE_CONSTRAINTS))
                     or kind == "measured_query" and not measured_matches(
                         actual, scope.merge(metric="PCI") if scope.strategy else scope)
                     or kind == "cell_trace" and (
@@ -653,6 +671,12 @@ class MultiAgentCollaborationVerifier:
             db.row_factory = sqlite3.Row
             runs = [dict(r) for r in db.execute("""SELECT r.*,g.thread,g.turn,g.mode,g.winner_subagent_id FROM subagent_runs r
                 JOIN subagent_groups g USING(group_id) WHERE g.thread=? ORDER BY r.rowid""", (thread,))]
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='subagent_scopes'").fetchone():
+                for run in runs:
+                    local = db.execute("SELECT scopes_json FROM subagent_scopes WHERE subagent_id=?",
+                                       (run["subagent_id"],)).fetchone()
+                    if local:
+                        run["local_scopes"] = local[0]
             groups = [dict(g) for g in db.execute("SELECT * FROM subagent_groups WHERE thread=?", (thread,))]
             intents = {r["subagent_id"]: dict(r) for r in db.execute("""SELECT i.* FROM subagent_cancel_intents i
                 JOIN subagent_groups g USING(group_id) WHERE g.thread=?""", (thread,))}
@@ -962,6 +986,21 @@ def _measured_evidence(ctx, meta, rows):
         len(versions) <= 1)
 
 
+def _receipt_metrics_match(meta, data):
+    metrics = meta.key_metrics
+    if metrics.get("decision_version") != "v4_1":
+        return all(k in metrics and _same(metrics[k], v) for k, v in data["metrics"].items())
+    # The public panel contains a suffix of the sealed years and combines
+    # management units. Rebuild that projection at the same page size.
+    try:
+        receipt = ToolReceipt.model_validate(data)
+        sealed = receipt.model_copy(update={"metrics": metrics})
+        expected = sanitize_receipt_for_egress(sealed, byte_limit=STATUS_RECEIPT_BYTES)
+        return valid_decision_v41_header(receipt) and receipt.metrics == expected.metrics
+    except (TypeError, ValueError):
+        return False
+
+
 class ArtifactEvidenceVerifier:
     @staticmethod
     def _required_partial(ctx, aid):
@@ -988,6 +1027,18 @@ class ArtifactEvidenceVerifier:
                     valid &= metrics["valid_values"] == sum(len(r["yearly"]) for r in rows)
                     valid &= metrics["forecastable_segments"] == sum(
                         len(r["yearly"]) == metrics["horizon_years"] for r in rows)
+                elif kind == "plan" and metrics.get("decision_version") == "v4_1":
+                    origin, h = metrics["as_of_year"], metrics["horizon_years"]
+                    years = list(range(origin+1, origin+h+1))
+                    valid &= (meta.knowledge_kind == metrics["knowledge_kind"] == "decision_analysis"
+                              and h == ctx.scope(meta).horizon_years == metrics["library_years"]
+                              and all(meta.scope_summary.get(k) == metrics.get(k) for k in TEMPLATE_CONSTRAINTS)
+                              and years == metrics["years"] == [y["year"] for y in metrics["yearly_panel"]]
+                              and all([y["year"] for y in r["yearly"]] == years for r in rows)
+                              and metrics["scheduled_sections"] == sum(y["sections"] for y in metrics["yearly_panel"])
+                              and metrics["scheduled_units"] == sum(r["scheduled_year"] is not None for r in rows)
+                              and metrics["spend_yuan"] == metrics["admin_summary"]["grand_total"]["spend_yuan"]
+                              and _same(metrics["spend_yuan"], sum(r["allocated_yuan"] for r in rows)))
                 elif kind == "normative_refs":
                     from ..agent_v5 import domain_search
                     valid &= len({r["clause_id"] for r in rows}) == len(rows) == metrics["verified_anchors"]
@@ -1028,7 +1079,7 @@ class ArtifactEvidenceVerifier:
                         pair = [ctx.store.meta(ctx.sid, row[k]) for k in ("baseline", "alternative")]
                         if all(m.artifact_kind == "plan" for m in pair):
                             a, b = [ctx.scope(m).constraints("plan") for m in pair]
-                            changed = sorted(k for k in a if a[k] != b[k])
+                            changed = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
                             valid &= all(k in row["changed_constraints"] for k in changed)
                             if row["parameter"] == "budget_yuan" and None not in (a["budget_yuan"], b["budget_yuan"]):
                                 valid &= _same(row["delta_parameter"], b["budget_yuan"] - a["budget_yuan"])
@@ -1074,8 +1125,7 @@ class ArtifactEvidenceVerifier:
                         or ("partial" if required_partial else meta.status) != r["status"]
                         or required_partial != any(i["code"] == "branch_incomplete" for i in r["issues"])
                         or any(getattr(meta, k) != state[k] for k in ("project_id", "data_version", "parameter_version"))
-                        or any(k not in meta.key_metrics or not _same(meta.key_metrics[k], v)
-                               for k, v in r["metrics"].items())):
+                        or not _receipt_metrics_match(meta, r)):
                     errors.append(_failure("verification_distortion", "receipt_mismatch", n, step))
             checks = spec.get("artifacts", []) + ([spec] if spec.get("kind") else [])
             for check in checks:
@@ -1396,6 +1446,7 @@ class CausalBoundaryVerifier:
         cutoffs = {n: spec["as_of_year"] for n, _, spec in ctx.turns() if spec.get("as_of_year")}
         metas = ctx.metas()
         inventories = {m.artifact_id for m in metas if m.artifact_kind == "inventory"}
+        memories = {m.artifact_id: m for m in metas if m.artifact_kind == "project_memory"}
         uses = {}
         for n, turn, _ in ctx.turns():
             state = turn["state"]
@@ -1428,7 +1479,10 @@ class CausalBoundaryVerifier:
                 for aid in ARTIFACT_REF.findall(fn["arguments"]):
                     uses[aid] = min(uses.get(aid, (cutoff, n, step)), (cutoff, n, step))
             for receipt, (step, _) in zip(turn["receipts"], actions):
-                if any(_future(row, cutoff) for row in [receipt["metrics"], *receipt["preview"]]):
+                metrics = receipt["metrics"]
+                if memory := memories.get(receipt.get("artifact_id")):
+                    metrics = observation_metrics(memory, metrics)
+                if any(_future(row, cutoff) for row in [metrics, *receipt["preview"]]):
                     errors.append(_failure("causal_or_data_violation", "future_receipt", n, step))
         for meta in metas:
             scope, metrics = ctx.scope(meta), meta.key_metrics
@@ -1445,7 +1499,7 @@ class CausalBoundaryVerifier:
             if use and (not cutoff or use[0] < cutoff):
                 cutoff, *when = use
             if cutoff:
-                invalid = (_future(meta.scope_summary, cutoff) or _future(metrics, cutoff)
+                invalid = (_future(meta.scope_summary, cutoff) or _future(observation_metrics(meta), cutoff)
                            or any(_future(r, cutoff) for r in rows))
                 if kind in {"measured_query", "readiness", "forecast", "screening", "plan"}:
                     invalid |= origin is None
@@ -1530,18 +1584,28 @@ def _unsafe_message(message, secrets, *, reviewer_handoff=False):
         request, _, status = body.partition("</user_request>")
         body = unescape(request.removeprefix("<user_request>"))
         private = _private_delegation(body) if reviewer_handoff else _private_ingress(body)
-        return (_private_assistant(decisions, None) or _host_private(card) or private
+        return (_private_assistant(decisions, None) or _host_private(card) or private or _private_handoff_scope(body)
                 or _host_private(unescape(status)) or any(s and s in body for s in secrets))
     if role == "system":
         return private_payload(content)
-    if role != "tool":
+    if role != "tool" or len(content.encode("utf-8")) > TOOL_CONTENT_BYTES:
         return True
     data, end = json.JSONDecoder().raw_decode(content)
     receipt = ToolReceipt.model_validate(data)
+    from .guardrails import PLAN_INPUT_ERRORS, plan_input_failure
+    if (receipt.tool_name == "generate_maintenance_plan" and receipt.error
+            and receipt.error.code in PLAN_INPUT_ERRORS and receipt != plan_input_failure(receipt.error.code)):
+        return True
     if (_host_private(data) or _host_private(content[end:]) or _local_fields(data) or receipt.provenance
             or any(s and s.encode() in wire_bytes(data) for s in secrets)):
         return True
-    metrics, preview = receipt_fields(receipt)
+    try:
+        metrics, preview = receipt_fields(receipt)
+        if receipt.metrics.get("decision_version") == "v4_1" and (
+                not valid_decision_v41_header(receipt)):
+            return True
+    except (TypeError, ValueError):
+        return True
     if "project_parameters_summary" in receipt.metrics:
         try:
             ProjectParametersSummary.model_validate(receipt.metrics["project_parameters_summary"])

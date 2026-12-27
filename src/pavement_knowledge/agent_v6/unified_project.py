@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import asdict
 import fcntl
 from functools import lru_cache
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import get_args
 
 import duckdb
 import pandas as pd
@@ -20,6 +22,7 @@ from ..agent_v5.schemas import ProjectMetadata, ProjectParameters
 from ..agent_v5.workspace_manager import WorkspaceManager
 from ..core.hashing import sha256
 from . import supplemental_tables
+from .schemas import ConflictCategory, ConflictSeverity, ConflictTable, DataConflictsSummary
 from .unified_knowledge_store import jtg5310_coverage
 
 
@@ -179,12 +182,57 @@ def _seed():
     return _seed_info(path, info.st_size, info.st_mtime_ns)
 
 
+def seed_data_conflicts_summary(db_path, route=None):
+    """Read only ledger counts. A missing route column cannot support a route-specific answer."""
+    dimensions = (("category", ConflictCategory), ("standard_table", ConflictTable), ("severity", ConflictSeverity))
+    with duckdb.connect(str(db_path), read_only=True) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info('data_conflicts')").fetchall()}
+        if route is not None and "route_id" not in columns:
+            return None
+        fields = ", ".join(name if name in columns else "NULL" for name, _ in dimensions)
+        where = " WHERE route_id = ?" if route is not None else ""
+        rows = db.execute(f"SELECT {fields}, count(*) FROM data_conflicts{where} GROUP BY ALL ORDER BY ALL",
+                          [route] if route is not None else []).fetchall()
+    groups = []
+    for index, (_, labels) in enumerate(dimensions):
+        counts = Counter()
+        for row in rows:
+            if row[index] in get_args(labels):
+                counts[row[index]] += row[-1]
+        groups.append(dict(counts))
+    return DataConflictsSummary(total_count=sum(row[-1] for row in rows), by_category=groups[0],
+                                by_table=groups[1], by_severity=groups[2], scoped_to_route=route is not None).model_dump()
+
+
+def project_conflicts_summary(supplemental, *, seed_path=None, route=None):
+    """The sidebar and inventory count the same ledger entries, not distinct road segments."""
+    base = (seed_data_conflicts_summary(seed_path, route) if seed_path is not None else
+            DataConflictsSummary(total_count=0, scoped_to_route=route is not None).model_dump())
+    if base is None:
+        return None
+    added = 0
+    for key, category in (("conflict_count", "supplemental_field_conflict"),
+                          ("ambiguous_count", "supplemental_boundary_ambiguous")):
+        count = supplemental.get(key, 0)
+        if count > 0:
+            base["by_category"][category] = base["by_category"].get(category, 0) + count
+            added += count
+    if added:
+        base["by_table"]["supplemental_tables"] = base["by_table"].get("supplemental_tables", 0) + added
+        base["total_count"] += added
+    return DataConflictsSummary.model_validate(base).model_dump()
+
+
+def seed_identity(mount):
+    return mount.model_copy(update=dict(display_name=mount.display_name or "高速公路养护项目",
+                                        management_version=mount.data_version))
+
+
 def _projection_meta(mount):
     params = ProjectParameters()
     digest, counts = _seed()
-    return mount.model_copy(update=dict(
-        data_source="project_parquet", display_name=mount.display_name or "高速公路养护项目",
-        management_version=mount.data_version, parameters=params, parameter_version=project_parameters.version(mount, params),
+    return seed_identity(mount).model_copy(update=dict(
+        data_source="project_parquet", parameters=params, parameter_version=project_parameters.version(mount, params),
         source_file=mounted_database().name, source_sha256=digest,
         columns=["route_id", "route_name", "direction_code", "segment_id", "as_of_year", "pci_standard_t"],
         overrides={"seed_data_version": mount.data_version, "seed_counts": dict(counts)},
@@ -221,7 +269,7 @@ def _project_seed(out, meta):
 
 
 class UnifiedProjectManager(WorkspaceManager):
-    """Delegate the seed mount to V5 until a project-local mutation requires a snapshot."""
+    """Delegate the seed mount to V5 until an editable workspace is needed."""
 
     def __init__(self, projects_root=None):
         self._base = projects_root if isinstance(projects_root, WorkspaceManager) else WorkspaceManager(projects_root)
@@ -248,6 +296,14 @@ class UnifiedProjectManager(WorkspaceManager):
                 or not meta.overrides.get("seed_data_version")):
             raise ValueError("项目副本与源数据绑定不一致。")
         return project_management.apply_identity(folder, meta)
+
+    def project_identities(self):
+        """List identities including trash, without opening a deleted project's data."""
+        if self.has_overlay(ROAD):
+            yield self.imported_metadata(ROAD)
+        elif mount := self.available_default():
+            yield seed_identity(mount)
+        yield from project_management.imported(self)
 
     def get_project(self, project_id):
         if not self.has_overlay(project_id):
@@ -376,6 +432,22 @@ def runtime_stack_binding(profile, backend, project_id, flags, *, has_overlay=Fa
     if (profile.name == "research_v4" and has_overlay
             and backend == "workspace" and UnifiedProjectManager.seed_backed(project_id)):
         binding.update(has_overlay=True, forecast_version="v3_3_regional", decision_version="agent_v5_regional_library")
+    forecast = getattr(flags, "default_forecast_version", "v3_1")
+    if backend == "workspace" and (forecast == "v3_4" or getattr(flags, "pin_forecast_version", False)):
+        if forecast == "v3_4":
+            binding.update(forecast_version="v3_4", enable_universal_forecast_v3_4=True)
+        else:
+            binding.update(forecast_version=forecast, pin_forecast_version=True)
+        if has_overlay and UnifiedProjectManager.seed_backed(project_id):
+            binding["has_overlay"] = True
+    decision = flags.default_decision_version
+    if backend == "workspace" and (decision == "v4_1" or flags.pin_decision_version):
+        if decision == "v4_1":
+            binding.update(decision_version=decision, enable_template_decision_v4_1=True)
+        else:
+            binding.update(decision_version=decision, pin_decision_version=True)
+        if has_overlay and UnifiedProjectManager.seed_backed(project_id):
+            binding["has_overlay"] = True
     return binding
 
 
@@ -401,6 +473,50 @@ def sectional_library(project, scope, metrics, rows, created_at):
     return data, sections
 
 
+@lru_cache(maxsize=32)
+def _forecast_assessment(project_root, project_id, data_version, origin):
+    """Keep only the aggregate assessment and scope digest, never project rows."""
+    from ..prediction_v3_4.dynamic_features import build_causal_regional_panel
+    from ..prediction_v3_4.universal_selector import _scope_digest, assess_project_maturity
+
+    manager = UnifiedProjectManager(project_root)
+    with supplemental_tables.publish_lock():
+        if manager.get_project(project_id).data_version != data_version:
+            raise project_management.ProjectConflict("项目数据已变化，请刷新后重新核对。")
+        panel = manager.units(project_id, history=True)
+    pairs, current, profile = build_causal_regional_panel(panel, origin=origin)
+    return assess_project_maturity(pairs, current, profile), _scope_digest(panel, origin), len(current)
+
+
+def forecast_model_profile(manager, meta, *, origin=None):
+    """Read the current project's model readiness without fitting or materializing the seed."""
+    from ..prediction_v3_4.model_cache import load_cached_forecast
+    from ..prediction_v3_4.universal_selector import assess_project_maturity
+
+    project_id = meta.project_id
+    seed = manager.seed_backed(project_id)
+    overlay = manager.has_overlay(project_id)
+    latest = max(meta.years)
+    origin = latest if origin is None else origin
+    result = dict(seed_backed=seed, has_overlay=overlay, data_version=meta.data_version, latest_year=latest)
+    if seed and not overlay:
+        return result | asdict(assess_project_maturity(seed_snapshot=True)) | {"years_available": len(meta.years)}
+
+    assessment, scope, units = _forecast_assessment(manager.projects_root, project_id, meta.data_version, origin)
+    result.update(asdict(assessment), eligible_origin_units=units)
+    if not units:
+        return result
+    for transfer in (False, True):
+        cached = load_cached_forecast(manager.project_dir(project_id), project_id=project_id,
+                                      data_version=meta.data_version, origin=origin, allow_zero_shot_transfer=transfer)
+        if (cached and cached.metadata.get("scope") == scope and not cached.metadata.get("transfer_pending")
+                and (not cached.short_term.empty or assessment.training_pairs > 0)):
+            result.update(cached_ready=True, fitted_parameters=cached.metadata.get("fitted_parameters", {}),
+                          model_cache_sha256=cached.model_cache_sha256)
+            break
+    return result
+
+
 def knowledge_profile(project_dir, meta):
     """Return project-wide evidence presence. A populated slot is not a claim of complete coverage."""
     from .document_pipeline import index_stats
@@ -421,6 +537,7 @@ def knowledge_profile(project_dir, meta):
                 meta = manager.get_project(meta.project_id)
             summary = supplemental_tables.read_manifest(manager, meta)["summary"]
     counts = (meta.overrides.get("seed_counts") or _seed()[1]) if seed else {}
+    conflicts = project_conflicts_summary(summary, seed_path=mounted_database() if seed else None)
     coverage = jtg5310_coverage(project, meta, {"summary": summary})
     readiness = {"inspection" if role == "inspection_append" else role: bool(value or counts.get(role))
                  for role, value in coverage.items()}
@@ -433,7 +550,10 @@ def knowledge_profile(project_dir, meta):
         if Path(item.get("filename") or "").suffix.lower() in IMAGES:
             result = load_vision_summary(project / "materials" / item["id"], item.get("sha256"))
             statuses[result.status if result else "not_requested"] += 1
+    forecast = forecast_model_profile(manager, meta)
     return dict(project_id=meta.project_id, readiness=readiness, seed_backed=seed, has_overlay=overlaid,
-                conflict_count=counts.get("conflicts", 0) + summary.get("conflict_count", 0) + summary.get("ambiguous_count", 0),
+                forecast_readiness={k: forecast[k] for k in ("data_maturity_tier", "years_available",
+                    "recommended_short_term", "recommended_long_term", "cached_ready")},
+                conflict_count=conflicts["total_count"], conflict_breakdown=conflicts,
                 local_case_count=summary.get("local_case_count", 0), material_count=material_count,
                 vector_indexed_count=vector_count, vision_summary_counts=dict(statuses))

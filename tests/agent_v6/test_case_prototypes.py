@@ -1,8 +1,11 @@
 """Independent cohort arithmetic, cutoff and public projection checks."""
 from hashlib import sha256
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import duckdb
+import numpy as np
 import pytest
 
 from pavement_knowledge.agent_v6 import domain_adapter
@@ -87,6 +90,104 @@ def test_case_egress_strips_raw_sources_even_on_inspection(cases):
 def test_real_case_pool_is_the_formal_grade_b_population():
     result = search(case_level="all", top_k=3)
     m = result.metrics
-    assert (m["cohort_total"], m["parent_corridor_count"], m["unit_subcase_count"]) == (1730, 303, 1427)
-    assert m["grade_counts"] == {"B": 1730}
-    assert search().metrics["pre_pci_quantiles"]["p50"] == pytest.approx(96.2657)
+    assert (m["cohort_total"], m["parent_corridor_count"], m["unit_subcase_count"]) == (1694, 286, 1408)
+    assert m["grade_counts"] == {"B": 1694}
+    assert m["pre_pci_quantiles"]["p50"] == pytest.approx(95.865)
+    assert search().metrics["pre_pci_quantiles"]["p50"] == pytest.approx(96.3975)
+
+
+def test_real_h1_units_and_parents_are_absent_from_previews_and_full_quantiles():
+    from pavement_knowledge.agent_v5 import mounted_database
+    from pavement_knowledge.agent_v6.unified_project import seed_quality_keys
+
+    with duckdb.connect(str(mounted_database()), read_only=True) as db:
+        rows = db.execute("""
+            SELECT case_id, route_id, after_pqi_inspection_id, after_eval_year, treatment_id,
+                   pre_structure_category, pre_pci_standard, observed_pci_delta, observed_pqi_delta,
+                   after_pci_inspection_id, parent_case_id, case_level
+            FROM maintenance_cases WHERE pre_pavement_type='asphalt'
+              AND case_quality_grade='B' AND eligible_for_formal_recommendation_retrieval
+        """).fetchall()
+        links = db.execute("""
+            SELECT inspection_id, paired_pqi_inspection_id, evaluation_year
+            FROM inspections WHERE paired_pqi_inspection_id IS NOT NULL
+        """).fetchall()
+    keys = seed_quality_keys()
+    paired = {(pci, year) for pci, pqi, year in links if (pqi, year) in keys}
+    direct = {r[0] for r in rows if r[2:4] in keys}
+    indirect = {r[0] for r in rows if r[0] not in direct and (r[9], r[3]) in paired}
+    parents = {r[10] for r in rows if r[0] in direct | indirect}
+    assert len(direct) == 9 and "CASE_SUB_MEVT_00425_G80_GUANGYUN_DOWN_B_78000_78100" in direct
+    assert len(indirect) == 10 and "CASE_SUB_MEVT_00467_G80_GUANGYUN_DOWN_D_63300_63400" in indirect
+    assert len(parents) == 17 and "CASE_PAR_MEVT_00425" in parents
+    assert parents <= {r[0] for r in rows if r[11] == "parent_corridor_case"}
+    blocked = direct | indirect | parents
+    assert all(r[1] == "G80_GUANGYUN" and r[3] == 2025 for r in rows if r[0] in blocked)
+
+    def check(level, expected, **scope):
+        result = search(case_source="reference_cohort", case_level=level, as_of_year=2025, **scope, top_k=15)
+        assert blocked.isdisjoint(r["source_case_id"] for r in result.rows)
+        assert result.metrics["cohort_total"] == len(expected)
+        for i, metric in enumerate(("pre_pci", "observed_pci_delta", "observed_pqi_delta"), 6):
+            values = [r[i] for r in expected if r[i] is not None]
+            actual = result.metrics[metric + "_quantiles"]
+            assert [actual[k] for k in ("p25", "p50", "p75")] == (
+                pytest.approx(np.quantile(values, [.25, .5, .75])) if values else [None] * 3)
+        return result.metrics
+
+    for level, median in (("unit_subcase", 95.64), ("parent_corridor_case", 96.3975)):
+        subset = [r for r in rows if r[11] == level]
+        clean = [r for r in subset if r[0] not in blocked]
+        assert check(level, clean)["pre_pci_quantiles"]["p50"] == pytest.approx(median)
+        for treatment, structure, pci in {r[4:7] for r in subset if r[0] in blocked}:
+            check(level, [r for r in clean if r[4:7] == (treatment, structure, pci)],
+                  treatment_id=treatment, structure_category=structure, pre_pci_min=pci, pre_pci_max=pci)
+        outside = [r for r in clean if r[1] != "G80_GUANGYUN"]
+        assert check(level, outside, exclude_route_id="G80_GUANGYUN")["excluded_route_count"] == len(clean)-len(outside)
+
+
+@pytest.mark.parametrize("phase,metric", [("before", "pqi"), ("before", "pci"), ("after", "pqi"), ("after", "pci")])
+def test_h1_matches_both_id_and_year_with_partial_schema(cases, monkeypatch, phase, metric):
+    from pavement_knowledge.agent_v6 import unified_project
+
+    monkeypatch.setattr(unified_project, "seed_quality_keys", lambda: {("blocked", 2023)})
+    column = f"{phase}_{metric}_inspection_id"
+    with TemporaryDirectory() as tmp:
+        partial = Path(tmp) / "partial.duckdb"
+        partial.write_bytes(cases.read_bytes())
+        with duckdb.connect(str(partial)) as db:
+            db.execute(f"ALTER TABLE maintenance_cases ADD COLUMN {column} VARCHAR")
+            if phase == "before":
+                db.execute("CREATE TABLE inspections(inspection_id VARCHAR, evaluation_year INT)")
+                db.execute("ALTER TABLE maintenance_cases ADD COLUMN before_eval_year INT")
+                db.execute("UPDATE maintenance_cases SET before_eval_year = after_eval_year")
+            db.execute(f"UPDATE maintenance_cases SET {column}='blocked' WHERE spatial_eval_block_id='X'")
+        # Two rows have the same ID, only the 2023 row must disappear, even with lower grades enabled.
+        result = search(partial, as_of_year=2024, include_lower_grade=True, top_k=15)
+        ids = {r["source_case_id"] for r in result.rows}
+        assert "敏感路线-0" not in ids and "敏感路线-1" in ids
+        assert search(partial, as_of_year=2024, exclude_spatial_block_id="X").metrics["excluded_block_count"] == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_h1_pair_is_year_bound_and_ineligible_child_blocks_parent(cases, monkeypatch, reverse):
+    from pavement_knowledge.agent_v6 import unified_project
+
+    monkeypatch.setattr(unified_project, "seed_quality_keys", lambda: {("blocked", 2024)})
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "pairs.duckdb"
+        path.write_bytes(cases.read_bytes())
+        with duckdb.connect(str(path)) as db:
+            db.execute("CREATE TABLE inspections(inspection_id VARCHAR, paired_pqi_inspection_id VARCHAR, evaluation_year INT)")
+            db.execute("INSERT INTO inspections VALUES (?, ?, 2024), ('other', 'blocked', 2023)",
+                       ["blocked", "paired"] if reverse else ["paired", "blocked"])
+            db.execute("ALTER TABLE maintenance_cases ADD COLUMN after_pci_inspection_id VARCHAR")
+            db.execute("ALTER TABLE maintenance_cases ADD COLUMN parent_case_id VARCHAR")
+            db.execute("""UPDATE maintenance_cases SET case_quality_grade='C', parent_case_id='敏感路线-0',
+                          after_pci_inspection_id='paired' WHERE case_id='敏感路线-7'""")
+            db.execute("UPDATE maintenance_cases SET after_pci_inspection_id='paired' WHERE case_id='敏感路线-2'")
+            db.execute("UPDATE maintenance_cases SET after_pci_inspection_id='other' WHERE case_id='敏感路线-1'")
+        monkeypatch.setenv("PK_DUCKDB_PATH", str(path))
+        result = search(as_of_year=2024)
+        assert {r["source_case_id"] for r in result.rows} == {"敏感路线-1", "敏感路线-2", "敏感路线-3"}
+        assert not search(path, as_of_year=2024, case_level="unit_subcase", include_lower_grade=True).rows

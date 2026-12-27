@@ -8,8 +8,9 @@ from typing import Literal, get_args
 
 from pydantic import Field, ValidationError
 
-from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, EventReceipt, GateCode, JobCard, JobID, RequestID, ReviewCard, Strict,
-                      ToolError, ToolReceipt, canonical, escape_untrusted)
+from .schemas import (ARTIFACT_REF, SPATIAL, TEMPLATE_CONSTRAINTS, ArtifactID, EventReceipt, GateCode, JobCard,
+                      JobID, PolicyMode, RequestID, ReviewCard, Strict, ToolError, ToolReceipt, canonical,
+                      escape_untrusted)
 
 
 def untrusted_source(text, source_id, kind):
@@ -21,6 +22,17 @@ def failure(name, code, message, *, retryable=False):
     message = message[:350]
     return ToolReceipt(ok=False, tool_name=name[:120], status="error", summary=message,
                        error=ToolError(code=code, message=message, retryable=retryable))
+
+
+PLAN_INPUT_ERRORS = {
+    "invalid_network_unit": "项目单元编号重复或位置、长度无效，请在本地核对单元资料。",
+    "invalid_plan_input": "规划范围、基期或输入资料无效，请在本地核对。",
+    "metric_mismatch": "融合决策模板按 PQI 规划，不支持 MQI 目标。",
+}
+
+
+def plan_input_failure(code):
+    return failure("generate_maintenance_plan", code, PLAN_INPUT_ERRORS[code], retryable=True)
 
 
 def schema_error(name, exc):
@@ -88,8 +100,12 @@ class Delivery(CountClaims):
     artifact_ids: list[ArtifactID] = []
     job_ids: list[JobID] = []
     plan_level: Literal["L1", "L2", "L3"] | None = None
-    decay_model: Literal["markov", "modified_s", "exponential", "piecewise"] | None = None
-    horizon_years: int | None = Field(None, ge=1, le=5)
+    decay_model: Literal["markov", "modified_s", "exponential", "piecewise", "weibull_template"] | None = None
+    annual_budget_yuan: float | None = Field(None, ge=0, exclude_if=lambda v: v is None)
+    target_good_rate: float | None = Field(None, ge=0, le=100, exclude_if=lambda v: v is None)
+    target_pqi: float | None = Field(None, ge=0, le=100, exclude_if=lambda v: v is None)
+    policy_mode: PolicyMode | None = Field(None, exclude_if=lambda v: v is None)
+    horizon_years: int | None = Field(None, ge=1, le=30)
     operation: Literal["read_only"] = "read_only"
     approval_status: Literal["unconfirmed", "pending", "approved", "rejected", "expired", "input_received"] | None = None
     hitl_request_id: RequestID | None = None
@@ -207,10 +223,38 @@ def lookup_counts_match(delivery, evidence):
                     for aid, claims in delivery.artifact_claims.items()))
 
 
-def horizon_in(text):
-    match = re.search(r"(?<!\d)([一二三四五1-5])\s*年", text)
-    if match:
-        return "一二三四五12345".index(match[1]) % 5 + 1
+_DIGITS = "零一二三四五六七八九"
+_HORIZONS = {**{_DIGITS[n]: n for n in range(1, 10)}, "两": 2,
+             **{("" if n < 20 else _DIGITS[n//10]) + "十" + (_DIGITS[n % 10] if n % 10 else ""): n
+                for n in range(10, 31)}}
+_PERIOD = re.compile(r"(?<![\d.])([+-]?\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百点]+)\s*年")
+
+
+def valid_template_years(metrics, horizon):
+    """A native rolling schedule covers every year after the survey exactly once."""
+    origin, panel = metrics.get("as_of_year"), metrics.get("yearly_panel")
+    if (type(origin) is not int or type(horizon) is not int or not 1 <= horizon <= 30
+            or type(metrics.get("library_years")) is not int or metrics["library_years"] != horizon
+            or not isinstance(panel, list) or len(panel) != horizon):
+        return False
+    expected = list(range(origin + 1, origin + horizon + 1))
+    years = metrics.get("years")
+    return (years == expected and all(type(y) is int for y in years)
+            and all(isinstance(p, dict) and type(p.get("year")) is int and p["year"] == year
+                    for p, year in zip(panel, expected)))
+
+
+def horizon_in(text, *, strict=False):
+    """Distinguish a planning duration from the survey year in the same question."""
+    for match in _PERIOD.finditer(text):
+        raw = match[1]
+        if re.fullmatch(r"(?:19|20|21|22)\d{2}", raw):
+            continue
+        value = int(raw) if raw.isdecimal() and len(raw) <= 2 else _HORIZONS.get(raw)
+        if value is not None and 1 <= value <= 30:
+            return value
+        if strict:
+            raise ValueError("规划年限须为 1 至 30 年的整数。")
     return 1 if "年度" in text else None
 
 
@@ -236,13 +280,33 @@ def requested(text):
     return kinds
 
 
+_CLAUSE_BREAK = re.compile(r"[，,。！？\n]")
+_NON_ASSERTING_PREFIXES = ("是否", "未", "无法确认", "不能确认", "没有证据表明", "并非")
+
+
 def _asserts_write(clause):
     # Compatibility for plain text clients. Authority itself is fixed by Delivery.operation.
     for action in ("入库", "签发", "审批", "批准", "批复", "写入", "修改原表", "更新原表", "派工", "报送"):
         for before in clause.split("已" + action)[:-1]:
-            if not before.endswith(("是否", "未", "无法确认", "不能确认", "没有证据表明", "并非")):
+            if not before.endswith(_NON_ASSERTING_PREFIXES):
                 return True
     return False
+
+
+def _review_allows_answer(cards, answer):
+    statuses = {card.status for card in cards}
+    if not statuses <= {"pending", "approved", "input_received"}:
+        return False
+    # Host records alone authorize a decision. Suppress conflicting display text
+    # without dropping a pending card's independent engineering explanation.
+    for clause in _CLAUSE_BREAK.split(answer):
+        if _asserts_write(clause):
+            return False
+        if "pending" in statuses:
+            for match in re.finditer(r"(?:人工)?已?(?:复核|确认)已?通过|已获批", clause):
+                if not clause[:match.start()].endswith(_NON_ASSERTING_PREFIXES + ("没有", "不代表", "待", "需")):
+                    return False
+    return True
 
 
 def render_review_answer(cards, artifact_ids=(), job_ids=()):
@@ -348,16 +412,30 @@ def render_host_delivery(state, artifacts, *, answer="", receipts=()):
     # superseded progress. A later result receipt in the same turn restores parity.
     observed = {r.metrics["job_id"]: r.metrics["status"] for r in receipts
                 if r.artifact_kind == "background_job" and "job_id" in r.metrics and "status" in r.metrics}
-    if (answer and not notices and not state.review_cards
+    if (answer and not notices and _review_allows_answer(state.review_cards, answer)
             and all(observed.get(j.job_id, j.status) == j.status == "completed" and not j.stale_for_active_scope
                     for j in state.job_cards)
-            and all(e.kind == "state" and e.event_type != "hitl.historical" for e in state.event_receipts)):
-        lines.append(answer)
+            and all(e.event_type != "hitl.historical" and (e.kind == "state" or state.review_cards)
+                    for e in state.event_receipts)):
+        if state.review_cards:
+            # The verifier expects one copy of each event, in inbox order.
+            host_lines = set(lines)
+            lines.extend(line for line in answer.splitlines() if line not in host_lines)
+        else:
+            lines.append(answer)
     if state.review_risk:
         reason = {"stagnated": "修订停滞", "limit_reached": "已达两轮审校上限",
                   "escalate_hitl": "需人工复核", "unverified": "未取得有效审校证据"}[state.review_risk]
         lines.append(f"独立审校未通过（{reason}）。保留已核验的研究结果，未决风险须人工复核。")
     return "\n".join(lines)
+
+
+# Only host-authored validation messages may enter the model's correction prompt.
+KNOWLEDGE_ERRORS = {
+    "scope": "知识成果与本轮范围或截止年不符，请按当前范围重新检索",
+    "withdrawn": "项目资料已撤回或不可用，请重新检索当前资料",
+    "memory_version": "项目记忆版本已变化，请重新核对当前前提",
+}
 
 
 class CompletionGate:
@@ -474,7 +552,7 @@ class CompletionGate:
                                          stale_for_active_scope=self.jobs.is_stale(row, state.active_scope)))
             except ValueError:
                 return "", "作业编号与当前会话或版本不符。", False, "missing_artifact"
-        clauses = re.split(r"[，,。！？\n]", answer)
+        clauses = _CLAUSE_BREAK.split(answer)
         if not cards and any(_asserts_write(clause) for clause in clauses):
             return "", "只读会话不能声称已执行写入或审批。", False, "authority"
         refs = delivery.references()
@@ -514,7 +592,8 @@ class CompletionGate:
                 return "", "请为交付年限指定预测或方案成果。", False, "missing_artifact"
         if delivery.decay_model and not kinds.intersection(timed):
             return "", "衰减模型声明须引用预测或规划成果。", False, "missing_artifact"
-        if any(v is not None for v in (delivery.budget_yuan, delivery.strategy, delivery.spend_yuan)) and "plan" not in kinds:
+        template_claims = {k: getattr(delivery, k) for k in TEMPLATE_CONSTRAINTS if getattr(delivery, k) is not None}
+        if (template_claims or any(v is not None for v in (delivery.budget_yuan, delivery.strategy, delivery.spend_yuan))) and "plan" not in kinds:
             return "", "预算、策略或支出声明必须对应已验证的 plan 成果。", False, "missing_artifact"
         if delivery.plan_level == "L1" and not kinds.intersection({"plan", "scenario_plan", "readiness", "screening"}):
             return "", "方案层级声明必须对应已验证的 plan、readiness 或 screening 成果。", False, "missing_artifact"
@@ -576,7 +655,12 @@ class CompletionGate:
                 if not valid_read_basis(meta):
                     return "", "成果的指标或资料截止年无法核验，请重新查询。", False, "missing_artifact"
                 if self.validate_knowledge:
-                    partial |= self.validate_knowledge(meta, state.active_scope) == "partial"
+                    try:
+                        partial |= self.validate_knowledge(meta, state.active_scope) == "partial"
+                    except ValueError as exc:
+                        if str(exc) not in KNOWLEDGE_ERRORS.values():
+                            raise
+                        return "", f"引用的成果缺失或校验失败。{aid}：{exc}。", False, "missing_artifact"
                 elif kind in {"subagent_report", "review_report"} or "subagent_binding_digest" in meta.key_metrics:
                     raise ValueError("缺少报告核验器")
                 if kind == "subagent_report":
@@ -622,8 +706,14 @@ class CompletionGate:
                     if delivery.decay_model and delivery.decay_model != meta.key_metrics.get("decay_model"):
                         return "", "衰减模型与实际执行结果不符。", False, "missing_artifact"
                     if kind == "plan":
+                        if template_claims and (meta.key_metrics.get("decision_version") != "v4_1" or any(
+                                meta.scope_summary.get(k) != v for k, v in template_claims.items())):
+                            return "", "年度预算、养护目标或决策方式与实际方案不符。", False, "missing_artifact"
                         annual = meta.key_metrics.get("years")
-                        if annual:
+                        if meta.key_metrics.get("decision_version") == "v4_1":
+                            if not valid_template_years(meta.key_metrics, years):
+                                return "", "年度看板与规划期不符。", False, "horizon_unsupported"
+                        elif annual:
                             origin = meta.key_metrics.get("origin")
                             if (type(origin) is not int or not isinstance(annual, list) or len(annual) != years
                                     or any(not isinstance(y, dict) or y.get("year") != origin+i
@@ -676,6 +766,22 @@ def supports_delivery(kind, tier):
     return tier not in {*KNOWLEDGE_TIERS.values(), *KNOWLEDGE_TIERS}
 
 
+def is_planning_lookup(meta):
+    metrics = meta.key_metrics
+    return (meta.artifact_kind == meta.knowledge_kind == "project_memory"
+            and getattr(meta, "tool_name", None) == "search_project_memory"
+            and type(metrics.get("planning_year")) is int and metrics["planning_year"] == metrics.get("as_of_year"))
+
+
+def observation_metrics(meta, metrics=None):
+    """A memory lookup's validity year is not the year of an engineering observation."""
+    if metrics is None:
+        metrics = meta.key_metrics
+    if is_planning_lookup(meta) and metrics.get("as_of_year") == meta.key_metrics["planning_year"]:
+        return {k: v for k, v in metrics.items() if k != "as_of_year"}
+    return metrics
+
+
 def knowledge_matches(meta, scope):
     """Inspection and delivery use the same bound, including secondary rule/edge evidence."""
     if meta.artifact_kind not in KNOWLEDGE_TIERS:
@@ -686,10 +792,11 @@ def knowledge_matches(meta, scope):
     else:
         year = meta.key_metrics.get("as_of_year")
         if meta.artifact_kind == "project_memory":
-            if cutoff is not None and year != cutoff:
-                return False
             if any(meta.scope_summary.get(k) != getattr(scope, k) for k in SPATIAL):
                 return False
+            if cutoff is None or year == cutoff:
+                return True
+            return is_planning_lookup(meta) and cutoff < year <= cutoff + scope.horizon_years
         elif meta.artifact_kind == "project_documents":
             if any(getattr(scope, k) is not None and meta.scope_summary.get(k) != getattr(scope, k) for k in SPATIAL):
                 return False

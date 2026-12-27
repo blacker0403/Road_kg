@@ -1,0 +1,358 @@
+"""Read-only mapping between the V6 project contract and the rolling decision template."""
+from math import fsum
+
+from .schemas import TEMPLATE_CONSTRAINTS
+from ..decision_v4_1 import load_config
+from ..decision_v4_1.admin_summary import ADMIN_CLASS_ORDER, normalize_grade_label
+from ..decision_v4_1.rolling_unified_planner import RollingPlanRequest, RollingPlanResult
+from ..decision_v4_1.template_exporter import build_template_library
+
+
+def _first(*values):
+    return next((v for v in values if v is not None), None)
+
+
+def _scoped_targets(cfg, policy, args, rate, mean):
+    """Compile project floors into the planner's grade and administrative groups."""
+    rules = [r for r in policy.planning_requirements if r.metric == "PQI" and (r.grade or r.road_class)]
+    # Explicit scenario targets override the corresponding field only.
+    use_rate = args.get("target_good_rate") is None and any(r.target_percent is not None for r in rules)
+    use_mean = args.get("target_pqi") is None and any(r.mean is not None for r in rules)
+    if not (use_rate or use_mean):
+        return rate, mean
+
+    roads = {"national": "国道", "provincial": "省道", "rural": "县乡及其他"}
+    groups = {}
+    targets = cfg["kpi_targets"]
+    for base, spec in list(targets.items()):
+        # A project-wide value becomes the baseline of every subgroup. Passing
+        # it as a request override would mask all of the more specific floors.
+        if use_rate and rate is not None:
+            spec["PQI"] = rate
+        if use_mean and mean is not None:
+            spec["PQI_mean"] = mean
+        for grade in spec["grades"]:
+            for admin in ADMIN_CLASS_ORDER:
+                if (grade == "expressway") != (admin == "高速公路"):
+                    continue
+                road = roads.get(policy.road_class, admin) if grade != "expressway" else admin
+                matches = [r for r in rules if r.grade in (None, grade)
+                           and (not r.road_class or roads[r.road_class] == road)
+                           and (use_rate and r.target_percent is not None or use_mean and r.mean is not None)]
+                if not matches:
+                    continue
+                name = normalize_grade_label(grade) if any(r.grade for r in matches) else base
+                if any(r.road_class for r in matches):
+                    name += " · " + road
+                groups.setdefault(grade, {})[admin] = name
+                group = spec.copy()
+                for key, enabled, values in (("PQI", use_rate, [r.target_percent for r in matches]),
+                                             ("PQI_mean", use_mean, [r.mean for r in matches])):
+                    if enabled:
+                        group[key] = max((v for v in [spec.get(key), *values] if v is not None), default=None)
+                targets[name] = group
+    cfg["scoped_kpi_groups"] = groups
+    return None if use_rate else rate, None if use_mean else mean
+
+
+def planning_inputs(args, scope, origin, horizon, parameters):
+    """A total is a single envelope. An annual ceiling is never silently spent in another year."""
+    cfg = load_config()
+    policy = parameters.planning if parameters else None
+    # Scope carries the host's commission on follow-up turns. An explicit
+    # objective can change mode independently of the other numerical controls.
+    inherited = {k: scope[k] for k in TEMPLATE_CONSTRAINTS if scope.get(k) is not None}
+    if (args.get("strategy") and args["strategy"] != scope.get("strategy")
+            or any(args.get(k) is not None for k in ("target_good_rate", "target_pqi"))):
+        inherited.pop("policy_mode", None)
+    # A supplied null clears inherited trial controls. Project limits still
+    # apply unless the caller has supplied a replacement scenario value.
+    annual = args.get("annual_budget_yuan", scope.get("annual_budget_yuan"))
+    total = _first(args.get("budget_yuan", scope.get("budget_yuan")), policy.total_yuan if policy else None)
+    args = inherited | {k: v for k, v in args.items() if v is not None}
+    configured = policy.annual_yuan if policy else ()
+    caps = [_first(annual, configured[t] if t < len(configured) else None,
+                   parameters.budget_yuan if parameters else None) for t in range(horizon)]
+    if None not in caps:
+        available = round(fsum(caps), 2)
+        total = min(total, available) if total is not None else available
+    target_rate = _first(args.get("target_good_rate"), policy.target_percent
+                         if policy and policy.metric == "PQI" else None)
+    target_mean = args.get("target_pqi")
+    if policy:
+        # A project-wide PQI requirement can tighten either target. Never treat
+        # a road-class-specific or MQI requirement as a universal PQI target.
+        general = [r for r in policy.planning_requirements if r.metric == "PQI" and not r.grade and not r.road_class]
+        if args.get("target_good_rate") is None:
+            target_rate = max((v for v in [target_rate, *(r.target_percent for r in general)]
+                               if v is not None), default=None)
+        if target_mean is None:
+            target_mean = max((r.mean for r in general if r.mean is not None), default=None)
+        if policy.metric == "PQI" and policy.cutoff is not None:
+            for spec in cfg["kpi_targets"].values():
+                spec["cutoff"] = policy.cutoff
+
+    strategy = args.get("strategy")
+    mode = args.get("policy_mode")
+    if not mode:
+        if (args.get("target_good_rate") is not None or target_mean is not None
+                or strategy in ("quality", "target_inversion")):
+            mode = "target_inversion"
+        elif strategy == "gradient_remediation":
+            mode = strategy
+        elif strategy or total is not None or any(cap is not None for cap in caps):
+            mode = "unified_milp"
+        elif target_rate is not None or policy and policy.strategy == "quality":
+            mode = "target_inversion"
+        else:
+            mode = "unified_milp"
+
+    # Each call gets a fresh catalog. Copy only recognized numeric prices and
+    # physical parameters, never project quote aliases or their descriptions.
+    priced = False
+    if parameters:
+        target_rate, target_mean = _scoped_targets(cfg, policy, args, target_rate, target_mean)
+        for key, spec in cfg["treatments"].items():
+            rate = parameters.rates.get(key)
+            scenario = policy.scenarios.get(key)
+            effect = policy.effects.get(key) or scenario
+            if rate:
+                spec.update(rate.model_dump(exclude={"source"}))
+            if scenario:
+                spec.update(setup_yuan=scenario.setup_yuan,
+                            **dict.fromkeys(("price_lo", "price_mid", "price_hi"), scenario.price_yuan_m2))
+            if effect:
+                if effect.min_length_m is not None:
+                    spec["min_length_m"] = effect.min_length_m
+                if effect.life_years is not None:
+                    spec["life_years"] = [effect.life_years] * 2
+                spec["recovery"].update(effect.recovery)
+            priced |= bool(rate or scenario)
+    req = RollingPlanRequest(as_of_year=origin, horizon_years=horizon, mode=mode,
+                             decay_model=args.get("decay_model") or "modified_s",
+                             total_budget_yuan=total, annual_caps_yuan=caps,
+                             lane_width_m=parameters.width_m if parameters else None,
+                             target_rate_pct=target_rate, target_mean_pqi=target_mean,
+                             prefer_template_methods=not priced, cost_basis=policy.cost_basis if policy else "hi")
+    return cfg, req
+
+
+def restore_pavement_aliases(panel, project_dir):
+    """Recover isolated material labels only on an unambiguous, same-survey row."""
+    import json
+    from collections import defaultdict
+    import pandas as pd
+    from ..decision_v4_1.rolling_unified_planner import normalize_pavement_type
+    from .supplemental_tables import _local
+
+    if "pavement_type" not in panel or not panel.pavement_type.isna().any():
+        return panel
+    audit = _local(project_dir / "import_issues.jsonl")
+    if audit.is_file():
+        with audit.open(encoding="utf-8") as stream:
+            issues = [json.loads(line) for line in stream if line.strip()]
+    else:
+        audit = _local(project_dir / "audit.json")
+        if not audit.is_file():
+            return panel
+        issues = json.loads(audit.read_text(encoding="utf-8"))
+        if isinstance(issues, dict):
+            issues = issues.get("issues", issues.get("audit", []))
+
+    def identity(row):
+        year = str(row.get("as_of_year")).removesuffix(".0")
+        sid = str(row.get("segment_id") or "").strip()
+        locator = row.get("source_locator")
+        if not locator and row.get("source_file") and row.get("source_row") is not None:
+            sheet = row.get("source_sheet")
+            locator = row["source_file"] + (f"#sheet={sheet}" if sheet else "") + f'!R{row["source_row"]}'
+        return year, sid, locator
+
+    by_source, by_unit = defaultdict(list), defaultdict(list)
+    for issue in issues:
+        if issue.get("field") != "pavement_type" or issue.get("reason") != "unknown_category":
+            continue
+        year, sid, locator = identity(issue)
+        value = issue.get("original_value")
+        if locator:
+            by_source[year, locator].append((sid, value))
+        elif sid:
+            by_unit[year, sid].append((sid, value))
+
+    data = panel.copy()
+    data["pavement_type"] = data.pavement_type.astype(object)
+    if "raw_pavement_label" not in data:
+        data["raw_pavement_label"] = None
+    data["raw_pavement_label"] = data.raw_pavement_label.astype(object)
+    fields = ["as_of_year", "segment_id", "source_locator", "source_file", "source_sheet", "source_row"]
+    keys = data[[k for k in fields if k in data]].astype(object)
+    keys = keys.where(keys.notna(), None)
+    duplicates = keys.duplicated(["segment_id", "as_of_year"], keep=False)
+    for pos in data.pavement_type.isna().to_numpy().nonzero()[0]:
+        year, sid, locator = identity(keys.iloc[pos])
+        candidates = by_source.get((year, locator), [])
+        if not duplicates.iloc[pos]:
+            candidates = candidates + by_unit.get((year, sid), [])
+        if len(candidates) != 1 or candidates[0][0] not in ("", sid):
+            continue
+        raw = candidates[0][1]
+        material = normalize_pavement_type(raw)
+        if material != "unknown":
+            data.iat[pos, data.columns.get_loc("pavement_type")] = material
+            data.iat[pos, data.columns.get_loc("raw_pavement_label")] = raw
+    return data
+
+
+def overlay_review_fields(frame, config, origin):
+    """Keep H2 review and PCI-only status for the *same* seed observation.
+
+    A local copy can contain appended inspections on an old segment. The
+    original record, inspection and year must all match before applying H2.
+    """
+    import duckdb
+    import pandas as pd
+    from ..decision_v4_1 import ROOT
+
+    spec = config["seed_network"]
+    identity = ["segment_id", "inspection_id", "source_record_id"]
+    if origin != spec["as_of_year"] or not set(identity) <= set(frame):
+        return frame
+    with duckdb.connect(":memory:") as db:
+        flags = db.execute("""
+            SELECT o.segment_id, o.inspection_id, o.source_record_id, o.input_mode,
+                   list_contains(h.need.actions, 'safety_recheck') AS safety_recheck,
+                   (o.dominant_structure_coverage_t IS DISTINCT FROM 1 OR o.has_thickness_conflict
+                    OR o.structure_category NOT IN ('subgrade', 'roadbed', '路基')) AS structure_review
+              FROM read_parquet(?) o
+              JOIN read_json(?, format='newline_delimited', columns={
+                  segment_id:'VARCHAR', source_record_id:'VARCHAR', need:'STRUCT(actions VARCHAR[])'
+              }) h USING (segment_id, source_record_id)
+             WHERE o.as_of_year = ? AND o.evaluation_year = o.as_of_year
+        """, [str(ROOT / spec["observations"]), str(ROOT / spec["h2"]), origin]).df()
+    source = flags.set_index(identity).reindex(pd.MultiIndex.from_frame(frame[identity])).set_axis(frame.index)
+    frame = frame.copy()
+    frame["input_mode"] = source.input_mode.fillna(frame.get("input_mode", "full_5"))
+    for field in ("safety_recheck", "structure_review"):
+        frame[field] = source[field].eq(True) | (frame[field].eq(True) if field in frame else False)
+    return frame
+
+
+def regional_paths(adapter, panel, request):
+    """Use untreated project forecasts only, with up to five released future knots."""
+    origin, knots = request.as_of_year, min(request.horizon_years, 5)
+    if request.decay_model == "weibull_template" or not panel.as_of_year.lt(origin).any():
+        return {}, None
+    paths = {}
+    if adapter.forecast_version == "v3_4":
+        from ..prediction_v3_4.dynamic_features import build_causal_regional_panel
+        from ..prediction_v3_4.adaptive_long_term import fit_and_predict_long_term
+
+        # Even at H=1, a natural trajectory must not use an annual observed-risk
+        # prediction. Fit the dedicated long-term arm without writing a cache.
+        pairs, current, _ = build_causal_regional_panel(panel, origin=origin)
+        if current.empty:
+            return {}, None
+        fit = fit_and_predict_long_term(pairs, current, origin=origin, horizon_years=knots,
+                                        prefer_exponential=request.decay_model == "exponential")
+        frame = fit.forecasts
+        if (not frame.as_of_year.eq(origin).all() or frame.trained_through.gt(origin).any()
+                or not frame.target_year.eq(frame.horizon + origin).all()
+                or frame.duplicated(["segment_id", "horizon"]).any()):
+            raise ValueError("地区自然预测路径的单元或年份不一致。")
+        columns = [k for k in ("pci_standard", "rqi", "rdi", "sri", "pbi", "pwi") if k in frame]
+        for sid, values in frame.sort_values("horizon").groupby("segment_id", sort=False):
+            paths[sid] = {k: values[k].tolist() for k in columns if values[k].notna().any()}
+        return paths, fit.selected_model
+
+    if adapter.forecast_version == "v3_3":
+        from ..prediction_v3_3.model_selector import regional_forecast
+        # Preserve survey identity across lanes, districts, and score versions.
+        history = panel.rename(columns={"direction_code": "direction", "lane_code": "lane"})
+        if "management_unit" in history:
+            history = history.assign(section=history.management_unit)
+        model = None
+        for key in ("pci", "rqi", "rdi", "sri"):
+            field = "pci_standard_t" if key == "pci" else key + "_t"
+            if field not in history:
+                continue
+            selection, curves = regional_forecast(history.assign(value=history[field]), metric=key.upper(),
+                                                   origin=origin, horizon_years=knots,
+                                                   prefer_exponential=request.decay_model == "exponential")
+            if key == "pci":
+                model = selection["selected_model"]
+            for sid, years in curves.items():
+                paths.setdefault(sid, {})[key] = [y[key] for y in years]
+        return paths, model
+
+    # The legacy regional forecaster reads its own panel. It cannot bind a
+    # withheld route or block, so never invoke it under a holdout.
+    if adapter.exclude_route_id is not None or adapter.exclude_spatial_block_id is not None:
+        return {}, None
+    options = {"decay_model": "exponential"} if request.decay_model == "exponential" else {}
+    curves, model, _ = adapter._workspace_curves(origin, knots, options)
+    return {sid: {"pci": [y["pci"] for y in years]} for sid, years in curves.items()}, model
+
+
+def decision_metrics(result, req, args):
+    """Keep native schedule rows locally, plus the funded-row aliases used by V6."""
+    rows = result.unit_schedule
+    for row in rows:
+        year = row["scheduled_year"]
+        demand = next((y for y in row["yearly"] if y["demand_class"] in (
+            "预防性养护", "结构性修复", "安全专项复核")), None)
+        row.update(route=row["route_id"], section=row["management_unit"], year=year,
+                   method_id=row["scheduled_method_id"], method=row["scheduled_method_name"] if year else None,
+                   status="拟安排" if year else "待核" if row["excluded_reason"] else "储备" if demand else "监测",
+                   allocated_yuan=row["total_spend_yuan"], total_cost_yuan=row["total_spend_yuan"],
+                   demand_year=demand["year"] if demand else None,
+                   category=demand["demand_class"] if demand else None,
+                   end_pqi=row["yearly"][-1]["post_pqi"], end_mqi=row["yearly"][-1]["post_mqi"])
+    for t, year in enumerate(result.yearly_panel):
+        preventive = round(fsum(r["preventive_spend_yuan"] for r in rows if r["year"] == year["year"]), 2)
+        year.update(cap_yuan=req.annual_caps_yuan[t],
+                    target_met={"pass": True, "fail": False, "undetermined": None}[year["kpi_status"]],
+                    preventive_cost_yuan=preventive, rehab_cost_yuan=round(year["spend_yuan"]-preventive, 2))
+    metadata = result.metadata
+    last = metadata["extrapolated_after_horizon"]
+    totals = result.admin_summary["grand_total"]
+    return dict(
+        decision_version="v4_1", policy_mode=req.mode, strategy=args.get("strategy") or req.mode,
+        plan_level="L2" if result.scheduled_sections else "L1", metric="PQI", decay_model=req.decay_model,
+        origin=req.as_of_year, as_of_year=req.as_of_year, years=result.years,
+        horizon_years=req.horizon_years, library_years=req.horizon_years,
+        solver_status=result.solver_status, mip_gap=result.mip_gap, forecast_backed=True,
+        forecast_model=metadata["forecast_model"], extrapolated_after_year=req.as_of_year+last if last else None,
+        total_segments=len(rows), quality_blocked_excluded=metadata["quarantined_units"],
+        non_asphalt_excluded=metadata["cement_isolated_units"], scheduled_units=totals["treated_units"],
+        scheduled_sections=result.scheduled_sections, demand_count=sum(r["demand_year"] is not None for r in rows),
+        monitored_count=sum(r["status"] == "监测" for r in rows),
+        unmet_safety_recheck_count=sum(r["safety_recheck"] and r["status"] == "储备" for r in rows),
+        preventive_km=totals["preventive_km"], rehab_km=totals["rehab_km"], total_treated_km=result.total_treated_km,
+        preventive_cost_yuan=round(fsum(r["preventive_spend_yuan"] for r in rows), 2),
+        rehab_cost_yuan=round(fsum(r["rehab_spend_yuan"] for r in rows), 2),
+        total_cost_yuan=result.total_spend_yuan, spend_yuan=result.total_spend_yuan,
+        requested_budget_yuan=args.get("budget_yuan"), budget_yuan=req.total_budget_yuan,
+        effective_budget_yuan=req.total_budget_yuan,
+        annual_budget_yuan=req.annual_caps_yuan[0] if len(set(req.annual_caps_yuan)) == 1 else None,
+        target_good_rate=req.target_rate_pct, target_pqi=req.target_mean_pqi,
+        yearly_panel=result.yearly_panel, admin_summary=result.admin_summary,
+        group_assessments=result.group_assessments, template_metadata=metadata,
+        **{k: metadata[k] for k in ("advisory_only", "is_reference_cost_only", "not_causal_lift",
+                                    "not_administrative_approval", "normative_review_status", "knowledge_kind")})
+
+
+def template_from_artifact(rows, metrics):
+    """Rehydrate a sealed run without reopening the project or recomputing its plan."""
+    if metrics.get("decision_version") != "v4_1":
+        return build_template_library(rows=rows, metrics=metrics)
+    m = metrics
+    result = RollingPlanResult(
+        as_of_year=m["as_of_year"], horizon_years=m["horizon_years"], years=m["years"],
+        mode=m["policy_mode"], decay_model=m["decay_model"], post_decay_mode=m["template_metadata"]["post_decay_mode"],
+        solver_status=m["solver_status"], mip_gap=m["mip_gap"], total_budget_yuan=m["effective_budget_yuan"],
+        total_spend_yuan=m["spend_yuan"], total_treated_km=m["total_treated_km"],
+        scheduled_sections=m["scheduled_sections"], yearly_panel=m["yearly_panel"],
+        group_assessments=m["group_assessments"], admin_summary=m["admin_summary"], unit_schedule=rows,
+        metadata=m["template_metadata"])
+    return build_template_library(result=result)
+

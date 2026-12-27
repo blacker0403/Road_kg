@@ -1,6 +1,7 @@
 """One ordered registry for MCP discovery, native chat and in-process execution."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Annotated, Literal, get_args
 
 from pydantic import Field, ValidationError, field_validator, model_validator
@@ -10,12 +11,14 @@ from .context_manager import bounded_receipt
 from .domain_adapter import DomainResult
 from .event_bus import EventBus, thread_key
 from .feature_flags import FeatureFlags
-from .guardrails import (Delivery, KNOWLEDGE_TIERS, failure, inventory_matches, knowledge_matches, measured_matches,
-                         schema_error, supports_delivery, valid_read_basis)
+from .guardrails import (Delivery, KNOWLEDGE_ERRORS, KNOWLEDGE_TIERS, failure, inventory_matches, knowledge_matches,
+                         measured_matches, observation_metrics, plan_input_failure, schema_error, supports_delivery,
+                         valid_read_basis)
 from .hitl_queue import Fallback, HitlKind, HitlQueue
 from .project_memory import MemoryProposal, MemoryQuery, ProjectMemoryStore, Year, check_ingress
-from .schemas import (ARTIFACT_REF, SPATIAL, ArtifactID, Filters, PlanFilters as BasePlanFilters, ScopeBinding, Strict, Text, ToolReceipt, ToolSpec,
-                      canonical, IssueItem, JobID, ProvenanceRef, RequestID)
+from .schemas import (ARTIFACT_REF, SPATIAL, TEMPLATE_CONSTRAINTS, ArtifactID, Filters, IssueItem, JobID,
+                      PlanFilters as BasePlanFilters, ProvenanceRef, RequestID, ScopeBinding, Strict, Text,
+                      ToolReceipt, ToolSpec, canonical)
 from .skills import SkillLoader
 from .reviewer_loop import ReviewerLoop, candidate_key
 from .subagents import (REPORT_KINDS, GroupMode, Role, SubagentManager, SubagentResultPacket,
@@ -135,6 +138,19 @@ class Plan(Scoped):
         return value
 
 
+class PlanV41(Plan):
+    """Opt-in template planner. Keep the legacy Plan discovery schema immutable."""
+    scope: Filters = Field(default_factory=Filters)
+    library_years: int | None = Field(None, ge=1, le=30)
+    annual_budget_yuan: Money | None = None
+    target_good_rate: float | None = Field(None, ge=0, le=100)
+    target_pqi: float | None = Field(None, ge=0, le=100)
+    policy_mode: Literal["target_inversion", "gradient_remediation", "unified_milp"] | None = None
+    strategy: Literal["quality", "performance", "economy", "gradient_remediation",
+                      "target_inversion", "unified_milp"] | None = None
+    decay_model: Literal["modified_s", "exponential", "weibull_template"] | None = None
+
+
 class Comparison(Strict):
     artifact_ids: list[ArtifactID] = Field(min_length=2, max_length=12)
     sensitivity_parameter: Text = "budget_yuan"
@@ -156,7 +172,7 @@ class LoadSkill(Strict):
 
 class Branch(Strict):
     class PlanFilters(BasePlanFilters):
-        horizon_years: int | None = Field(None, ge=1, le=5)
+        horizon_years: int | None = Field(None, ge=1, le=30)
         budget_yuan: Money | None = None
         strategy: Text | None = None
         decay_model: Text | None = None
@@ -275,12 +291,30 @@ _REGISTRY = {
 }
 
 
+def _input_schema(name, model, flags):
+    if model is Plan and flags.default_decision_version == "v4_1":
+        return PlanV41.model_json_schema()
+    if name != "delegate_subagent":
+        return model.model_json_schema()
+    schema = (model if flags.enable_parallel_subagents else Branch).model_json_schema()
+    # A delegated reviewer shares the active planning horizon. Preserve both
+    # five-year limits in the published legacy tool (including nested branches).
+    if flags.default_decision_version != "v4_1":
+        delivery = schema["$defs"]["Delivery"]["properties"]
+        delivery["decay_model"]["anyOf"][0]["enum"].remove("weibull_template")
+        for key in TEMPLATE_CONSTRAINTS:
+            del delivery[key]
+        for key in ("Delivery", "PlanFilters"):
+            field = schema["$defs"][key]["properties"]["horizon_years"]
+            field["anyOf"][0]["maximum"] = 5
+    return schema
+
+
 def export_mcp_tools(flags=None):
     flags = flags or FeatureFlags()
     output = ToolReceipt.model_json_schema()
     return [ToolSpec(name=name, description=f"when_to_use {use}。when_not_to_use {avoid}。example {canonical(example)}",
-                     inputSchema=(Branch if name == "delegate_subagent" and not flags.enable_parallel_subagents
-                                  else model).model_json_schema(), outputSchema=output,
+                     inputSchema=_input_schema(name, model, flags), outputSchema=output,
                      annotations={"readOnlyHint": name not in {"propose_project_memory", "request_human_confirmation"},
                                   "idempotentHint": name not in {"propose_project_memory", "submit_background_job"},
                                   "destructiveHint": False, "openWorldHint": False}).model_dump(mode="json")
@@ -325,8 +359,25 @@ class ToolRegistry:
             from ..agent_v6_4.stack_unification import get_stack_profile
             self.stack_profile = get_stack_profile("research_v4")
         self.adapter, self.store, self.session_id = adapter, store, session_id
+        self.last_plan_input_diagnostic = None  # local only, outside receipts and session traces
         adapter.check_output(store.path)
         self.flags = flags or FeatureFlags()
+        if getattr(adapter, "decision_version", None) == "v4_1":
+            # A direct adapter owns both selectors. A research override wrapper
+            # instead binds its independently pinned engines via the profile.
+            forecast = adapter.forecast_version
+            explicit = self.flags.model_fields_set
+            if (self.flags.pin_decision_version
+                    or "default_decision_version" in explicit and self.flags.default_decision_version != "v4_1"
+                    or "default_forecast_version" in explicit and self.flags.default_forecast_version != forecast
+                    or self.flags.pin_forecast_version and (forecast == "v3_4"
+                                                            or self.flags.default_forecast_version != forecast)):
+                raise ValueError("stale_version_conflict")
+            self.flags = self.flags.model_copy(update=dict(default_decision_version="v4_1",
+                default_forecast_version=forecast, pin_forecast_version=forecast == "v3_3" or self.flags.pin_forecast_version))
+        if self.flags.default_decision_version == "v4_1" and self.stack_profile is None:
+            from ..agent_v6_4.stack_unification import get_stack_profile
+            self.stack_profile = get_stack_profile("legacy")
         self.skills = skills or SkillLoader(overlay_dir=overlay_dir, enable_experience=self.flags.enable_experience_bank,
                                             enable_patches=self.flags.enable_evolution_overlay)
         self.backend = adapter.backend
@@ -381,6 +432,8 @@ class ToolRegistry:
             changes = parsed.scope.model_dump(exclude_unset=True)
             params = parsed.model_dump(exclude_none=True, include={"budget_yuan", "horizon_years"})
             actual = active.merge(changes, **params)
+            if actual.horizon_years > 5 and parsed.job_type in ("full_forecast", "multi_scenario_plan"):
+                raise ValueError("后台预测和多情景试算支持 1 至 5 年，请明确指定年限。")
             if (active.all_segments or any(getattr(active, k) is not None for k in SPATIAL)) and any(
                     getattr(active, k) != getattr(actual, k) for k in (*SPATIAL, "all_segments")):
                 raise ValueError("作业空间范围须匹配当前委托")
@@ -435,6 +488,11 @@ class ToolRegistry:
             metrics["as_of_year"] = active.as_of_year or active.year
             return DomainResult([self.memory.view(event)], metrics, knowledge_kind="project_memory")
         cutoff = active.as_of_year or active.year
+        if name == "search_project_memory" and "as_of_year" in params:
+            result = self.memory.search_project_memory(scope=active.summary(), **params)
+            if params["as_of_year"] > (cutoff or self.adapter.latest_year):
+                result.metrics["planning_year"] = params["as_of_year"]
+            return result
         if cutoff is not None:
             params["as_of_year"] = min(params.get("as_of_year", cutoff), cutoff)
         if name == "search_project_memory":
@@ -482,7 +540,7 @@ class ToolRegistry:
             expected = review_scope
         if meta.artifact_kind in {"plan", "forecast", "scenario_plan", "screening"} and any(
                 getattr(source, k) != getattr(expected, k)
-                for k in ("horizon_years", "budget_yuan", "strategy", "metric", "decay_model")):
+                for k in ("horizon_years", "budget_yuan", "strategy", "metric", "decay_model", *TEMPLATE_CONSTRAINTS)):
             raise ValueError("stale_version_conflict")
         if meta.artifact_kind == "measured_query":
             target = expected.merge(metric="PCI") if expected.strategy else expected
@@ -604,6 +662,14 @@ class ToolRegistry:
             raise ValueError("禁止跨项目或跨版本引用成果")
         return meta
 
+    def engineering_evidence(self):
+        """Project only observation dates into the V6.4 causal gate. Keep sealed metrics intact."""
+        def read(aid):
+            meta = self._meta(aid)
+            return meta.model_copy(update={"key_metrics": observation_metrics(meta)})
+
+        return SimpleNamespace(stack_profile=self.stack_profile, adapter=self.adapter, store=self.store, _meta=read)
+
     def validate_knowledge(self, meta, active):
         """Sealed rows are retained for audit even after the host withdraws their authority."""
         if (not valid_read_basis(meta) or (meta.backend, meta.project_id) != (self.adapter.backend, self.adapter.project_id)
@@ -628,7 +694,7 @@ class ToolRegistry:
             return
         knowledge_scope = ScopeBinding.model_validate(meta.scope_summary) if digest else active
         if not self.flags.tool_enabled(meta.tool_name) or not knowledge_matches(meta, knowledge_scope):
-            raise ValueError("知识成果与本轮范围或截止年不符，请按当前范围重新检索")
+            raise ValueError(KNOWLEDGE_ERRORS["scope"])
         if meta.artifact_kind == "project_documents":
             from .knowledge_index import _materials, material_scope_match
             self.adapter._check_binding()
@@ -637,10 +703,10 @@ class ToolRegistry:
                     if material_scope_match(item, **scope) is not None}
             if any(row.get("doc_id") not in live or material_scope_match(row, **scope) is None
                    for row in self.store.read(self.session_id, meta.artifact_id)):
-                raise ValueError("项目资料已撤回或不可用，请重新检索当前资料")
+                raise ValueError(KNOWLEDGE_ERRORS["withdrawn"])
         if meta.artifact_kind == "project_memory" and (
                 not self.memory or meta.key_metrics.get("knowledge_version") != self.memory.state().knowledge_version):
-            raise ValueError("项目记忆版本已变化，请重新核对当前前提")
+            raise ValueError(KNOWLEDGE_ERRORS["memory_version"])
 
     def _compare(self, ids, parameter):
         metas = [self._meta(aid) for aid in ids]
@@ -648,6 +714,9 @@ class ToolRegistry:
             raise ValueError("辅助证据不能作为工程计算情景")
         controls = {"strategy", "horizon_years", "metric", "decay_model", "model", "algorithm",
                     "budget_yuan", "voi_budget_yuan", "weight_regime", "cost_basis", "treatment_id"}
+        if any(m.key_metrics.get("decision_version") == "v4_1" for m in metas):
+            controls.update(TEMPLATE_CONSTRAINTS)
+
         def fixed(m):
             if m.artifact_kind in {"plan", "forecast", "screening"}:
                 return m.artifact_kind, canonical(ScopeBinding(**m.scope_summary).commission())
@@ -697,6 +766,10 @@ class ToolRegistry:
         if not self.flags.tool_enabled(name):
             return failure(name, "disabled", "本会话未启用该工具")
         model, kind, *_ = _REGISTRY[name]
+        template = self.flags.default_decision_version == "v4_1"
+        if template and model is Plan:
+            model = PlanV41
+        parsed = None
         try:
             if getattr(self, "stack_profile", None):
                 self.stack_profile.check_adapter(self.adapter)
@@ -704,6 +777,9 @@ class ToolRegistry:
                 raise ValueError("privacy_rejected")
             if name in {"propose_project_memory", "request_human_confirmation"}:
                 check_ingress(args)
+            if (model is PlanV41 and isinstance(args, dict) and isinstance(args.get("scope"), dict)
+                    and args["scope"].get("metric") == "MQI"):
+                return plan_input_failure("metric_mismatch")
             parsed = model.model_validate(args)
             params = parsed.model_dump(exclude_none=True)
             if isinstance(parsed, HistoricalCases) and "case_level" not in parsed.model_fields_set:
@@ -711,6 +787,15 @@ class ToolRegistry:
                 params.pop("case_level")
             active = scope if isinstance(scope, ScopeBinding) else ScopeBinding(**(scope or {}))
             if name == "delegate_subagent":
+                if not template and any(b.candidate_delivery and (
+                        b.candidate_delivery.decay_model == "weibull_template" or
+                        any(getattr(b.candidate_delivery, k) is not None for k in TEMPLATE_CONSTRAINTS))
+                        for b in parsed.branches or [parsed]):
+                    raise ValueError("当前版本不支持融合决策模板的交付参数。")
+                if not template and any((b.scope.horizon_years or 0) > 5
+                                        or b.candidate_delivery and (b.candidate_delivery.horizon_years or 0) > 5
+                                        for b in parsed.branches or [parsed]):
+                    raise ValueError("当前版本的委托年限上限为 5 年")
                 return self._delegate(parsed, active, turn, position)
             if isinstance(parsed, (Submit, Manage, Confirmation)):
                 return self._workflow(name, parsed, active, turn, position)
@@ -743,11 +828,29 @@ class ToolRegistry:
             if isinstance(parsed, Forecast):
                 active = active.merge(horizon_years=parsed.horizon_years)
             if isinstance(parsed, Plan):
-                years = parsed.library_years or (active.horizon_years if prior_strategy and active.horizon_years in (1, 5) else 5)
+                if template and active.metric == "MQI":
+                    return plan_input_failure("metric_mismatch")
+                if template:
+                    # Explicit JSON null revokes a previous ceiling. Omitted keys
+                    # retain it, including a genuine zero.
+                    cleared = {k: None for k in ("annual_budget_yuan", "budget_yuan")
+                               if k in parsed.model_fields_set and getattr(parsed, k) is None}
+                    if cleared:
+                        active = active.merge(**cleared)
+                        params.update(cleared)
+                if template and parsed.annual_budget_yuan is not None and active.inherited_from_turn is not None:
+                    # An earlier run's computed total must not suppress a newly specified annual cap.
+                    active = active.merge(budget_yuan=None)
+                inherit = template or prior_strategy and active.horizon_years in (1, 5)
+                years = parsed.library_years or (active.horizon_years if inherit else 5)
                 params["library_years"] = years
                 if prior_decay and prior_strategy and not parsed.decay_model:
                     params["decay_model"] = prior_decay
-                if not parsed.strategy and prior_strategy and prior_strategy not in {"condition_ranking", "mandatory_preempt"}:
+                new_objective = template and (parsed.policy_mode is not None or parsed.target_good_rate is not None
+                                              or parsed.target_pqi is not None or parsed.budget_yuan is not None
+                                              or parsed.annual_budget_yuan is not None)
+                if (not new_objective and not parsed.strategy and prior_strategy
+                        and prior_strategy not in {"condition_ranking", "mandatory_preempt"}):
                     params["strategy"] = prior_strategy
                 active = active.merge(horizon_years=years)
                 if parsed.scope.metric or active.metric not in {"PCI", "net_benefit_m2"}:
@@ -780,7 +883,8 @@ class ToolRegistry:
                         "source_record_ids_json", "source_case_id",
                     })
                     if any(k.casefold() in blocked_private for k in requested_fields) or (
-                            (meta.artifact_kind in KNOWLEDGE_TIERS or meta.artifact_kind == "cell_trace")
+                            (meta.artifact_kind in KNOWLEDGE_TIERS or meta.artifact_kind == "cell_trace"
+                             or meta.key_metrics.get("decision_version") == "v4_1")
                             and not requested_fields <= public_preview):
                         return failure(name, "private_field_forbidden", "禁止按受控或未公开字段筛选或排序")
                 options = {k: v for k, v in params.items() if v}
@@ -823,13 +927,16 @@ class ToolRegistry:
                         raise ValueError("项目绑定已改变")
                     if isinstance(parsed, (Normative, ProjectDocuments, HistoricalCases, MemoryQuery, MemoryProposal)):
                         result = self._knowledge(name, params, active, turn)
+                    elif isinstance(parsed, PlanV41):
+                        result = self.adapter.execute(name, params, active.summary(), flags=self.flags)
                     else:
                         result = self.adapter.execute(name, params, active.summary())
                 metrics = result.metrics
                 if parents:
                     metrics["parent_job_ids"] = sorted(parents)
                 if isinstance(parsed, Plan):
-                    active = active.merge(decay_model=metrics.get("decay_model"), **{
+                    controls = {k: metrics.get(k) for k in TEMPLATE_CONSTRAINTS} if template else {}
+                    active = active.merge(decay_model=metrics.get("decay_model"), **controls, **{
                         k: metrics[k] for k in ("horizon_years", "metric", "strategy", "budget_yuan")})
                     if self.memory and metrics.get("selected_available") is not False:
                         checks = self.memory.state().check_plan_against_memory(
@@ -853,12 +960,18 @@ class ToolRegistry:
                                   artifact_kind=meta.artifact_kind, status=meta.status,
                                   summary=f"{meta.artifact_kind} · {total} 行 · {meta.status}",
                                   metrics=meta.key_metrics, preview=rows, issues=issues, provenance=provenance)
-            if meta.artifact_kind in REPORT_KINDS or meta.artifact_kind in {"screening", "plan"} or (
+            if meta.artifact_kind == "plan" and meta.key_metrics.get("decision_version") == "v4_1":
+                for index, row in enumerate(receipt.preview, offset):
+                    row.setdefault("artifact_row_index", index)
+            elif meta.artifact_kind in REPORT_KINDS or meta.artifact_kind in {"screening", "plan"} or (
                     meta.artifact_kind == "measured_query" and meta.key_metrics.get("group_by")):
                 receipt = sanitize_receipt_for_egress(receipt)
             return bounded_receipt(receipt, total=total, offset=offset, limit=limit, options=options,
                                    row_char_offset=row_char_offset, field_offset=field_offset)
         except ValidationError as exc:
+            if model is PlanV41 and parsed is not None:
+                # Only public argument validation may quote field locations.
+                return plan_input_failure("invalid_plan_input")
             return schema_error(name, exc)
         except (ValueError, OSError, KeyError, ArithmeticError) as exc:
             if str(exc) == "privacy_rejected":
@@ -866,5 +979,12 @@ class ToolRegistry:
             if str(exc) in {"subagent_spawn_cap", "subagent_concurrency_cap", "review_round_cap", "subagent_scope_forbidden",
                             "parallel_subagents_disabled", "review_evidence_missing", "job_quota_exceeded", "stale_job_result", "cancelled_job_result", "stale_version_conflict"}:
                 return failure(name, str(exc), str(exc))
+            if model is PlanV41:
+                from ..decision_v4_1.network_loader import NetworkUnitError
+                if isinstance(exc, NetworkUnitError):
+                    self.last_plan_input_diagnostic = dict(turn=turn, position=position, unit_id=exc.unit_id,
+                                                          reason=str(exc))
+                    return plan_input_failure("invalid_network_unit")
+                return plan_input_failure("invalid_plan_input")
             message = str(exc) if isinstance(exc, ValueError) else "项目或成果读取失败"
             return failure(name, "tool_error", message, retryable=True)

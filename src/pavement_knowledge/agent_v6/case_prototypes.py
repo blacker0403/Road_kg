@@ -8,10 +8,10 @@ from typing import Literal
 
 import duckdb
 
+from ..agent_v5 import mounted_database
 from .domain_adapter import DomainResult
 from .guardrails import untrusted_source
 
-_DATABASE = Path(__file__).resolve().parents[3] / "databases/pavement_knowledge.duckdb"
 _QUANTILES = ("pre_pci_standard", "observed_pci_delta", "observed_pqi_delta")
 _LOCAL = ("route_display_name", "direction_code", "lane_code", "start_stake_m", "end_stake_m",
           "primary_source_record_id", "primary_source_locator", "source_record_ids_json", "summary_text")
@@ -91,6 +91,49 @@ def search_historical_cases(*, duckdb_path=None, treatment_id=None, pavement_typ
     return result
 
 
+def _reference_quality_filters(db, columns):
+    """Apply H1 to each available survey endpoint at its own inspection-year grain."""
+    pairs = [(f"{phase}_{metric}_inspection_id", f"{phase}_eval_year")
+             for phase in ("before", "after") for metric in ("pqi", "pci")]
+    pairs = [(key, year) for key, year in pairs if {key, year} <= columns]
+    if not pairs:
+        return []
+    import pyarrow as pa
+    from .unified_project import seed_quality_keys
+
+    blocked = sorted(seed_quality_keys())
+    keys = pa.table({
+        "inspection_id": pa.array([key for key, _ in blocked], type=pa.string()),
+        "evaluation_year": pa.array([year for _, year in blocked], type=pa.int32()),
+    })
+    inspection_columns = {r[0] for r in db.execute("""
+        SELECT column_name FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='inspections'
+    """).fetchall()}
+    if {"inspection_id", "paired_pqi_inspection_id", "evaluation_year"} <= inspection_columns:
+        db.register("_h1_seed", keys)
+        keys = db.sql("""
+            SELECT * FROM _h1_seed
+            UNION
+            SELECT i.inspection_id, i.evaluation_year FROM inspections i JOIN _h1_seed h
+              ON i.paired_pqi_inspection_id = h.inspection_id AND i.evaluation_year = h.evaluation_year
+            UNION
+            SELECT i.paired_pqi_inspection_id, i.evaluation_year FROM inspections i JOIN _h1_seed h
+              USING (inspection_id, evaluation_year) WHERE i.paired_pqi_inspection_id IS NOT NULL
+        """).to_arrow_table()
+    db.register("_h1_blocked", keys)
+
+    # Materialize once, before filtering by grade, level or scope. Even an ineligible
+    # child may contribute to a parent's precomputed aggregate.
+    ids = "m.case_id, m.parent_case_id" if "parent_case_id" in columns else "m.case_id"
+    hits = " UNION ALL ".join(
+        f"SELECT unnest([{ids}]) AS case_id FROM maintenance_cases m JOIN _h1_blocked h "
+        f"ON m.{key} = h.inspection_id AND m.{year} = h.evaluation_year" for key, year in pairs)
+    excluded = db.sql(f"SELECT DISTINCT case_id FROM ({hits}) WHERE case_id IS NOT NULL").to_arrow_table()
+    db.register("_h1_excluded_cases", excluded)
+    return ["NOT EXISTS (SELECT 1 FROM _h1_excluded_cases b WHERE b.case_id = maintenance_cases.case_id)"]
+
+
 def _cohort(*, duckdb_path, local, treatment_id, pavement_type, structure_category, pre_pci_min, pre_pci_max,
             case_level, as_of_year, exclude_route_id, exclude_spatial_block_id, include_lower_grade, top_k):
     """Exclude routes first, then blocks, so their reported counts never double count a case."""
@@ -108,7 +151,7 @@ def _cohort(*, duckdb_path, local, treatment_id, pavement_type, structure_catego
         params.extend([as_of_year, as_of_year])
     try:
         connection = (duckdb.connect(":memory:", config={"enable_external_access": False}) if local is not None
-                      else duckdb.connect(str(duckdb_path or _DATABASE), read_only=True))
+                      else duckdb.connect(str(duckdb_path or mounted_database()), read_only=True))
         with closing(connection) as db:
             if local is not None:
                 db.register("maintenance_cases", local)
@@ -120,10 +163,12 @@ def _cohort(*, duckdb_path, local, treatment_id, pavement_type, structure_catego
                                    "case_quality_grade IN ('C','D')" if include_lower_grade else "case_quality_grade = 'C'"])
                 if "re_maintenance_year" in columns:
                     conditions.append("(re_maintenance_year IS NULL OR re_maintenance_year > after_eval_year)")
-            elif not include_lower_grade:
-                conditions.append("case_quality_grade = 'B'")
-                if "eligible_for_formal_recommendation_retrieval" in columns:
-                    conditions.append("eligible_for_formal_recommendation_retrieval IS TRUE")
+            else:
+                conditions.extend(_reference_quality_filters(db, columns))
+                if not include_lower_grade:
+                    conditions.append("case_quality_grade = 'B'")
+                    if "eligible_for_formal_recommendation_retrieval" in columns:
+                        conditions.append("eligible_for_formal_recommendation_retrieval IS TRUE")
             excluded = {}
             for label, column, value in (("route", "route_id", exclude_route_id),
                                          ("block", "spatial_eval_block_id", exclude_spatial_block_id)):

@@ -32,6 +32,7 @@ const states = {
   interrupted_recoverable: "已中断", full_forecast: "全网预测", network_screening: "路网筛查",
   engineering_note: "工程备注", delivery_reviewer: "交付审校", evidence_auditor: "证据核查",
   normative_case_analyst: "规范与案例分析", UP: "上行", DOWN: "下行",
+  target_inversion: "按目标反算资金", gradient_remediation: "梯度治差", unified_milp: "多期连片优化",
   quality: "质量优先", performance: "性能优先", economy: "经济优先", service: "服务优先",
   net_benefit: "净效益优先", low_carbon: "低碳优先", multi_scenario_plan: "多情景方案",
   partial: "部分完成", complete: "完整", empty: "无结果",
@@ -81,11 +82,19 @@ export function selectedTurn(snapshot) {
 export function turnArtifacts(turn) {
   if (!turn) return [];
   const cited = new Set([...(turn.deliverables || []), ...(turn.validated_artifact_ids || [])]);
-  return turn.receipts.filter((receipt) => {
-    if (!receipt.artifact_id || receipt.ok === false) return false;
+  const artifacts = new Map();
+  for (const receipt of turn.receipts) {
+    const id = receipt.artifact_id;
+    if (!id || receipt.ok === false) continue;
     const source = receipt.artifact?.created_turn;
-    return source == null || source === turn.turn || (source < turn.turn && cited.has(receipt.artifact_id));
-  });
+    if (source != null && source !== turn.turn && !(source < turn.turn && cited.has(id))) continue;
+    const prior = artifacts.get(id);
+    // Keep the first display position, but prefer the producer to a page inspection.
+    if (!prior || (prior.tool_name === "inspect_artifact" && receipt.tool_name !== "inspect_artifact")) {
+      artifacts.set(id, receipt);
+    }
+  }
+  return [...artifacts.values()];
 }
 
 export function sourceLabel(turn, receipt) {
@@ -175,6 +184,30 @@ const trackNames = {
   annual_v3_3: "年度观测预警",
   appendix_c_modified_s_age: "路龄修正 S",
   mechanistic_multi_index_v3_3: "机理多指标",
+  regional_three_state_v3_4: "本地自适应三态分布",
+  regional_three_state_lite_v3_4: "本地轻量三态分布",
+  zero_shot_transfer_v3_4: "跨路网冷启动参考",
+  regional_markov: "本地马尔可夫链",
+  regional_stratified: "混龄分层修正 S / 马尔可夫",
+  appendix_c_exponential: "附录 C 负指数",
+  regional_persistence: "单年持平初筛",
+};
+const forecastLabels = {
+  L0_seed_frozen: "L0 冻结快照",
+  L1_cold_start: "L1 冷启动",
+  L2_two_year_local: "L2 本地双年",
+  L3_multi_year_adaptive: "L3 多年自适应",
+  frozen: "冻结特征",
+  tier_0_minimal: "特征 0 · 最小集",
+  tier_1_base: "特征 1 · 基础",
+  tier_2_engineering: "特征 2 · 工程",
+  tier_3_rich_knowledge: "特征 3 · 多源知识",
+  clustered_asymmetric_cqr: "分簇非对称 CQR 校准",
+  temporal_only_asymmetric_cqr: "跨年非对称 CQR 校准",
+  single_cycle_spatial_cqr: "单周期空间 CQR 校准",
+  HIGH_UNSEEN_ROUTE_MODE: "未见路网 · 高不确定性",
+  LOW_SUPPORT: "同类样本较少",
+  COVARIATE_SHIFT: "特征分布偏移",
 };
 const percent = (v) => numeric(v) ? `${fmt(v * 100)}%` : "待核";
 const range = (lo, hi) => `[${fmt(lo)}, ${fmt(hi)}]`;
@@ -385,6 +418,24 @@ function renderFieldCues(root, evidence) {
   root.append(box);
 }
 
+const conflictNames = {
+  direction_label_conflict: "方向标注冲突",
+  structure_thickness_conflict: "结构层厚度冲突",
+  maintenance_event_year_conflict: "养护事件年份冲突",
+  traffic_volume_extreme_outlier: "交通量极端异常",
+  indicator_out_of_range: "指标超出范围",
+  supplemental_field_conflict: "附表字段冲突",
+  supplemental_boundary_ambiguous: "附表边界待核对",
+};
+
+export function conflictLabels(summary) {
+  const counts = summary?.by_category || {};
+  return Object.keys(conflictNames)
+    .filter((key) => Number.isSafeInteger(counts[key]) && counts[key] > 0)
+    .sort((a, b) => counts[b] - counts[a])
+    .map((key) => `${conflictNames[key]} ${fmt(counts[key], 0)} 项`);
+}
+
 function renderInventory(root, snapshot, api) {
   const inventory = findArtifact(snapshot, "inventory");
   const measured = findArtifact(snapshot, "measured_query");
@@ -397,12 +448,23 @@ function renderInventory(root, snapshot, api) {
   if (m.record_count != null) {
     root.append(kpis([
       ["记录总数", fmt(m.record_count)], ["已观测", fmt(counts.observed)], ["实测零", fmt(counts.observed_zero)],
-      ["未检测", fmt(counts.missing_not_tested)], ["未提供", fmt(counts.not_provided)], ["冲突", fmt(counts.conflict)],
+      ["未检测", fmt(counts.missing_not_tested)], ["未提供", fmt(counts.not_provided)], ["实测记录冲突", fmt(counts.conflict)],
       ["质量隔离", fmt(counts.quality_blocked_excluded)], ["排除非沥青", fmt(counts.non_asphalt_excluded)],
       m.total_segments != null ? ["路段总数", fmt(m.total_segments)] : ["有效均值", fmt(m.mean)],
     ]));
   }
   const inventoryMetrics = metrics(inventory);
+  const conflicts = inventoryMetrics.data_conflicts_summary;
+  if (Number.isSafeInteger(conflicts?.total_count) && conflicts.total_count > 0) {
+    const box = el("section", null, "supplemental-summary");
+    const head = el("div", null, "supplemental-summary-head");
+    const scope = conflicts.scoped_to_route ? "所选路线" : "全项目";
+    head.append(el("strong", "数据冲突待核对分类"), badge(`${scope} ${fmt(conflicts.total_count, 0)} 项`, "warn"));
+    const chips = el("div", null, "supplemental-chips");
+    for (const text of conflictLabels(conflicts)) chips.append(el("span", text, "supplemental-chip"));
+    box.append(head, chips.children.length ? chips : el("span", "暂无分类明细"));
+    root.append(box);
+  }
   const st = m.supplemental_tables || inventoryMetrics.supplemental_tables;
   if (st && (st.active_table_count || st.appended_source_count || st.conflict_count || st.ambiguous_count)) {
     const box = el("section", null, "supplemental-summary");
@@ -850,8 +912,30 @@ function renderForecast(root, snapshot, api) {
   }
   root.append(metaRow);
   if (m.selected_model) {
-    root.append(el("h3", `P3.3 · ${trackNames[m.selected_model] || m.selected_model}`),
+    const universal = m.forecast_release_version === "v3_4";
+    root.append(el("h3", `${universal ? "P3.4" : "P3.3"} · ${trackNames[m.selected_model] || m.selected_model}`),
       el("p", m.selection_rationale, "muted"));
+    if (universal) {
+      const tags = el("div", null, "forecast-meta-row");
+      for (const value of [m.data_maturity_tier, m.feature_tier, m.calibration_mode, m.ood_warning_level]) {
+        if (!value) continue;
+        const tag = badge(Object.hasOwn(forecastLabels, value) ? forecastLabels[value] : value,
+          value === m.ood_warning_level ? "warn" : "");
+        tag.title = value;
+        tags.append(tag);
+      }
+      if (typeof m.cache_hit === "boolean" && m.data_maturity_tier !== "L0_seed_frozen") {
+        tags.append(badge(m.cache_hit ? "命中缓存" : "实时拟合"));
+      }
+      root.append(tags);
+      const gap = m.year1_coupling_gap;
+      if (numeric(gap?.mean_gap)) {
+        const parts = [`首年耦合差（自然衰减 − 年度观测）${metric} ${fmt(gap.mean_gap, 3)} 分`];
+        if (numeric(gap.mean_abs_gap)) parts.push(`平均绝对差 ${fmt(gap.mean_abs_gap, 3)} 分`);
+        if (numeric(gap.n)) parts.push(`${fmt(gap.n, 0)} 个同址单元`);
+        root.append(el("p", parts.join(" · "), "muted"));
+      }
+    }
     if (numeric(m.joint_any_exceed_prob)) {
       root.append(el("p", `Copula 联合超限概率均值 ${percent(m.joint_any_exceed_prob)} · ${fmt(m.joint_risk_segments)} 个有联合风险估计的路段`));
     }
@@ -969,12 +1053,200 @@ function annualPlan(root, m) {
   }
 }
 
+// One yearly column group for each actual plan year, including historical libraries.
+const templateKm = (value) => fmt(value, 3);
+const templateWan = (yuan, wan) => fmt(numeric(yuan) ? yuan / 10000 : wan, 4);
+const templateRate = (value) => numeric(value) ? `${fmt(value)}%` : "—";
+const templateBounds = (lo, hi) => numeric(lo) && numeric(hi) ? `${fmt(lo)} – ${fmt(hi)}` : "—";
+const workTotals = [
+  [(r) => templateKm(r.preventive_km), "预防里程 (km)"],
+  [(r) => templateWan(r.preventive_cost_yuan, r.preventive_wan_yuan), "预防费用 (万元)"],
+  [(r) => templateKm(r.rehab_km), "修复里程 (km)"],
+  [(r) => templateWan(r.rehab_cost_yuan, r.rehab_wan_yuan), "修复费用 (万元)"],
+];
+
+function templateTable(title, rows, columns, variant) {
+  const wrap = table(rows, columns, variant);
+  wrap.tabIndex = 0;
+  wrap.setAttribute("role", "region");
+  wrap.setAttribute("aria-label", title);
+  return wrap;
+}
+
+function templateOverview(view, m) {
+  const board = el("div");
+  const annual = "年度目标与资金控制看板";
+  const reporting = "行政上报口径汇总表";
+  const panel = view.yearly_panel || [];
+  const reported = panel[0]?.metric ?? view.metadata?.metric ?? view.metric ?? m.metric;
+  const metric = ["MQI", "PCI"].includes(reported) ? reported : "PQI";
+  const meanKey = `mean_${metric.toLowerCase()}`;
+  const admin = view.admin_summary || {};
+  const totals = [...(Array.isArray(admin) ? admin : admin.rows || [])];
+  if (admin.grand_total) totals.push({ ...admin.grand_total, management_unit: "全网合计" });
+  const attainment = (r) => {
+    const value = r.kpi_status ?? (r.target_met == null ? "undetermined" : r.target_met ? "pass" : "fail");
+    return badge(kpiStatus(value), value === "pass" ? "" : "warn");
+  };
+  board.append(el("h3", annual), templateTable(annual, panel, [
+    ["year", "年份"], ["rate_label", "优良 / 优等路率口径"],
+    [(r) => templateRate(r.rate_pct), "实际路率"], [(r) => templateRate(r.target_rate_pct), "目标路率"],
+    [attainment, "达标状态"], [(r) => templateBounds(r.rate_lo_pct, r.rate_hi_pct), "路率上下界 (%)"],
+    [(r) => templateRate(r.coverage_pct), "评定覆盖率"],
+    [(r) => fmt(r[meanKey]), `平均 ${metric}`], [(r) => fmt(r[`target_${meanKey}`]), `目标 ${metric}`],
+    [(r) => templateBounds(r.mean_lo, r.mean_hi), `${metric} 上下界`],
+    [(r) => numeric(r.trigger_pci) ? `PCI ≤ ${fmt(r.trigger_pci)}` : status(r.threshold_summary), "治理阈值"],
+    [(r) => templateWan(r.cap_yuan), "年度上限 (万元)"],
+    [(r) => templateWan(r.spend_yuan, r.spend_wan_yuan), "计划支出 (万元)"],
+    [(r) => r.additional_budget_needed_yuan == null ? "未反演"
+      : r.additional_budget_needed_yuan === "infeasible" ? "不可达"
+      : templateWan(r.additional_budget_needed_yuan), "资金缺口 (万元)"],
+    [(r) => fmt(r.shortfall_pp, 3), "路率缺口 (百分点)"],
+    [(r) => templateKm(r.shortfall_km), "里程缺口 (km)"], ...workTotals,
+  ], "decision-annual"));
+  if (m.extrapolated_after_year != null) {
+    board.append(notice(`${m.extrapolated_after_year} 年后的路况按已有预测趋势外推，需结合后续检测复核。`));
+  }
+  board.append(el("h3", reporting), totals.length ? templateTable(reporting, totals, [
+    ["management_unit", "管养单位"], ["admin_class", "行政类别"], ["highway_grade", "公路技术等级"],
+    [(r) => templateKm(r.total_km), "管养里程 (km)"], [(r) => templateKm(r.treated_km), "养护里程 (km)"],
+    [(r) => templateWan(r.spend_yuan, r.spend_wan_yuan), "养护资金 (万元)"],
+    [(r) => templateRate(r.coverage_pct), "养护占比"], ...workTotals,
+  ], admin.grand_total ? "decision-admin with-total" : "decision-admin") : notice("本方案暂无可汇总的路段。"));
+  return board;
+}
+
+const verificationLabels = {
+  rut_depth_mm: "车辙深度", original_asphalt_thickness_mm: "原沥青层厚度",
+  distress_within_recycling_depth: "病害是否位于再生深度内", recycling_depth_mm: "再生深度",
+  base_intact: "基层完好性", structural_strength_adequate: "结构强度", dual_point_coring_completed: "双点取芯",
+  pssi: "路面结构强度指数", untreated_heavy_deformation: "重度变形处治情况",
+  untreated_severe_crack_or_pothole: "重度裂缝或坑槽处治情况",
+};
+
+function templateVerification(row) {
+  const gaps = Array.isArray(row.l2_missing) ? row.l2_missing : [row.l2_missing].filter(Boolean);
+  if (!gaps.length) return row.l2_verified === true ? "已核验" : "待核验";
+  const labels = gaps.map((key) => Object.hasOwn(verificationLabels, key) ? verificationLabels[key] : status(key));
+  return `待核验，需补充${list(labels)}`;
+}
+
+function templateSchedule(title, rows, years) {
+  const columns = [
+    [(r) => r.route_id ?? r.route, "路线"], [(r) => [r.start_stake, r.end_stake].filter(Boolean).join("–"), "起讫桩号"],
+    [(r) => status(r.direction), "方向"], ["lane", "车道"], ["highway_grade", "公路技术等级"],
+    [(r) => fmt(r.length_m), "长度 (m)"], ["scheduled_year", "实施年份"],
+    [(r) => r.safety_recheck == null ? "待核" : r.safety_recheck ? "需复核" : "未标记", "安全复核"],
+    [templateVerification, "项目级核验与待补项"],
+  ];
+  for (const [i, year] of years.entries()) {
+    const record = (r) => r.yearly?.[i]?.year === year ? r.yearly[i] : r.yearly?.find((y) => y.year === year);
+    columns.push(
+      [(r) => fmt(record(r)?.initial_pci), `${year}年 初始 PCI`],
+      [(r) => record(r)?.demand_class, `${year}年 养护需求`],
+      [(r) => record(r)?.action_name, `${year}年 养护措施`],
+      [(r) => fmt(record(r)?.treated_length_m), `${year}年 里程 (m)`],
+      [(r) => templateWan(record(r)?.spend_yuan), `${year}年 费用 (万元)`],
+      [(r) => fmt(record(r)?.post_pci), `${year}年 养后 PCI`],
+    );
+  }
+  columns.push([(r) => fmt(r.yearly?.at(-1)?.post_pqi ?? r.end_pqi), "期末 PQI"],
+    [(r) => fmt(r.yearly?.at(-1)?.post_mqi ?? r.end_mqi), "期末 MQI"], ["end_pqi_grade", "期末等级"]);
+  return templateTable(title, rows, columns, "decision-schedule");
+}
+
+function renderTemplate(root, art, api) {
+  const m = metrics(art);
+  const title = "养护项目库逐年滚动明细";
+  const section = el("section", null, "decision-template");
+  const overview = el("div");
+  const grid = el("div");
+  const controls = el("div", null, "page-controls");
+  const toggle = el("input");
+  toggle.type = "checkbox";
+  const filter = el("label", null, "decision-treated");
+  filter.append(toggle, el("span", "仅看安排养护路段"));
+  const year = el("select");
+  year.setAttribute("aria-label", "按实施年份筛选");
+  const route = el("input");
+  route.type = "search";
+  route.placeholder = "路线编号";
+  route.setAttribute("aria-label", "按路线编号筛选");
+  const label = el("span", null, "page-label");
+  label.setAttribute("role", "status");
+  const size = 15;
+  let offset = 0, revision = 0;
+  let years;
+  const prev = button("上一页", () => load(offset - size));
+  const next = button("下一页", () => load(offset + size));
+  for (const input of [toggle, year, route]) input.addEventListener("change", () => load(0));
+  controls.append(filter, year, route, prev, next, label);
+  section.append(overview, el("h3", title), controls, grid);
+  root.append(section);
+
+  function show(view, start) {
+    if (!years) {
+      years = view.yearly_panel?.length ? view.yearly_panel.map((r) => r.year) : view.years;
+      year.append(new Option("全部实施年份", ""));
+      for (const y of years) year.append(new Option(`${y} 年`, String(y)));
+      overview.replaceChildren(templateOverview(view, m));
+    }
+    offset = start;
+    const rows = view.unit_schedule;
+    const total = view.total ?? rows.length;
+    prev.disabled = start <= 0;
+    next.disabled = start + size >= total;
+    label.textContent = total ? `${start + 1}–${start + rows.length} / 共 ${fmt(total)} 段` : "共 0 段";
+    grid.replaceChildren(rows.length ? templateSchedule(title, rows, years) : notice("没有符合筛选条件的路段。"));
+  }
+
+  function localPage(params) {
+    const units = m.unit_schedule || art.l2_preview || [];
+    const rows = units.filter((row) => (!params.treated_only || row.scheduled_year != null) &&
+      (!params.year || row.scheduled_year === params.year) &&
+      (!params.route || (row.route_id ?? row.route) === params.route));
+    show({ ...m, total: rows.length, unit_schedule: rows.slice(params.offset, params.offset + size) }, params.offset);
+    if (art.l2_rows > units.length) label.textContent += " · 仅显示本地预览";
+  }
+
+  async function load(start) {
+    const request = ++revision;
+    const params = { offset: Math.max(0, start), limit: size, treated_only: Boolean(toggle.checked) };
+    if (year.value) params.year = Number(year.value);
+    if (route.value.trim()) params.route = route.value.trim();
+    prev.disabled = next.disabled = true;
+    label.textContent = "正在读取方案…";
+    grid.setAttribute("aria-busy", "true");
+    try {
+      if (api.templateView) {
+        const view = await api.templateView(art.artifact_id, params);
+        if (request === revision) show(view, params.offset);
+      } else {
+        localPage(params);
+      }
+    } catch (error) {
+      if (request !== revision) return;
+      if (m.yearly_panel?.length && params.offset === 0) {
+        localPage(params);
+      } else {
+        label.textContent = "方案读取失败";
+        grid.replaceChildren();
+      }
+      grid.append(notice(error.message), button("重新读取", () => load(params.offset)));
+    } finally {
+      if (request === revision) grid.removeAttribute("aria-busy");
+    }
+  }
+  load(0);
+}
+
 function libraryActions(root, snapshot, art, api) {
   const { project_id: pid, session_id: sid } = snapshot.session || {};
-  if (!pid || !sid) return;
+  if (!sid) return;
   const m = metrics(art);
+  const exportOnly = !pid || m.decision_version === "v4_1";
   const box = el("section", null, "action-card library-actions");
-  box.append(el("h3", "人工确认落库与导出"));
+  box.append(el("h3", exportOnly ? "导出完整规划" : "人工确认落库与导出"));
   root.append(box);
   const link = (title, href) => {
     const a = el("a", title, "action-button secondary compact");
@@ -982,6 +1254,14 @@ function libraryActions(root, snapshot, art, api) {
     a.download = "";
     return a;
   };
+  const bar = el("div", null, "library-bar");
+  const base = `/api/v6/sessions/${encodeURIComponent(sid)}/artifacts/${encodeURIComponent(art.artifact_id)}`;
+  const exports = [link("导出预览 CSV", `${base}/export.csv`), link("导出决策模板 (.xlsx)", `${base}/export.xlsx`)];
+  if (exportOnly) {
+    bar.append(...exports);
+    box.append(bar);
+    return;
+  }
   const savedLink = (title, id) => link(title,
     `/api/v6/projects/${encodeURIComponent(pid)}/libraries/${encodeURIComponent(id)}/export.csv`);
   const list = el("div");
@@ -1007,7 +1287,6 @@ function libraryActions(root, snapshot, art, api) {
     }
   }
   history.addEventListener("toggle", () => history.open && refresh());
-  const bar = el("div", null, "library-bar");
   const message = el("div", null, "library-message");
   message.setAttribute("role", "status");
   const save = button("保存为项目库版本", async () => {
@@ -1030,8 +1309,7 @@ function libraryActions(root, snapshot, art, api) {
     m.selected_available === false || m.is_counterfactual || m.execution_mode === "counterfactual" ||
     !m.data_version || !m.parameter_version);
   if (save.disabled) message.append(el("p", snapshot.read_only ? "历史版本仅供查阅。" : "仅可保存含拟安排施工段的 L2 项目预览。"));
-  bar.append(save, link("导出预览 CSV",
-    `/api/v6/sessions/${encodeURIComponent(sid)}/artifacts/${encodeURIComponent(art.artifact_id)}/export.csv`));
+  bar.append(save, ...exports);
   box.append(bar, message, history);
 }
 
@@ -1065,7 +1343,13 @@ function renderPlan(root, snapshot, api) {
         el("p", `${m.solver_status} · gap ${percent(m.mip_gap)} · JTG 5110 全网 KPI ${kpiStatus(m.jtg5110_kpi_status)}`),
         el("p", `五年风险参照预算 ${money(m.risk_reference_budget_yuan)} · ${m.robust_policy} · EVPI ${money(m.evpi_yuan)}`, "muted"));
     }
-    if (scenarios.length) {
+    if (m.decision_version === "v4_1") {
+      root.append(kpis([
+        ["决策方式", status(m.policy_mode)], ["执行年限", `${m.horizon_years} 年`],
+        ["有效预算", m.effective_budget_yuan == null ? "未设总额" : money(m.effective_budget_yuan)],
+        ["计划支出", money(m.spend_yuan)], ["安排区段", fmt(m.scheduled_sections)], ["拟养护单元", fmt(m.scheduled_units)],
+      ]));
+    } else if (scenarios.length) {
       renderScenarioCards(root, scenarios);
     } else {
       root.append(kpis([
@@ -1074,13 +1358,22 @@ function renderPlan(root, snapshot, api) {
         ["执行年限", m.horizon_years == null ? "待核" : `${m.horizon_years} 年`], ["权重方案", m.weight_regime ?? "待核"],
       ]));
     }
-    root.append(el("p", [m.model, m.strategy, m.price_basis].filter(Boolean).join(" · "), "muted"));
-    for (const issue of art.issues || []) root.append(notice(issue.message));
-    if (art.artifact_kind === "plan") {
-      annualPlan(root, m);
-      libraryActions(root, snapshot, art, api);
+    if (m.decision_version !== "v4_1") {
+      root.append(el("p", [m.model, status(m.strategy), m.price_basis].filter(Boolean).join(" · "), "muted"));
     }
-    paged(root, art, api, (host, page) => {
+    for (const issue of art.issues || []) root.append(notice(issue.message));
+    let source = root;
+    if (art.artifact_kind === "plan") {
+      libraryActions(root, snapshot, art, api);
+      if (api.templateView || m.yearly_panel?.length) renderTemplate(root, art, api);
+      if (m.decision_version === "v4_1") continue;
+      if (api.templateView) {
+        source = details("原方案年度汇总与施工段复核");
+        root.append(source);
+      }
+      annualPlan(source, m);
+    }
+    paged(source, art, api, (host, page) => {
       host.append(el("h3", "连续施工段与 L2 核验缺口"));
       const columns = [
         [(r) => r.route_id ?? r.route, "路线"],
@@ -1358,7 +1651,7 @@ export function renderPanel(root, panelId, snapshot, api) {
   if (!turn) return;
   const matching = turnArtifacts(turn).filter((r) => r.panel_id === panelId);
   if (turn.delivery_status === "incomplete") {
-    root.append(notice(`本轮未完成交付。${turn.failure_reason || "请在审校轨迹中查看原因。"}`));
+    root.append(notice(turn.answer?.split("\n", 1)[0] || turn.failure_reason || "还有部分内容未核实，请查看对话中的说明。"));
   }
   for (const receipt of matching) {
     const label = sourceLabel(turn, receipt);

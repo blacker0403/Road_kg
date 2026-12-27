@@ -54,8 +54,9 @@ def available_name(manager, name, *, exclude=None):
     if not name or len(name) > 96 or any(category(c) in ("Cc", "Cf", "Cs") for c in name):
         raise ValueError("请填写 1 至 96 个可见字符作为项目名称。")
     key = normalize("NFKC", name).lower()
+    projects = manager.project_identities() if hasattr(manager, "project_identities") else imported(manager)
     if key in ("默认路网", "空项目", ROAD, EMPTY, "_staging") or any(
-            normalize("NFKC", p.display_name).lower() == key for p in imported(manager)
+            normalize("NFKC", p.display_name).lower() == key for p in projects
             if not p.deleted_at and p.project_id != exclude):
         raise ProjectConflict("项目名称已使用或已保留，请换一个名称。")
     return name

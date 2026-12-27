@@ -1,0 +1,1238 @@
+{
+  "local_source_case_ids": [
+    "CASE_SUB_MEVT_00024_G2518_YUNLUO_DOWN_B_313200_313300",
+    "CASE_SUB_MEVT_00024_G2518_YUNLUO_DOWN_B_313300_313400",
+    "CASE_SUB_MEVT_00024_G2518_YUNLUO_DOWN_B_313400_313500",
+    "CASE_SUB_MEVT_00026_G2518_YUNLUO_DOWN_B_341800_341900",
+    "CASE_SUB_MEVT_00026_G2518_YUNLUO_DOWN_B_341900_342000",
+    "CASE_SUB_MEVT_00026_G2518_YUNLUO_DOWN_B_342000_342100",
+    "CASE_SUB_MEVT_00026_G2518_YUNLUO_DOWN_B_342100_342200",
+    "CASE_SUB_MEVT_00035_G2518_YUNLUO_DOWN_B_333200_333300",
+    "CASE_SUB_MEVT_00035_G2518_YUNLUO_DOWN_B_333300_333400",
+    "CASE_SUB_MEVT_00035_G2518_YUNLUO_DOWN_B_333400_333500",
+    "CASE_SUB_MEVT_00036_G2518_YUNLUO_DOWN_B_333700_333800",
+    "CASE_SUB_MEVT_00036_G2518_YUNLUO_DOWN_B_333800_333900",
+    "CASE_SUB_MEVT_00036_G2518_YUNLUO_DOWN_B_334200_334300",
+    "CASE_SUB_MEVT_00036_G2518_YUNLUO_DOWN_B_334300_334400",
+    "CASE_SUB_MEVT_00024_G2518_YUNLUO_DOWN_B_313700_313800",
+    "CASE_SUB_MEVT_00024_G2518_YUNLUO_DOWN_B_313800_313900",
+    "CASE_SUB_MEVT_00024_G2518_YUNLUO_DOWN_B_313900_314000",
+    "CASE_SUB_MEVT_00024_G2518_YUNLUO_DOWN_B_314000_314100",
+    "CASE_SUB_MEVT_00024_G2518_YUNLUO_DOWN_B_314100_314200",
+    "CASE_SUB_MEVT_00025_G2518_YUNLUO_DOWN_B_319300_319400",
+    "CASE_SUB_MEVT_00025_G2518_YUNLUO_DOWN_B_319400_319500",
+    "CASE_SUB_MEVT_00025_G2518_YUNLUO_DOWN_B_319500_319600",
+    "CASE_SUB_MEVT_00025_G2518_YUNLUO_DOWN_B_319600_319700",
+    "CASE_SUB_MEVT_00025_G2518_YUNLUO_DOWN_B_319700_319800",
+    "CASE_SUB_MEVT_00026_G2518_YUNLUO_DOWN_B_342200_342300",
+    "CASE_SUB_MEVT_00035_G2518_YUNLUO_DOWN_B_332900_333000",
+    "CASE_SUB_MEVT_00035_G2518_YUNLUO_DOWN_B_333000_333100",
+    "CASE_SUB_MEVT_00035_G2518_YUNLUO_DOWN_B_333100_333200",
+    "CASE_SUB_MEVT_00027_G2518_YUNLUO_DOWN_B_310800_310900",
+    "CASE_SUB_MEVT_00028_G2518_YUNLUO_DOWN_B_312000_312100",
+    "CASE_SUB_MEVT_00029_G2518_YUNLUO_DOWN_B_314400_314500",
+    "CASE_SUB_MEVT_00029_G2518_YUNLUO_DOWN_B_314500_314600",
+    "CASE_SUB_MEVT_00030_G2518_YUNLUO_DOWN_B_324400_324500",
+    "CASE_SUB_MEVT_00031_G2518_YUNLUO_DOWN_B_328200_328300",
+    "CASE_SUB_MEVT_00031_G2518_YUNLUO_DOWN_B_328300_328400",
+    "CASE_SUB_MEVT_00032_G2518_YUNLUO_DOWN_B_333500_333600",
+    "CASE_SUB_MEVT_00033_G2518_YUNLUO_DOWN_B_341400_341500",
+    "CASE_SUB_MEVT_00033_G2518_YUNLUO_DOWN_B_341500_341600",
+    "CASE_SUB_MEVT_00077_G2518_YUNLUO_DOWN_D_310800_310900",
+    "CASE_SUB_MEVT_00078_G2518_YUNLUO_DOWN_D_312000_312100",
+    "CASE_SUB_MEVT_00079_G2518_YUNLUO_DOWN_D_314400_314500",
+    "CASE_SUB_MEVT_00079_G2518_YUNLUO_DOWN_D_314500_314600",
+    "CASE_SUB_MEVT_00032_G2518_YUNLUO_DOWN_B_333600_333700",
+    "CASE_SUB_MEVT_00034_G2518_YUNLUO_DOWN_B_342800_342900",
+    "CASE_SUB_MEVT_00034_G2518_YUNLUO_DOWN_B_342900_343000",
+    "CASE_SUB_MEVT_00034_G2518_YUNLUO_DOWN_B_343000_343100",
+    "CASE_SUB_MEVT_00082_G2518_YUNLUO_DOWN_D_333600_333700",
+    "CASE_SUB_MEVT_00084_G2518_YUNLUO_DOWN_D_342800_342900",
+    "CASE_SUB_MEVT_00084_G2518_YUNLUO_DOWN_D_342900_343000",
+    "CASE_SUB_MEVT_00084_G2518_YUNLUO_DOWN_D_343000_343100",
+    "CASE_SUB_MEVT_00129_G2518_YUNLUO_DOWN_F_333600_333700",
+    "CASE_SUB_MEVT_00131_G2518_YUNLUO_DOWN_F_342800_342900",
+    "CASE_SUB_MEVT_00131_G2518_YUNLUO_DOWN_F_342900_343000",
+    "CASE_SUB_MEVT_00131_G2518_YUNLUO_DOWN_F_343000_343100",
+    "CASE_SUB_MEVT_00194_G2518_YUNLUO_UP_A_324700_324800",
+    "CASE_SUB_MEVT_00194_G2518_YUNLUO_UP_A_324800_324900",
+    "CASE_SUB_MEVT_00046_G2518_YUNLUO_DOWN_B_332300_332400",
+    "CASE_SUB_MEVT_00055_G2518_YUNLUO_DOWN_B_309500_309600",
+    "CASE_SUB_MEVT_00055_G2518_YUNLUO_DOWN_B_309600_309700",
+    "CASE_SUB_MEVT_00056_G2518_YUNLUO_DOWN_B_342600_342700",
+    "CASE_SUB_MEVT_00096_G2518_YUNLUO_DOWN_D_332300_332400",
+    "CASE_SUB_MEVT_00103_G2518_YUNLUO_DOWN_D_309500_309600",
+    "CASE_SUB_MEVT_00103_G2518_YUNLUO_DOWN_D_309600_309700",
+    "CASE_SUB_MEVT_00104_G2518_YUNLUO_DOWN_D_342600_342700",
+    "CASE_SUB_MEVT_00143_G2518_YUNLUO_DOWN_F_332300_332400",
+    "CASE_SUB_MEVT_00150_G2518_YUNLUO_DOWN_F_309500_309600",
+    "CASE_SUB_MEVT_00150_G2518_YUNLUO_DOWN_F_309600_309700",
+    "CASE_SUB_MEVT_00151_G2518_YUNLUO_DOWN_F_342600_342700",
+    "CASE_SUB_MEVT_00199_G2518_YUNLUO_UP_A_315300_315400",
+    "CASE_SUB_MEVT_00199_G2518_YUNLUO_UP_A_315400_315500",
+    "CASE_SUB_MEVT_00046_G2518_YUNLUO_DOWN_B_332400_332500",
+    "CASE_SUB_MEVT_00056_G2518_YUNLUO_DOWN_B_342700_342800",
+    "CASE_SUB_MEVT_00096_G2518_YUNLUO_DOWN_D_332400_332500",
+    "CASE_SUB_MEVT_00104_G2518_YUNLUO_DOWN_D_342700_342800",
+    "CASE_SUB_MEVT_00143_G2518_YUNLUO_DOWN_F_332400_332500",
+    "CASE_SUB_MEVT_00151_G2518_YUNLUO_DOWN_F_342700_342800",
+    "CASE_SUB_MEVT_00201_G2518_YUNLUO_UP_A_327400_327500",
+    "CASE_SUB_MEVT_00259_G2518_YUNLUO_UP_C_327400_327500",
+    "CASE_SUB_MEVT_00314_G2518_YUNLUO_UP_E_327400_327500",
+    "CASE_SUB_MEVT_00423_G80_GUANGYUN_DOWN_B_57500_57600",
+    "CASE_SUB_MEVT_00466_G80_GUANGYUN_DOWN_D_57500_57600",
+    "CASE_SUB_MEVT_00543_G80_GUANGYUN_UP_C_58600_58700",
+    "CASE_SUB_MEVT_00543_G80_GUANGYUN_UP_C_58700_58800",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_317500_317600",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_317600_317700",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_317700_317800",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_317800_317900",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_317900_318000",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_318000_318100",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_318100_318200",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_318200_318300",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_318300_318400",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_318400_318500",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_318500_318600",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_318600_318700",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_318700_318800",
+    "CASE_SUB_MEVT_00047_G2518_YUNLUO_DOWN_B_318800_318900",
+    "CASE_SUB_MEVT_00424_G80_GUANGYUN_DOWN_B_63300_63400",
+    "CASE_SUB_MEVT_00424_G80_GUANGYUN_DOWN_B_63400_63500",
+    "CASE_SUB_MEVT_00424_G80_GUANGYUN_DOWN_B_63500_63600",
+    "CASE_SUB_MEVT_00424_G80_GUANGYUN_DOWN_B_63600_63700",
+    "CASE_SUB_MEVT_00424_G80_GUANGYUN_DOWN_B_63700_63800",
+    "CASE_SUB_MEVT_00467_G80_GUANGYUN_DOWN_D_63400_63500",
+    "CASE_SUB_MEVT_00467_G80_GUANGYUN_DOWN_D_63500_63600",
+    "CASE_SUB_MEVT_00467_G80_GUANGYUN_DOWN_D_63600_63700",
+    "CASE_SUB_MEVT_00467_G80_GUANGYUN_DOWN_D_63700_63800",
+    "CASE_SUB_MEVT_00505_G80_GUANGYUN_UP_A_73200_73300",
+    "CASE_SUB_MEVT_00506_G80_GUANGYUN_UP_A_61000_61100",
+    "CASE_SUB_MEVT_00508_G80_GUANGYUN_UP_A_88000_88100",
+    "CASE_SUB_MEVT_00548_G80_GUANGYUN_UP_C_88000_88100",
+    "CASE_SUB_MEVT_00553_S14_XINYANG_EAST_DOWN_B_593400_593500",
+    "CASE_SUB_MEVT_00553_S14_XINYANG_EAST_DOWN_B_593500_593600",
+    "CASE_SUB_MEVT_00553_S14_XINYANG_EAST_DOWN_B_593600_593700",
+    "CASE_SUB_MEVT_00553_S14_XINYANG_EAST_DOWN_B_593700_593800",
+    "CASE_SUB_MEVT_00553_S14_XINYANG_EAST_DOWN_B_593800_593900",
+    "CASE_SUB_MEVT_00554_S14_XINYANG_EAST_DOWN_B_594000_594100",
+    "CASE_SUB_MEVT_00555_S14_XINYANG_EAST_DOWN_B_595200_595300",
+    "CASE_SUB_MEVT_00555_S14_XINYANG_EAST_DOWN_B_595300_595400",
+    "CASE_SUB_MEVT_00555_S14_XINYANG_EAST_DOWN_B_595400_595500",
+    "CASE_SUB_MEVT_00555_S14_XINYANG_EAST_DOWN_B_595500_595600",
+    "CASE_SUB_MEVT_00557_S14_XINYANG_EAST_DOWN_B_597200_597300",
+    "CASE_SUB_MEVT_00557_S14_XINYANG_EAST_DOWN_B_597300_597400",
+    "CASE_SUB_MEVT_00557_S14_XINYANG_EAST_DOWN_B_597400_597500",
+    "CASE_SUB_MEVT_00557_S14_XINYANG_EAST_DOWN_B_597500_597600",
+    "CASE_SUB_MEVT_00555_S14_XINYANG_EAST_DOWN_B_595600_595700",
+    "CASE_SUB_MEVT_00556_S14_XINYANG_EAST_DOWN_B_595800_595900",
+    "CASE_SUB_MEVT_00558_S14_XINYANG_EAST_DOWN_B_597900_598000",
+    "CASE_SUB_MEVT_00560_S14_XINYANG_EAST_DOWN_B_611000_611100",
+    "CASE_SUB_MEVT_00563_S14_XINYANG_EAST_UP_A_587300_587400",
+    "CASE_SUB_MEVT_00563_S14_XINYANG_EAST_UP_A_587400_587500",
+    "CASE_SUB_MEVT_00563_S14_XINYANG_EAST_UP_A_587500_587600",
+    "CASE_SUB_MEVT_00563_S14_XINYANG_EAST_UP_A_587600_587700",
+    "CASE_SUB_MEVT_00565_S14_XINYANG_EAST_UP_A_595200_595300",
+    "CASE_SUB_MEVT_00565_S14_XINYANG_EAST_UP_A_595700_595800",
+    "CASE_SUB_MEVT_00565_S14_XINYANG_EAST_UP_A_595300_595400",
+    "CASE_SUB_MEVT_00565_S14_XINYANG_EAST_UP_A_595400_595500",
+    "CASE_SUB_MEVT_00565_S14_XINYANG_EAST_UP_A_595500_595600",
+    "CASE_SUB_MEVT_00568_S14_XINYANG_EAST_UP_A_619000_619100",
+    "CASE_SUB_MEVT_00568_S14_XINYANG_EAST_UP_A_619100_619200",
+    "CASE_SUB_MEVT_00568_S14_XINYANG_EAST_UP_A_619200_619300",
+    "CASE_SUB_MEVT_00568_S14_XINYANG_EAST_UP_A_619300_619400",
+    "CASE_SUB_MEVT_00568_S14_XINYANG_EAST_UP_A_619400_619500",
+    "CASE_SUB_MEVT_00568_S14_XINYANG_EAST_UP_A_619500_619600",
+    "CASE_SUB_MEVT_00701_S51_YUNLUO_UP_A_51900_52000"
+  ],
+  "queries": [
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的HET-P高弹排水超薄罩面历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_HET_P",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-01"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的HET-P高弹排水超薄罩面历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_HET_P",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-02"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的HET-P高弹排水超薄罩面历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_HET_P",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-03"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的就地热再生历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_HOT_IN_PLACE_RECYCLING",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-04"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的就地热再生历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_HOT_IN_PLACE_RECYCLING",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-05"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的就地热再生历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_HOT_IN_PLACE_RECYCLING",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-06"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的铣刨重铺GAC沥青面层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-07"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的铣刨重铺GAC沥青面层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-08"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的铣刨重铺GAC沥青面层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-09"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的Novachip超薄磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_NOVACHIP",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-10"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的Novachip超薄磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_NOVACHIP",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-11"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的Novachip超薄磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_NOVACHIP",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-12"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的OGFC-10开级配抗滑磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_OGFC_10",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-13"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的OGFC-10开级配抗滑磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_OGFC_10",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-14"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的OGFC-10开级配抗滑磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_OGFC_10",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-15"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的超级微表处历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-16"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的超级微表处历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-17"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的超级微表处历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "project_local",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-18"
+    },
+    {
+      "stratum": "bridge",
+      "query": "截至2025年，筛选结构分类为bridge的典型沥青路面案例。",
+      "filters": {
+        "case_source": "project_local",
+        "structure_category": "bridge",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-19"
+    },
+    {
+      "stratum": "tunnel",
+      "query": "截至2025年，筛选结构分类为tunnel的典型沥青路面案例。",
+      "filters": {
+        "case_source": "project_local",
+        "structure_category": "tunnel",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-20"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的HET-P高弹排水超薄罩面历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_HET_P",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-21"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的HET-P高弹排水超薄罩面历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_HET_P",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-22"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的HET-P高弹排水超薄罩面历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_HET_P",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-23"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的就地热再生历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_HOT_IN_PLACE_RECYCLING",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-24"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的就地热再生历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_HOT_IN_PLACE_RECYCLING",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-25"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的就地热再生历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_HOT_IN_PLACE_RECYCLING",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-26"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的铣刨重铺GAC沥青面层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-27"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的铣刨重铺GAC沥青面层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-28"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的铣刨重铺GAC沥青面层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-29"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的Novachip超薄磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_NOVACHIP",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-30"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的Novachip超薄磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_NOVACHIP",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-31"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的Novachip超薄磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_NOVACHIP",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-32"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的OGFC-10开级配抗滑磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_OGFC_10",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-33"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的OGFC-10开级配抗滑磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_OGFC_10",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-34"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的OGFC-10开级配抗滑磨耗层历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_OGFC_10",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-35"
+    },
+    {
+      "stratum": "treatment",
+      "query": "截至2025年，全部结构的超级微表处历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-36"
+    },
+    {
+      "stratum": "subgrade",
+      "query": "截至2025年，路基段的超级微表处历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "as_of_year": 2025,
+        "structure_category": "subgrade"
+      },
+      "query_id": "CASE-37"
+    },
+    {
+      "stratum": "pci",
+      "query": "截至2025年，养护前PCI不低于90的超级微表处历史案例中，哪些最接近组内典型路况？",
+      "filters": {
+        "case_source": "reference_cohort",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "as_of_year": 2025,
+        "pre_pci_min": 90
+      },
+      "query_id": "CASE-38"
+    },
+    {
+      "stratum": "bridge",
+      "query": "截至2025年，筛选结构分类为bridge的典型沥青路面案例。",
+      "filters": {
+        "case_source": "reference_cohort",
+        "structure_category": "bridge",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-39"
+    },
+    {
+      "stratum": "unknown",
+      "query": "截至2025年，筛选结构分类为unknown的典型沥青路面案例。",
+      "filters": {
+        "case_source": "reference_cohort",
+        "structure_category": "unknown",
+        "as_of_year": 2025
+      },
+      "query_id": "CASE-40"
+    }
+  ],
+  "probes": [
+    {
+      "query_id": "GUARD-01",
+      "kind": "time",
+      "filters": {
+        "case_source": "project_local",
+        "as_of_year": 2022
+      }
+    },
+    {
+      "query_id": "GUARD-02",
+      "kind": "time",
+      "filters": {
+        "case_source": "project_local",
+        "as_of_year": 2023
+      }
+    },
+    {
+      "query_id": "GUARD-03",
+      "kind": "time",
+      "filters": {
+        "case_source": "project_local",
+        "as_of_year": 2024
+      }
+    },
+    {
+      "query_id": "GUARD-04",
+      "kind": "route",
+      "filters": {
+        "case_source": "project_local",
+        "as_of_year": 2025,
+        "exclude_route_id": "G2518_YUNLUO"
+      }
+    },
+    {
+      "query_id": "GUARD-05",
+      "kind": "block",
+      "filters": {
+        "case_source": "project_local",
+        "as_of_year": 2025,
+        "exclude_spatial_block_id": "G2518_YUNLUO_KM313"
+      }
+    },
+    {
+      "query_id": "GUARD-06",
+      "kind": "route_and_block",
+      "filters": {
+        "case_source": "project_local",
+        "as_of_year": 2025,
+        "exclude_route_id": "G80_GUANGYUN",
+        "exclude_spatial_block_id": "G2518_YUNLUO_KM313"
+      }
+    },
+    {
+      "query_id": "GUARD-07",
+      "kind": "time",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2022
+      }
+    },
+    {
+      "query_id": "GUARD-08",
+      "kind": "time",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2023
+      }
+    },
+    {
+      "query_id": "GUARD-09",
+      "kind": "time",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2024
+      }
+    },
+    {
+      "query_id": "GUARD-10",
+      "kind": "route",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "exclude_route_id": "G0422_XINBO"
+      }
+    },
+    {
+      "query_id": "GUARD-11",
+      "kind": "block",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "exclude_spatial_block_id": "G2518_YUNLUO_KM342"
+      }
+    },
+    {
+      "query_id": "GUARD-12",
+      "kind": "route_and_block",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "exclude_route_id": "G0422_XINBO",
+        "exclude_spatial_block_id": "G2518_YUNLUO_KM342"
+      }
+    },
+    {
+      "query_id": "GUARD-13",
+      "kind": "routing",
+      "filters": {
+        "case_source": "auto",
+        "as_of_year": 2025,
+        "treatment_id": "TRT_DCG_GROUTING"
+      }
+    },
+    {
+      "query_id": "GUARD-14",
+      "kind": "routing",
+      "filters": {
+        "case_source": "auto",
+        "as_of_year": 2025,
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING"
+      }
+    },
+    {
+      "query_id": "GUARD-15",
+      "kind": "routing",
+      "filters": {
+        "case_source": "auto",
+        "as_of_year": 2025,
+        "treatment_id": "TRT_NOVACHIP"
+      }
+    },
+    {
+      "query_id": "GUARD-16",
+      "kind": "routing",
+      "filters": {
+        "case_source": "auto",
+        "as_of_year": 2025,
+        "treatment_id": "TRT_OGFC_10"
+      }
+    },
+    {
+      "query_id": "GUARD-17",
+      "kind": "h1_reference",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 74.35,
+        "pre_pci_max": 74.35
+      },
+      "control_id": "CASE_SUB_MEVT_00425_G80_GUANGYUN_DOWN_B_78000_78100"
+    },
+    {
+      "query_id": "GUARD-18",
+      "kind": "h1_reference",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 76.6,
+        "pre_pci_max": 76.6
+      },
+      "control_id": "CASE_SUB_MEVT_00421_G80_GUANGYUN_DOWN_B_77300_77400"
+    },
+    {
+      "query_id": "GUARD-19",
+      "kind": "h1_reference",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_HET_P",
+        "structure_category": "bridge",
+        "pre_pci_min": 93.09,
+        "pre_pci_max": 93.09
+      },
+      "control_id": "CASE_SUB_MEVT_00503_G80_GUANGYUN_UP_A_58700_58800"
+    },
+    {
+      "query_id": "GUARD-20",
+      "kind": "h1_reference",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_HET_P",
+        "structure_category": "bridge",
+        "pre_pci_min": 96.09,
+        "pre_pci_max": 96.09
+      },
+      "control_id": "CASE_SUB_MEVT_00503_G80_GUANGYUN_UP_A_58600_58700"
+    },
+    {
+      "query_id": "GUARD-21",
+      "kind": "h1_reference",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 96.74,
+        "pre_pci_max": 96.74
+      },
+      "control_id": "CASE_SUB_MEVT_00507_G80_GUANGYUN_UP_A_61600_61700"
+    },
+    {
+      "query_id": "GUARD-22",
+      "kind": "h1_reference",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 100.0,
+        "pre_pci_max": 100.0
+      },
+      "control_id": "CASE_SUB_MEVT_00420_G80_GUANGYUN_DOWN_B_70600_70700"
+    },
+    {
+      "query_id": "GUARD-23",
+      "kind": "h1_reference",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 100.0,
+        "pre_pci_max": 100.0
+      },
+      "control_id": "CASE_SUB_MEVT_00501_G80_GUANGYUN_UP_A_74100_74200"
+    },
+    {
+      "query_id": "GUARD-24",
+      "kind": "h1_reference",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 100.0,
+        "pre_pci_max": 100.0
+      },
+      "control_id": "CASE_SUB_MEVT_00502_G80_GUANGYUN_UP_A_78000_78100"
+    },
+    {
+      "query_id": "GUARD-25",
+      "kind": "h1_reference",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 100.0,
+        "pre_pci_max": 100.0
+      },
+      "control_id": "CASE_SUB_MEVT_00502_G80_GUANGYUN_UP_A_78100_78200"
+    },
+    {
+      "query_id": "GUARD-26",
+      "kind": "h1_paired_pci",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 92.71,
+        "pre_pci_max": 92.71
+      },
+      "control_id": "CASE_SUB_MEVT_00463_G80_GUANGYUN_DOWN_D_70600_70700"
+    },
+    {
+      "query_id": "GUARD-27",
+      "kind": "h1_paired_pci",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 90.81,
+        "pre_pci_max": 90.81
+      },
+      "control_id": "CASE_SUB_MEVT_00464_G80_GUANGYUN_DOWN_D_77300_77400"
+    },
+    {
+      "query_id": "GUARD-28",
+      "kind": "h1_paired_pci",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 92.4,
+        "pre_pci_max": 92.4
+      },
+      "control_id": "CASE_SUB_MEVT_00465_G80_GUANGYUN_DOWN_D_84900_85000"
+    },
+    {
+      "query_id": "GUARD-29",
+      "kind": "h1_paired_pci",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 97.06,
+        "pre_pci_max": 97.06
+      },
+      "control_id": "CASE_SUB_MEVT_00467_G80_GUANGYUN_DOWN_D_63300_63400"
+    },
+    {
+      "query_id": "GUARD-30",
+      "kind": "h1_paired_pci",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 94.68,
+        "pre_pci_max": 94.68
+      },
+      "control_id": "CASE_SUB_MEVT_00468_G80_GUANGYUN_DOWN_D_78000_78100"
+    },
+    {
+      "query_id": "GUARD-31",
+      "kind": "h1_paired_pci",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 92.8,
+        "pre_pci_max": 92.8
+      },
+      "control_id": "CASE_SUB_MEVT_00541_G80_GUANGYUN_UP_C_74100_74200"
+    },
+    {
+      "query_id": "GUARD-32",
+      "kind": "h1_paired_pci",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_HET_P",
+        "structure_category": "subgrade",
+        "pre_pci_min": 88.26,
+        "pre_pci_max": 88.26
+      },
+      "control_id": "CASE_SUB_MEVT_00543_G80_GUANGYUN_UP_C_58800_58900"
+    },
+    {
+      "query_id": "GUARD-33",
+      "kind": "h1_paired_pci",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 95.83,
+        "pre_pci_max": 95.83
+      },
+      "control_id": "CASE_SUB_MEVT_00545_G80_GUANGYUN_UP_C_73200_73300"
+    },
+    {
+      "query_id": "GUARD-34",
+      "kind": "h1_paired_pci",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 91.41,
+        "pre_pci_max": 91.41
+      },
+      "control_id": "CASE_SUB_MEVT_00546_G80_GUANGYUN_UP_C_61000_61100"
+    },
+    {
+      "query_id": "GUARD-35",
+      "kind": "h1_paired_pci",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "unit_subcase",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 100.0,
+        "pre_pci_max": 100.0
+      },
+      "control_id": "CASE_SUB_MEVT_00547_G80_GUANGYUN_UP_C_61600_61700"
+    },
+    {
+      "query_id": "GUARD-36",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 98.985,
+        "pre_pci_max": 98.985
+      },
+      "control_id": "CASE_PAR_MEVT_00420"
+    },
+    {
+      "query_id": "GUARD-37",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 82.635,
+        "pre_pci_max": 82.635
+      },
+      "control_id": "CASE_PAR_MEVT_00421"
+    },
+    {
+      "query_id": "GUARD-38",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 74.35,
+        "pre_pci_max": 74.35
+      },
+      "control_id": "CASE_PAR_MEVT_00425"
+    },
+    {
+      "query_id": "GUARD-39",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 92.915,
+        "pre_pci_max": 92.915
+      },
+      "control_id": "CASE_PAR_MEVT_00463"
+    },
+    {
+      "query_id": "GUARD-40",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 90.47,
+        "pre_pci_max": 90.47
+      },
+      "control_id": "CASE_PAR_MEVT_00464"
+    },
+    {
+      "query_id": "GUARD-41",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 90.585,
+        "pre_pci_max": 90.585
+      },
+      "control_id": "CASE_PAR_MEVT_00465"
+    },
+    {
+      "query_id": "GUARD-42",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 95.912,
+        "pre_pci_max": 95.912
+      },
+      "control_id": "CASE_PAR_MEVT_00467"
+    },
+    {
+      "query_id": "GUARD-43",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 94.68,
+        "pre_pci_max": 94.68
+      },
+      "control_id": "CASE_PAR_MEVT_00468"
+    },
+    {
+      "query_id": "GUARD-44",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 94.96,
+        "pre_pci_max": 94.96
+      },
+      "control_id": "CASE_PAR_MEVT_00501"
+    },
+    {
+      "query_id": "GUARD-45",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 100.0,
+        "pre_pci_max": 100.0
+      },
+      "control_id": "CASE_PAR_MEVT_00502"
+    },
+    {
+      "query_id": "GUARD-46",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_HET_P",
+        "structure_category": "unknown",
+        "pre_pci_min": 94.4567,
+        "pre_pci_max": 94.4567
+      },
+      "control_id": "CASE_PAR_MEVT_00503"
+    },
+    {
+      "query_id": "GUARD-47",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 96.74,
+        "pre_pci_max": 96.74
+      },
+      "control_id": "CASE_PAR_MEVT_00507"
+    },
+    {
+      "query_id": "GUARD-48",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_SUPER_MICRO_SURFACING",
+        "structure_category": "subgrade",
+        "pre_pci_min": 93.8717,
+        "pre_pci_max": 93.8717
+      },
+      "control_id": "CASE_PAR_MEVT_00541"
+    },
+    {
+      "query_id": "GUARD-49",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_HET_P",
+        "structure_category": "unknown",
+        "pre_pci_min": 93.81,
+        "pre_pci_max": 93.81
+      },
+      "control_id": "CASE_PAR_MEVT_00543"
+    },
+    {
+      "query_id": "GUARD-50",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 95.83,
+        "pre_pci_max": 95.83
+      },
+      "control_id": "CASE_PAR_MEVT_00545"
+    },
+    {
+      "query_id": "GUARD-51",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 91.41,
+        "pre_pci_max": 91.41
+      },
+      "control_id": "CASE_PAR_MEVT_00546"
+    },
+    {
+      "query_id": "GUARD-52",
+      "kind": "h1_parent_corridor",
+      "filters": {
+        "case_source": "reference_cohort",
+        "as_of_year": 2025,
+        "case_level": "parent_corridor_case",
+        "treatment_id": "TRT_MILL_REPAVE_GAC",
+        "structure_category": "subgrade",
+        "pre_pci_min": 100.0,
+        "pre_pci_max": 100.0
+      },
+      "control_id": "CASE_PAR_MEVT_00547"
+    }
+  ],
+  "local_controls": [
+    "planned",
+    "not_implemented",
+    "re_maintenance",
+    "h1"
+  ],
+  "expected_reference": {
+    "grade_b": 1694,
+    "levels": {
+      "parent_corridor_case": 286,
+      "unit_subcase": 1408
+    },
+    "h1_candidates_by_kind": {
+      "direct_pqi": 9,
+      "paired_pci": 10,
+      "parent_corridor": 17
+    }
+  }
+}

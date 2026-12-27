@@ -1,0 +1,288 @@
+version: decision_v4_1
+description: 融合“决策设计模板”的预防+修复统一滚动排程、逐年梯度治差、优良率目标反演与行政上报汇总引擎
+metadata:
+  knowledge_kind: decision_analysis
+  advisory_only: true
+  is_reference_cost_only: true
+  not_causal_lift: true
+  not_administrative_approval: true
+  normative_review_status: pending_review
+  price_basis: 预防工法沿用原表参考价情景；薄层罩面与单/双层挖补为工程模板参考情景，非结算价
+
+default_lane_width_m: 3.75
+seed_network:
+  as_of_year: 2025
+  database: databases/pavement_knowledge.duckdb
+  observations: data/prediction_v2/operational_2025_v2.parquet
+  paths: data/prediction_v3_3/operational_5yr_multi_index_v3_3.parquet
+  h1: data/operational_inputs/h1/units.jsonl
+  h2: data/operational_inputs/h2/assessments.jsonl
+  model: appendix_c_modified_s_age
+  scenario: baseline
+  forecast_years: 5
+discount_rate: 0.04
+cost_basis: hi
+life_case: lo
+include_setup_cost: true
+include_ancillary_cost: false
+ancillary_per_m2:
+  marking: 2.0
+  cleaning: 1.0
+
+# 模板威布尔衰减参数（仅在无上游多期自然预测路径时作为情景衰减选项）
+template_weibull_decay:
+  a: 20.214
+  b: 0.431
+
+# 非 PCI 分项无实测配对时的年损耗研究情景（沿用 decision_v3）
+annual_non_pci_loss:
+  pci: 0.60
+  rqi: 0.45
+  rdi: 0.55
+  sri: 1.00
+  pbi: 0.00
+  pwi: 0.00
+
+# JTG 5210-2018 表 7.4.3 权重（高速/一级与二三四级、沥青与水泥严格区分）
+pqi_weights:
+  asphalt:
+    expressway: &asphalt_high {pci: 0.35, rqi: 0.30, rdi: 0.15, pbi: 0.10, sri: 0.10}
+    class_1: *asphalt_high
+    class_2: &asphalt_ord {pci: 0.60, rqi: 0.40}
+    class_3: *asphalt_ord
+    class_4: *asphalt_ord
+    substandard: *asphalt_ord
+  cement:
+    expressway: &cement_high {pci: 0.50, rqi: 0.30, pbi: 0.10, sri: 0.10}
+    class_1: *cement_high
+    class_2: &cement_ord {pci: 0.60, rqi: 0.40}
+    class_3: *cement_ord
+    class_4: *cement_ord
+    substandard: *cement_ord
+
+# JTG 5210-2018 表 7.2.2 MQI 权重
+mqi_weights:
+  sci: 0.08
+  pqi: 0.70
+  bci: 0.12
+  tci: 0.10
+
+# JTG 5110-2023 §3.5.2 表 3.5.2 路况里程占比与均值考核下限
+kpi_targets:
+  高速公路:
+    grades: [expressway]
+    cutoff: 90.0
+    rate_label: 优等路率
+    PQI: 88.0
+    MQI: 90.0
+    PQI_mean: 90.0
+    MQI_mean: 90.0
+  一、二级公路:
+    grades: [class_1, class_2]
+    cutoff: 80.0
+    rate_label: 优良路率
+    PQI: 80.0
+    MQI: 85.0
+    PQI_mean: 80.0
+    MQI_mean: 85.0
+  三、四级公路:
+    grades: [class_3, class_4]
+    cutoff: 80.0
+    rate_label: 优良路率
+    PQI: 75.0
+    MQI: 80.0
+    PQI_mean: 80.0
+    MQI_mean: 80.0
+  等外公路:
+    grades: [substandard]
+    cutoff: 80.0
+    rate_label: 优良路率
+    PQI: null
+    MQI: null
+    PQI_mean: null
+    MQI_mean: null
+
+# 理论段落划分界线（与决策模板 M/S/Y/AE/AK 列口径对齐，可按项目覆盖）
+demand_cutoffs:
+  rehab_pci_max: 80.0
+  preventive_pci_max: 90.0
+  expressway_preventive_pci_max: 92.0
+  repair_subindex_min: 75.0
+
+# 1 至 30 年。无对应预设时，在最长预设的首末阈值之间单调插值。
+gradient_presets:
+  1:
+    - {trigger_pci: 80.0, double_rehab_pci: 60.0, single_rehab_pci: 70.0, preferred_class: mixed}
+  5:
+    - {trigger_pci: 62.0, double_rehab_pci: 62.0, single_rehab_pci: 62.0, preferred_class: double_rehab}
+    - {trigger_pci: 70.0, double_rehab_pci: 30.0, single_rehab_pci: 70.0, preferred_class: single_rehab}
+    - {trigger_pci: 74.0, double_rehab_pci: 30.0, single_rehab_pci: 60.0, preferred_class: preventive}
+    - {trigger_pci: 77.0, double_rehab_pci: 30.0, single_rehab_pci: 60.0, preferred_class: preventive}
+    - {trigger_pci: 80.0, double_rehab_pci: 30.0, single_rehab_pci: 60.0, preferred_class: preventive}
+
+# “预防 + 修复”统一工法目录
+treatments:
+  # --- 既有 7 项规范可计价沥青预防/微处治工法（与 decision_v4 保持一致） ---
+  TRT_MICRO_SURFACING:
+    name: 微表处
+    category: preventive
+    source_kind: empirical_v3_2_proxy
+    source_ref: CREF_012
+    price_lo: 35.0
+    price_mid: 35.0
+    price_hi: 35.0
+    setup_yuan: 6500.0
+    min_length_m: 300.0
+    life_years: [4, 5]
+    alpha_m: 1.5
+    post_cap_pci: 97.0
+    restores_skid: true
+    recovery: {pci: 0.365488073364, rqi: 0.32, rdi: 0.22, sri: 0.82}
+    l2_required: [rut_depth_mm, original_asphalt_thickness_mm]
+  TRT_ULTRA_BOND_WEARING:
+    name: 超粘磨耗层
+    category: preventive
+    source_kind: research_prior_or_scenario
+    source_ref: CREF_013
+    price_lo: 32.0
+    price_mid: 32.0
+    price_hi: 32.0
+    setup_yuan: 12000.0
+    min_length_m: 500.0
+    life_years: [3, 4]
+    alpha_m: 1.5
+    post_cap_pci: 97.0
+    restores_skid: true
+    recovery: {pci: 0.62, rqi: 0.72, rdi: 0.35, sri: 0.94}
+    l2_required: [rut_depth_mm, original_asphalt_thickness_mm]
+  TRT_NOVACHIP:
+    name: Novachip
+    category: preventive
+    source_kind: research_prior_or_scenario
+    source_ref: CREF_017
+    price_lo: 65.0
+    price_mid: 67.5
+    price_hi: 70.0
+    setup_yuan: 12000.0
+    min_length_m: 500.0
+    life_years: [5, 6]
+    alpha_m: 1.5
+    post_cap_pci: 97.0
+    restores_skid: true
+    recovery: {pci: 0.62, rqi: 0.72, rdi: 0.35, sri: 0.94}
+    l2_required: [rut_depth_mm, original_asphalt_thickness_mm]
+  TRT_HIGH_TOUGHNESS_ULTRA_THIN:
+    name: 高韧超薄磨耗层
+    category: preventive
+    source_kind: research_prior_or_scenario
+    source_ref: CREF_009
+    price_lo: 85.0
+    price_mid: 85.0
+    price_hi: 85.0
+    setup_yuan: 12500.0
+    min_length_m: 500.0
+    life_years: [5, 5]
+    alpha_m: 1.5
+    post_cap_pci: 97.0
+    restores_skid: true
+    recovery: {pci: 0.90, rqi: 0.68, rdi: 0.40, sri: 0.80}
+    l2_required: [rut_depth_mm, original_asphalt_thickness_mm]
+  TRT_UHPP:
+    name: UHPP高性能排水路面
+    category: preventive
+    source_kind: research_prior_or_scenario
+    source_ref: CREF_018
+    price_lo: 65.0
+    price_mid: 67.5
+    price_hi: 70.0
+    setup_yuan: 12000.0
+    min_length_m: 500.0
+    life_years: [5, 6]
+    alpha_m: 1.5
+    post_cap_pci: 97.0
+    restores_skid: true
+    recovery: {pci: 0.62, rqi: 0.72, rdi: 0.35, sri: 0.94}
+    l2_required: [rut_depth_mm, original_asphalt_thickness_mm]
+  TRT_HET_P:
+    name: HET-P
+    category: preventive
+    source_kind: empirical_v3_2
+    source_ref: CREF_019
+    price_lo: 70.0
+    price_mid: 72.5
+    price_hi: 75.0
+    setup_yuan: 12000.0
+    min_length_m: 500.0
+    life_years: [6, 6]
+    alpha_m: 1.5
+    post_cap_pci: 97.0
+    restores_skid: true
+    recovery: {pci: 0.901689611371, rqi: 0.72, rdi: 0.35, sri: 0.94}
+    l2_required: [rut_depth_mm, original_asphalt_thickness_mm]
+  TRT_HOT_IN_PLACE_RECYCLING:
+    name: 就地热再生
+    category: preventive
+    source_kind: research_prior_or_scenario
+    source_ref: CREF_011
+    price_lo: 50.0
+    price_mid: 70.0
+    price_hi: 90.0
+    setup_yuan: 30000.0
+    min_length_m: 500.0
+    life_years: [4, 5]
+    alpha_m: 1.5
+    post_cap_pci: 97.0
+    restores_skid: false
+    recovery: {pci: 0.82, rqi: 0.85, rdi: 0.92, sri: 0.0}
+    l2_required: [distress_within_recycling_depth, recycling_depth_mm, original_asphalt_thickness_mm]
+  # --- 决策模板通用薄层罩面与结构性修复情景工法 ---
+  TRT_TEMPLATE_THIN_OVERLAY:
+    name: 薄层罩面
+    category: preventive
+    source_kind: template_engineering_scenario
+    source_ref: TEMPLATE_SCENARIO_THIN_OVERLAY
+    price_lo: 64.0
+    price_mid: 64.0
+    price_hi: 64.0
+    setup_yuan: 12000.0
+    min_length_m: 300.0
+    life_years: [4, 5]
+    alpha_m: 1.5
+    post_cap_pci: 97.0
+    restores_skid: true
+    recovery: {pci: 0.80, rqi: 0.72, rdi: 0.40, sri: 0.90}
+    l2_required: [rut_depth_mm, original_asphalt_thickness_mm]
+  TRT_REHAB_SINGLE_MILL_PATCH:
+    name: 单层挖补
+    category: rehabilitation
+    rehab_tier: single
+    source_kind: template_engineering_scenario
+    source_ref: TEMPLATE_SCENARIO_SINGLE_REHAB
+    price_lo: 76.0
+    price_mid: 76.0
+    price_hi: 76.0
+    setup_yuan: 15000.0
+    min_length_m: 200.0
+    life_years: [5, 6]
+    alpha_m: 1.5
+    post_cap_pci: 97.0
+    restores_skid: true
+    recovery: {pci: 0.88, rqi: 0.82, rdi: 0.80, sri: 0.88}
+    l2_required: [base_intact, structural_strength_adequate, dual_point_coring_completed]
+  TRT_REHAB_DOUBLE_MILL_PATCH:
+    name: 双层挖补
+    category: rehabilitation
+    rehab_tier: double
+    source_kind: template_engineering_scenario
+    source_ref: TEMPLATE_SCENARIO_DOUBLE_REHAB
+    price_lo: 160.0
+    price_mid: 160.0
+    price_hi: 160.0
+    setup_yuan: 20000.0
+    min_length_m: 200.0
+    life_years: [6, 8]
+    alpha_m: 1.5
+    post_cap_pci: 97.0
+    restores_skid: true
+    recovery: {pci: 0.95, rqi: 0.90, rdi: 0.92, sri: 0.92}
+    l2_required: [base_intact, structural_strength_adequate, dual_point_coring_completed]
