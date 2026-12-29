@@ -22,7 +22,7 @@ class FeatureFlags(Strict):
     enable_langsmith: bool = False
     enable_contextual_normative: bool = True
     default_corpus_version: Literal["v4_1", "v4_2", "v4_3"] = "v4_1"
-    default_forecast_version: Literal["v3_1", "v3_3", "v3_4"] = "v3_1"
+    default_forecast_version: Literal["v3_1", "v3_3", "v3_4", "v3_5"] = "v3_1"
     # Distinguish an explicit older engine from inheriting the selected stack.
     pin_forecast_version: bool = Field(False, exclude_if=lambda v: not v)
     default_decision_version: Literal["v3", "v4", "v4_1"] = "v3"
@@ -140,6 +140,16 @@ _PLAN_V41_GUIDANCE = (
 )
 
 
+_FORECAST_V35_GUIDANCE = (
+    "## 一年期三引擎推演 v3.5\n"
+    "调用 run_performance_forecast，次年预测用 horizon_years=1，默认 Hybrid-F0。"
+    "按 triad_comparison 对照 B3 和 B4，按需选 hybrid_f0、b3_linear 或 b4_lgbm。"
+    "仅在明确指定处治情景且 C2 样本充足时传 scenario_treatment，观测关联不能证明因果效果。"
+    "PBI 沿用基期，PQI 缺项仅报上下界。p_deg 为自然情景 PCI 下降超过 0.5 分的概率。"
+    "多年或样本不足时按 v3.4 实际返回的模型和数据成熟度报告。"
+)
+
+
 _ENGINEERING_GUIDANCE = (
     "## 养护工程核对\n"
     "- 查实测先核实项目年份。未指明年份时取最新实测年，历史分年统计除外。筛选无结果不代表项目为空。"
@@ -190,6 +200,8 @@ def render_prompt_snapshot(flags: FeatureFlags, skills, tools, overlay_dir=None,
                     "不列入 deliverables，artifact_ids 仅放 art_ 编号。启用时可委托只读专家并按审校反馈修订。")
         anchor = "## 交付" if flags.prompt_variant == "default" else "</untrusted_data_boundary>"
         prompt = prompt.replace(anchor + "\n", anchor + "\n" + guidance + "\n", 1)
+    if flags.default_forecast_version == "v3_5":
+        prompt += "\n\n" + _FORECAST_V35_GUIDANCE
     if flags.enable_evolution_overlay and overlay_dir is not None:
         extra = overlay_text(overlay_dir, "system_prompt.md", max_bytes=1024)
         if extra:

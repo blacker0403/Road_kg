@@ -158,29 +158,35 @@ async function refreshForecastModel() {
     return;
   }
   if (!$("#research-advanced").open) return;
-  status.textContent = "正在读取方案一模型状态…";
+  const triad = $("#forecast-version").value === "v3_5";
+  status.textContent = triad ? "正在读取三引擎模型状态…" : "正在读取方案一模型状态…";
   try {
-    const model = await api(`/projects/${encodeURIComponent(projectId)}/forecast_model`);
+    const model = await api(`/projects/${encodeURIComponent(projectId)}/forecast_model${triad ? "?forecast_version=v3_5" : ""}`);
     if (seq !== state.forecastRevision || projectId !== state.projectId) return;
-    state.forecastModel = model;
+    state.forecastModel = { ...model, triad };
     const tier = model.data_maturity_tier.split("_")[0];
-    const message = model.cached_ready ? "缓存就绪" :
+    const fallback = triad && model.recommended_short_term !== "gd_hybrid_f0_v3_5";
+    const message = fallback ? "样本不足，沿用 v3.4" : model.cached_ready ? "缓存就绪" :
       tier === "L1" ? "单年持平初筛" : "可在本地训练";
     const level = {L0:"内置演示路网", L1:"单年资料", L2:"双年实测", L3:"多年实测"}[tier] || "按项目年限匹配";
     status.textContent = `${level} · ${message}`;
-    train.hidden = tier === "L1" || !model.data_version;
+    train.hidden = fallback || tier === "L1" || !model.data_version;
   } catch {
-    if (seq === state.forecastRevision) status.textContent = "暂时无法读取方案一模型状态";
+    if (seq === state.forecastRevision) status.textContent = "暂时无法读取模型状态";
   }
 }
 
 async function trainForecastModel() {
   const model = state.forecastModel;
   if (!model) return;
-  $("#forecast-model-status").textContent = "正在本地训练方案一模型…";
+  $("#forecast-model-status").textContent = model.triad ? "正在本地训练三引擎…" : "正在本地训练方案一模型…";
   try {
     const result = await api(`/projects/${encodeURIComponent(state.projectId)}/forecast_model/train`,
-      { expected_version: model.data_version });
+      { expected_version: model.data_version, ...(model.triad ? { forecast_version: "v3_5" } : {}) });
+    if (model.triad && result.forecast_release_version !== "v3_5") {
+      feedback("样本不足，当前项目沿用 v3.4。");
+      return;
+    }
     feedback(result.cache_hit ? "已命中当前项目的模型缓存。" : "本地训练完成，模型缓存已更新。");
   } finally {
     if (model.seed_backed && !model.has_overlay) await loadProjects();
@@ -412,7 +418,7 @@ function applySnapshot(snapshot, { preserve = false, polling = false } = {}) {
   const decision = snapshot.state?.decision_version ?? snapshot.session.decision_version;
   const version = snapshot.state?.forecast_version ?? snapshot.session.forecast_version;
   showEngines({ forecast_version: version, decision_version: decision });
-  if (version === "v3_4" && !state.forecastModel?.cached_ready &&
+  if ((version === "v3_4" || version === "v3_5") && !state.forecastModel?.cached_ready &&
       chosen?.panels.includes("forecast")) refreshForecastModel();
   updateStatus();
   if (!chosen) {
@@ -1027,6 +1033,7 @@ function setupEvents() {
     const previous = state.sessions.find((s) => s.session_id === state.sessionId);
     try {
       await createSession();
+      await refreshForecastModel();
     } catch (error) {
       showStack(previous?.stack_profile);
       showEngines(previous ?? state.health.ui_defaults ?? defaultEngines);

@@ -24,8 +24,8 @@ ARCHIVED_SEALS = (
 MARKOV_SHA256 = "e40a91f24ee2d68e8a4359b4f0a2b121c9db23a9fcea697b0742ff8da4e57b7d"
 
 
-LOCK = "configs/agent_v6/releases/workbench_planning_availability_20261229_sha256.json"
-LOCK_SHA256 = "e1941d2fdc1822d50b079a546de1b74b157ce0b3a2e68a60af9d79cf6e956fd8"
+LOCK = "configs/agent_v6/releases/workbench_prediction_v3_5_20261229_sha256.json"
+LOCK_SHA256 = "c3d659a872157de8fd3d092012211770b7d7244caa4be73d1e1f3e2530bc4ada"
 
 
 def mainline_lock(root):

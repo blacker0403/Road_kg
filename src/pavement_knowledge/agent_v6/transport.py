@@ -781,6 +781,63 @@ def _v34_forecast_fields(receipt, preview):
         field_slice=dict(field=lambda v: v == "yearly", offset=_index, total=_index, items=(point,)))
 
 
+def _v35_forecast_fields(receipt, preview):
+    """Only fixed engine names, bounded statistics and model outputs may leave the workbench."""
+    from ..prediction_v3_5.selector import CALIBRATION, C2_TREATMENTS, ENGINES, RATIONALE
+
+    m = receipt.metrics
+    model, metric = m.get("selected_model"), m.get("metric")
+    if (model not in ENGINES.values() or metric not in ("PCI", "RQI", "RDI", "SRI", "PBI", "PQI")
+            or m.get("knowledge_kind") != "model_prediction" or m.get("advisory_only") is not True
+            or receipt.summary and receipt.summary != _v34_summary(receipt)):
+        return {}, {"field_slice": {}}
+
+    def comparison(value):
+        if not isinstance(value, dict) or value.keys() != ENGINES.keys():
+            return False
+        for engine, name in ENGINES.items():
+            row = value[engine]
+            fields = ("mean_q50", "mean_width80", "mean_p_deg", "max_abs_diff_vs_primary")
+            if (not isinstance(row, dict) or row.keys() != {"selected_model", "n_units", *fields}
+                    or row["selected_model"] != name or not _index(row["n_units"])
+                    or not _index(m.get("forecastable_segments")) or row["n_units"] > m["forecastable_segments"]):
+                return False
+            if row["n_units"] == 0:
+                if any(row[k] is not None for k in fields):
+                    return False
+            elif (not all(_forecast_number(row[k], upper=1 if k == "mean_p_deg" else 100) for k in fields)
+                  or name == model and row["max_abs_diff_vs_primary"] != 0):
+                return False
+        return True
+
+    fixed = dict(model=model, selected_model=model, metric=metric, forecast_release_version="v3_5",
+                 calibration_mode=CALIBRATION[model], selection_rationale=RATIONALE, knowledge_kind="model_prediction")
+    metrics = {k: (v,).__contains__ for k, v in fixed.items()}
+    metrics.update(dict.fromkeys((*_GENERAL, "training_pairs", "training_years", "forecastable_segments",
+                                  "missing_baseline_segments", "valid_values", "partial_pqi_count"), _index))
+    metrics.update(advisory_only=lambda v: v is True, horizon_years=lambda v: type(v) is int and v == 1,
+                   active_feature_count=lambda v: _index(v) and v in (45, 63),
+                   feature_tier=("F0", "F1").__contains__, triad_comparison=comparison,
+                   scenario_treatment=(None, *C2_TREATMENTS).__contains__,
+                   decay_model=lambda v: v in (None, *ENGINES) and ENGINES[v or "hybrid_f0"] == model,
+                   model_cache_sha256=lambda v: isinstance(v, str) and bool(re.fullmatch("[0-9a-f]{64}", v)),
+                   data_maturity_tier=("L0_seed_frozen", "L2_two_year_local", "L3_multi_year_adaptive").__contains__,
+                   cohort_summary=lambda v: _cohort_summary(v, origin=m.get("as_of_year"), horizon=1,
+                                                           expected_n=m.get("forecastable_segments")))
+    metrics.update(dict.fromkeys(("cache_hit", "maint_head_available", "distress_detail_available"),
+                                 lambda v: type(v) is bool))
+    if metric == "PBI":
+        metrics["pbi_carry_forward"] = lambda v: v is True
+    point = {metric.lower()+suffix: _forecast_number for suffix in ("", "_q50", "_min", "_max")}
+    point.update(year=lambda v: _index(v) and _index(m.get("as_of_year")) and v == m["as_of_year"] + 1,
+                 p_deg=lambda v: _forecast_number(v, upper=1))
+    return metrics, dict(yearly=(point,), advisory_only=lambda v: v is True, adjacent_pairs=_index,
+        knowledge_kind=lambda v: v == "model_prediction", as_of_year=_index,
+        reason=(None, "missing_baseline", "ambiguous_baseline", "quality_blocked_excluded",
+                "not_available_at_origin", "no_model_support").__contains__,
+        field_slice=dict(field=lambda v: v == "yearly", offset=_index, total=_index, items=(point,)))
+
+
 def receipt_fields(receipt):
     kind = receipt.artifact_kind
     if kind == "plan" and receipt.metrics.get("decision_version") == "v4_1":
@@ -799,7 +856,9 @@ def receipt_fields(receipt):
                     # Validate the whole object before projection, including unexpected keys.
                     metrics = {k: v for k, v in metrics.items() if k != key}
     preview = _PREVIEW.get(kind, {})
-    if kind == "forecast" and receipt.metrics.get("forecast_release_version") == "v3_4":
+    if kind == "forecast" and receipt.metrics.get("forecast_release_version") == "v3_5":
+        metrics, preview = _v35_forecast_fields(receipt, preview)
+    elif kind == "forecast" and receipt.metrics.get("forecast_release_version") == "v3_4":
         metrics, preview = _v34_forecast_fields(receipt, preview)
     elif kind == "forecast" and "selected_model" in receipt.metrics:
         # Only the selector's fixed receipt vocabulary can cross the wire. The verifier
@@ -1026,7 +1085,7 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt, *, byte_limit=TOOL_CONTENT
     if (receipt.tool_name == "generate_maintenance_plan" and receipt.error
             and receipt.error.code in PLAN_INPUT_ERRORS):
         return plan_input_failure(receipt.error.code)
-    if receipt.artifact_kind == "forecast" and receipt.metrics.get("forecast_release_version") == "v3_4":
+    if receipt.artifact_kind == "forecast" and receipt.metrics.get("forecast_release_version") in ("v3_4", "v3_5"):
         receipt = receipt.model_copy(update={"summary": _v34_summary(receipt)})
     metrics, preview = receipt_fields(receipt)
     rows = [_project(row, preview) for row in receipt.preview]

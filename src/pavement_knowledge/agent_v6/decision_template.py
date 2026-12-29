@@ -341,7 +341,7 @@ def regional_paths(adapter, panel, request):
     if request.decay_model == "weibull_template" or not panel.as_of_year.lt(origin).any():
         return {}, None
     paths = {}
-    if adapter.forecast_version == "v3_4":
+    if adapter.forecast_version in ("v3_4", "v3_5"):
         from ..prediction_v3_4.dynamic_features import build_causal_regional_panel
         from ..prediction_v3_4.adaptive_long_term import fit_and_predict_long_term
 

@@ -1,5 +1,13 @@
 # 项目接续
 
+## 2026-12-29 · 广东七线三阶段预测重研与 `prediction_v3_5` 三引擎接入（Hybrid-F0 / B3 / B4）
+
+[进度与全量对账](docs/progress.md#gd-triad-v3-5) · [阶段一](results/research/gd_maint_timing_pattern_20261229_v1/report.md) · [阶段二](results/research/gd_data_stratification_alignment_20261229_v1/report.md) · [阶段三终验](results/research/gd_nn_modeling_20261229_v1/step5_final/report_step5_final.md) · [新预测包](src/pavement_knowledge/prediction_v3_5/) · [链式清单](configs/agent_v6/releases/workbench_prediction_v3_5_20261229_sha256.json)
+
+- **三阶段研究成果（剔除 `MQI` 与废弃 `修补后PCI`）**：① 阶段一核验 76 份原始 `PCI/PQI` 表（60,322 重叠行 `PCI` 零差），建立 14,744 单元 / 68,162 车道年面板并完成 11 通道联合判时与超额提升画像；② 阶段二将 52,764 对转移互斥划为 `C1`（42,931 = `C1A` 38,796 + `C1B` 4,135）、`C2`（2,126，4 类工法）、`C3`（2,446）、`C4`（5,261），因开集对齐未过门槛（A 误收 10.09%、B 族 F1 0.445），第四类半监督权重锁为 `0.0`；③ 阶段三采用方案 B（仅 `C1A + C2` 训练，JTG 5210 精确合成 `PQI`），预注册 `Hybrid-F0`（`N4-F0` 自然 + `N2-F0` 养护）并在 `2024→2025` 一次性解封探索评价（11,052 对）。封存期 P2/P3 上 `Hybrid-F0` 的 `C2` 误差最优（1.987 / 1.581），P2 `C1A` 最优（0.934），P3 捕获率最优（33.03%）；解封期 `C2` 误差低于 `B4-F1`（1.304 vs 1.391），而 `B3-F0/F1` 与 `B4-F1` 在全网误差（1.147–1.170 vs 1.190）及 `C3B` 预警富集（3.19× vs 2.44×）上保持稳健；P2/P3 跨年跨线区间覆盖仍偏低（57.2%–64.2%）。
+- **`prediction_v3_5` 接入工作台与智能体**：在 [prediction_v3_5/](src/pavement_knowledge/prediction_v3_5/) 与 [prediction_v3_5.yaml](configs/prediction_v3_5/prediction_v3_5.yaml) 实现 `Hybrid-F0`、`B3`、`B4` 一年期三引擎（单次拟合联合缓存，广东只读底库冷启动 17.64 s、命中缓存切换 0.46–0.52 s，2025 起报 52,764 对分层与前两阶段逐条一致），支持 6 指标、4 类已核验养护情景及缺项 `PQI` 边界；2–5 年外推与冷启动自动沿用 `v3.4`。工作台 `#forecast-version` 新增 `v3_5` 选项与三引擎同址对比表，既有默认（`v3_4 + v4_1`）、19 工具及冻结提示摘要（`18c30025...`）零变动，旧 SQLite 会话自动无损迁移。
+- **验收与封存**：研究 5 套件 `76 passed`，`v3.5 / v3.4 / planning_v1 / 工作台` 回归 `207 passed in 328.42s`，JS 语法检查通过；链式清单 `workbench_prediction_v3_5_20261229_sha256.json`（`c3d659a8...`）登记 23 项变更，主线 **963 项**与历史 F0 九份清单 **830 项**零漂移。未重启正式 8788 服务，未提交或推送。
+
 ## 2026-12-29 · 广东七线预测与最低达标资金四批实施
 
 [实施与验收报告](docs/gd_planning_v1.md) · [进度记录](docs/progress.md#gd-planning-v1) · [本机逐年核查](results/research/gd_planning_upgrade_20261229_v1/index.html) · [复验方法](results/research/gd_planning_upgrade_20261229_v1/README.md)

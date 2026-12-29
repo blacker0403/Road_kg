@@ -188,6 +188,9 @@ const evidenceRegions = {
   quarantined: "隔离区",
 };
 const trackNames = {
+  gd_hybrid_f0_v3_5: "Hybrid-F0 时空混合模型", hybrid_f0: "Hybrid-F0 时空混合模型",
+  gd_b3_linear_v3_5: "B3 线性分位数模型", b3_linear: "B3 线性分位数模型",
+  gd_b4_lgbm_v3_5: "B4 分解式 LightGBM", b4_lgbm: "B4 分解式 LightGBM",
   annual_v3_3: "年度观测预警",
   appendix_c_modified_s_age: "路龄修正 S",
   mechanistic_multi_index_v3_3: "机理多指标",
@@ -1255,11 +1258,26 @@ function renderForecast(root, snapshot, api) {
     if (endRange) root.append(el("p", `${m.aggregation_basis === "unit_count" ? "存在缺失长度，按单元等权" : "按有效里程加权"} · ${endRange.year} 年逐段预测值范围 ${fmt(endRange.low, 3)}–${fmt(endRange.high, 3)} 分`, "muted"));
     if (m.partial_pqi_count) root.append(notice(`有 ${fmt(m.partial_pqi_count)} 个单元仅有 PQI 可取范围，未代填确定分值。`));
     if (m.persistence_review_count) root.append(notice(`${fmt(m.persistence_review_count)} 个单元的持平结果需复核，原因见逐段明细。`));
+    if (m.triad_comparison) {
+      const comparisons = Object.values(m.triad_comparison);
+      root.append(el("h3", "一年期三引擎对比"),
+        el("p", m.scenario_treatment ? `处治情景 · ${m.scenario_treatment}，仅反映观测关联。` : "自然变化情景", "muted"),
+        table(comparisons, [
+          [r => (trackNames[r.selected_model] || "待核") + (r.selected_model === m.selected_model ? "（主模型）" : ""), "模型"],
+          ["n_units", "同址单元"], [r => fmt(r.mean_q50, 3), "中位数均值"],
+          [r => fmt(r.mean_width80, 3), "80% 区间平均宽度"],
+          [r => numeric(r.mean_p_deg) ? percent(r.mean_p_deg) : "—", "PCI 下降风险均值"],
+          [r => fmt(r.max_abs_diff_vs_primary, 3), "与主模型最大绝对差"],
+        ], "forecast-triad"),
+        el("p", "按可比单元等权统计。下降风险指自然情景下 PCI 下降超过 0.5 分的概率。", "muted"),
+        badge(m.cache_hit ? "命中缓存" : "实时拟合"));
+      if (m.pbi_carry_forward) root.append(notice("PBI 沿用基期实测值。"));
+    }
     if (m.selected_model) {
       const universal = m.forecast_release_version === "v3_4";
       const localAnnual = primary && ["regional_three_state_v3_4", "regional_three_state_lite_v3_4"].includes(m.selected_model);
       const modelLabel = localAnnual ? "IPCW 无养护自然衰减" : trackNames[m.selected_model] || "自动匹配标准引擎";
-      root.append(el("h3", `${universal ? "P3.4" : "P3.3"} · ${modelLabel}`),
+      root.append(el("h3", `${m.forecast_release_version === "v3_5" ? "P3.5" : universal ? "P3.4" : "P3.3"} · ${modelLabel}`),
         el("p", m.selection_rationale, "muted"));
       if (universal) {
         const tags = el("div", null, "forecast-meta-row");

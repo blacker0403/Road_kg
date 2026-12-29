@@ -1,0 +1,20 @@
+version: "v3_5"
+cache_schema_version: "v3_5_triad_v1"
+seeds: [42, 1024, 2025]
+epochs: 65
+patience: 10
+neighbor_radius_m: 500
+cal_fraction: 0.19
+cqr_nominal: 0.80
+c2_min_cal_n: 25
+hybrid_feature_set: "F0"
+b3_feature_set: "F0"
+b4_feature_set: "F1"
+min_training_pairs: 100
+min_c2_samples: 20
+min_spatial_blocks: 4
+c2_treatments:
+  "1cm超级微表": "表面处治与微表处"
+  "1cm超粘磨耗层": "超薄罩面与磨耗层"
+  "2cmHET-P": "超薄罩面与磨耗层"
+  "就地热再生": "就地热再生"

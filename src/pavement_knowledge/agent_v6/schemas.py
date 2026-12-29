@@ -196,6 +196,7 @@ class ProjectParametersSummary(Strict):
 
 ForecastMaturityTier = Literal["L0_seed_frozen", "L1_cold_start", "L2_two_year_local", "L3_multi_year_adaptive"]
 ForecastModelName = Literal[
+    "gd_hybrid_f0_v3_5", "gd_b3_linear_v3_5", "gd_b4_lgbm_v3_5",
     "annual_v3_3", "appendix_c_modified_s_age", "mechanistic_multi_index_v3_3",
     "regional_three_state_v3_4", "regional_three_state_lite_v3_4", "zero_shot_transfer_v3_4",
     "regional_markov", "regional_stratified", "appendix_c_exponential", "regional_persistence",

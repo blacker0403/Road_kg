@@ -315,12 +315,12 @@ def _forecast_cohort(rows, score, horizon):
 class DomainAdapter:
     def __init__(self, backend, source, project_id: str, data_version: str | None = None, *, mount: RoadMount | None = None,
                  duckdb_path=None, dense_provider=None, reranker_provider=None, standards=None, exclude_route_id=None,
-                 exclude_spatial_block_id=None, forecast_version: Literal["v3_1", "v3_3", "v3_4"] = "v3_1",
+                 exclude_spatial_block_id=None, forecast_version: Literal["v3_1", "v3_3", "v3_4", "v3_5"] = "v3_1",
                  decision_version: Literal["v3", "v4", "v4_1"] = "v3"):
         if decision_version not in ("v3", "v4", "v4_1"):
             raise ValueError("未知决策版本")
         self.decision_version = decision_version
-        if forecast_version not in ("v3_1", "v3_3", "v3_4"):
+        if forecast_version not in ("v3_1", "v3_3", "v3_4", "v3_5"):
             raise ValueError("未知预测版本")
         self.forecast_version = forecast_version
         self.mount = mount
@@ -348,7 +348,7 @@ class DomainAdapter:
             self.data_version, self.parameter_version = str(version), "not_provided"
             self.latest_year = max(f["year"] for f in self.data["facts"])
         elif backend == "workspace":
-            if (forecast_version == "v3_4" or decision_version == "v4_1") and not getattr(self, "stack_profile", None):
+            if (forecast_version in ("v3_4", "v3_5") or decision_version == "v4_1") and not getattr(self, "stack_profile", None):
                 # A directly constructed opt-in adapter still needs a delegation binding.
                 from ..agent_v6_4.stack_unification import get_stack_profile
                 self.stack_profile = get_stack_profile("legacy")
@@ -420,10 +420,12 @@ class DomainAdapter:
             return [row for row in candidates if _matches(row, scope)]
         if self.uses_seed_snapshot:
             frame = _mounted_frame(metric, self.mount.database) if self.mount else _mounted_frame(metric)
+            if self.forecast_version == "v3_5" and (self.exclude_route_id or self.exclude_spatial_block_id):
+                frame = self._v34_eligible_panel(frame)
             mapped, missing = {}, {}
         else:
             frame, mapped, missing = self._regional_observations()
-            if with_age and self.forecast_version == "v3_4":
+            if with_age and self.forecast_version in ("v3_4", "v3_5"):
                 frame = self._v34_eligible_panel(frame)
         frame = select_rows(frame, [scope["route"]] if scope.get("route") else None,
                             [scope["segment_id"]] if scope.get("segment_id") else None)
@@ -455,7 +457,7 @@ class DomainAdapter:
                        metric=metric, value=value, state=_state(state, value), fact_id=fid, row_key=fid,
                        source_row=r.get("source_row"), source_id=r.get("source_record_id"))
             row["pavement_type"] = r.get("pavement_type")
-            if self.forecast_version == "v3_4":
+            if self.forecast_version in ("v3_4", "v3_5"):
                 from ..decision_v4_1.engineering import route_identity
                 row["route_code"], row["route_name"] = route_identity(r["route_id"], r.get("route_name"), r.get("route_code"))
             if not self.uses_seed_snapshot:
@@ -464,7 +466,7 @@ class DomainAdapter:
                     row["quality_blocked"] = True
             if with_age:
                 row["service_age_years"] = r.get("service_age_years")
-                if self.forecast_version == "v3_4":
+                if self.forecast_version in ("v3_4", "v3_5"):
                     row.update(score_version=r.get("score_version"), available_year=r.get("available_year"),
                                quality_blocked=bool(r.get("quality_blocked")))
             if trace and not self.uses_seed_snapshot:
@@ -563,7 +565,7 @@ class DomainAdapter:
             cutoff = scope.get("as_of_year") or scope.get("year")
             if tool_name == "inspect_project_inventory" or cutoff is not None:
                 scope = scope | {"as_of_year": cutoff or self.latest_year}
-            workbench = self.manager is not None and self.forecast_version == "v3_4"
+            workbench = self.manager is not None and self.forecast_version in ("v3_4", "v3_5")
             if (workbench and tool_name == "query_measured_records" and cutoff is None
                     and "year" not in args.get("group_by", ())):
                 scope = scope | {"year": self.latest_year, "as_of_year": self.latest_year}
@@ -584,7 +586,7 @@ class DomainAdapter:
                     result.issues.append(dict(code=status, message=f"{reason}。项目共 {count} 个单元，可用年份 {dates}。"))
         else:
             selected_forecast = (tool_name == "run_performance_forecast" and self.manager is not None
-                                 and self.forecast_version in ("v3_3", "v3_4"))
+                                 and self.forecast_version in ("v3_3", "v3_4", "v3_5"))
             metric = scope.get("metric", "PCI")
             if selected_forecast and metric not in {"PCI", "RQI", "RDI", "SRI", "PQI"}:
                 if self.forecast_version == "v3_3":
@@ -620,7 +622,7 @@ class DomainAdapter:
         return result
 
     def _forecast_readiness_summary(self):
-        profile = forecast_model_profile(self.manager, self.meta)
+        profile = forecast_model_profile(self.manager, self.meta, forecast_version=self.forecast_version)
         return ForecastReadinessSummary(
             data_maturity_tier=profile["data_maturity_tier"],
             years_available=profile["years_available"],
@@ -689,7 +691,7 @@ class DomainAdapter:
             conflicts = project_conflicts_summary(summary, seed_path=seed_path, route=scope.get("route"))
             if conflicts is not None:
                 extra["data_conflicts_summary"] = conflicts
-        if self.manager and self.forecast_version == "v3_4":
+        if self.manager and self.forecast_version in ("v3_4", "v3_5"):
             from .engineering_summary import route_mapping
             extra.update(route_mapping(rows))
             extra["forecast_readiness"] = self._forecast_readiness_summary()
@@ -773,7 +775,7 @@ class DomainAdapter:
 
     def _v34_eligible_panel(self, frame):
         """Apply the same host holdout and physical order to fitting, optimization and display."""
-        if self.forecast_version == "v3_4":
+        if self.forecast_version in ("v3_4", "v3_5"):
             frame = ordered_forecast_panel(frame)
         if self.exclude_route_id is not None:
             frame = frame.loc[frame.route_id.ne(self.exclude_route_id)]
@@ -793,12 +795,42 @@ class DomainAdapter:
                 overlap &= (frame.start_m.isna() | frame.end_m.isna()
                             | (frame.start_m.lt((km + 1) * 1000) & frame.end_m.gt(km * 1000)))
             excluded |= overlap
+        elif self.forecast_version == "v3_5" and (match := re.fullmatch(r"(.+)\|([^|]+)\|(\d+)", block)):
+            direction = frame.direction_code.str.upper().replace({"上行": "UP", "下行": "DOWN"})
+            start = int(match[3]) * 1000
+            excluded |= (frame.route_id.eq(match[1]) & direction.eq(match[2])
+                         & frame.start_m.lt(start + 1000) & frame.end_m.gt(start))
         elif block.endswith("_unlocated"):
             unlocated = frame.route_id.eq(block.removesuffix("_unlocated"))
             if "start_m" in frame:
                 unlocated &= frame.start_m.isna()
             excluded |= unlocated
         return frame.loc[~excluded]
+
+    def _v35_curves(self, history, metric, origin, horizon, args, *, progress=None):
+        from ..prediction_v3_5.selector import run_triad_forecast
+
+        request = {k: args[k] for k in ("decay_model", "scenario_treatment", "allow_zero_shot_transfer",
+                                        "stress_test", "ipcw", "traffic_growth") if k in args}
+        panel = None
+        if self.uses_seed_snapshot:
+            if self.mount or mounted_database().resolve() != MOUNT["database"].resolve():
+                raise ValueError("v3.5 仅使用已绑定的内置路网")
+            request.update(seed_snapshot=True, db_path=mounted_database(), h1_path=MOUNT["h1"],
+                           cache_dir=Path(self.manager.projects_root) / ".v3_5_seed_cache")
+        else:
+            with self._regional_read():
+                panel = self.manager.units(self.project_id, history=True)
+            panel = self._v34_eligible_panel(panel)
+            request.update(by_identity=True, project_dir=self.manager.project_dir(self.project_id))
+            if self.has_overlay and mounted_database().resolve() == MOUNT["database"].resolve():
+                request.update(db_path=mounted_database(), h1_path=MOUNT["h1"])
+        selection, curves = run_triad_forecast(panel, metric=metric, origin=origin, horizon_years=horizon,
+            project_id=self.project_id, data_version=self.data_version, progress=progress,
+            exclude_route_id=self.exclude_route_id, exclude_spatial_block_id=self.exclude_spatial_block_id, **request)
+        if "years_available" in selection:
+            selection["training_years"] = selection["years_available"]
+        return self._forecast_fields(selection), curves
 
     def _v34_curves(self, history, metric, origin, horizon, args, *, progress=None):
         from ..prediction_v3_4.universal_selector import run_universal_forecast
@@ -827,6 +859,10 @@ class DomainAdapter:
                 panel, by_identity=True, project_id=self.project_id, data_version=self.data_version,
                 project_dir=self.manager.project_dir(self.project_id) if shared else None, **request)
             selection["training_years"] = selection["years_available"]
+        return self._forecast_fields(selection), curves
+
+    @staticmethod
+    def _forecast_fields(selection):
         # Only expose the forecast summary, never feature lists or cache internals.
         fields = ("selected_model", "selection_rationale", "normative_basis", "research_reference_basis",
                   "normative_review_status", "forecast_release_version", "forecast_snapshot_sha256",
@@ -835,24 +871,28 @@ class DomainAdapter:
                   "calibration_mode", "cache_hit", "model_cache_sha256", "ood_warning_level", "transfer_warning",
                   "transfer_unavailable", "year1_coupling_gap", "model_coverage_counts",
                   "jump_diagnostics", "monotonic_violations", "_partial_pqi")
-        return {key: selection[key] for key in fields if key in selection}, curves
+        if selection.get("forecast_release_version") == "v3_5":
+            fields += ("_triad_references", "scenario_treatment", "maint_head_available", "distress_detail_available",
+                       "pbi_carry_forward", "knowledge_kind")
+        return {key: selection[key] for key in fields if key in selection}
 
     def _forecast(self, series, args, origin, *, progress=None, metric="PCI", history=None, observed_rows=None):
-        horizon = args.get("horizon_years", 5)
+        horizon = args.get("horizon_years", 1 if self.forecast_version == "v3_5" else 5)
         curves, model, issues = {}, "same_site_mean_annual_loss", []
         traffic_scenarios = False
         if self.store and args.get("decay_model"):
             raise ValueError("S03 仅支持同址相邻年衰减基线，请省略地区模型参数")
         selection = {}
         if history is not None:
-            if self.forecast_version == "v3_4":
+            if self.forecast_version in ("v3_4", "v3_5"):
                 fit_progress = progress
                 if progress and series:
                     # Reserve the final tenth for joining rows, including cancellation checks.
                     report = progress
                     fit_progress = lambda done, total: report(9 * done, 10 * total)
                     progress = lambda done, total: report(9 * total + done, 10 * total)
-                selection, curves = self._v34_curves(history, metric, origin, horizon, args, progress=fit_progress)
+                dispatch = self._v35_curves if self.forecast_version == "v3_5" else self._v34_curves
+                selection, curves = dispatch(history, metric, origin, horizon, args, progress=fit_progress)
             else:
                 selection, curves = self._v33_curves(history, metric, origin, horizon, args)
             model = selection["selected_model"]
@@ -866,12 +906,14 @@ class DomainAdapter:
             identity: [{"year": int(y), score: usable[y]["value"]} for y in sorted(usable)]
             for identity, _, _, _, usable in _series_groups(observed_rows, origin)
         }
+        references = selection.pop("_triad_references", None)
+        evaluated = []
         bounds = selection.pop("_partial_pqi", {})
         rows, habits, propensities = [], [], []
         for r, losses, reason in _with_progress(series, progress):
             identity = tuple(r[k] for k in _SERIES_KEY)
             yearly = []
-            if (self.forecast_version == "v3_4" and not self.uses_seed_snapshot and metric == "PQI"
+            if (self.forecast_version in ("v3_4", "v3_5") and not self.uses_seed_snapshot and metric == "PQI"
                     and reason == "missing_baseline" and r["year"] == origin
                     and identity in curves):
                 # The engine can synthesize PQI from the supported component profile.
@@ -910,10 +952,15 @@ class DomainAdapter:
             elif yearly and r.get("value") == 100 and all(y.get(score) == 100 for y in yearly):
                 row["support_note"] = "模型在该范围给出持平情景，需复核满分记录与分项变化。"
             row["baseline_" + score] = r["value"] if reason in (None, "no_adjacent_pair", "no_model_support") else None
+            if references is not None and yearly and not reason:
+                evaluated.append(bound_key)
             if selection:
                 row["advisory_only"] = True
             rows.append(dict(**row, adjacent_pairs=len(losses), yearly=yearly, reason=reason,
                              knowledge_kind="model_prediction", historical=observed.get(identity, [])))
+        if references is not None:
+            from ..prediction_v3_5.selector import compare
+            selection["triad_comparison"] = compare(references, args.get("decay_model") or "hybrid_f0", evaluated)
         valid = sum(len(r["yearly"]) for r in rows)
         reasons = Counter(r["reason"] for r in rows if r["reason"])
         for code, count in reasons.items():
@@ -930,7 +977,7 @@ class DomainAdapter:
         metrics["aggregation_basis"] = "length_m" if _has_lengths(rows) else "unit_count"
         metrics["partial_pqi_count"] = sum("pqi_bounds" in r for r in rows)
         metrics["persistence_review_count"] = sum("support_note" in r for r in rows)
-        if self.forecast_version == "v3_4":
+        if self.forecast_version in ("v3_4", "v3_5"):
             from .engineering_summary import route_mapping
             from .forecast_view import by_section, score_ranges
             metrics.update(route_mapping(rows), score_ranges=score_ranges(rows, score),
@@ -949,6 +996,10 @@ class DomainAdapter:
                                           predicted_jump_propensity_mean=fmean(propensities) if propensities else None)
                 else:
                     del metrics["jump_diagnostics"]
+            if self.forecast_version == "v3_5" and references is None:
+                metrics.update(knowledge_kind="model_prediction")
+                if args.get("decay_model") in ("hybrid_f0", "b3_linear", "b4_lgbm"):
+                    metrics["decay_model"] = None
             if selection.get("requested_decay_model"):
                 metrics["decay_model"] = None
             risks = [p["joint_any_exceed_prob"] for row in rows for p in row["yearly"]

@@ -460,8 +460,10 @@ def runtime_stack_binding(profile, backend, project_id, flags, *, has_overlay=Fa
             and backend == "workspace" and UnifiedProjectManager.seed_backed(project_id)):
         binding.update(has_overlay=True, forecast_version="v3_3_regional", decision_version="agent_v5_regional_library")
     forecast = getattr(flags, "default_forecast_version", "v3_1")
-    if backend == "workspace" and (forecast == "v3_4" or getattr(flags, "pin_forecast_version", False)):
-        if forecast == "v3_4":
+    if backend == "workspace" and (forecast in ("v3_4", "v3_5") or getattr(flags, "pin_forecast_version", False)):
+        if forecast == "v3_5":
+            binding.update(forecast_version="v3_5", enable_triad_forecast_v3_5=True)
+        elif forecast == "v3_4":
             binding.update(forecast_version="v3_4", enable_universal_forecast_v3_4=True)
         else:
             binding.update(forecast_version=forecast, pin_forecast_version=True)
@@ -525,7 +527,7 @@ def _forecast_assessment(project_root, project_id, data_version, origin):
     return assess_project_maturity(pairs, current, profile), _scope_digest(panel, origin), len(current)
 
 
-def forecast_model_profile(manager, meta, *, origin=None):
+def forecast_model_profile(manager, meta, *, origin=None, forecast_version="v3_4"):
     """Read the current project's model readiness without fitting or materializing the seed."""
     from ..prediction_v3_4.model_cache import load_cached_forecast
     from ..prediction_v3_4.universal_selector import assess_project_maturity
@@ -536,6 +538,39 @@ def forecast_model_profile(manager, meta, *, origin=None):
     latest = max(meta.years)
     origin = latest if origin is None else origin
     result = dict(seed_backed=seed, has_overlay=overlay, data_version=meta.data_version, latest_year=latest)
+    if forecast_version == "v3_5":
+        from ..prediction_v3_5 import CFG as triad_config
+        from ..prediction_v3_5.model_cache import load_cached_forecast as load_triad
+        from ..prediction_v3_5.selector import HYBRID_F0, training_pool
+        from ..prediction_v3_5.panel_builder import build_regional_asphalt_panel
+
+        mounted = seed and not overlay
+        directory = (Path(manager.projects_root) / ".v3_5_seed_cache" if mounted else manager.project_dir(project_id))
+        cached = load_triad(directory, project_id=project_id, data_version=meta.data_version, origin=origin)
+        if cached and cached.metadata.get("settings") != {k: triad_config[k] for k in ("seeds", "epochs")}:
+            cached = None
+        if mounted:
+            result.update(asdict(assess_project_maturity(seed_snapshot=True)))
+            result["years_available"] = sum(y <= origin for y in meta.years)
+            ready = result["years_available"] >= 2
+        else:
+            assessment, scope, units = _forecast_assessment(manager.projects_root, project_id, meta.data_version, origin)
+            result.update(asdict(assessment), eligible_origin_units=units)
+            if cached and cached.metadata.get("scope") != scope:
+                cached = None
+            ready = cached is not None
+            if not ready and units and assessment.training_pairs:
+                with supplemental_tables.publish_lock():
+                    source = manager.units(project_id, history=True)
+                if "pci_standard_t" in source and any(k+"_t" in source for k in ("rqi", "rdi", "sri", "pbi", "pqi")):
+                    panel = build_regional_asphalt_panel(source, origin)
+                    ready = not panel.duplicated(["segment_id", "evaluation_year"]).any() and training_pool(panel, origin) is not None
+        if ready:
+            result["recommended_short_term"] = HYBRID_F0
+        if cached:
+            result.update(cached_ready=True, model_cache_sha256=cached.model_cache_sha256,
+                          training_pairs=cached.metadata["summary"]["training_pairs"])
+        return result
     if seed and not overlay:
         return result | asdict(assess_project_maturity(seed_snapshot=True)) | {"years_available": len(meta.years)}
 

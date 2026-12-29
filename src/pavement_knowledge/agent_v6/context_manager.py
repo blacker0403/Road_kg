@@ -99,7 +99,7 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
             byte_limit = STATUS_RECEIPT_BYTES
     data = receipt.model_copy(deep=True)
     data.preview = data.preview[:15]
-    if data.artifact_kind == "forecast" and data.metrics.get("forecast_release_version") == "v3_4":
+    if data.artifact_kind == "forecast" and data.metrics.get("forecast_release_version") in ("v3_4", "v3_5"):
         # Full charts live in the local artifact. Size the approved numeric view, not source locators.
         data = sanitize_receipt_for_egress(data)
         data.preview = [{k: v for k, v in row.items() if k in ("yearly", "reason", "artifact_row_index")}
