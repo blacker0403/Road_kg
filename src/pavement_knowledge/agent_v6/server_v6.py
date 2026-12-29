@@ -107,12 +107,12 @@ class NewSession(Strict):
     project_id: str
     mode: Literal["qwen", "offline"] | None = None
     stack_profile: Literal["legacy", "research_v4"] = "legacy"
-    forecast_version: Literal["v3_1", "v3_3", "v3_4", "v3_5"] | None = None
+    forecast_version: Literal["v3_1", "v3_3", "v3_4", "v3_5", "v3_6"] | None = None
     decision_version: Literal["v3", "v4", "v4_1"] | None = None
 
 
 class TrainForecast(Strict):
-    forecast_version: Literal["v3_4", "v3_5"] = "v3_4"
+    forecast_version: Literal["v3_4", "v3_5", "v3_6"] = "v3_4"
     expected_version: str = Field(min_length=1, max_length=128)
     origin: int | None = Field(None, ge=1900, le=2099)
     allow_zero_shot_transfer: bool = False
@@ -352,6 +352,10 @@ def _receipt_text(receipt, scope):
                 text += f"末年均值 {entry['means'][-1]:.3f} 分。"
         elif units:
             text += f"已按 {len(units)} 个管养分段列出基期和各预测年均值。"
+        if m.get("forecast_release_version") == "v3_6":
+            text += f"自然预测采用 {m['forecast_model']}，次年 PQI 观测区间用于复检，自然区间用于敏感性分析。"
+            if m.get("forecast_comparison"):
+                text += "已列出 B4-H 与 B1_persistence 的同址对照。"
         if m.get("triad_comparison"):
             labels = {"hybrid_f0": "Hybrid-F0", "b3_linear": "B3", "b4_lgbm": "B4"}
             text += f"主模型为 {labels[m.get('decay_model') or 'hybrid_f0']}。"
@@ -693,14 +697,14 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
         return any(word in request for word in words)
 
     def local_location():
-        if forecast_version not in ("v3_4", "v3_5"):
+        if forecast_version not in ("v3_4", "v3_5", "v3_6"):
             return {}
         from .planning_text import query_location, selection_patch
         return selection_patch(query_location(request, plan_route_ids or ()))
 
     def forecast_scope():
-        if research_road or forecast_version in ("v3_3", "v3_4", "v3_5"):
-            metrics = "RQI|RDI|SRI|PQI|PCI" + ("|PBI" if forecast_version in ("v3_4", "v3_5") else "")
+        if research_road or forecast_version in ("v3_3", "v3_4", "v3_5", "v3_6"):
+            metrics = "RQI|RDI|SRI|PQI|PCI" + ("|PBI" if forecast_version in ("v3_4", "v3_5", "v3_6") else "")
             if metric := re.search(rf"(?<![A-Z])({metrics})(?![A-Z])", request.upper()):
                 return {"scope": local_location() | {"metric": metric[0]}}
         return {"scope": location} if (location := local_location()) else {}
@@ -716,7 +720,7 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
             job = {"job_type": job_type, "horizon_years": years}
             if job_type == "multi_scenario_plan":
                 job["budget_yuan"] = plan_budget(years)
-            elif forecast_version in ("v3_4", "v3_5"):
+            elif forecast_version in ("v3_4", "v3_5", "v3_6"):
                 job.update(forecast_scope())
             return task("async_hitl_workflow", ("submit_background_job", job))
         if mentions("补参", "补充输入", "缺失输入"):
@@ -751,7 +755,7 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
                 plans.append(("generate_maintenance_plan", {"library_years": years, "budget_yuan": 2 * amount}))
             return task("portfolio_plan_and_budget_tradeoff", *plans)
         if mentions("预测", "五年", "衰减"):
-            args = {"horizon_years": horizon_in(request, origin=origin) or (1 if forecast_version == "v3_5" else 5)}
+            args = {"horizon_years": horizon_in(request, origin=origin) or (1 if forecast_version in ("v3_5", "v3_6") else 5)}
             if forecast_version == "v3_5" and args["horizon_years"] == 1:
                 from ..prediction_v3_5 import C2_TREATMENTS
                 if mentions("B3", "b3_linear") and not mentions("B4", "Hybrid"):
@@ -760,7 +764,7 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
                     args["decay_model"] = "b4_lgbm"
                 if treatment := next((name for name in C2_TREATMENTS if name in request), None):
                     args["scenario_treatment"] = treatment
-            if forecast_version in ("v3_4", "v3_5"):
+            if forecast_version in ("v3_4", "v3_5", "v3_6"):
                 from .planning_text import forecast_locations
                 locations = forecast_locations(request, plan_route_ids or ())
                 metrics = re.findall(r"(?<![A-Z])(RQI|RDI|SRI|PQI|PCI|PBI)(?![A-Z])", request.upper())
@@ -786,7 +790,7 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
         if mentions("规范", "微表处", "条款"):
             query = "微表处" if "微表处" in request or request.strip() == "规范" else request[:160]
             return task("normative_and_case_synthesis", ("lookup_normative_clauses", {"query": query, "top_k": 5}))
-        reading = (forecast_version in ("v3_4", "v3_5") and mentions("检测", "实测", "原表", "最差", "最低分", "路率",
+        reading = (forecast_version in ("v3_4", "v3_5", "v3_6") and mentions("检测", "实测", "原表", "最差", "最低分", "路率",
                                                           "家底", "PCI", "PQI", "里程", "交通量", "冲突"))
         if mentions("实测", "缺测", "原表", "盘点") or reading:
             location = local_location()
@@ -802,7 +806,7 @@ def _workbench_demo(messages, tools, *, session_id="", budget=None, planning_tot
                     groups = {"路线": "route", "方向": "direction", "车道": "lane", "年份": "year",
                               "管理区段": "section", "状态": "state", "路段": "segment_id"}
                     query["group_by"] = [key for label, key in groups.items() if label in request] or ["route"]
-                if forecast_version in ("v3_4", "v3_5") and mentions("PCI") and mentions("PQI"):
+                if forecast_version in ("v3_4", "v3_5", "v3_6") and mentions("PCI") and mentions("PQI"):
                     for key in ("PQI","PCI"):
                         calls.append(("query_measured_records", query | {"scope": scope | {"metric": key}}))
                 else:
@@ -947,7 +951,7 @@ class _ResearchOverrideAdapter(ResearchDomainAdapter):
 
     def execute(self, tool_name, args, scope, **kwargs):
         key = {"run_performance_forecast": "forecast_version", "generate_maintenance_plan": "decision_version"}
-        if self._overrides.get("forecast_version") in ("v3_4", "v3_5") and tool_name in (
+        if self._overrides.get("forecast_version") in ("v3_4", "v3_5", "v3_6") and tool_name in (
                 "query_measured_records", "inspect_project_inventory"):
             key[tool_name] = "forecast_version"
         if key.get(tool_name) in self._overrides:
@@ -995,6 +999,7 @@ class _SessionHistory(SessionStore):
                                            has_overlay=binding.get("has_overlay", False))
         if (self.backend != "workspace" or binding["project_id"] != row["project_id"]
                 or binding.get("stack_profile", "legacy") != profile.name
+                or binding.get("enable_unified_forecast_v3_6") != self.stack.get("enable_unified_forecast_v3_6")
                 or binding.get("enable_triad_forecast_v3_5") != self.stack.get("enable_triad_forecast_v3_5")
                 or binding.get("enable_universal_forecast_v3_4") != self.stack.get("enable_universal_forecast_v3_4")
                 or binding.get("pin_forecast_version") != self.stack.get("pin_forecast_version")
@@ -1119,15 +1124,15 @@ def _migrate_forecast_version(db):
     ddl, = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='workbench_sessions'").fetchone()
     check = re.compile(r'CHECK\s*\(\s*"?forecast_version"?\s+IN\s*\([^)]*\)\s*\)', re.I)
     clause = check.search(ddl)
-    if not clause or "v3_5" in clause.group():
+    if not clause or "v3_6" in clause.group():
         return
     dependents = db.execute("SELECT sql FROM sqlite_master WHERE tbl_name='workbench_sessions' "
                             "AND type IN ('index','trigger') AND sql IS NOT NULL").fetchall()
-    updated = check.sub("CHECK(forecast_version IN ('v3_1','v3_3','v3_4','v3_5'))", ddl)
-    db.execute(updated.replace("workbench_sessions", "workbench_sessions_v35", 1))
-    db.execute("INSERT INTO workbench_sessions_v35 SELECT * FROM workbench_sessions")
+    updated = check.sub("CHECK(forecast_version IN ('v3_1','v3_3','v3_4','v3_5','v3_6'))", ddl)
+    db.execute(updated.replace("workbench_sessions", "workbench_sessions_v36", 1))
+    db.execute("INSERT INTO workbench_sessions_v36 SELECT * FROM workbench_sessions")
     db.execute("DROP TABLE workbench_sessions")
-    db.execute("ALTER TABLE workbench_sessions_v35 RENAME TO workbench_sessions")
+    db.execute("ALTER TABLE workbench_sessions_v36 RENAME TO workbench_sessions")
     for sql, in dependents:
         db.execute(sql)
 
@@ -1169,7 +1174,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                           CHECK(stack_profile IN ('legacy','research_v4'))""")
         if "forecast_version" not in {r[1] for r in db.execute("PRAGMA table_info(workbench_sessions)")}:
             db.execute("""ALTER TABLE workbench_sessions ADD COLUMN forecast_version TEXT DEFAULT NULL
-                          CHECK(forecast_version IN ('v3_1','v3_3','v3_4','v3_5'))""")
+                          CHECK(forecast_version IN ('v3_1','v3_3','v3_4','v3_5','v3_6'))""")
         if "decision_version" not in {r[1] for r in db.execute("PRAGMA table_info(workbench_sessions)")}:
             db.execute("""ALTER TABLE workbench_sessions ADD COLUMN decision_version TEXT DEFAULT NULL
                           CHECK(decision_version IN ('v3','v4','v4_1'))""")
@@ -1665,19 +1670,20 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         return manager.read_meta(project_id) if meta.data_source == "read_only_mount" else meta
 
     @app.get(API + "/projects/{project_id}/knowledge_profile")
-    def profile(project_id: str):
+    def profile(project_id: str, forecast_version: Literal["v3_4", "v3_5", "v3_6"] = "v3_4"):
         meta = project_meta(project_id)
-        return knowledge_profile(manager.project_dir(project_id), meta)
+        return knowledge_profile(manager.project_dir(project_id), meta, forecast_version=forecast_version)
 
     @app.get(API + "/projects/{project_id}/forecast_model")
-    def forecast_model(project_id: str, forecast_version: Literal["v3_4", "v3_5"] = "v3_4"):
-        return forecast_model_profile(manager, project_meta(project_id), forecast_version=forecast_version)
+    def forecast_model(project_id: str, forecast_version: Literal["v3_4", "v3_5", "v3_6"] = "v3_4",
+                       origin: int | None = Query(None, ge=1900, le=2099)):
+        meta = project_meta(project_id)
+        if origin is not None and origin not in meta.years:
+            raise HTTPException(422, "起报年须有项目实测记录。")
+        return forecast_model_profile(manager, meta, origin=origin, forecast_version=forecast_version)
 
     @app.post(API + "/projects/{project_id}/forecast_model/train")
     def train_forecast_model(project_id: str, body: TrainForecast, request: Request):
-        from ..prediction_v3_4.model_cache import load_cached_forecast
-        from ..prediction_v3_4.universal_selector import run_universal_forecast
-
         meta, deletion = begin_material_write(project_id, request)
         if not request.headers.get("origin"):
             raise HTTPException(403, "请从当前工作台提交训练请求。")
@@ -1686,6 +1692,22 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         origin = body.origin if body.origin is not None else max(meta.years)
         if origin not in meta.years:
             raise HTTPException(422, "起报年须有项目实测记录。")
+        if body.forecast_version == "v3_6":
+            transfer = body.allow_zero_shot_transfer if "allow_zero_shot_transfer" in body.model_fields_set else True
+            binding = dict(origin=origin, forecast_version="v3_6", allow_transfer=transfer)
+            before = forecast_model_profile(manager, meta, **binding)
+            if not before["eligible_origin_units"]:
+                raise HTTPException(422, "起报年没有可用于预测的沥青路面单元。")
+            adapter = DomainAdapter("workspace", manager, project_id, meta.data_version, forecast_version="v3_6")
+            result = adapter._v36_result(origin, 1, allow_transfer=transfer)
+            with table_publication(meta, deletion):
+                current = forecast_model_profile(manager, meta, **binding)
+                if current.get("model_cache_sha256") != result.audit.cache_key:
+                    raise HTTPException(409, "模型缓存已变化，请刷新后重新核对。")
+            return dict(result.audit.forecast_fields(), selected_model=result.audit.model,
+                        data_maturity_tier=current["data_maturity_tier"], feature_tier=result.audit.feature,
+                        calibration_mode=result.audit.calibration_mode, model_cache_sha256=result.audit.cache_key,
+                        cache_hit=before.get("model_cache_sha256") == result.audit.cache_key)
         if body.forecast_version == "v3_5":
             adapter = DomainAdapter("workspace", manager, project_id, meta.data_version, forecast_version="v3_5")
             selected, _ = adapter._v35_curves(None, "PCI", origin, 1,
@@ -1696,6 +1718,8 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                     raise HTTPException(409, "模型缓存已变化，请刷新后重新核对。")
             return {k: selected.get(k) for k in ("selected_model", "forecast_release_version", "data_maturity_tier",
                     "feature_tier", "calibration_mode", "model_cache_sha256", "cache_hit", "maint_head_available")}
+        from ..prediction_v3_4.model_cache import load_cached_forecast
+        from ..prediction_v3_4.universal_selector import run_universal_forecast
         with table_publication(meta, deletion):
             meta = manager.ensure_overlay(project_id)
         maturity = forecast_model_profile(manager, meta, origin=origin)
@@ -2098,7 +2122,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             # The UI submits both selectors. Omitted API selectors continue
             # to inherit the chosen stack profile, including legacy sessions.
             forecast, decision = body.forecast_version, body.decision_version
-            if (mode == "qwen" and forecast != "v3_5" and decision != "v4" and manager.seed_backed(body.project_id)
+            if (mode == "qwen" and forecast not in ("v3_5", "v3_6") and decision != "v4" and manager.seed_backed(body.project_id)
                     and not manager.has_overlay(body.project_id)):
                 meta = manager.ensure_overlay(body.project_id)
             frozen = _freeze(sid, meta, mode, body.stack_profile, forecast, decision)
@@ -2500,6 +2524,10 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                             verify_evidence(folder, stream, summary)
                         except (OSError, ValueError, KeyError, TypeError):
                             raise HTTPException(409, "规划证据和项目库版本不匹配，请核对归档。") from None
+                    try:
+                        rolling_library.forecast_binding(summary)
+                    except (ValueError, KeyError, TypeError):
+                        raise HTTPException(409, "预测证据与项目库版本不匹配，请核对归档。") from None
                     if summary_only:
                         return summary
                     import pandas as pd
@@ -2520,7 +2548,8 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                         "annual_caps_yuan", "effective_budget_yuan", "include_ancillary_cost",
                         "scope_inventory_units", "parent_library_id", "locked_through_year", "policy_mode",
                         "revision_mode", "spend_change_yuan", "solver_status", "mip_gap", "assessment_rule",
-                        "target_good_rate", "rate_cutoff", "funding_basis", *rolling_library.COUNT_KEYS)
+                        "target_good_rate", "rate_cutoff", "funding_basis", *rolling_library.COUNT_KEYS,
+                        *rolling_library.FORECAST_FIELDS)
                 for folder in root.glob("lib_*"):
                     if not re.fullmatch(r"lib_[a-f0-9]{32}", folder.name):
                         continue
@@ -2619,7 +2648,8 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                 raise HTTPException(409, "缺少已确认前提的来源，请按最新版本重新试排。")
             return None, None
         session = registry_row(sid)
-        if session["project_id"] != project.project_id or session["decision_version"] != "v4_1":
+        if (session["project_id"] != project.project_id or session["decision_version"] != "v4_1"
+                or (session["forecast_version"] == "v3_6") != (source.get("forecast_release_version") == "v3_6")):
             raise HTTPException(409, "项目库与原会话绑定不符。")
         memory = _MemoryHistory(_SessionHistory(state_root, session))
         if source.get("planning_knowledge_version"):
@@ -2643,7 +2673,8 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         refresh = body.rebase_to_latest
         session, memory = revision_guard(project, body, parent, refresh=refresh)
         if not session:
-            session = dict(project_id=project_id, stack_profile="legacy", forecast_version="v3_4", decision_version="v4_1")
+            session = dict(project_id=project_id, stack_profile="legacy", decision_version="v4_1",
+                           forecast_version=parent.get("forecast_release_version", "v3_4"))
         adapter = _session_adapter(session, project.data_version)
         if memory and not refresh:
             getattr(adapter, "_selected", adapter).planning_memory = memory

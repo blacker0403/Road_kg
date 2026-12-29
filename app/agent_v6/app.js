@@ -158,19 +158,21 @@ async function refreshForecastModel() {
     return;
   }
   if (!$("#research-advanced").open) return;
-  const triad = $("#forecast-version").value === "v3_5";
-  status.textContent = triad ? "正在读取三引擎模型状态…" : "正在读取方案一模型状态…";
+  const version = $("#forecast-version").value;
+  const triad = version === "v3_5", unified = version === "v3_6";
+  status.textContent = unified ? "正在核对统一预测条件…" : triad ? "正在读取三引擎模型状态…" : "正在读取方案一模型状态…";
   try {
-    const model = await api(`/projects/${encodeURIComponent(projectId)}/forecast_model${triad ? "?forecast_version=v3_5" : ""}`);
+    const model = await api(`/projects/${encodeURIComponent(projectId)}/forecast_model${triad || unified ? "?forecast_version=" + version : ""}`);
     if (seq !== state.forecastRevision || projectId !== state.projectId) return;
-    state.forecastModel = { ...model, triad };
+    state.forecastModel = { ...model, triad, unified };
     const tier = model.data_maturity_tier.split("_")[0];
     const fallback = triad && model.recommended_short_term !== "gd_hybrid_f0_v3_5";
-    const message = fallback ? "样本不足，沿用 v3.4" : model.cached_ready ? "缓存就绪" :
+    const message = unified ? `次年 ${model.recommended_short_term} · 多年 ${model.recommended_long_term} · ${model.cached_ready ? "次年缓存就绪" : "按需计算"}` :
+      fallback ? "样本不足，沿用 v3.4" : model.cached_ready ? "缓存就绪" :
       tier === "L1" ? "单年持平初筛" : "可在本地训练";
     const level = {L0:"内置演示路网", L1:"单年资料", L2:"双年实测", L3:"多年实测"}[tier] || "按项目年限匹配";
     status.textContent = `${level} · ${message}`;
-    train.hidden = fallback || tier === "L1" || !model.data_version;
+    train.hidden = fallback || (unified ? !model.eligible_origin_units : tier === "L1") || !model.data_version;
   } catch {
     if (seq === state.forecastRevision) status.textContent = "暂时无法读取模型状态";
   }
@@ -179,15 +181,16 @@ async function refreshForecastModel() {
 async function trainForecastModel() {
   const model = state.forecastModel;
   if (!model) return;
-  $("#forecast-model-status").textContent = model.triad ? "正在本地训练三引擎…" : "正在本地训练方案一模型…";
+  $("#forecast-model-status").textContent = model.unified ? "正在计算次年统一预测…" : model.triad ? "正在本地训练三引擎…" : "正在本地训练方案一模型…";
   try {
     const result = await api(`/projects/${encodeURIComponent(state.projectId)}/forecast_model/train`,
-      { expected_version: model.data_version, ...(model.triad ? { forecast_version: "v3_5" } : {}) });
+      { expected_version: model.data_version, ...(model.unified ? { forecast_version: "v3_6" } : model.triad ? { forecast_version: "v3_5" } : {}) });
     if (model.triad && result.forecast_release_version !== "v3_5") {
       feedback("样本不足，当前项目沿用 v3.4。");
       return;
     }
-    feedback(result.cache_hit ? "已命中当前项目的模型缓存。" : "本地训练完成，模型缓存已更新。");
+    feedback(result.cache_hit ? "已命中当前项目的模型缓存。" :
+      model.unified ? "次年预测完成，已更新项目缓存。" : "本地训练完成，模型缓存已更新。");
   } finally {
     if (model.seed_backed && !model.has_overlay) await loadProjects();
     else await refreshForecastModel();
@@ -213,7 +216,8 @@ async function refreshKnowledgeProfile(projectId) {
   head.append(make("strong", "JTG/T 5310-2026"), make("span", "读取中…"));
   host.replaceChildren(head);
   try {
-    const profile = await api(`/projects/${encodeURIComponent(projectId)}/knowledge_profile`);
+    const engine = $("#forecast-version").value === "v3_6" ? "?forecast_version=v3_6" : "";
+    const profile = await api(`/projects/${encodeURIComponent(projectId)}/knowledge_profile${engine}`);
     if (seq !== state.profileRevision) return;
     const project = state.projects.find((p) => p.project_id === projectId);
     if (profile.has_overlay && !project.has_overlay) {
@@ -320,9 +324,9 @@ async function loadProjects(preferredId = state.projectId, fresh = false) {
   }
   state.projectId = target;
   showProject();
+  await loadSessions({ fresh });
   refreshKnowledgeProfile(target);
   refreshForecastModel();
-  await loadSessions({ fresh });
 }
 
 function sessionOptions() {
@@ -418,7 +422,7 @@ function applySnapshot(snapshot, { preserve = false, polling = false } = {}) {
   const decision = snapshot.state?.decision_version ?? snapshot.session.decision_version;
   const version = snapshot.state?.forecast_version ?? snapshot.session.forecast_version;
   showEngines({ forecast_version: version, decision_version: decision });
-  if ((version === "v3_4" || version === "v3_5") && !state.forecastModel?.cached_ready &&
+  if ((version === "v3_4" || version === "v3_5" || version === "v3_6") && !state.forecastModel?.cached_ready &&
       chosen?.panels.includes("forecast")) refreshForecastModel();
   updateStatus();
   if (!chosen) {
@@ -1014,6 +1018,7 @@ function setupEvents() {
     const row = state.sessions.find((s) => s.session_id === state.sessionId);
     if (row) $("#mode-select").value = row.mode;
     await loadSnapshot();
+    await refreshForecastModel();
   }));
   const newSession = () => exclusive(async () => {
     await createSession($("#mode-select").value, true);

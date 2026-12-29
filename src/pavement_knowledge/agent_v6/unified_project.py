@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import fcntl
 from functools import lru_cache
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import get_args
@@ -460,8 +461,10 @@ def runtime_stack_binding(profile, backend, project_id, flags, *, has_overlay=Fa
             and backend == "workspace" and UnifiedProjectManager.seed_backed(project_id)):
         binding.update(has_overlay=True, forecast_version="v3_3_regional", decision_version="agent_v5_regional_library")
     forecast = getattr(flags, "default_forecast_version", "v3_1")
-    if backend == "workspace" and (forecast in ("v3_4", "v3_5") or getattr(flags, "pin_forecast_version", False)):
-        if forecast == "v3_5":
+    if backend == "workspace" and (forecast in ("v3_4", "v3_5", "v3_6") or getattr(flags, "pin_forecast_version", False)):
+        if forecast == "v3_6":
+            binding.update(forecast_version=forecast, enable_unified_forecast_v3_6=True)
+        elif forecast == "v3_5":
             binding.update(forecast_version="v3_5", enable_triad_forecast_v3_5=True)
         elif forecast == "v3_4":
             binding.update(forecast_version="v3_4", enable_universal_forecast_v3_4=True)
@@ -527,17 +530,142 @@ def _forecast_assessment(project_root, project_id, data_version, origin):
     return assess_project_maturity(pairs, current, profile), _scope_digest(panel, origin), len(current)
 
 
-def forecast_model_profile(manager, meta, *, origin=None, forecast_version="v3_4"):
-    """Read the current project's model readiness without fitting or materializing the seed."""
-    from ..prediction_v3_4.model_cache import load_cached_forecast
-    from ..prediction_v3_4.universal_selector import assess_project_maturity
+def _v36_events(panel, origin):
+    """Undated workbench notes only quarantine transitions. Never infer a C2 label."""
+    events = []
+    if "maintenance_reported_year" in panel:
+        for r in panel.loc[panel.maintenance_reported_year.notna()].itertuples():
+            year = int(r.maintenance_reported_year)
+            seen = getattr(r, "maintenance_available_year", None)
+            if year <= origin and (pd.isna(seen) or seen <= origin):
+                treatment = getattr(r, "maintenance_treatment_id", None)
+                status = getattr(r, "maintenance_event_status", None)
+                ambiguous = pd.isna(status) or status in (
+                    "same_year_order_unknown", "date_conflict", "conflict")
+                name = "unknown" if pd.isna(treatment) else str(treatment)
+                events.append((r.segment_id, r.route_id, year, name, name, ambiguous or name == "unknown", seen))
+    if "maintenance_history_links" in panel:
+        # A joined supplemental table keeps only the latest action in its summary.
+        # Keep earlier matches from the dated links in the quarantine set as well.
+        for r in panel.loc[panel.maintenance_history_links.notna()].itertuples():
+            seen = getattr(r, "maintenance_available_year", None)
+            if pd.notna(seen) and seen > origin:
+                continue
+            latest = getattr(r, "maintenance_reported_year", None)
+            for _, year, _, overlap in json.loads(r.maintenance_history_links):
+                if (year is not None and year <= origin and overlap > 0
+                        and (pd.isna(latest) or year != latest)):
+                    events.append((r.segment_id, r.route_id, int(year), "unknown", "unknown", True, seen))
+    if "maintenance_records" in panel:
+        for r in panel.loc[panel.maintenance_records.notna()].itertuples():
+            seen = getattr(r, "maintenance_available_year", None)
+            if pd.notna(seen) and seen > origin:
+                continue
+            for note in re.split(r"[,，;；\n]", str(r.maintenance_records)):
+                if not note.strip():
+                    continue
+                dates = re.findall(r"(?<!\d)((?:19|20)\d{2})(?!\d)", note)
+                for year in map(int, dates or [r.as_of_year]):
+                    if year <= origin:
+                        events.append((r.segment_id, r.route_id, year, "unknown", "unknown", True, seen))
+    return tuple(dict.fromkeys(events))
 
+
+def v36_request(manager, meta, origin, horizon, *, source=None, read_only=True, allow_transfer=True,
+                exclude_route_id=None, exclude_spatial_block_id=None):
+    """One causal input and one cache namespace per project for forecasting and planning."""
+    from ..prediction_v3_5 import panel_builder as ds
+    from ..prediction_v3_6.api import inspect_project
+    from ..prediction_v3_6.contract import ForecastRequest
+    from ..prediction_v3_6.profile import load_asphalt_panel
+
+    project = meta.project_id
+    if source is None:
+        with supplemental_tables.publish_lock():
+            if manager.get_project(project).data_version != meta.data_version:
+                raise ValueError("项目数据已变化，请刷新后重新核对。")
+            source = manager.units(project, history=True, filters=[("as_of_year", "<=", origin)])
+            from .decision_template import restore_pavement_aliases
+            source = restore_pavement_aliases(source, manager.project_dir(project))
+    source = ordered_forecast_panel(source.loc[source.as_of_year.le(origin)])
+    panel = ds.build_regional_asphalt_panel(source, origin, exclude_route_id=exclude_route_id,
+                                             exclude_spatial_block_id=exclude_spatial_block_id)
+    if "score_version" in panel and "pci_version" not in panel:
+        panel["pci_version"] = panel.score_version
+    events = _v36_events(panel, origin) + tuple(source.attrs.get("events", ()))
+    if manager.seed_backed(project):
+        # Match original GD observations by survey ID. Appended overlay surveys
+        # cannot borrow distress measurements from an earlier inspection.
+        # Project-only grade resolution appears after the first save. It is not a model feature.
+        panel = panel.drop(columns=["grade_source", "highway_grade"], errors="ignore")
+        seed = load_asphalt_panel(mounted_database(), origin, h1_path=MOUNT["h1"])
+        events += seed.attrs["events"]
+        if "inspection_id" in panel:
+            original = seed.set_index("inspection_id_pqi")
+            original = original.loc[original.index.notna()]
+            for field in [*ds.INDIVIDUAL, *ds.GROUPS, "dr_standard_pct"]:
+                if field in original:
+                    measured = panel.inspection_id.map(original[field])
+                    panel[field] = panel[field].fillna(measured) if field in panel else measured
+    panel = panel.drop(columns=["maintenance_records", "maintenance_history_links"], errors="ignore")
+    keys = set(zip(panel.segment_id, panel.route_id))
+    panel.attrs["events"] = tuple(dict.fromkeys(
+        tuple(e) for e in events if tuple(e[:2]) in keys and pd.notna(e[2]) and e[2] <= origin
+        and (pd.isna(e[-1]) or e[-1] <= origin)))
+    # A write request carries projected metadata even before the first real overlay exists.
+    mounted = manager.seed_backed(project) and not manager.has_overlay(project)
+    directory = (manager.projects_root / ".v3_6_seed_cache" if mounted else manager.project_dir(project) / "models")
+    request = ForecastRequest(panel, int(origin), horizon, data_version=meta.data_version,
+                              cache_dir=directory, cache_read_only=read_only)
+    # The only external donor pool is the registered, read-only reference mount.
+    # Other user projects never participate. The selector checks physical overlap.
+    if (allow_transfer and not manager.seed_backed(project) and panel.evaluation_year.eq(origin).any()
+            and mounted_database().is_file() and MOUNT["h1"].is_file()
+            and inspect_project(request)[1].validation_status == "fallback"):
+        donors = ds.build_duckdb_asphalt_panel(mounted_database(), origin, h1_path=MOUNT["h1"],
+                                                exclude_route_id=exclude_route_id,
+                                                exclude_spatial_block_id=exclude_spatial_block_id)
+        request = replace(request, donors=donors)
+    return request
+
+
+def v36_maturity(years):
+    return "L1_cold_start" if years < 2 else "L2_two_year_local" if years == 2 else "L3_multi_year_adaptive"
+
+
+def forecast_model_profile(manager, meta, *, origin=None, forecast_version="v3_4", allow_transfer=True):
+    """Read the current project's model readiness without fitting or materializing the seed."""
     project_id = meta.project_id
     seed = manager.seed_backed(project_id)
     overlay = manager.has_overlay(project_id)
     latest = max(meta.years)
     origin = latest if origin is None else origin
     result = dict(seed_backed=seed, has_overlay=overlay, data_version=meta.data_version, latest_year=latest)
+    if forecast_version == "v3_6":
+        from ..prediction_v3_6.api import inspect_project
+        from ..prediction_v3_6.cache import ForecastCache, cache_key
+        from ..prediction_v3_6.router import select_route
+
+        req = v36_request(manager, meta, origin, 1, allow_transfer=allow_transfer)
+        years = int(req.panel.evaluation_year.nunique())
+        units = int(req.panel.evaluation_year.eq(origin).sum())
+        result.update(forecast_release_version="v3_6", latest_year=origin, years_available=years,
+                      data_maturity_tier=v36_maturity(years), eligible_origin_units=units,
+                      cached_ready=False, training_pairs=0, recommended_short_term="B1_persistence",
+                      recommended_long_term="B1_persistence")
+        if units:
+            profile, route = inspect_project(req)
+            key = cache_key(req)
+            cached = ForecastCache(req.cache_dir, read_only=True).read("L3", key)
+            result.update(recommended_short_term=route.model, forecast_route=route.scenario,
+                          recommended_long_term=select_route(replace(profile, horizon=2)).model,
+                          training_pairs=profile.donor_pairs if route.use_donors else profile.natural_pairs,
+                          cached_ready=cached is not None, model_cache_sha256=key if cached else None,
+                          forecast_warning_flags=list(route.warnings))
+        return result
+
+    from ..prediction_v3_4.model_cache import load_cached_forecast
+    from ..prediction_v3_4.universal_selector import assess_project_maturity
     if forecast_version == "v3_5":
         from ..prediction_v3_5 import CFG as triad_config
         from ..prediction_v3_5.model_cache import load_cached_forecast as load_triad
@@ -572,7 +700,7 @@ def forecast_model_profile(manager, meta, *, origin=None, forecast_version="v3_4
                           training_pairs=cached.metadata["summary"]["training_pairs"])
         return result
     if seed and not overlay:
-        return result | asdict(assess_project_maturity(seed_snapshot=True)) | {"years_available": len(meta.years)}
+        return result | asdict(assess_project_maturity(seed_snapshot=True)) | {"years_available": sum(y <= origin for y in meta.years)}
 
     assessment, scope, units = _forecast_assessment(manager.projects_root, project_id, meta.data_version, origin)
     result.update(asdict(assessment), eligible_origin_units=units)
@@ -589,7 +717,7 @@ def forecast_model_profile(manager, meta, *, origin=None, forecast_version="v3_4
     return result
 
 
-def knowledge_profile(project_dir, meta):
+def knowledge_profile(project_dir, meta, *, forecast_version="v3_4"):
     """Return project-wide evidence presence. A populated slot is not a claim of complete coverage."""
     from .document_pipeline import index_stats
     from .knowledge_index import _materials
@@ -622,7 +750,7 @@ def knowledge_profile(project_dir, meta):
         if Path(item.get("filename") or "").suffix.lower() in IMAGES:
             result = load_vision_summary(project / "materials" / item["id"], item.get("sha256"))
             statuses[result.status if result else "not_requested"] += 1
-    forecast = forecast_model_profile(manager, meta)
+    forecast = forecast_model_profile(manager, meta, forecast_version=forecast_version)
     from .planning_text import section_directory
     names = section_directory(meta.route_ids, manager.imported_names(meta)[0])
     return dict(project_id=meta.project_id, readiness=readiness, seed_backed=seed, has_overlay=overlaid,

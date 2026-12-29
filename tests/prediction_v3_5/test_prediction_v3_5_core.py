@@ -159,3 +159,41 @@ def test_explicit_fallbacks():
     ]
     result, curves = forecast(single, metric="RQI", by_identity=True)
     assert result["selected_model"] == "regional_markov" and key in curves
+
+
+def test_regional_panel_masks_strict_dtypes_without_type_error():
+    base = network(years=2, n=6)
+    base["structure_thickness_conflict"] = pd.Series(
+        [True, False, None] * (len(base) // 3), dtype="object"
+    )
+    base["surface_thickness_cm"] = 10.0
+    base["base_thickness_cm"] = 20.0
+    base["total_thickness_cm"] = 30.0
+    base["structure_category"] = pd.Series(["subgrade"] * len(base), dtype="str")
+    base["base_category"] = pd.Series(["semi_rigid_base"] * len(base), dtype="str")
+    base["traffic_year"] = np.where(base.as_of_year.eq(2025), 2026, 2024).astype("int64")
+    base["natural_traffic_veh_per_day"] = 5000.0
+    base["heavy_vehicle_ratio_pct"] = 25.0
+
+    # All-null structure_effective_year with bool has_thickness_conflict (Yunluo case)
+    all_null = base.copy()
+    all_null["structure_effective_year"] = np.nan
+    p1 = ds.build_regional_asphalt_panel(all_null, 2025)
+    assert p1.loc[p1.has_thickness_conflict.eq(True), "surface_thickness_cm"].isna().all()
+    assert p1.loc[p1.as_of_year.eq(2025), "traffic_year"].isna().all()
+    assert p1.loc[p1.as_of_year.eq(2024), "natural_traffic_veh_per_day"].eq(5000.0).all()
+    f1 = ds.extract_features(p1, "F1")
+    assert f1.shape[0] == len(p1)
+
+    # Future structure_effective_year masking bool, float and StringDtype columns
+    future_struct = base.copy()
+    future_struct["structure_effective_year"] = np.where(future_struct.as_of_year.eq(2025), 2026.0, 2020.0)
+    p2 = ds.build_regional_asphalt_panel(future_struct, 2025)
+    fut = p2.as_of_year.eq(2025)
+    assert p2.loc[fut, "has_thickness_conflict"].isna().all()
+    assert p2.loc[fut, "surface_thickness_cm"].isna().all()
+    assert p2.loc[fut, "structure_category"].isna().all()
+    assert p2.loc[~fut, "structure_category"].eq("subgrade").all()
+    f2 = ds.extract_features(p2, "F1")
+    assert f2.loc[fut, "has_thickness_conflict"].isna().all()
+    assert f2.shape[0] == len(p2)

@@ -4,6 +4,71 @@ import json
 from math import fsum, isfinite
 
 
+def v36_curves(result, metric):
+    """Local rows retain both PQI bands. Only the first knot has interval evidence."""
+    from ..agent_v5.workspace_manager import records
+    from ..prediction_v3_6.contract import BANDS
+
+    score = metric.lower()
+    center = score + "_q50"
+    fields = [*BANDS, "pqi_q10", "pqi_q90", "p_pqi_le90", "p_deg", "probability_calibrated", "obs_fallback_to_nat"]
+    annual = {r["segment_id"]: r for r in records(result.annual[["segment_id", "model", center, *fields]])}
+    if len(annual) != result.audit.roster_n:
+        raise ValueError("同一预测项目内的单元编号必须唯一。")
+    audit = result.audit
+    compare = audit.scenario == "B2" or "non_stationary_jump_warning" in audit.warnings
+    refs = {}
+    if compare and not result.comparators.empty:
+        keep = result.comparators.model.isin(("B1_persistence", "B4-H"))
+        for row in records(result.comparators.loc[keep, ["segment_id", "model", center, *BANDS]]):
+            refs[row["segment_id"], row["model"]] = row
+    curves, bounds = defaultdict(list), defaultdict(list)
+    columns = ["segment_id", "target_year", "horizon", "pqi_q50", "pqi_reconciliation_gap", "pqi_bound_lo", "pqi_bound_hi"]
+    if center != "pqi_q50":
+        columns.append(center)
+    for row in records(result.paths[columns]):
+        sid = row["segment_id"]
+        year = row["target_year"]
+        if row["pqi_q50"] is None:
+            bounds[sid].append(dict(year=year, lower=row["pqi_bound_lo"], upper=row["pqi_bound_hi"]))
+        if row[center] is None:
+            continue
+        point = dict(year=year, pqi_reconciliation_gap=row["pqi_reconciliation_gap"],
+                     **{score: row[center], center: row[center]})
+        if row["horizon"] == 1:
+            a = annual[sid]
+            point.update({k: a[k] for k in fields})
+            if metric == "PQI" and a["pqi_q10_obs"] is not None:
+                point.update(pqi_min=a["pqi_q10_obs"], pqi_max=a["pqi_q90_obs"])
+            if compare:
+                compared = {}
+                for name in ("B4-H", "B1_persistence"):
+                    reference = a if a["model"] == name else refs.get((sid, name))
+                    if reference is not None:
+                        compared[name] = {k: reference.get(k) for k in (center, *BANDS)}
+                point["comparison"] = compared
+        curves[sid].append(point)
+    return {sid: values for sid, values in curves.items() if len(values) == audit.horizon}, dict(bounds)
+
+
+def v36_summary(rows, score):
+    """Recalculate matched annual means after the user's spatial and risk filters."""
+    from .domain_adapter import _has_lengths
+    weighted = _has_lengths(rows)
+    pairs = []
+    for row in rows:
+        if row.get("reason") or not row.get("yearly"):
+            continue
+        comparison = row["yearly"][0].get("comparison", {})
+        a, b = (comparison.get(k, {}).get(score + "_q50") for k in ("B4-H", "B1_persistence"))
+        if a is not None and b is not None:
+            pairs.append((a, b, row["end_m"] - row["start_m"] if weighted else 1))
+    if not pairs:
+        return None
+    return dict(n=len(pairs), **{name: fsum(p[j]*p[2] for p in pairs) / fsum(p[2] for p in pairs)
+                               for j, name in enumerate(("B4-H", "B1_persistence"))})
+
+
 def score_ranges(rows, score):
     """A cross-sectional point range, distinct from an uncertainty interval."""
     values = defaultdict(list)
@@ -83,4 +148,6 @@ def select_forecast(rows, metadata, *, route_id=None, route_name=None, forecast_
                    filtered=filtered, scope_label=scope or ("筛选范围" if filtered else "全项目"),
                    forecast_year=year)
     summary["section_forecasts"] = by_section(selected, score, horizon, weighted=summary["aggregation_basis"] == "length_m")
+    if metadata.get("forecast_release_version") == "v3_6":
+        summary["forecast_comparison"] = v36_summary(selected, score)
     return selected, summary

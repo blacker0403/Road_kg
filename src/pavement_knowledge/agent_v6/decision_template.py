@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from math import fsum, isfinite
 
 from .schemas import TEMPLATE_CONSTRAINTS
+from ..prediction_v3_6.contract import ForecastAudit
 from ..decision_v4_1 import load_config
 from ..decision_v4_1.admin_summary import ADMIN_CLASS_ORDER, normalize_grade_label
 from ..decision_v4_1.grade_assumptions import INFERRED_GRADE_SOURCE
@@ -12,6 +13,44 @@ from ..decision_v4_1.template_exporter import build_template_library
 
 def _first(*values):
     return next((v for v in values if v is not None), None)
+
+
+@dataclass(frozen=True)
+class WorkbenchForecastAudit(ForecastAudit):
+    """Local projection of the sealed v3.6 audit, shared by both workbench tools."""
+    training_years: int = 0
+    recorded_events: int = 0
+
+    def forecast_fields(self):
+        first = "B4-H" if self.model == "TwoStage(B4-H)" else self.model
+        tail = None
+        if self.horizon > 1:
+            methods = set()
+            for index, guard in self.guard.items():
+                if index == "pbi":
+                    continue
+                methods.add(guard["method"])
+                if guard.get("missing_age") or guard.get("hierarchy_rejected_rows"):
+                    methods.add(guard.get("missing_method", guard["method"]))
+            tail = "+".join(sorted(methods)) if self.model == "TwoStage(B4-H)" else self.model
+        return dict(forecast_release_version="v3_6", forecast_model=self.model,
+                    forecast_first_year_model=first, forecast_tail_model=tail,
+                    forecast_calibration_mode=self.calibration_mode, forecast_warning_flags=list(self.warnings),
+                    forecast_input_digest=self.cache_key, forecast_route=self.scenario,
+                    forecast_validation_status=self.validation_status,
+                    forecast_support_counts=dict(roster_n=self.roster_n, natural_n=self.natural_n,
+                        maintenance_n=self.maintenance_n, recorded_events=self.recorded_events,
+                        n_cal_nat=self.n_cal_nat, n_cal_obs=self.n_cal_obs, donor_routes=len(self.donor_routes),
+                        excluded_donor_rows=self.excluded_donor_rows))
+
+    def planning_summary(self):
+        fields = self.forecast_fields()
+        return dict(**fields, long_model=self.model, short_model=fields["forecast_first_year_model"],
+                    input_digest=self.cache_key, knowledge_kind=self.knowledge_kind, mode=self.mode,
+                    origin=self.origin, horizon=self.horizon, train_max_year=self.train_max_year,
+                    cal_max_year=self.cal_max_year, cal_years=list(self.cal_years), guard=self.guard,
+                    code_sha256=self.code_sha256, config_sha256=self.config_sha256,
+                    seed=self.seed, probability_calibrated=False)
 
 
 @dataclass
@@ -25,6 +64,7 @@ class _WorkbenchPlanRequest(RollingPlanRequest):
     assessment_rule: str | None = None
     forecast_evidence: dict | None = None
     forecast_comparison: dict | None = None
+    forecast_nodes: dict | None = None
 
 
 def _budget_inputs(args, scope, horizon, parameters):
@@ -335,8 +375,50 @@ def overlay_review_fields(frame, config, origin):
     return frame
 
 
+def _unified_paths(adapter, panel, request):
+    from ..prediction_v3_6.api import natural_paths_for_planning
+    from ..prediction_v3_6.contract import BANDS
+    from ..agent_v5.workspace_manager import records
+
+    origin, horizon = request.as_of_year, request.horizon_years
+    result = adapter._v36_result(origin, horizon, panel=panel, planning=True)
+    frame = natural_paths_for_planning(result)
+    roster = result.annual.segment_id
+    if (roster.astype(str).duplicated().any() or not frame.origin.eq(origin).all()
+            or not frame.horizon.is_monotonic_increasing
+            or not frame.target_year.eq(frame.horizon + origin).all()
+            or not frame.knowledge_kind.eq("model_prediction").all()
+            or len(frame) != horizon * len(roster)
+            or any(not frame.loc[frame.horizon.eq(h), "segment_id"].reset_index(drop=True).equals(
+                roster.reset_index(drop=True)) for h in range(1, horizon + 1))):
+        raise ValueError("统一自然路径必须完整覆盖基年清册和逐年节点。")
+    request.forecast_evidence = result.audit.planning_summary()
+    request.forecast_comparison = {}
+    request.forecast_nodes = {}
+    # Separate display evidence from the five input sequences consumed by the solver.
+    columns = ["segment_id", "pqi_q50", "p_pqi_le90", *BANDS]
+    for annual in records(result.annual[columns]):
+        sid = str(annual.pop("segment_id"))
+        request.forecast_nodes[sid] = dict(annual=annual, yearly=[])
+        if annual["pqi_q50"] is not None:
+            request.forecast_comparison[sid] = (annual["pqi_q50"], annual["p_pqi_le90"])
+    components = ("pci", "rqi", "rdi", "sri", "pbi")
+    paths = {str(sid): {key: [] for key in components} for sid in roster}
+    for point in frame.itertuples(index=False):
+        sid = str(point.segment_id)
+        for key in components:
+            value = getattr(point, key + "_q50")
+            paths[sid][key].append(float(value) if isfinite(value) else None)
+        request.forecast_nodes[sid]["yearly"].append({
+            k: float(value) if isfinite(value := getattr(point, k)) else None
+            for k in ("pqi_q50", "pqi_reconciliation_gap", "pqi_bound_lo", "pqi_bound_hi")})
+    return paths, result.audit.model
+
+
 def regional_paths(adapter, panel, request):
-    """Use untreated project forecasts only, with up to five released future knots."""
+    """v3.6 supplies every requested knot. Legacy releases provide at most five."""
+    if adapter.forecast_version == "v3_6":
+        return _unified_paths(adapter, panel, request)
     origin, knots = request.as_of_year, min(request.horizon_years, 5)
     if request.decay_model == "weibull_template" or not panel.as_of_year.lt(origin).any():
         return {}, None
@@ -426,6 +508,18 @@ def regional_paths(adapter, panel, request):
 def decision_metrics(result, req, args):
     """Keep native schedule rows locally, plus the funded-row aliases used by V6."""
     rows = result.unit_schedule
+    forecast = {}
+    evidence = getattr(req, "forecast_evidence", None) or {}
+    if evidence.get("forecast_release_version") == "v3_6":
+        forecast = {k: v for k, v in evidence.items() if k.startswith("forecast_")}
+        result.metadata.update(forecast, forecast_evidence=evidence)
+        for row in rows:
+            nodes = req.forecast_nodes.get(row["segment_id"])
+            if nodes is None:
+                continue
+            row["forecast_annual"] = nodes["annual"]
+            for point, node in zip(row["yearly"], nodes["yearly"], strict=True):
+                point.update(node)
     for row in rows:
         year = row["scheduled_year"]
         demand = next((y for y in row["yearly"] if y["demand_class"] in (
@@ -462,7 +556,8 @@ def decision_metrics(result, req, args):
         origin=req.as_of_year, as_of_year=req.as_of_year, years=result.years,
         horizon_years=req.horizon_years, library_years=req.horizon_years,
         solver_status=result.solver_status, mip_gap=result.mip_gap, forecast_backed=True,
-        forecast_model=metadata["forecast_model"], extrapolated_after_year=req.as_of_year+last if last else None,
+        **(forecast or {"forecast_model": metadata["forecast_model"]}),
+        extrapolated_after_year=req.as_of_year+last if last else None,
         total_segments=len(rows), quality_blocked_excluded=metadata.get("quarantined_units"),
         non_asphalt_excluded=metadata.get("cement_isolated_units"), scheduled_units=totals["treated_units"],
         **{k: metadata.get(k) for k in ("cement_isolated_units", "special_structure_units", "quarantined_units",

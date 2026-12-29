@@ -556,6 +556,9 @@ def _decision_v4_1_fields(receipt):
                    annual_budget_yuan=optional_amount, target_good_rate=score, target_pqi=score,
                    extrapolated_after_year=lambda v: v is None or year(v),
                    yearly_panel=(panel,), admin_summary=dict(rows=(group,)))
+    if receipt.metrics.get("forecast_release_version") == "v3_6":
+        metrics.update(_v36_binding_fields())
+        metrics["model"] = lambda v: v == "rolling_unified_v4_1"
     preview = dict(artifact_row_index=_index, year=lambda v: v is None or year(v),
                    scheduled_year=lambda v: v is None or year(v), method_id=method,
                    allocated_yuan=amount, status=("拟安排", "待核", "储备", "监测").__contains__)
@@ -651,7 +654,8 @@ def _bound_v41(receipt, byte_limit=TOOL_CONTENT_BYTES):
     page = receipt.pagination
     if not valid_decision_v41_header(receipt, wire=False):
         raise ValueError("融合决策回执的版本、年度或适用性声明无效。")
-    optional = iter(("cost_breakdown", "area_m2", "setup_yuan", "demand_km", "evaluated_km", "scoped_lane_km", "project_managed_km",
+    optional = iter(("forecast_support_counts", "forecast_input_digest", "forecast_tail_model",
+                     "forecast_first_year_model", "cost_breakdown", "area_m2", "setup_yuan", "demand_km", "evaluated_km", "scoped_lane_km", "project_managed_km",
                      "rate_cutoff", "funding_lower_bound_yuan", "funding_gap_yuan", "quality_blocked_excluded", "non_asphalt_excluded", "total_segments",
                      "budget_yuan", "strategy", "decay_model", "monitored_count", "demand_count",
                      "preventive_cost_yuan", "rehab_cost_yuan", "preventive_km", "rehab_km",
@@ -781,6 +785,59 @@ def _v34_forecast_fields(receipt, preview):
         field_slice=dict(field=lambda v: v == "yearly", offset=_index, total=_index, items=(point,)))
 
 
+_V36_MODELS = ("B4-F1-H", "Ensemble(B3-H,B4-H)", "B4-H", "TwoStage(B4-H)",
+               "CrossRoute_B4-H", "Local_Markov", "B1_persistence")
+_V36_CAL = ("prequential_cross_year", "donor_loro_cross_year", "spatial_single_cycle")
+_V36_WARNINGS = ("non_stationary_jump_warning", "narrow_age_guard_triggered", "missing_age_markov_tail",
+                 "sparse_metric_support", "sparse_history", "single_cycle_spatial_calibration",
+                 "donor_overlap_excluded", "uncalibrated_fallback", "eb_step_guard_triggered",
+                 "excessive_step_loss", "cross_year_unavailable_spatial_fallback", "obs_fallback_to_nat",
+                 "no_natural_residuals")
+
+
+def _v36_binding_fields():
+    return dict(forecast_release_version=lambda v: v == "v3_6", forecast_model=_V36_MODELS.__contains__,
+                forecast_first_year_model=_V36_MODELS.__contains__,
+                forecast_tail_model=lambda v: v is None or v == "B1_persistence" or (
+                    isinstance(v, str) and len(v) <= 52 and all(
+                        value in ("guarded_modified_s", "Local_Markov", "persistence") for value in v.split("+"))),
+                forecast_input_digest=lambda v: isinstance(v, str) and bool(re.fullmatch("[0-9a-f]{64}", v)),
+                forecast_route=("A", "B1", "B2", "C1", "C2", "D", "E1", "E2").__contains__,
+                forecast_validation_status=("fallback", "spatial_only", "research_candidate",
+                                            "sealed_loro_candidate").__contains__,
+                forecast_calibration_mode=_V36_CAL.__contains__, forecast_warning_flags=(_V36_WARNINGS.__contains__,),
+                forecast_support_counts=dict.fromkeys(("roster_n", "natural_n", "maintenance_n", "recorded_events",
+                    "n_cal_nat", "n_cal_obs", "donor_routes", "excluded_donor_rows"), _index))
+
+
+def _v36_forecast_fields(receipt):
+    m = receipt.metrics
+    selected, metric = m.get("selected_model"), m.get("metric")
+    if (selected not in _V36_MODELS or metric not in ("PCI", "RQI", "RDI", "SRI", "PBI", "PQI")
+            or m.get("forecast_model") != selected or m.get("forecast_calibration_mode") not in _V36_CAL
+            or m.get("knowledge_kind") != "model_prediction" or m.get("advisory_only") is not True
+            or receipt.summary and receipt.summary != _v34_summary(receipt)):
+        return {}, {"field_slice": {}}
+    fields = _v36_binding_fields()
+    fields.update(dict.fromkeys((*_GENERAL, "forecastable_segments", "missing_baseline_segments",
+                                 "valid_values", "partial_pqi_count", "training_pairs", "training_years"), _index))
+    fields.update(model=lambda v: v == selected, selected_model=lambda v: v == selected, metric=lambda v: v == metric,
+                  calibration_mode=lambda v: v == m["forecast_calibration_mode"], probability_calibrated=lambda v: v is False,
+                  knowledge_kind=lambda v: v == "model_prediction", advisory_only=lambda v: v is True,
+                  horizon_years=lambda v: _index(v) and 1 <= v <= 5, feature_tier=("F0", "F1").__contains__,
+                  cohort_summary=lambda v: _cohort_summary(v, origin=m.get("as_of_year"), horizon=m.get("horizon_years"),
+                                                           expected_n=m.get("forecastable_segments")))
+    # The per-unit persistence baseline is a copy of the survey and stays local.
+    point = {metric.lower(): _forecast_number, "year": _index}
+    for key in ("pqi_q10_obs", "pqi_q90_obs", "pqi_q10_nat", "pqi_q90_nat"):
+        point[key] = lambda v: v is None or _forecast_number(v)
+    point.update(p_deg=lambda v: v is None or _forecast_number(v, upper=1),
+                 p_pqi_le90=lambda v: v is None or _forecast_number(v, upper=1))
+    return fields, dict(yearly=(point,), reason=(None, "missing_baseline", "ambiguous_baseline",
+        "quality_blocked_excluded", "not_available_at_origin", "no_model_support").__contains__,
+        field_slice=dict(field=lambda v: v == "yearly", offset=_index, total=_index, items=(point,)))
+
+
 def _v35_forecast_fields(receipt, preview):
     """Only fixed engine names, bounded statistics and model outputs may leave the workbench."""
     from ..prediction_v3_5.selector import CALIBRATION, C2_TREATMENTS, ENGINES, RATIONALE
@@ -856,7 +913,9 @@ def receipt_fields(receipt):
                     # Validate the whole object before projection, including unexpected keys.
                     metrics = {k: v for k, v in metrics.items() if k != key}
     preview = _PREVIEW.get(kind, {})
-    if kind == "forecast" and receipt.metrics.get("forecast_release_version") == "v3_5":
+    if kind == "forecast" and receipt.metrics.get("forecast_release_version") == "v3_6":
+        metrics, preview = _v36_forecast_fields(receipt)
+    elif kind == "forecast" and receipt.metrics.get("forecast_release_version") == "v3_5":
         metrics, preview = _v35_forecast_fields(receipt, preview)
     elif kind == "forecast" and receipt.metrics.get("forecast_release_version") == "v3_4":
         metrics, preview = _v34_forecast_fields(receipt, preview)
@@ -901,10 +960,10 @@ def receipt_fields(receipt):
         # No repeated raw observations, single-unit measured series or S03 history on the wire.
         cohort = receipt.metrics.get("cohort_summary")
         if ("cohort_summary" in metrics and cohort and (
-                receipt.metrics.get("model") in ("regional_persistence", "same_site_mean_annual_loss")
+                receipt.metrics.get("model") in ("regional_persistence", "B1_persistence", "same_site_mean_annual_loss")
                 or cohort["n"] < 2 or any(p["n"] < 2 for p in cohort["historical"]))):
             metrics = {k: v for k, v in metrics.items() if k != "cohort_summary"}
-    if kind == "forecast" and (receipt.metrics.get("selected_model") == "regional_persistence"
+    if kind == "forecast" and (receipt.metrics.get("selected_model") in ("regional_persistence", "B1_persistence")
                                or receipt.metrics.get("model") == "regional_persistence"
                                or receipt.metrics.get("data_status") == "insufficient_local_pairs"):
         # Preserve the pagination offsets, never the repeated measurements.
@@ -1085,7 +1144,7 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt, *, byte_limit=TOOL_CONTENT
     if (receipt.tool_name == "generate_maintenance_plan" and receipt.error
             and receipt.error.code in PLAN_INPUT_ERRORS):
         return plan_input_failure(receipt.error.code)
-    if receipt.artifact_kind == "forecast" and receipt.metrics.get("forecast_release_version") in ("v3_4", "v3_5"):
+    if receipt.artifact_kind == "forecast" and receipt.metrics.get("forecast_release_version") in ("v3_4", "v3_5", "v3_6"):
         receipt = receipt.model_copy(update={"summary": _v34_summary(receipt)})
     metrics, preview = receipt_fields(receipt)
     rows = [_project(row, preview) for row in receipt.preview]

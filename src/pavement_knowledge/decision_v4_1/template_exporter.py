@@ -698,6 +698,36 @@ def _effect_values(item, point, assessment):
     return point.get("natural_pqi"),point.get("pqi_scenario_gain"),condition,price,bounds,label
 
 
+_FORECAST_COLUMNS = {
+    "forecast_release_version": "预测版本", "forecast_model": "自然预测模型",
+    "forecast_first_year_model": "首年模型", "forecast_tail_model": "后续年度模型",
+    "forecast_route": "预测分流", "forecast_validation_status": "预测验证状态",
+    "forecast_calibration_mode": "预测校准方式", "forecast_warning_flags": "预测警示",
+    "forecast_input_digest": "预测输入摘要",
+}
+_BAND_COLUMNS = {"pqi_q10_obs": "次年PQI观测下限（10%）", "pqi_q90_obs": "次年PQI观测上限（90%）",
+                 "pqi_q10_nat": "次年PQI自然下限（10%）", "pqi_q90_nat": "次年PQI自然上限（90%）"}
+
+
+def _forecast_notes(meta):
+    evidence = meta["forecast_evidence"]
+    yield from ((title, meta[key]) for key, title in _FORECAST_COLUMNS.items())
+    yield "预测用途", "优化使用无新增养护的分项中位数。次年观测80%区间用于复检，自然80%区间用于敏感性分析。"
+    yield "PQI核对差", "预测分项按模型权重合成的 PQI 减去预测 PQI 中位数。规划按本项目评定配置另行合成。"
+    yield "概率校准状态", "超限概率未经独立校准。无校准支持的区间留空。"
+    yield "训练截止年", evidence["train_max_year"]
+    yield "校准年份", evidence["cal_years"]
+    yield "模型代码摘要", evidence["code_sha256"]
+    yield "模型配置摘要", evidence["config_sha256"]
+    yield "预测支持样本", "，".join(f"{k}={v}" for k, v in meta["forecast_support_counts"].items())
+    for name, guard in evidence["guard"].items():
+        method = "沿用基期值" if name == "pbi" else guard["method"]
+        reason = guard.get("guarded_fallback_reason") or "通过"
+        yield (f"{name.upper()} 曲线保护",
+               f"{method}，{reason}，有效年龄数 {guard['unique_ages']}，跨度 {guard['span']:g} 年，"
+               f"缺年龄 {guard['missing_age']}，层级步长回退 {guard.get('hierarchy_rejected_rows', 0)}")
+
+
 def export_template_xlsx(template_library: dict) -> bytes:
     """Export a clean, 4-sheet live-formula Excel workbook matching the engineering template."""
     wb = openpyxl.Workbook()
@@ -773,6 +803,13 @@ def export_template_xlsx(template_library: dict) -> bytes:
             headers.extend(_REVIEW_HEADERS)
         headers.extend(f"{y}年{field}" for y in years for field in _EFFECT_FIELDS)
     first_effect = len(headers) - h*len(_EFFECT_FIELDS) + 1 if assessment else None
+    # Freeze all live-formula and assessment indices before appending local trace columns.
+    unified = meta.get("forecast_release_version") == "v3_6"
+    if unified:
+        trace_start = len(headers) + 1
+        headers.extend(_FORECAST_COLUMNS.values())
+        headers.extend(_BAND_COLUMNS.values())
+        headers.extend(f"{y}年{title}" for y in years for title in ("预测PQI中位数", "PQI核对差"))
     for c_idx, title in enumerate(headers, 1):
         cell = ws1.cell(1, c_idx, title)
         fill = _FILL_BASE
@@ -887,6 +924,14 @@ def export_template_xlsx(template_library: dict) -> bytes:
         gap_txt = _verification_text(item)
         ws1.cell(r_offset, col_l2_gap, _safe_text(gap_txt))
         _style_cell(ws1.cell(r_offset, col_l2_gap), align="left")
+        if unified and item.get("forecast_annual"):
+            values = [meta[k] for k in _FORECAST_COLUMNS]
+            values.extend(item["forecast_annual"].get(k) for k in _BAND_COLUMNS)
+            values.extend(p.get(k) for p in item["yearly"] for k in ("pqi_q50", "pqi_reconciliation_gap"))
+            for col, value in enumerate(values, trace_start):
+                if value is not None:
+                    _style_cell(ws1.cell(r_offset, col, _safe_text(value)),
+                                num_fmt="0.000000" if isinstance(value, float) else None)
 
     # =========================================================================
     # Sheet 2: 年度目标与资金看板 (live length-weighted formulas + target check)
@@ -1088,7 +1133,7 @@ def export_template_xlsx(template_library: dict) -> bytes:
                     "gradient_remediation": "梯度治差"}.get(template_library.get("mode"),
                         {"regional_library_v2": "地区项目库", "SectionalMILP": "连片预算优化",
                          "legacy_adapter": "历史方案"}.get(template_library.get("mode"), template_library.get("mode")))),
-        ("衰减模型", {"modified_s": "修正 S 形（优先取项目预测路径）", "weibull_template": "威布尔参考曲线",
+        ("处治后衰减参数" if unified else "衰减模型", {"modified_s": "修正 S 形（优先取项目预测路径）", "weibull_template": "威布尔参考曲线",
                     "exponential": "指数衰减"}.get(template_library.get("decay_model"), "历史方案未注明")),
         ("总预算上限（元）", template_library.get("total_budget_yuan") if template_library.get("total_budget_yuan") is not None else "未设硬上限"),
         ("规划期拟投入总额（元）", template_library.get("total_spend_yuan")),
@@ -1170,6 +1215,8 @@ def export_template_xlsx(template_library: dict) -> bytes:
                           f"优等或优良 {item['good_m']:,.3f}，可评 {item['evaluated_m']:,.3f}，"
                           f"最低要求 {item['required_m'] if item['required_m'] is not None else '待核'}，"
                           f"未评 {item['unknown_m']:,.3f}。"))
+    if unified:
+        notes.extend(_forecast_notes(meta))
     _style_cell(ws4.cell(1, 1, "项目"), font=_HEADER_FONT, fill=_FILL_BASE)
     _style_cell(ws4.cell(1, 2, "取值 / 说明"), font=_HEADER_FONT, fill=_FILL_BASE)
     for r_i, (k, v) in enumerate(notes, start=2):

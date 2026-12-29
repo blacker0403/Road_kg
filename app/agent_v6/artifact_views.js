@@ -1213,9 +1213,29 @@ function forecastReview(row) {
 }
 
 
+function forecastTrace(m) {
+  const mode = {prequential_cross_year: "逐年向前校准", donor_loro_cross_year: "跨路线留一校准",
+    spatial_single_cycle: "单周期空间分块"}[m.forecast_calibration_mode];
+  const parts = ["v3.6", m.forecast_route, m.forecast_model, "首年 " + m.forecast_first_year_model,
+    m.forecast_tail_model && "后续 " + m.forecast_tail_model, mode, m.forecast_validation_status];
+  const box = el("section", null, "forecast-trace");
+  box.append(el("p", parts.filter(Boolean).join(" · ")));
+  if (m.forecast_warning_flags?.includes("non_stationary_jump_warning"))
+    box.append(notice(m.forecast_comparison ? "历史跳变较多，请同时核对 B4-H 和基期持平预测。" : "历史跳变较多，请复核基期实测和养护记录。"));
+  if (m.forecast_warning_flags?.length) box.append(el("small", m.forecast_warning_flags.join(" · ")));
+  if (m.forecast_input_digest) box.append(details("预测输入摘要", el("code", m.forecast_input_digest)));
+  return box;
+}
+
+function interval80(point, track) {
+  const lo = point?.["pqi_q10_" + track], hi = point?.["pqi_q90_" + track];
+  return numeric(lo) && numeric(hi) ? fmt(lo, 3) + " – " + fmt(hi, 3) : "—";
+}
+
 function renderForecast(root, snapshot, api) {
   const artifact = findArtifact(snapshot, "forecast");
   const m = metrics(artifact);
+  const unified = m.forecast_release_version === "v3_6";
   const metric = m.metric || artifact?.artifact?.scope_summary?.metric || DEFAULT_FORECAST_METRIC;
   const reasonLabel = (reason) => reason === "missing_baseline" ? `缺少基期 ${metric}` : status(reason);
   const key = metric.toLowerCase();
@@ -1237,7 +1257,7 @@ function renderForecast(root, snapshot, api) {
         : [["预测值", fmt(m.valid_values)], ["缺少基期", fmt(m.missing_baseline_segments)]]),
     ]));
     const metaRow = el("div", null, "forecast-meta-row");
-    metaRow.append(el("p", `起报年 ${m.as_of_year ?? "待核"}　模型 ${trackNames[m.decay_model || m.model] || "自动匹配标准引擎"}`, "muted"));
+    metaRow.append(el("p", `起报年 ${m.as_of_year ?? "待核"}　模型 ${unified ? m.forecast_model : trackNames[m.decay_model || m.model] || "自动匹配标准引擎"}`, "muted"));
     if (last) metaRow.append(el("p", `预测值 ${fmt(m.valid_values)} 个　缺少基期 ${fmt(m.missing_baseline_segments)} 段`, "muted"));
     if (m.traffic_scenarios === true) {
       metaRow.append(badge("含重车交通情景", "forecast-traffic-badge"));
@@ -1273,7 +1293,15 @@ function renderForecast(root, snapshot, api) {
         badge(m.cache_hit ? "命中缓存" : "实时拟合"));
       if (m.pbi_carry_forward) root.append(notice("PBI 沿用基期实测值。"));
     }
-    if (m.selected_model) {
+    if (unified) {
+      root.append(forecastTrace(m), el("p", "次年 PQI 观测 80% 区间用于复检，自然 80% 区间用于敏感性分析。缺少校准支持时留空。"));
+      if (m.forecast_comparison) {
+        const c = m.forecast_comparison;
+        root.append(el("h3", "次年同址对照 · " + metric), table([c], [
+          ["n", "可比单元"], [r=>fmt(r["B4-H"], 3), "B4-H"], [r=>fmt(r.B1_persistence, 3), "B1_persistence（基期持平）"]
+        ]));
+      }
+    } else if (m.selected_model) {
       const universal = m.forecast_release_version === "v3_4";
       const localAnnual = primary && ["regional_three_state_v3_4", "regional_three_state_lite_v3_4"].includes(m.selected_model);
       const modelLabel = localAnnual ? "IPCW 无养护自然衰减" : trackNames[m.selected_model] || "自动匹配标准引擎";
@@ -1341,6 +1369,14 @@ function renderForecast(root, snapshot, api) {
       ...years.map((year) => [(r) => fmt(r.yearly?.find((p) => p.year === year)?.[key]), String(year)]),
       [(r) => annualChange(r, year, m.as_of_year, key), `${year} 年降幅（分）`],
       ...(numeric(m.joint_any_exceed_prob) ? [[(r) => percent(r.yearly?.[0]?.joint_any_exceed_prob), "联合超限概率"]] : []),
+      ...(unified ? [[r => interval80(r.yearly?.[0], "obs"), "次年 PQI 观测 80%"],
+        [r => interval80(r.yearly?.[0], "nat"), "次年 PQI 自然 80%"]] : []),
+      ...(unified && m.forecast_comparison ? ["B4-H", "B1_persistence"].flatMap(name => [
+        [r => fmt(r.yearly?.[0]?.comparison?.[name]?.[key + "_q50"], 3), name + " 次年 " + metric],
+        ...(name === "B1_persistence" || m.forecast_first_year_model !== name ? ["obs", "nat"].map(track => [
+          r => interval80(r.yearly?.[0]?.comparison?.[name], track),
+          name + (track === "obs" ? " 复检" : " 自然") + " PQI 80%"]) : [])
+      ]) : []),
       [(r) => reasonLabel(r.reason), "未算原因"], [forecastReview, "复核提示"],
     ]));
   }, { sort: [[baseline, `基期 ${metric}`]], forecast: m, refresh, pending: () => summary.replaceChildren() });
@@ -1586,6 +1622,9 @@ function renderPlanControls(host, m, view = {}) {
   const period = years.length ? (years.length === 1 ? years[0] : `${years[0]}–${years.at(-1)}`) + ` 年（${years.length} 年）` : "待核";
   const amount = numeric(total) ? amountWan(total) : total === null ? "未设总额" : "待核";
   const budget = el("div", null, "plan-controls");
+  if (m.forecast_release_version === "v3_6") {
+    budget.append(forecastTrace(m), el("p", "规划采用无新增养护分项中位数，双轨区间仅供复核。"));
+  }
   budget.append(el("p", `基年 ${origin ?? "待核"}　规划期 ${period}`),
     el("strong", `总预算上限　${amount}${numeric(total) ? `（${fmt(total)} 元）` : ""}${totalSource ? " · " + totalSource : ""}`),
     el("p", "各年资金上限"));
@@ -1742,7 +1781,7 @@ function fundingReview(m) {
     }
     if (review.forecast?.matched_m) {
       const f=review.forecast;
-      box.append(el("p", `首年双模型共同覆盖 ${fmt(f.matched_m/1000,3)} 车道公里，过线判定分歧 ${fmt(f.disagreement_m/1000,3)} 车道公里。短期模型只用于复核，详见导出明细。`));
+      box.append(el("p", `${f.forecast_release_version === "v3_6" ? "首年规划合成值和预测中位数" : "首年双模型"}共同覆盖 ${fmt(f.matched_m/1000,3)} 车道公里，过线判定分歧 ${fmt(f.disagreement_m/1000,3)} 车道公里。详见导出明细。`));
     }
     box.append(table(review.years, [["year","年份"],[r=>fmt(r.natural_rate_pct,4),"无新增路率 (%)"],
       [r=>fmt(r.rate_pct,4),"试排后路率 (%)"],[r=>fmt(r.good_m,3),"计优车道米"],
@@ -2438,6 +2477,7 @@ export function renderLibraryHistory(list, pid, api) {
         const base = `${root}/${encodeURIComponent(item.id)}`;
         const template = item.decision_version === "v4_1";
         row.append(el("strong", label(item)));
+        if (item.forecast_release_version === "v3_6") row.append(forecastTrace(item));
         if (historical.includes(item)) row.append(badge(`历史数据 ${item.data_version.slice(0, 8)}`));
         const note = item.parent_library_id ? `基于 ${item.parent_library_id.slice(-8)} · ${item.locked_through_year ? "锁定至 " + item.locked_through_year + " 年" : "全新重编"}` : status(item.strategy);
         row.append(el("small", `${note || "养护方案"} · ${new Date(item.created_at).toLocaleString("zh-CN")}`, "muted"),

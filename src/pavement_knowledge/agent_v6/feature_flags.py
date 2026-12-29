@@ -22,7 +22,7 @@ class FeatureFlags(Strict):
     enable_langsmith: bool = False
     enable_contextual_normative: bool = True
     default_corpus_version: Literal["v4_1", "v4_2", "v4_3"] = "v4_1"
-    default_forecast_version: Literal["v3_1", "v3_3", "v3_4", "v3_5"] = "v3_1"
+    default_forecast_version: Literal["v3_1", "v3_3", "v3_4", "v3_5", "v3_6"] = "v3_1"
     # Distinguish an explicit older engine from inheriting the selected stack.
     pin_forecast_version: bool = Field(False, exclude_if=lambda v: not v)
     default_decision_version: Literal["v3", "v4", "v4_1"] = "v3"
@@ -200,6 +200,11 @@ def render_prompt_snapshot(flags: FeatureFlags, skills, tools, overlay_dir=None,
                     "不列入 deliverables，artifact_ids 仅放 art_ 编号。启用时可委托只读专家并按审校反馈修订。")
         anchor = "## 交付" if flags.prompt_variant == "default" else "</untrusted_data_boundary>"
         prompt = prompt.replace(anchor + "\n", anchor + "\n" + guidance + "\n", 1)
+    if flags.default_forecast_version == "v3_6":
+        prompt += ("\n\n## 统一预测 v3.6\n"
+                   "使用 run_performance_forecast，次年传 horizon_years=1，按数据自动选模。"
+                   "次年 PQI 的 obs 为检测复核区间，nat 为自然衰减敏感性区间。概率未经独立校准。"
+                   "高跳变时对照 B1_persistence。多期规划采用自然分项中位数，区间不参与优化。")
     if flags.default_forecast_version == "v3_5":
         prompt += "\n\n" + _FORECAST_V35_GUIDANCE
     if flags.enable_evolution_overlay and overlay_dir is not None:

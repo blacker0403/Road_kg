@@ -133,6 +133,16 @@ class ForecastV34(Scoped):
     ipcw: bool | None = None
 
 
+class ForecastV36(ForecastV34):
+    """统一选择器按数据条件确定模型，次年报告 PQI 双轨 80% 区间。"""
+    horizon_years: int = Field(1, ge=1, le=5)
+    # Keep inherited v3.4-only controls out of discovery and reject non-null overrides.
+    decay_model: SkipJsonSchema[None] = None
+    traffic_growth: SkipJsonSchema[None] = None
+    stress_test: SkipJsonSchema[None] = None
+    ipcw: SkipJsonSchema[None] = None
+
+
 class ForecastV35(ForecastV34):
     """一年期三引擎，2–5 年沿用 v3.4 自然路径。"""
     horizon_years: int = Field(1, ge=1, le=5)
@@ -334,6 +344,8 @@ _REGISTRY = {
 def _input_schema(name, model, flags):
     if model is Plan and flags.default_decision_version == "v4_1":
         return PlanV41.model_json_schema()
+    if model is Forecast and flags.default_forecast_version == "v3_6":
+        return ForecastV36.model_json_schema()
     if model is Forecast and flags.default_forecast_version == "v3_5":
         return ForecastV35.model_json_schema()
     if model is Forecast and flags.default_forecast_version == "v3_4":
@@ -355,6 +367,10 @@ def _input_schema(name, model, flags):
 
 
 def _tool_description(name, use, avoid, example, flags):
+    if name == "run_performance_forecast" and flags.default_forecast_version == "v3_6":
+        use = "v3.6 自动选择 PCI/RQI/RDI/SRI/PBI/PQI 自然预测，次年 PQI 双轨区间，多年 TwoStage 或降级路径"
+        avoid = "强制指定旧版衰减模型，或将复检区间用于优化"
+        example = {"horizon_years": 1}
     if name == "run_performance_forecast" and flags.default_forecast_version == "v3_5":
         use = "一年期默认 Hybrid-F0，比较 B3 / B4，支持 PCI/RQI/RDI/SRI/PBI/PQI。多年沿用 v3.4"
         avoid = "将养护情景当作因果证明，或将部分 PQI 界限当作点预测"
@@ -524,8 +540,9 @@ class ToolRegistry:
         self.last_plan_input_diagnostic = None  # local only, outside receipts and session traces
         adapter.check_output(store.path)
         self.flags = flags or FeatureFlags()
-        if getattr(adapter, "forecast_version", None) == "v3_5" and "default_forecast_version" not in self.flags.model_fields_set:
-            self.flags = self.flags.model_copy(update={"default_forecast_version": "v3_5"})
+        if (getattr(adapter, "forecast_version", None) in ("v3_5", "v3_6")
+                and "default_forecast_version" not in self.flags.model_fields_set):
+            self.flags = self.flags.model_copy(update={"default_forecast_version": adapter.forecast_version})
         if getattr(adapter, "decision_version", None) == "v4_1":
             # A direct adapter owns both selectors. A research override wrapper
             # instead binds its independently pinned engines via the profile.
@@ -534,7 +551,7 @@ class ToolRegistry:
             if (self.flags.pin_decision_version
                     or "default_decision_version" in explicit and self.flags.default_decision_version != "v4_1"
                     or "default_forecast_version" in explicit and self.flags.default_forecast_version != forecast
-                    or self.flags.pin_forecast_version and (forecast in ("v3_4", "v3_5")
+                    or self.flags.pin_forecast_version and (forecast in ("v3_4", "v3_5", "v3_6")
                                                             or self.flags.default_forecast_version != forecast)):
                 raise ValueError("stale_version_conflict")
             self.flags = self.flags.model_copy(update=dict(default_decision_version="v4_1",
@@ -951,6 +968,8 @@ class ToolRegistry:
         template = self.flags.default_decision_version == "v4_1"
         if template and model is Plan:
             model = PlanV41
+        elif self.flags.default_forecast_version == "v3_6" and model is Forecast:
+            model = ForecastV36
         elif self.flags.default_forecast_version == "v3_5" and model is Forecast:
             model = ForecastV35
         elif self.flags.default_forecast_version == "v3_4" and model is Forecast:
@@ -968,7 +987,7 @@ class ToolRegistry:
                 return plan_input_failure("metric_mismatch")
             if model is PlanV41:
                 args = self._commission_args(args)
-            if (self._workbench_location and model in (PlanV41, ForecastV34, ForecastV35, Measured)
+            if (self._workbench_location and model in (PlanV41, ForecastV34, ForecastV35, ForecastV36, Measured)
                     and isinstance(args, dict) and isinstance(args.get("scope", {}), dict)):
                 selected = self._workbench_location
                 user_scope = args.get("scope", {})

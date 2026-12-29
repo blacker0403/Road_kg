@@ -196,6 +196,8 @@ class ProjectParametersSummary(Strict):
 
 ForecastMaturityTier = Literal["L0_seed_frozen", "L1_cold_start", "L2_two_year_local", "L3_multi_year_adaptive"]
 ForecastModelName = Literal[
+    "B4-F1-H", "Ensemble(B3-H,B4-H)", "B4-H", "CrossRoute_B4-H",
+    "TwoStage(B4-H)", "Local_Markov", "B1_persistence",
     "gd_hybrid_f0_v3_5", "gd_b3_linear_v3_5", "gd_b4_lgbm_v3_5",
     "annual_v3_3", "appendix_c_modified_s_age", "mechanistic_multi_index_v3_3",
     "regional_three_state_v3_4", "regional_three_state_lite_v3_4", "zero_shot_transfer_v3_4",
@@ -204,7 +206,7 @@ ForecastModelName = Literal[
 
 
 class ForecastReadinessSummary(Strict):
-    """Public aggregate readiness of Plan 1 (v3.4). Never exposes local files, paths or rows."""
+    """Public aggregate readiness of the selected forecast version. Never exposes local files, paths or rows."""
     data_maturity_tier: ForecastMaturityTier
     years_available: int = Field(ge=0)
     recommended_short_term: ForecastModelName

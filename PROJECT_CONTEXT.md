@@ -1,5 +1,13 @@
 # 项目接续
 
+## 2026-12-29 · 统一预测模型选择器 `prediction_v3_6` 封存验收与 `8788` 工作台接入
+
+[进度与全量对账](docs/progress.md#prediction-v3-6) · [三轮校准报告](results/research/prediction_selector_eval_20261229_v1/report_round3_calibration.md) · [阶段二复现报告](results/research/prediction_v3_6_sealed_eval_v1/report_phase2_sealed_eval.md) · [新预测包](src/pavement_knowledge/prediction_v3_6/) · [链式清单](configs/agent_v6/releases/workbench_prediction_v3_6_20261229_sha256.json)
+
+- **五场景三轮封存评测（2020–2024，零 2025 数据）**：围绕硬非正自然衰变约束（`H`）、窄路龄修正 S 护栏与双轨非对称有限样本共形校准完成三轮评测。`H` 模型三项中位数回升率（PCI / 四分项 / PQI）全部归零（`0.0%`）；护栏修正 S 将 `S6_HEHUIGUAN` 单周期 PQI MAE 从 `20.4059` 降至 `0.4832`，`TwoStage` 将云罗三年期误差从 `14.10–14.70` 降至 `2.98–3.40`；跨年滚动与供体留一路双轨共形校准使广东 A、B1 与留一路 D 共 10 个核心组合在跨年 `ALL_REAL` 窗口 **10/10 落入 `[75%, 85%]`**（`CrossRoute_B4-H` 全折双轨与冷启动全部通过），云罗正向跳升非平稳波动与单周期空间欠覆盖如实保留。
+- **`prediction_v3_6` 与 `8788` 工作台显式接入**：新建独立包 [prediction_v3_6/](src/pavement_knowledge/prediction_v3_6/) 与 [prediction_v3_6.yaml](configs/prediction_v3_6/prediction_v3_6.yaml)，实现确定性五场景分流（A 用 `B4-F1-H`、B1 用 `Ensemble(B3-H,B4-H)`、B2 并列 `B4-H` 与持平、D 用 `CrossRoute_B4-H`、E 用 `TwoStage(B4-H)`）、三集合养护隔离（历史养护自然权重置零，起报清册单元 100% 进入交接）、双轨 Copula 共形区间（观测轨默认复检、自然轨敏感性对照）与分层版本化缓存。阶段二 `sealed_parity` 10 张对照表逐字节零误差（`max_abs_diff = 0.0`），`production_strict` 38 折（171,744 起报单元次）零丢单元、零养护混训、零回升；`8788` 工作台新增 `v3_6` 显式选项并保留 `v3_4` 默认、`v4_1` 决策，绕过 `regional_paths()` 旧版单龄修正 S 缓存，云罗 2022→2024 交接（1,310/1,310 单元）同龄 PCI 降幅加权标准差 `0.2835 / 0.9604`（与求解器节点差 `0`），Excel 415/401 条原公式零变化。
+- **验收与链式封存**：完整资产环境全量回归 `tests/prediction_v3_6` + `tests/prediction_v3_5` + `tests/agent_v6` + `test_release_integrity.py` 共 **`1,899 passed, 1 warning in 472.56s`**；链式清单 `workbench_prediction_v3_6_20261229_sha256.json`（`15bfaddc...`，承接 `workbench_prediction_v3_5_maskfix_20261229_sha256.json` `5a8c246f...`）登记新增 21 项、变更 17 项、移除 0 项，主线 **985 项**与历史 F0 九份清单 **830 项**零漂移。
+
 ## 2026-12-29 · 广东七线三阶段预测重研与 `prediction_v3_5` 三引擎接入（Hybrid-F0 / B3 / B4）
 
 [进度与全量对账](docs/progress.md#gd-triad-v3-5) · [阶段一](results/research/gd_maint_timing_pattern_20261229_v1/report.md) · [阶段二](results/research/gd_data_stratification_alignment_20261229_v1/report.md) · [阶段三终验](results/research/gd_nn_modeling_20261229_v1/step5_final/report_step5_final.md) · [新预测包](src/pavement_knowledge/prediction_v3_5/) · [链式清单](configs/agent_v6/releases/workbench_prediction_v3_5_20261229_sha256.json)

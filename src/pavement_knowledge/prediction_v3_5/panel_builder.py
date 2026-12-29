@@ -247,11 +247,16 @@ def build_duckdb_asphalt_panel(
     for k, start, stop in zip(GROUPS, [0, 9, 20], [9, 13, 23]):
         x[k] = x[COLS[start:stop]].fillna(0).to_numpy() @ NORM[start:stop]
     x[COLS[-3:]] = x[COLS[-3:]].fillna(0)
-    x.loc[x.has_thickness_conflict.eq(True), THICK[:3]] = np.nan
+    _mask_cols(x, x.has_thickness_conflict.eq(True), THICK[:3])
     x[IND] = x[IND].astype(float)
     x.attrs["distress_detail_available"] = True
     x.attrs["events"] = tuple(events[events.segment_id.isin(x.segment_id)].itertuples(index=False, name=None))
     return x
+
+
+def _mask_cols(frame, bad, cols):
+    for col in frame.columns.intersection(cols):
+        frame[col] = frame[col].mask(bad)
 
 
 def build_regional_asphalt_panel(
@@ -302,18 +307,19 @@ def build_regional_asphalt_panel(
         x.direction_code.str.upper().replace({"上行": "UP", "下行": "DOWN"}).fillna("UNKNOWN")
     )
     if "traffic_year" in x:
-        x.loc[~x.traffic_year.le(x[Y]).fillna(False), x.columns.intersection(TRAFFIC)] = np.nan
+        _mask_cols(x, ~x.traffic_year.le(x[Y]).fillna(False), TRAFFIC)
     if "structure_thickness_conflict" in x:
         x["has_thickness_conflict"] = x.structure_thickness_conflict.eq(True) | x.get(
             "has_thickness_conflict", False
         )
     if "has_thickness_conflict" in x:
-        x.loc[x.has_thickness_conflict.eq(True), x.columns.intersection(THICK[:3])] = np.nan
+        _mask_cols(x, x.has_thickness_conflict.eq(True), THICK[:3])
     if "structure_effective_year" in x:
-        x.loc[
-            x.structure_effective_year.gt(x[Y]),
-            x.columns.intersection([*THICK, "structure_category", "base_category"]),
-        ] = np.nan
+        _mask_cols(
+            x,
+            x.structure_effective_year.gt(x[Y]).fillna(False),
+            [*THICK, "structure_category", "base_category"],
+        )
     if "opening_year" in x:
         x["pavement_age"] = x.pavement_age.fillna(x[Y] - x.opening_year)
     x["pavement_age"] = x.pavement_age.where(x.pavement_age.ge(0))
@@ -556,7 +562,7 @@ def extract_features(x, group="F0"):
         x = x.reindex(
             columns=list(dict.fromkeys([*x, *THICK, *TRAFFIC, "structure_category", "base_category"]))
         ).copy()
-        x.loc[x.has_thickness_conflict.eq(True), THICK[:3]] = np.nan
+        _mask_cols(x, x.has_thickness_conflict.eq(True), THICK[:3])
         if not (x.traffic_year.le(x.evaluation_year) & x.natural_traffic_veh_per_day.notna()).any() and not (
             x[THICK[:3] + ["structure_category", "base_category"]].notna().any().any()
         ):

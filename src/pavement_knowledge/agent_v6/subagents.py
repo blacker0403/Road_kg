@@ -97,6 +97,7 @@ class VersionBinding(Strict):
 
     has_overlay: bool = Field(False, exclude_if=lambda v: not v)
     enable_pcst_subgraph: bool | None = Field(None, exclude_if=lambda v: v is None)
+    enable_unified_forecast_v3_6: bool | None = Field(None, exclude_if=lambda v: v is None)
     enable_triad_forecast_v3_5: bool | None = Field(None, exclude_if=lambda v: v is None)
     enable_universal_forecast_v3_4: bool | None = Field(None, exclude_if=lambda v: v is None)
     pin_forecast_version: bool = Field(False, exclude_if=lambda v: not v)
@@ -109,6 +110,11 @@ class VersionBinding(Strict):
         options = {}
         if self.enable_pcst_subgraph is not None:
             options.update(default_corpus_version=self.corpus_version, enable_pcst_subgraph=self.enable_pcst_subgraph)
+        if self.enable_unified_forecast_v3_6 is True:
+            if (self.backend != "workspace" or self.pin_forecast_version
+                    or self.enable_universal_forecast_v3_4 is not None or self.enable_triad_forecast_v3_5 is not None):
+                raise ValueError("stale_version_conflict")
+            options["default_forecast_version"] = "v3_6"
         if self.enable_triad_forecast_v3_5 is True:
             if self.backend != "workspace" or self.pin_forecast_version or self.enable_universal_forecast_v3_4 is not None:
                 raise ValueError("stale_version_conflict")
@@ -133,6 +139,7 @@ class VersionBinding(Strict):
         stack = runtime_stack_binding(profile, self.backend, self.project_id, flags, has_overlay=self.has_overlay)
         if (self.has_overlay != stack.get("has_overlay", False)
                 or self.enable_pcst_subgraph != stack.get("enable_pcst_subgraph")
+                or self.enable_unified_forecast_v3_6 != stack.get("enable_unified_forecast_v3_6")
                 or self.enable_triad_forecast_v3_5 != stack.get("enable_triad_forecast_v3_5")
                 or self.enable_universal_forecast_v3_4 != stack.get("enable_universal_forecast_v3_4")
                 or self.pin_forecast_version != stack.get("pin_forecast_version", False)

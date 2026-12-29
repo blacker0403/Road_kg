@@ -151,6 +151,9 @@ def remaining(rows, through):
 
 
 def revise(adapter, parent, rows, controls, now, *, latest_origin=None):
+    from .rolling_library import business_metrics, forecast_binding
+
+    binding = forecast_binding(parent)
     h, previous = parent["horizon_years"], parent["origin"]
     refresh = latest_origin is not None
     origin = latest_origin if refresh else previous
@@ -203,6 +206,11 @@ def revise(adapter, parent, rows, controls, now, *, latest_origin=None):
     prior = dict(commission, as_of_year=origin, horizon_years=h, metric="PQI")
     rerun = adapter.execute("generate_maintenance_plan", args, prior, locked=frozen)
     m = rerun.metrics
+    current = forecast_binding(m)
+    if current:
+        m = business_metrics(m)
+    if bool(current) != bool(binding) or (not refresh and current != binding):
+        raise ValueError("原版与调整版的统一预测绑定不一致。")
     if refresh:
         if (m["origin"] != origin or m["data_version"] != controls.expected_data_version
                 or m["parameter_version"] != controls.expected_parameter_version
