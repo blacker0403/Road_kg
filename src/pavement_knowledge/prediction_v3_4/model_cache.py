@@ -41,7 +41,7 @@ def _binding(project_id, data_version, origin, allow_zero_shot_transfer=False,
              schema_version=CFG["cache_schema_version"], config_sha256=CONFIG_SHA256):
     if type(allow_zero_shot_transfer) is not bool or type(origin) is not int:
         raise ValueError("Invalid forecast cache binding")
-    return dict(project_id=project_id, data_version=data_version, origin=origin,
+    return dict(project_id=project_id, data_version=data_version, origin=origin, point_revision="profile_mean_ordered_v2",
                 cache_schema_version=schema_version, config_sha256=config_sha256,
                 allow_zero_shot_transfer=allow_zero_shot_transfer)
 

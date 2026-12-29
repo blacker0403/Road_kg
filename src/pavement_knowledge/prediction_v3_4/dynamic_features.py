@@ -182,7 +182,7 @@ def _annual_rows(frame, standalone):
         unique = frame.loc[~frame.duplicated([*key, "_metric"], keep=False)]
         frame = unique.loc[unique._metric.eq("PCI")].drop(columns="_metric").copy()
         frame["pci_standard_t"] = frame.value
-        other = unique.loc[unique._metric.isin([i.upper() for i in SUBINDICES[1:]])]
+        other = unique.loc[unique._metric.isin([i.upper() for i in INDICES[1:]])]
         if not other.empty:
             values = other.pivot(index=key, columns="_metric", values="value")
             frame = frame.join(values.rename(columns=lambda i: i.lower()+"_t"), on=key)
@@ -309,7 +309,8 @@ def build_causal_regional_panel(source: pd.DataFrame | list[dict], *, origin: in
     frame = frame.loc[available.isna() | available.le(frame.as_of_year)].copy()
     cement = frame.get("pavement_type", pd.Series(index=frame.index, dtype=str)).eq("cement").fillna(False)
     blocked = frame.get("quality_blocked", pd.Series(False, index=frame.index)).eq(True).fillna(False)
-    frame = frame.loc[~(cement | blocked)].copy()
+    conflict = frame.get("conflict", pd.Series(False, index=frame.index)).eq(True).fillna(False)
+    frame = frame.loc[~(cement | blocked | conflict)].copy()
     # Never accept precalculated history, topology or forecasts from an overlay.
     generated = set(BASE + _LENGTHS + K2A + K2B).difference(_SCORES)
     optional = ("partition", "spatial_block_id", "input_mode", "highway_grade", "pavement_type", "score_version",
@@ -338,6 +339,13 @@ def build_causal_regional_panel(source: pd.DataFrame | list[dict], *, origin: in
     else:
         # Temporary distinct series IDs keep repeated external IDs compatible with the adapter.
         panel = PanelForecastAdapter(cfg).adapt(frame.assign(segment_id=frame._unit))
+        # The frozen adapter reconstructs PQI with profile weights. The reported
+        # survey may be rounded differently. Keep both, without adding a predictor.
+        panel["pqi_ceiling_t"] = panel.pqi_t
+        if "pqi_t" in frame:
+            measured = pd.to_numeric(frame.pqi_t, errors="coerce")
+            known = measured.between(0, 100) & panel.pqi_t.notna()
+            panel.loc[known, "pqi_ceiling_t"] = np.minimum(panel.loc[known, "pqi_t"], measured[known])
         panel["segment_id"] = panel.identity.str[0]
         panel = _spatial(_history(panel))
     attrs = dict(years_available=int(panel.as_of_year.nunique()), standalone_indicator=standalone,

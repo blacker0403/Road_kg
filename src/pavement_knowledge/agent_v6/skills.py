@@ -1,4 +1,5 @@
 """Progressive disclosure. Reading the catalog never opens a reference or reads a body."""
+from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -91,6 +92,13 @@ class SkillLoader:
                 roles, separator, tail = rest.partition("\n\n")
                 items = ["- " + line.strip("| ").replace(" | ", " · ") for line in roles.splitlines()]
                 body = intro + "角色与适用任务\n" + "\n".join(items) + separator + tail
+        if skill_id == "five_year_deterioration_forecast" and self.root == CONFIG_DIR / "skills":
+            body += (
+                "\n4. 若启用方案一通用自适应预测引擎（v3.4），默认省略 decay_model，不擅自填 decay_model=markov。"
+                "地区配对充足时，1 年按协变量和 IPCW 预测无养护自然衰减。解释纠偏、回升候选与概率、往年习惯差及测量噪声，"
+                "回升不能证明施工或净效应。2–5 年按大幅回升删失，采用 IPCW 纠偏的修正 S 或 Markov。"
+                "决策图对照无养护路径与实施年跃升后从新基线再衰减的路径。内置冻结快照及冷启动以回执为准。"
+            )
         if skill_id in self.patches:
             body += "\n\n" + self.patches[skill_id]
         return f"{body}\n\n用 load_skill 传入 skill_id={skill_id} 和 reference 文件名。可选 {'、'.join(refs)}。"
@@ -129,6 +137,15 @@ def visible_skills(messages, loader):
                                    metrics=args, status="complete", preview=[{"text": loader.load(**args)}])
             if not data.get("preview"):
                 expected.preview = []
+            # Older saved calls may contain the exact bundled pre-Plan-B text. All
+            # envelope fields, references and overlays still require an exact match.
+            if (args == {"skill_id": "five_year_deterioration_forecast"} and len(receipt.preview) == 1
+                    and loader.root == CONFIG_DIR / "skills" and args["skill_id"] not in loader.patches
+                    and not loader.experience_reference
+                    and set(receipt.preview[0]) == {"text"} and isinstance(receipt.preview[0]["text"], str)
+                    and sha256(receipt.preview[0]["text"].encode()).hexdigest()
+                    == "5c2c7dc71b4be15ed40afd93d4773fb41854cd8c645bf6df343136d62742e0a8"):
+                expected.preview = receipt.preview
             if receipt != expected:
                 raise ValueError("unapproved_skill_overlay")
             if expected.preview:

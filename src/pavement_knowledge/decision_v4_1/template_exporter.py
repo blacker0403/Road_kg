@@ -9,6 +9,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from . import load_config, validate_horizon
+from .engineering import route_identity
 from .admin_summary import (
     GRADE_ORDER,
     build_admin_summary,
@@ -21,7 +22,9 @@ from .rolling_unified_planner import (
     normalize_grade_code,
     normalize_pavement_type,
     pqi_grade_label,
+    safety_status_for_row,
 )
+from .review_inventory import COUNT_KEYS, export_inventory, review_fields
 
 # Color palette matching the engineering decision template visual hierarchy.
 _FILL_BASE = PatternFill("solid", fgColor="DCE6F1")
@@ -88,7 +91,7 @@ def _allocation_rows(rows):
 
 def _path_value(row, key, t):
     series = row.get(key)
-    return _safe_num(series[t]) if series is not None and t < len(series) else None
+    return _safe_num(series[t]) if isinstance(series, (list, tuple)) and t < len(series) else None
 
 
 def _checked_years(library):
@@ -136,18 +139,20 @@ def _assessment_metrics(rows, status, metric="PQI"):
         return (round(score / support, 2) if support else None,
                 round(lower / total, 2) if total else None,
                 round(upper / total, 2) if total else None,
-                round(goal_sum / goal_support, 2) if goal_support else None)
+                round(goal_sum / goal_support, 2) if goal_support else None,
+                score / support if support else None)
 
-    rate, rate_lo, rate_hi, target = aggregate("percent", "target_percent")
-    mean, mean_lo, mean_hi, target_mean = aggregate("mean", "target_mean")
+    rate, rate_lo, rate_hi, target, _ = aggregate("percent", "target_percent")
+    mean, mean_lo, mean_hi, target_mean, mean_exact = aggregate("mean", "target_mean")
     if checks:
         status = "fail" if "fail" in checks else "undetermined" if "undetermined" in checks else "pass"
     return dict(
-        metric=metric, rate_label="优等/优良路率", total_m=total if rows else None,
+        metric=metric, rate_label="原方案分组考核", total_m=total if rows else None,
         evaluated_m=measured if rows else None, unknown_m=total-measured if rows else None,
         coverage_pct=round(100*measured/total, 2) if total else None,
         rate_pct=rate, rate_lo_pct=rate_lo, rate_hi_pct=rate_hi, target_rate_pct=target,
         mean_lo=mean_lo, mean_hi=mean_hi, kpi_status=status or "undetermined",
+        mean_pqi_exact=mean_exact if metric == "PQI" else None,
         mean_pqi=mean if metric == "PQI" else None, target_mean_pqi=target_mean if metric == "PQI" else None,
         mean_mqi=mean if metric == "MQI" else None, target_mean_mqi=target_mean if metric == "MQI" else None,
         mean_pci=mean if metric == "PCI" else None, target_mean_pci=target_mean if metric == "PCI" else None,
@@ -174,9 +179,20 @@ def _verification_gaps(row):
 
 
 def _verification_text(item):
-    if item.get("l2_missing"):
-        return "；".join(item["l2_missing"])
-    return "无" if item.get("l2_verified") and not item.get("excluded_reason") else "待核"
+    gaps = _verification_gaps(item)
+    status = item.get("safety_status") or safety_status_for_row(item)
+    label = "无" if item.get("l2_verified") and not item.get("excluded_reason") else "待核"
+    text = "；".join(gaps) if gaps else label
+    # Preserve the independently escaped value of an untrusted cell. In that
+    # case the visible review status travels with the demand label instead.
+    return text if _safe_text(text) != text else f"{status}；{text}"
+
+
+def _demand_text(item, entry):
+    demand = entry.get("demand_class")
+    if item.get("l2_missing") and _safe_text(_verification_text(item)) != _verification_text(item):
+        return f"{demand}（{item.get('safety_status') or safety_status_for_row(item)}）"
+    return demand
 
 
 def _method_category(method_id: str | None, method_name: str | None, cfg: dict) -> str | None:
@@ -203,6 +219,11 @@ def build_template_library(
     cfg = cfg or load_config()
     if result is not None:
         validate_horizon(result.horizon_years)
+        # Old snapshots may have cached "normal" before a later annual gap
+        # was attached. Reconcile the display without mutating the artifact.
+        schedule = [r if r.get("safety_status") == safety_status_for_row(r) else r | review_fields(r)
+                    for r in result.unit_schedule]
+        metadata = export_inventory(schedule, dict(result.metadata), complete=True)
         return {
             "template_version": "decision_template_v1",
             "as_of_year": result.as_of_year,
@@ -219,15 +240,15 @@ def build_template_library(
             "yearly_panel": result.yearly_panel,
             "group_assessments": result.group_assessments,
             "admin_summary": result.admin_summary,
-            "unit_schedule": result.unit_schedule,
-            "metadata": result.metadata,
+            "unit_schedule": schedule,
+            "metadata": metadata,
         }
 
     # Generic adapter for v3, v4, regional_library, or L1 fallback outputs.
     metrics = dict(metrics or {})
     rows = list(rows or [])
     origin = int(as_of_year or metrics.get("as_of_year") or metrics.get("origin") or 2025)
-    source_years = metrics.get("years") or []
+    source_years = metrics.get("yearly_panel") or metrics.get("years") or []
     h = validate_horizon(next(v for v in (horizon_years, metrics.get("horizon_years"),
                                          metrics.get("library_years"), len(source_years) or 1) if v is not None))
     years = [origin + k for k in range(1, h + 1)]
@@ -242,7 +263,8 @@ def build_template_library(
         route_id = str(r.get("route_id") or r.get("route") or "未命名路线")
         direction = str(r.get("direction") or r.get("direction_code") or "上行")
         lane = str(r.get("lane") or r.get("lane_code") or "—")
-        grade_raw = r.get("highway_grade") or ("expressway" if metrics.get("decision_version") in ("v3", "v4") else None)
+        grade_raw = r.get("highway_grade_code") or r.get("highway_grade") or (
+            "expressway" if metrics.get("decision_version") in ("v3", "v4") else None)
         grade_code = normalize_grade_code(grade_raw)
         grade_label = normalize_grade_label(grade_code) if grade_raw else "等级待核"
         start_m = _safe_num(r.get("start_m")) or 0.0
@@ -288,6 +310,7 @@ def build_template_library(
         tot_m = 0.0
         tot_yuan = 0.0
         prev_m = rehab_m = prev_yuan = rehab_yuan = 0.0
+        original_years = {p.get("year"): p for p in r.get("yearly") or [] if isinstance(p, dict)}
         for t, y in enumerate(years):
             active_now = is_scheduled and int(sched_year) == y
             t_m = length_m if active_now else 0.0
@@ -311,6 +334,12 @@ def build_template_library(
                         and (not is_scheduled or y < sched_year))
             yearly.append({
                 "year": y,
+                "natural_pci": _first_num(_path_value(r, "pci_path", t),
+                                          _path_value(r, "baseline_path", t) if metric == "PCI" else None),
+                "natural_pqi": _first_num(_path_value(r, "pqi_path", t),
+                                          _path_value(r, "baseline_path", t) if metric == "PQI" else None),
+                "natural_sri": _first_num(original_years.get(y, {}).get("natural_sri"), _path_value(r, "sri_path", t)),
+                "natural_pwi": _first_num(original_years.get(y, {}).get("natural_pwi"), _path_value(r, "pwi_path", t)),
                 "initial_pci": round(initial_pci, 2) if initial_pci is not None else None,
                 "demand_class": demand_cat if active_now or unfunded else "无需养护",
                 "method_id": method_id if active_now else None,
@@ -322,17 +351,38 @@ def build_template_library(
                 "post_pqi": post_score if metric == "PQI" else None,
                 "post_mqi": post_score if metric == "MQI" else None,
                 "post_components": None,
+                "natural_pqi_bounds": original_years.get(y, {}).get("natural_pqi_bounds"),
+                "post_pqi_bounds": original_years.get(y, {}).get("post_pqi_bounds"),
             })
 
         raw_l2 = _verification_gaps(r)
         pave_raw = str(r.get("pavement_type") or r.get("raw_pavement_label") or "unknown")
+        review = review_fields(r | dict(l2_missing=raw_l2, highway_grade_code=grade_code,
+                                        pavement_type=normalize_pavement_type(pave_raw),
+                                        yearly=[*(r.get("yearly") or ()), *yearly]))
+        code, display = route_identity(route_id, r.get("route_name"), r.get("route_code"))
         unit_schedule.append({
+            **{k: r.get(k) for k in (
+                "skid_review_limit", "interval_conflict", "source_record_id", "source_locator", "structure_source_locator",
+                "distress_source_locator", "special_kind", "surface_thickness_cm", "base_thickness_cm",
+                "structure_thickness_conflict", "structure_status", "distress_summary", "requires_pretreatment",
+                "base_intact", "structural_strength_adequate", "rut_depth_mm", "verification_note",
+                "verification_priority", "area_source", "width_m", "base_price_yuan_m2", "marking_yuan_m2",
+                "cleaning_yuan_m2", "ancillary_yuan_m2", "pretreatment_yuan_m2", "pretreatment_note",
+                "mobilizations", "setup_yuan", "variable_cost_yuan", "present_value_yuan", "discount_rate")},
+            "route_code": code, "route_name": display,
+            "nominal_yuan": round(tot_yuan, 2),
+            "construction_section_id": (r.get("construction_section_id") or str(section_key)) if is_scheduled else None,
+            "implementation_pqi": next((a["post_pqi"] for a in yearly if a["year"] == sched_year), None)
+                                  if is_scheduled else None,
             "segment_id": str(r.get("segment_id") or r.get("section_id") or f"ROW_{idx:04d}"),
             "route_id": route_id,
             "direction": direction,
             "lane": lane,
             "highway_grade": grade_label,
             "highway_grade_code": grade_code,
+            "grade_source": r.get("grade_source"),
+            "grade_note": r.get("grade_note"),
             "admin_class": classify_admin_road_class(route_id, grade_label),
             "start_m": round(start_m, 3),
             "end_m": round(end_m, 3),
@@ -344,20 +394,16 @@ def build_template_library(
             "pavement_type": normalize_pavement_type(pave_raw),
             "raw_pavement_label": pave_raw,
             "management_unit": str(r.get("management_unit") or r.get("section") or "未填管养单位"),
-            "baseline_mqi": _safe_num(r.get("baseline_mqi")),
+            "baseline_mqi": _first_num(r.get("baseline_mqi"), r.get("mqi_t"), r.get("MQI")),
             "baseline_sci": _safe_num(r.get("baseline_sci")),
-            "baseline_pqi": _safe_num(r.get("baseline_pqi")),
+            "baseline_pqi": _first_num(r.get("baseline_pqi"), r.get("pqi_t"), r.get("PQI")),
             "baseline_pci": base_pci,
-            "baseline_rqi": _safe_num(r.get("baseline_rqi")),
-            "baseline_rdi": _safe_num(r.get("baseline_rdi")),
-            "baseline_sri": _safe_num(r.get("baseline_sri")),
-            "baseline_pbi": _safe_num(r.get("baseline_pbi")),
-            "baseline_pwi": _safe_num(r.get("baseline_pwi")),
+            "baseline_rqi": _first_num(r.get("baseline_rqi"), r.get("rqi_t"), r.get("RQI")),
+            "baseline_rdi": _first_num(r.get("baseline_rdi"), r.get("rdi_t"), r.get("RDI")),
+            "baseline_pbi": _first_num(r.get("baseline_pbi"), r.get("pbi_t"), r.get("PBI")),
             "baseline_bci": _safe_num(r.get("baseline_bci")),
             "baseline_tci": _safe_num(r.get("baseline_tci")),
-            "safety_recheck": bool(r.get("safety_recheck", False)),
-            "is_special": bool(r.get("is_special", False)),
-            "quarantined": bool(r.get("quarantined") or r.get("quality_blocked")),
+            **review,
             "excluded_reason": r.get("excluded_reason"),
             "scheduled_year": int(sched_year) if is_scheduled else None,
             "scheduled_method_id": method_id if is_scheduled else None,
@@ -382,6 +428,7 @@ def build_template_library(
             assess_by_year.setdefault(int(item["year"]), []).append(item)
 
     yearly_panel = []
+    caps = metrics.get("annual_caps_yuan") or []
     for t, y in enumerate(years):
         ym = by_year_metrics.get(y, {})
         ass = assess_by_year.get(y, [])
@@ -395,7 +442,11 @@ def build_template_library(
         r_yuan = sum(r["yearly"][t]["spend_yuan"] for r in unit_schedule if r["yearly"][t]["action_category"] == "rehabilitation")
         yearly_panel.append({
             "year": y,
+            "cap_yuan": ym.get("cap_yuan", caps[t] if t < len(caps) else metrics.get("annual_budget_yuan")),
             "threshold_summary": str(metrics.get("strategy") or "约束试排"),
+            **{k: ym.get(k) for k in ("excellent_m", "good_m", "excellent_rate_pct", "good_rate_pct",
+                                     "area_m2", "discount_rate", "present_value_yuan", "setup_yuan")},
+            "nominal_yuan": round(float(t_yuan), 2),
             "trigger_pci": None,
             "sections": int(ym["sections"]) if ym.get("sections") is not None else len(sections[y]),
             "treated_units": sum(1 for r in unit_schedule if r["yearly"][t]["treated_length_m"] > 0),
@@ -412,6 +463,21 @@ def build_template_library(
 
     admin_sum = build_admin_summary(unit_schedule, h)
     total_spend = round(_first_num(metrics.get("spend_yuan"), sum(y["spend_yuan"] for y in yearly_panel)), 2)
+    meta = dict(cfg["metadata"]) | {
+        "source_decision_version": str(metrics.get("decision_version") or "v3"),
+        "metric": metric,
+        "plan_level": str(metrics.get("plan_level") or "L2"),
+    }
+    for source in (metrics.get("metadata") or {}, metrics.get("template_metadata") or {}, metrics):
+        for key in (*COUNT_KEYS, "scope_inventory_units", "safety_status_counts", "annual_caps_yuan",
+                    "include_ancillary_cost", "total_budget_yuan"):
+            if source.get(key) is not None:
+                meta[key] = source[key]
+    for key, alias in (("cement_isolated_units", "non_asphalt_excluded"),
+                       ("quarantined_units", "quality_blocked_excluded")):
+        if key not in meta and metrics.get(alias) is not None:
+            meta[key] = metrics[alias]
+    export_inventory(unit_schedule, meta)
     return {
         "template_version": "decision_template_v1",
         "as_of_year": origin,
@@ -421,7 +487,7 @@ def build_template_library(
         "decay_model": str(metrics.get("decay_model") or "not_specified"),
         "solver_status": str(metrics.get("solver_status") or "complete"),
         "mip_gap": _safe_num(metrics.get("mip_gap")),
-        "total_budget_yuan": _first_num(metrics.get("effective_budget_yuan"), metrics.get("budget_yuan"),
+        "total_budget_yuan": _first_num(metrics.get("total_budget_yuan"), metrics.get("effective_budget_yuan"), metrics.get("budget_yuan"),
                                         metrics.get("total_yuan")),
         "total_spend_yuan": total_spend,
         "total_treated_km": round(sum(y["treated_km"] for y in yearly_panel), 3),
@@ -430,11 +496,7 @@ def build_template_library(
         "group_assessments": list(assessments),
         "admin_summary": admin_sum,
         "unit_schedule": unit_schedule,
-        "metadata": dict(cfg["metadata"]) | {
-            "source_decision_version": str(metrics.get("decision_version") or "v3"),
-            "metric": metric,
-            "plan_level": str(metrics.get("plan_level") or "L2"),
-        },
+        "metadata": meta,
     }
 
 
@@ -523,6 +585,74 @@ def _dashboard_scores(last, pqi_column, demand_column, grades, cutoffs, panel_ro
     )
 
 
+ENGINEERING_COLUMNS = (
+    ("segment_id", "评定单元编号"), ("route_code", "路线编码"), ("route_name", "标准路线名"),
+    ("construction_section_id", "连续施工段编号"), ("scheduled_year", "实施年份"),
+    ("implementation_pqi", "实施当年养后PQI"), ("final_score", "期末PQI"), ("change_note", "期末状态说明"),
+    ("area_m2", "面积（㎡）"), ("width_m", "计价折算宽度（m）"), ("area_source", "面积依据"),
+    ("grade_status", "等级来源"), ("structure_kind", "桥隧及特殊构造物"), ("distress_summary", "主要病害"),
+    ("surface_thickness_cm", "面层厚度（厘米）"), ("base_thickness_cm", "基层厚度（厘米）"),
+    ("structure_status", "结构资料状态"), ("rut_depth_mm", "车辙深度（毫米）"),
+    ("verification_note", "施工前复核"), ("verification_priority", "补测优先级"),
+    ("base_price_yuan_m2", "主体单价（元/㎡）"), ("marking_yuan_m2", "标线单价（元/㎡）"),
+    ("cleaning_yuan_m2", "清扫单价（元/㎡）"), ("pretreatment_yuan_m2", "预处理单价（元/㎡）"),
+    ("pretreatment_note", "预处理计价说明"), ("setup_yuan", "本行进场费（元）"),
+    ("mobilizations", "规划期进场次数"), ("nominal_yuan", "名义支出（元）"),
+    ("discount_rate", "年折现率"), ("present_value_yuan", "折现现值（元）"),
+    ("source_locator", "原表定位"), ("distress_source_locator", "病害原表定位"),
+    ("structure_source_locator", "结构原表定位"), ("baseline_sri", "现状SRI"), ("baseline_pwi", "现状PWI"),
+)
+CSV_COMPONENTS = (("baseline_rqi", "现状RQI"), ("baseline_rdi", "现状RDI"), ("baseline_pbi", "现状PBI"),
+                  ("baseline_bci", "现状BCI"), ("baseline_tci", "现状TCI"))
+
+
+def _surface(item):
+    label = item.get("raw_pavement_label") or item.get("pavement_type")
+    if _safe_text(label) != label:
+        return _safe_text(label)
+    return {"asphalt": "沥青混凝土", "cement": "水泥混凝土"}.get(item.get("pavement_type"), "路面类型待核")
+
+
+def _grade_origin(item):
+    labels = {"engineer_confirmed": "工程师已核定", "source_table": "原表记录", "route_inferred_l1": "按编号预填，待核",
+              "project_default": "项目预填，待核", "conflict": "等级冲突", "invalid": "原值待核"}
+    return labels.get(item.get("grade_source"), "待核")
+
+
+def _engineering_values(item):
+    year, final = item.get("scheduled_year"), item["yearly"][-1]
+    kind = {"tunnel": "隧道", "bridge": "桥梁", "special": "特殊构造物", "boundary": "结构交界"}
+    data = dict(item, grade_status=_grade_origin(item),
+                final_score=final.get("post_pqi"),
+                structure_kind=kind.get(item.get("special_kind"), "专项核查" if item.get("is_special") else "未标记"))
+    if year:
+        note = f"{year} 年拟实施，" + ("期末分项不足，无法定级" if data["final_score"] is None
+                                 else "实施当年为期末" if year == final["year"] else "期末为实施后继续衰减的情景值")
+    else:
+        note = "未安排，待专项复核" if item.get("excluded_reason") else "未安排，按自然路径评定"
+    data["change_note"] = note
+    return [_safe_text(data.get(key)) for key, _ in ENGINEERING_COLUMNS]
+
+
+def _annual_columns(panel, last, pqi_col, live, index):
+    if live:
+        length = f"'养护项目库明细'!$H$2:$H${last}"
+        score = f"'养护项目库明细'!${pqi_col}$2:${pqi_col}${last}"
+        measured = f"SUMPRODUCT(--ISNUMBER({score}),{length})"
+        def percentage(threshold):
+            return f'=IF({measured}>0,100*SUMIFS({length},{score},">={threshold}")/{measured},"")'
+        band = [percentage(80), percentage(90), f"={measured}/1000"]
+    else:
+        band = [panel.get("good_rate_pct"), panel.get("excellent_rate_pct"),
+                panel["evaluated_m"]/1000 if panel.get("evaluated_m") is not None else None]
+    return band + [panel["unknown_m"]/1000 if panel.get("unknown_m") is not None else None,
+                   panel.get("target_mean_pqi"), {True: "达到", False: "未达到"}.get(panel.get("evaluated_target_met"), "—"),
+                   panel.get("setup_yuan"), panel.get("discount_rate"),
+                   f"=ROUND(H{index}*10000/(1+AB{index})^{index-1},2)" if panel.get("discount_rate") is not None
+                   else panel.get("present_value_yuan"), panel.get("poor_opening_m"), panel.get("poor_new_m"),
+                   panel.get("poor_remaining_m")]
+
+
 def export_template_xlsx(template_library: dict) -> bytes:
     """Export a clean, 4-sheet live-formula Excel workbook matching the engineering template."""
     wb = openpyxl.Workbook()
@@ -582,11 +712,12 @@ def export_template_xlsx(template_library: dict) -> bytes:
     col_tot_m = col_cursor
     col_tot_yuan = col_cursor + 1
     col_cat_flag = col_cursor + 2
-    col_end_grade = col_cursor + 3
-    col_l2_gap = col_cursor + 4
+    col_extra = col_cursor + 3
+    col_end_grade = col_extra + len(ENGINEERING_COLUMNS)
+    col_l2_gap = col_end_grade + 1
     headers.extend([
         f"{h}年累计养护里程（m）", f"{h}年累计投入资金（元）",
-        "主要措施大类", "期末PQI等级", "L2核验与待补项",
+        "主要措施大类", *(title for _, title in ENGINEERING_COLUMNS), "期末PQI等级", "L2核验与待补项",
     ])
 
     for c_idx, title in enumerate(headers, 1):
@@ -614,7 +745,7 @@ def export_template_xlsx(template_library: dict) -> bytes:
             _safe_text(item.get("start_stake")),
             _safe_text(item.get("end_stake")),
             item.get("length_m"),
-            _safe_text(item.get("raw_pavement_label") or item.get("pavement_type")),
+            _surface(item),
             _safe_text(item.get("management_unit")),
             item.get("baseline_mqi"),
             item.get("baseline_sci"),
@@ -639,7 +770,7 @@ def export_template_xlsx(template_library: dict) -> bytes:
             yrec = item["yearly"][t]
             ym = year_col_map[y]
             ws1.cell(r_offset, ym["init_pci"], yrec.get("initial_pci"))
-            ws1.cell(r_offset, ym["demand"], _safe_text(yrec.get("demand_class")))
+            ws1.cell(r_offset, ym["demand"], _safe_text(_demand_text(item, yrec)))
             ws1.cell(r_offset, ym["action"], _safe_text(yrec.get("action_name")))
             ws1.cell(r_offset, ym["treated_m"], yrec.get("treated_length_m"))
             ws1.cell(r_offset, ym["spend_yuan"], yrec.get("spend_yuan"))
@@ -676,6 +807,15 @@ def export_template_xlsx(template_library: dict) -> bytes:
         ws1.cell(r_offset, col_cat_flag, main_cat)
         _style_cell(ws1.cell(r_offset, col_cat_flag))
 
+        for idx, value in enumerate(_engineering_values(item)):
+            if value in (None, ""):
+                continue
+            key = ENGINEERING_COLUMNS[idx][0]
+            cell = ws1.cell(r_offset, col_extra+idx, value)
+            if key == "discount_rate":
+                cell.number_format = "0.00%"
+            elif key.endswith("_yuan"):
+                cell.number_format = "#,##0.00"
         end_pqi_ref = f"{get_column_letter(post_pqi_cols[years[-1]])}{r_offset}"
         ws1.cell(
             r_offset, col_end_grade,
@@ -697,6 +837,9 @@ def export_template_xlsx(template_library: dict) -> bytes:
         "维修总费用（万元）", "其中预防费用（万元）", "其中修复费用（万元）",
         "考核口径", "里程加权达标率（%）", "达标率下界（%）", "达标率上界（%）",
         "规范/设定目标（%）", f"里程加权平均{metric}", "达标判定", "目标缺口（百分点）", "达标需追加预算（万元）",
+        "年度上限（元）", "优良路率（≥80，%）", "优等路率（≥90，%）", "有效评定里程（车道km）",
+        "未评定里程（车道km）", "平均PQI目标", "可评里程目标判定", "进场费（元）", "年折现率",
+        "折现现值（元）", "期初次差路（m）", "当年新增（m）", "期末剩余（m）",
     ]
     for c_idx, title in enumerate(panel_headers, 1):
         _style_cell(ws2.cell(1, c_idx, title), font=_HEADER_FONT, fill=_FILL_BASE)
@@ -718,6 +861,9 @@ def export_template_xlsx(template_library: dict) -> bytes:
         tm_rng = f"'养护项目库明细'!${get_column_letter(ym['treated_m'])}$2:${get_column_letter(ym['treated_m'])}${last_row}"
         cost_rng = f"'养护项目库明细'!${get_column_letter(ym['spend_yuan'])}$2:${get_column_letter(ym['spend_yuan'])}${last_row}"
         additional = yp.get("additional_budget_needed_yuan")
+        annual_limit = yp.get("cap_yuan", "未提供")
+        if annual_limit is None:
+            annual_limit = "受总包约束" if template_library.get("total_budget_yuan") is not None else "未设硬上限"
         vals = [
             y,
             _safe_text(yp.get("threshold_summary")),
@@ -729,22 +875,33 @@ def export_template_xlsx(template_library: dict) -> bytes:
             f"=SUM({cost_rng})/10000" if n_rows else 0.0,
             f'=SUMIF({cat_rng},"预防性养护",{cost_rng})/10000' if n_rows else 0,
             f'=SUMIF({cat_rng},"结构性修复",{cost_rng})/10000' if n_rows else 0,
-            _safe_text(yp.get("rate_label") or "优良路率"),
+            _safe_text(yp.get("rate_label") or "考核口径待核"),
             rate, lower, upper,
             yp.get("target_rate_pct"),
             mean,
             {"pass": "达标", "fail": "未达标", "undetermined": "待判定"}.get(yp.get("kpi_status"), "待判定"),
             yp.get("shortfall_pp"),
             "未反演" if additional is None else "不可达" if additional == "infeasible" else additional / 10000,
+            annual_limit,
         ]
+        vals.extend(_annual_columns(yp, last_row, get_column_letter(post_pqi_cols[y]),
+                                    n_rows and meta.get("grade_cutoffs"), idx_y))
         for c_idx, v in enumerate(vals, 1):
             fmt = "0.000" if c_idx in (5, 6, 7) else ("0.00" if c_idx in (8, 9, 10, 12, 13, 14, 15, 16, 18, 19) else None)
+            if c_idx in (12, 15, 16, 21, 22, 23, 24, 25):
+                fmt = "0.000000"
+            elif c_idx == 28:
+                fmt = "0.00%"
+            elif c_idx in (27, 29):
+                fmt = "#,##0.00"
             _style_cell(ws2.cell(idx_y, c_idx, v), num_fmt=fmt)
 
     tot_r = len(template_library["yearly_panel"]) + 2
     ws2.cell(tot_r, 1, f"{h}年合计")
     # Each counterfactual holds prior years fixed. These increases are not additive.
     ws2.cell(tot_r, 19, "—")
+    for col in ("AA", "AC"):
+        ws2[f"{col}{tot_r}"] = f'=IF(COUNT({col}2:{col}{tot_r-1})>0,SUM({col}2:{col}{tot_r-1}),"")'
     ws2.cell(tot_r, 3, f"=SUM(C2:C{tot_r - 1})")
     ws2.cell(tot_r, 4, f"=SUM(D2:D{tot_r - 1})")
     for c_idx, col_l, fmt in (
@@ -848,29 +1005,84 @@ def export_template_xlsx(template_library: dict) -> bytes:
     # =========================================================================
     ws4 = wb.create_sheet("模型参数与合规声明")
     boundary = meta.get("extrapolated_after_horizon")
+    def count(key):
+        value = meta.get(key)
+        return value if value is not None else "未提供"
+
     notes = [
         ("项目库模板版本", template_library.get("template_version")),
         ("起报年份", template_library.get("as_of_year")),
         ("规划年限", f"{h} 年（{years[0]}–{years[-1]}）"),
-        ("排程模式", template_library.get("mode")),
-        ("衰减模型", template_library.get("decay_model")),
+        ("排程模式", {"target_inversion": "目标反求", "unified_milp": "多期连片优化",
+                    "gradient_remediation": "梯度治差"}.get(template_library.get("mode"),
+                        {"regional_library_v2": "地区项目库", "SectionalMILP": "连片预算优化",
+                         "legacy_adapter": "历史方案"}.get(template_library.get("mode"), template_library.get("mode")))),
+        ("衰减模型", {"modified_s": "修正 S 形（优先取项目预测路径）", "weibull_template": "威布尔参考曲线",
+                    "exponential": "指数衰减"}.get(template_library.get("decay_model"), "历史方案未注明")),
         ("总预算上限（元）", template_library.get("total_budget_yuan") if template_library.get("total_budget_yuan") is not None else "未设硬上限"),
         ("规划期拟投入总额（元）", template_library.get("total_spend_yuan")),
         ("规划期拟养护总里程（km）", template_library.get("total_treated_km")),
-        ("合规与认识论声明", "本表为科研与工程辅助决策方案，参考单价不等于实际结算价，模型恢复曲线差值不等于因果养护效应，所有入选路段须经工程师 L2 现场复核与行政审批后方可实施。"),
-        ("规范口径说明", "PQI 权重严格按《公路技术状况评定标准》JTG 5210-2018 表 7.4.3 区分公路等级与路面类型；路率考核按《公路养护技术标准》JTG 5110-2023 表 3.5.2 采用里程加权计算；水泥混凝土路段与桥隧构造物独立核查，不混入普通沥青路面计价。"),
-        ("水泥路面独立核查单元数", meta.get("cement_isolated_units", 0)),
-        ("桥隧/特殊结构专项核验单元数", meta.get("special_structure_units", 0)),
-        ("质量隔离待复测单元数", meta.get("quarantined_units", 0)),
+        ("使用边界", "本表为科研与工程辅助决策方案，参考单价不等于实际结算价，模型恢复曲线差值不等于因果养护效应，所有入选路段须经工程师 L2 现场复核与行政审批后方可实施。"),
+        ("计算口径说明", "按方案保存的等级、路面类型和项目评定配置进行里程加权。可评里程单列优良路率（≥80）和优等路率（≥90）。"
+         "有缺测时另列全网区间。规范版本、适用条款及项目考核目标须由工程师核对。"),
+        ("水泥路面独立核查单元数", count("cement_isolated_units")),
+        ("桥隧/特殊结构专项核验单元数", count("special_structure_units")),
+        ("质量隔离待复测单元数", count("quarantined_units")),
+        ("安全复核单元数（含规划期抗滑待核）", count("safety_review_units")),
         ("自然路径外推", f"最早从第 {boundary+1} 年起按基期至末个预测点的平均年变化外推。"
          if boundary is not None else "未使用路径外推"),
         ("计算说明", "单元在规划期内最多安排一次。年度判定、目标缺口与追加预算按原方案求解，调整排程后需重新求解。"),
+        ("基年核查范围单元数", count("scope_inventory_units")),
+        ("统计口径", "各类按单元编号去重，可交叉，不可相加。已隔离的单元可能不在排程明细内。"
+         "历史方案缺完整范围时仅列可核实的数量，其余标为未提供。拟安排不等于已销号。"),
     ]
+    notes.extend([
+        ("全项目实测管养里程（km）", meta.get("project_managed_km")),
+        ("全项目评定单元合计（车道km）", meta.get("project_lane_km")),
+        ("里程口径", meta.get("managed_length_basis") or "历史方案未提供全项目实测里程。"),
+        ("附属费用", "标线及清扫按明细单列" if meta.get("include_ancillary_cost") else
+         "未另计标线、清扫费用" if "include_ancillary_cost" in meta else "历史方案未说明"),
+        ("预处理与进场", "病害预处理未单独核价。每个连续施工段在起点行记录一次进场，其他行不重复计取。"),
+        ("折现口径", meta.get("discount_convention")), ("折现现值合计（元）", meta.get("present_value_yuan")),
+        ("求解说明", "达到时限，保留可行方案，尚未证明最优" if template_library.get("solver_status") == "time_limit_incumbent"
+         else "按本版策略试排，按年度看板核对可达性"),
+        ("最优性差距", template_library.get("mip_gap") if template_library.get("solver_status") == "time_limit_incumbent" else None),
+        ("项目级待核单元数", meta.get("verification_required_units")),
+        ("反求结论", {"minimum_verified": "已证最低", "feasible_bound": "可行，最低未证", "infeasible": "目标不可达",
+                  "cap_infeasible": "当前预算不足", "not_evaluable": "可评里程不足"}.get(meta.get("funding_status"), "未作联合反求")),
+        ("最低名义资金（元）", meta.get("minimum_required_yuan")),
+        ("反求下界（元）", meta.get("funding_lower_bound_yuan")),
+        ("反求边界", "按各年可评里程和安全优先约束计算。全网覆盖区间另列，单项上限不代表可同时达到。"),
+    ])
+    for constraint in meta.get("funding_constraints") or ():
+        if constraint.get("gap"):
+            name = "平均分" if constraint["measure"] == "mean" else "路率"
+            notes.append((f"{constraint['year']} 年 {constraint['group']} {name}",
+                          f"目标 {constraint['target']:g}，单项上界 {constraint['attainable']:.6f}，缺口 {constraint['gap']:.6f}"))
     _style_cell(ws4.cell(1, 1, "项目"), font=_HEADER_FONT, fill=_FILL_BASE)
     _style_cell(ws4.cell(1, 2, "取值 / 说明"), font=_HEADER_FONT, fill=_FILL_BASE)
     for r_i, (k, v) in enumerate(notes, start=2):
         _style_cell(ws4.cell(r_i, 1, k), font=_BOLD_FONT, align="left")
         _style_cell(ws4.cell(r_i, 2, _safe_text(v)), align="left")
+        if k == "折现现值合计（元）" and v is not None:
+            ws4.cell(r_i, 2, f"=ROUND('年度目标与资金看板'!AC{tot_r},2)").number_format = "#,##0.00"
+        if k == "最优性差距" and v is not None:
+            ws4.cell(r_i, 2).number_format = "0.000000%"
+    review_header = len(notes) + 3
+    for column, title in enumerate(("明细单元编号", "安全复核状态", "路线编号", "起点桩号", "终点桩号",
+                                    "结构专项", "质量隔离", "水泥路面", "拟安排年度", "等级来源"), 1):
+        _style_cell(ws4.cell(review_header, column, title), font=_HEADER_FONT, fill=_FILL_BASE)
+    for item in rows:
+        status = item.get("safety_status") or safety_status_for_row(item)
+        cement = item.get("pavement_type") == "cement"
+        if status == "正常" and not (cement or item.get("is_special") or item.get("quarantined")):
+            continue
+        ws4.append([_safe_text(value) for value in (item.get("segment_id"), status, item.get("route_id"),
+                    item.get("start_stake"), item.get("end_stake"), "是" if item.get("is_special") else None,
+                    "是" if item.get("quarantined") else None, "是" if cement else None,
+                    item.get("scheduled_year"), _grade_origin(item))])
+    if ws4.max_row > review_header:
+        ws4.auto_filter.ref = f"A{review_header}:J{ws4.max_row}"
     if n_rows:
         ws4["B8"] = f"=ROUND('年度目标与资金看板'!H{tot_r}*10000,2)"
         ws4["B9"] = f"='年度目标与资金看板'!E{tot_r}"
@@ -881,13 +1093,18 @@ def export_template_xlsx(template_library: dict) -> bytes:
     for ws in (ws1, ws2, ws3, ws4):
         for col in range(1, ws.max_column+1):
             letter = get_column_letter(col)
-            ws.column_dimensions[letter].width = 16 if ws is not ws4 else (28 if letter == "A" else 88)
+            ws.column_dimensions[letter].width = 16 if ws is not ws4 else (36 if letter == "A" else 88 if letter == "B" else 20)
+    ws1.auto_filter.ref = f"A1:{get_column_letter(col_l2_gap)}{last_row}"
+    for i, (key, _) in enumerate(ENGINEERING_COLUMNS, col_extra):
+        if key.endswith("_locator") or key in ("change_note", "verification_note", "distress_summary"):
+            ws1.column_dimensions[get_column_letter(i)].width = 48
+    ws1.column_dimensions[get_column_letter(col_l2_gap)].width = 48
     ws1.row_dimensions[1].height = 45
     ws2.row_dimensions[1].height = 45
     ws2.column_dimensions["B"].width = 34
     ws2.freeze_panes = "C2"
     ws3.freeze_panes = "C3"
-    for idx in (10, 11, 16):
+    for idx in (10, 11, 17, 19):
         ws4.row_dimensions[idx].height = 60
 
     buf = BytesIO()
@@ -915,6 +1132,7 @@ def export_template_csv(template_library: dict) -> bytes:
         headers.append(f"{y}年设计后PQI")
     for y in years:
         headers.append(f"{y}年设计后MQI")
+    headers.extend(title for _, title in (*CSV_COMPONENTS, *ENGINEERING_COLUMNS))
     headers.extend([f"{h}年累计养护里程（m）", f"{h}年累计投入资金（元）", "期末PQI等级", "L2核验与待补项"])
     writer.writerow(headers)
 
@@ -924,7 +1142,7 @@ def export_template_csv(template_library: dict) -> bytes:
             _safe_text(item.get("lane")), _safe_text(item.get("highway_grade")),
             _safe_text(item.get("admin_class")), _safe_text(item.get("start_stake")),
             _safe_text(item.get("end_stake")), item.get("length_m"),
-            _safe_text(item.get("raw_pavement_label") or item.get("pavement_type")),
+            _surface(item),
             _safe_text(item.get("management_unit")),
             item.get("baseline_mqi"), item.get("baseline_sci"),
             item.get("baseline_pqi"), item.get("baseline_pci"),
@@ -932,7 +1150,7 @@ def export_template_csv(template_library: dict) -> bytes:
         for t in range(h):
             yr = item["yearly"][t]
             row.extend([
-                yr.get("initial_pci"), _safe_text(yr.get("demand_class")),
+                yr.get("initial_pci"), _safe_text(_demand_text(item, yr)),
                 _safe_text(yr.get("action_name")), yr.get("treated_length_m"),
                 yr.get("spend_yuan"), f"{_design_pci(yr):.16g}" if _design_pci(yr) is not None else None,
             ])
@@ -940,6 +1158,8 @@ def export_template_csv(template_library: dict) -> bytes:
             row.append(item["yearly"][t].get("post_pqi"))
         for t in range(h):
             row.append(item["yearly"][t].get("post_mqi"))
+        row.extend(_safe_text(item.get(k)) for k, _ in CSV_COMPONENTS)
+        row.extend(_engineering_values(item))
         row.extend([
             item.get("total_treated_m"), item.get("total_spend_yuan"),
             _safe_text(item.get("end_pqi_grade")),

@@ -1,6 +1,7 @@
 """Unified preventive + structural rehab multi-year rolling planner & target inversion."""
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import lru_cache
 from math import ceil, exp, fsum, isfinite
 from pathlib import Path
 import re
@@ -10,8 +11,14 @@ import numpy as np
 import openpyxl
 
 from . import load_config, validate_horizon
+from ..knowledge_v4_1 import load_config as load_screening_config
 from ._section_milp import SectionModel
+from .engineering import attach_evidence, financial_summary, mark_overlapping_intervals, network_scope, rate_pair
 from .admin_summary import build_admin_summary, classify_admin_road_class, normalize_grade_label
+from .grade_assumptions import (
+    INFERRED_GRADE_GAP, INFERRED_GRADE_NOTE, INFERRED_GRADE_SOURCE, MISSING_GRADE_LABELS,
+    infer_highway_grade,
+)
 
 PlanMode = Literal["target_inversion", "gradient_remediation", "unified_milp"]
 DecayMode = Literal["modified_s", "weibull_template", "exponential"]
@@ -95,6 +102,23 @@ def compute_pqi(components: dict[str, float | None], pavement_type: str, grade_c
             return None
         total += float(w) * float(val)
     return float(np.clip(total, 0.0, 100.0))
+
+
+def pqi_bounds(components, pavement_type, grade_code, cfg):
+    """Sharp identification interval, allowing each missing positively weighted score to vary over [0, 100]."""
+    weights = cfg["pqi_weights"].get(pavement_type, {}).get(grade_code)
+    if not weights:
+        return None, None
+    lower = missing = 0.
+    for key, weight in weights.items():
+        value = components.get(key)
+        if key == "sri" and (value is None or not isfinite(value)):
+            value = components.get("pwi")
+        if value is None or not isfinite(value) or not 0 <= value <= 100:
+            missing += weight
+        else:
+            lower += weight * value
+    return lower, min(100., lower + 100*missing)
 
 
 def compute_mqi(
@@ -197,6 +221,20 @@ class UnifiedUnit:
     base_intact: bool | None = None
     structural_strength_adequate: bool | None = None
     dual_point_coring_completed: bool | None = None
+    grade_source: str | None = None
+    grade_context: str = ""
+    route_code: str | None = None
+    route_name: str | None = None
+    source_locator: str | None = None
+    distress_source_locator: str | None = None
+    structure_source_locator: str | None = None
+    distress_summary: str | None = None
+    surface_thickness_cm: float | None = None
+    base_thickness_cm: float | None = None
+    structure_thickness_conflict: bool = False
+    requires_pretreatment: bool | None = None
+    area_source: str | None = None
+    interval_conflict: bool = False
 
     def has_l2_evidence(self, key):
         # A measurement is evidence, not a favourable engineering verdict.
@@ -216,6 +254,96 @@ L2_CHECKS = ("distress_within_recycling_depth", "base_intact", "structural_stren
 
 def _valid_measurement(value):
     return value is not None and not isinstance(value, bool) and isfinite(value) and value >= 0
+
+
+def _planning_grade(unit: UnifiedUnit) -> str:
+    """Use a provisional technical grade only for absent, non-conflicting inputs."""
+    if unit.grade_source in ("invalid", "conflict"):
+        return "unknown"
+    grade = normalize_grade_code(unit.highway_grade)
+    if grade != "unknown":
+        return grade
+    if str(unit.highway_grade or "").strip().casefold() not in MISSING_GRADE_LABELS:
+        return "unknown"
+    if unit.grade_source in (INFERRED_GRADE_SOURCE, "project_default"):
+        return "expressway"
+    return infer_highway_grade(unit.route_id, f"{unit.grade_context} {unit.management_unit}") or "unknown"
+
+
+SAFETY_STATUSES = ("需安全专项复核", "规划期抗滑待核", "正常", "缺抗滑指标待核")
+_SPECIAL_REVIEW, _SKID_REVIEW, _NORMAL, _MISSING_SKID = SAFETY_STATUSES
+
+
+@lru_cache(maxsize=1)
+def _skid_limits() -> dict[tuple[str, str], float]:
+    """Share the existing pavement/grade applicability and strict skid cutoffs with V5."""
+    return {(spec["pavement_type"], grade): float(rule["skid_lt"])
+            for spec in load_screening_config()["matrix"] for grade in spec["grades"]
+            for rule in spec["rows"] if "skid_lt" in rule}
+
+
+def _skid_observation(row: dict, keys: tuple[str, ...]) -> float | None:
+    # As in safety_flags(), either measured skid indicator can trigger a review.
+    return min((v for k in keys if (v := _num(row.get(k))) is not None and 0 <= v <= 100), default=None)
+
+
+def _review_indications(row: dict) -> tuple[bool, bool]:
+    missing = row.get("l2_missing") or ()
+    if isinstance(missing, str):
+        missing = (missing,)
+    special = (row.get("safety_recheck") is True or row.get("safety_status") == _SPECIAL_REVIEW
+               or row.get("demand_class") == "安全专项复核" or row.get("category") == "安全专项复核"
+               or any("安全专项复核" in str(gap) for gap in missing))
+    projected = (row.get("safety_status") == _SKID_REVIEW
+                 or any("规划期抗滑" in str(gap) for gap in missing))
+    return special, projected
+
+
+def _safety_review(row: dict) -> tuple[str, list[int]]:
+    grade = normalize_grade_code(row.get("highway_grade_code") or row.get("highway_grade"))
+    surface = row.get("pavement_type")
+    if surface not in ("asphalt", "cement"):
+        surface = normalize_pavement_type(surface)
+    threshold = _skid_limits().get((surface, grade))
+    measured = _skid_observation(row, ("baseline_sri", "baseline_pwi", "sri_t", "pwi_t", "sri", "pwi"))
+    special, projected = _review_indications(row)
+    special |= threshold is not None and measured is not None and measured < threshold
+    years = []
+    for entry in row.get("yearly") or ():
+        if not isinstance(entry, dict):
+            continue
+        current, future = _review_indications(entry)
+        skid = _skid_observation(entry, ("natural_sri", "natural_pwi"))
+        future |= threshold is not None and skid is not None and skid < threshold
+        special |= current
+        projected |= future
+        if (current or future) and entry.get("year") is not None:
+            years.append(entry["year"])
+    status = (_SPECIAL_REVIEW if special else _SKID_REVIEW if projected else
+              _MISSING_SKID if measured is None else _NORMAL)
+    return status, list(dict.fromkeys(years))
+
+
+def safety_status_for_row(row: dict) -> str:
+    """Resolve native or archived rows without using funding as evidence of clearance."""
+    return _safety_review(row)[0]
+
+
+def safety_status_counts(rows) -> dict[str, int]:
+    """Count each segment once, retaining the strongest warning across duplicated records."""
+    priority = {_SPECIAL_REVIEW: 3, _SKID_REVIEW: 2, _MISSING_SKID: 1, _NORMAL: 0}
+    unique = {}
+    for pos, row in enumerate(rows):
+        key = row.get("segment_id")
+        if key is None or key == "":
+            key = ("unidentified", pos)
+        status = safety_status_for_row(row)
+        if key not in unique or priority[status] > priority[unique[key]]:
+            unique[key] = status
+    counts = dict.fromkeys(SAFETY_STATUSES, 0)
+    for status in unique.values():
+        counts[status] += 1
+    return counts
 
 
 @dataclass
@@ -241,6 +369,20 @@ class RollingPlanRequest:
     gradient_thresholds: list[dict] | None = None
     lane_width_m: float | None = None
     strategy_label: str | None = None
+
+
+@dataclass(frozen=True)
+class LockedYears:
+    """A host-sourced prefix. Every unlisted choice in those years stays unassigned."""
+    count: int
+    choices: frozenset[tuple[str, int, str]]
+
+
+@dataclass(frozen=True)
+class IncumbentReplay:
+    """A committed, time-limited choice of work, without prices or derived outcomes."""
+    choices: frozenset[tuple[str, int, str]]
+    original_gap: float
 
 
 @dataclass
@@ -422,7 +564,8 @@ def classify_theoretical_demand(unit: UnifiedUnit, pci_val: float | None, rqi_va
         return "水泥路面独立核查"
     if unit.pavement_type != "asphalt":
         return "路面类型待核"
-    if unit.highway_grade == "unknown":
+    grade = _planning_grade(unit)
+    if grade == "unknown":
         return "公路等级待核"
     if unit.is_special:
         return "桥隧专项核验"
@@ -430,7 +573,7 @@ def classify_theoretical_demand(unit: UnifiedUnit, pci_val: float | None, rqi_va
         return "指标待核"
     cuts = cfg["demand_cutoffs"]
     rehab_line = float(cuts["rehab_pci_max"])
-    prev_line = float(cuts["expressway_preventive_pci_max"] if unit.highway_grade == "expressway"
+    prev_line = float(cuts["expressway_preventive_pci_max"] if grade == "expressway"
                       else cuts["preventive_pci_max"])
     sub_min = float(cuts.get("repair_subindex_min", 75.0))
     if pci_val <= rehab_line or (rqi_val is not None and rqi_val < sub_min) or (rdi_val is not None and rdi_val < sub_min):
@@ -445,6 +588,8 @@ def _allowed_methods(unit: UnifiedUnit, cfg: dict, req: RollingPlanRequest) -> l
     base = unit.eligible_methods if unit.eligible_methods is not None else specs
     return [m for m in dict.fromkeys(base) if m in specs
             and (req.allow_rehab or specs[m]["category"] != "rehabilitation")
+            and (specs[m]["category"] != "preventive" or
+                 (unit.base_intact is not False and unit.structural_strength_adequate is not False))
             and (not unit.safety_recheck or specs[m].get("restores_skid", False))]
 
 
@@ -489,7 +634,7 @@ def _is_eligible_asphalt(unit: UnifiedUnit) -> bool:
     return (
         not unit.quarantined
         and unit.pavement_type == "asphalt"
-        and unit.highway_grade != "unknown"
+        and _planning_grade(unit) != "unknown"
         and not unit.is_special
         and unit.pci_t is not None
         and isfinite(unit.pci_t)
@@ -511,8 +656,8 @@ def _group_contiguous_runs(
         u = units[idx]
         m = methods[idx]
         # A direction-only observation cannot establish same-lane continuity.
-        lane = u.lane if u.direction and u.lane else (idx,)
-        by_lane_method[(u.management_unit, u.route_id, u.direction, lane, m)].append(idx)
+        lane = u.lane if u.direction and u.lane and not u.interval_conflict else (idx,)
+        by_lane_method[(u.management_unit, u.route_id, u.route_name, u.direction, lane, m)].append(idx)
 
     runs: list[tuple[str, list[int], bool]] = []
     for (*_, m), idxs in by_lane_method.items():
@@ -581,17 +726,10 @@ def _safety_spend(units, methods, costs, cfg):
 
 
 def _annual_budget_caps(req: RollingPlanRequest) -> tuple[float | None, list[float | None]]:
-    h = req.horizon_years
-    if req.annual_caps_yuan is not None:
-        caps = list(req.annual_caps_yuan[:h])
-        while len(caps) < h:
-            caps.append(None)
-        if req.total_budget_yuan is not None:
-            caps = [c if c is not None else req.total_budget_yuan for c in caps]
-        return req.total_budget_yuan, caps
-    if req.total_budget_yuan is not None:
-        return req.total_budget_yuan, [req.total_budget_yuan] * h
-    return None, [None] * h
+    """The shared envelope applies once. Only explicit annual ceilings constrain individual years."""
+    h = validate_horizon(req.horizon_years)
+    caps = list((req.annual_caps_yuan or [])[:h])
+    return req.total_budget_yuan, caps + [None] * (h - len(caps))
 
 
 def _gradient_schedule(req: RollingPlanRequest, cfg: dict) -> list[dict]:
@@ -618,14 +756,15 @@ def _gradient_schedule(req: RollingPlanRequest, cfg: dict) -> list[dict]:
 
 def _target_group(unit: UnifiedUnit, cfg: dict) -> str:
     """Resolve the same target group for optimisation and annual reporting."""
-    if unit.pavement_type == "unknown" or unit.highway_grade == "unknown":
+    grade = _planning_grade(unit)
+    if unit.pavement_type == "unknown" or grade == "unknown":
         return "路面或等级待核"
-    scoped = cfg.get("scoped_kpi_groups", {}).get(unit.highway_grade)
+    scoped = cfg.get("scoped_kpi_groups", {}).get(grade)
     if scoped:
-        admin = classify_admin_road_class(unit.route_id, unit.highway_grade)
+        admin = classify_admin_road_class(unit.route_id, grade)
         if admin in scoped:
             return scoped[admin]
-    return grade_group_name(unit.highway_grade, cfg)
+    return grade_group_name(grade, cfg)
 
 
 def evaluate_year_kpis(
@@ -705,6 +844,7 @@ def evaluate_year_kpis(
 
         group_rows.append({
             "group": group,
+            **rate_pair(items),
             "rate_label": spec["rate_label"] if spec else "待核",
             "cutoff": cutoff,
             "units": len(items),
@@ -718,6 +858,7 @@ def evaluate_year_kpis(
             "rate_hi_pct": round(rate_hi, 2) if rate_hi is not None else None,
             "target_rate_pct": float(target_rate) if target_rate is not None else None,
             "rate_status": r_status,
+            "mean_pqi_exact": mean_eval,
             "mean_pqi": round(mean_eval, 2) if mean_eval is not None else None,
             "mean_lo": round(mean_lo, 2) if mean_lo is not None else None,
             "mean_hi": round(mean_hi, 2) if mean_hi is not None else None,
@@ -767,7 +908,7 @@ def evaluate_year_kpis(
 
     # Expressways check 优等路率 (>=90); ordinary highways check 优良路率 (>=80).
     rate_labels = {r["rate_label"] for r in group_rows}
-    rate_title = "优等路率" if rate_labels == {"优等路率"} else ("优良路率" if rate_labels == {"优良路率"} else "优等/优良路率")
+    rate_title = next(iter(rate_labels)) if len(rate_labels) == 1 else "分组考核达标率"
     overall = {
         "metric": "PQI",
         "mean_pci": None,
@@ -775,6 +916,7 @@ def evaluate_year_kpis(
         "mean_mqi": None,
         "target_mean_mqi": None,
         "rate_label": rate_title,
+        **rate_pair(item for values in by_group.values() for item in values),
         "total_m": round(total_len, 2),
         "evaluated_m": round(eval_len, 2),
         "unknown_m": round(unknown_len, 2),
@@ -783,6 +925,7 @@ def evaluate_year_kpis(
         "rate_lo_pct": round(net_rate_lo, 2) if net_rate_lo is not None else None,
         "rate_hi_pct": round(net_rate_hi, 2) if net_rate_hi is not None else None,
         "target_rate_pct": round(net_target_rate, 2) if net_target_rate is not None else None,
+        "mean_pqi_exact": net_mean_eval,
         "mean_pqi": round(net_mean_eval, 2) if net_mean_eval is not None else None,
         "mean_lo": round(net_mean_lo, 2) if net_mean_lo is not None else None,
         "mean_hi": round(net_mean_hi, 2) if net_mean_hi is not None else None,
@@ -965,13 +1108,17 @@ def _solve_target_inversion_year(
     return methods, costs, sections, round(threshold, 2) if threshold is not None else None, additional
 
 
-def _solve_unified_milp(units, eligible_idx, natural_all, cfg, req, total_cap, annual_caps):
+def _solve_unified_milp(units, eligible_idx, natural_all, cfg, req, total_cap, annual_caps, *, incumbent=None, locked=None):
     """Optimize every year's newly eligible units with explicit same-method seam exclusion."""
     h = req.horizon_years
     # With no shared cap all constraints are local to a physical lane. Both
     # lexicographic tiers are additive, so each lane can be solved independently.
     coupled = total_cap is not None or any(cap is not None for cap in annual_caps)
     partitions = defaultdict(lambda: defaultdict(list))
+    frozen = {sid: (t, method) for sid, t, method in locked.choices} if locked else {}
+    if locked and (len(frozen) != len(locked.choices) or len({u.segment_id for u in units}) != len(units)
+                   or any(t < 0 or t >= locked.count for t, _ in frozen.values())):
+        raise ValueError("锁定范围或评定单元标识有冲突，请核对原版。")
     preferred = {}
     for i in eligible_idx:
         u, series = units[i], natural_all[i]
@@ -988,6 +1135,9 @@ def _solve_unified_milp(units, eligible_idx, natural_all, cfg, req, total_cap, a
                 continue
             preferred[i, t] = select_method_for_state(u, pci, rqi, rdi, cfg, req)
             for method in allowed:
+                if locked and (t < locked.count or u.segment_id in frozen):
+                    if frozen.get(u.segment_id) != (t, method):
+                        continue
                 partitions[lane][t, method].append(i)
 
     assigned = {}
@@ -998,7 +1148,30 @@ def _solve_unified_milp(units, eligible_idx, natural_all, cfg, req, total_cap, a
         if not model.offers:
             continue
         limits = model.limits(total_cap, annual_caps, req.safety_budget_cap_ratio)
+        if locked:
+            # Retain mobilization, length, annual and safety constraints in the
+            # same model. Safety priority applies to the remaining feasible set.
+            prefix = {x: 1. for x, o in model.offers.items() if o.year < locked.count}
+            if prefix:
+                limits.append((prefix, len(prefix), len(prefix)))
+                if model.solve({}, limits, infeasible_ok=True) is None:
+                    raise ValueError("锁定安排不满足新预算、安全额度或连续施工长度，请核对上限。")
         fixed = model.preempt(limits)
+        if incumbent is not None:
+            # A second wall-clock search can end at a different feasible plan.
+            # Fix only the approved x variables. The model still derives starts,
+            # contiguous lengths, safety zones, costs and all funding constraints.
+            for x, offer in model.offers.items():
+                choice = units[offer.unit].segment_id, offer.year, offer.method
+                if choice in incumbent.choices:
+                    fixed.append(({x: 1.0}, 1.0, 1.0))
+                else:
+                    model.upper[x] = 0.0
+            result = model.solve({}, limits + fixed, infeasible_ok=True)
+            if result is None:
+                raise ValueError("原试编安排不再满足连片、资金或安全优先约束。")
+            assigned.update(model.assignments(result))
+            continue
         objective = _performance_objective(model, units, natural_all, cfg, req)
         solve_limit = max(30.0, min(180.0, 10.0 + len(model.upper) / 2500.0))
         result = model.solve(objective, limits + fixed, time_limit=solve_limit)
@@ -1008,6 +1181,17 @@ def _solve_unified_milp(units, eligible_idx, natural_all, cfg, req, total_cap, a
         assigned.update(model.assignments(result))
         primal += result.fun
         dual += result.mip_dual_bound
+    if locked:
+        actual_prefix = {(units[i].segment_id, t, method) for i, (t, method, _) in assigned.items()
+                         if t < locked.count}
+        if actual_prefix != locked.choices:
+            raise ValueError("锁定安排含已不适用的单元或工法，无法按原版续编。")
+    if incumbent is not None:
+        actual = {(units[i].segment_id, t, method) for i, (t, method, _) in assigned.items()}
+        if actual != incumbent.choices:
+            raise ValueError("原试编方案包含现已不适用的单元或工法。")
+        # The feasibility replay does not certify a new optimum.
+        return assigned, "time_limit_incumbent", incumbent.original_gap
     gap = abs(primal-dual) / max(1e-12, abs(primal))
     return assigned, status, float(gap)
 
@@ -1048,11 +1232,20 @@ def run_unified_rolling_plan(
     units: list[UnifiedUnit],
     request: RollingPlanRequest | None = None,
     cfg: dict | None = None,
+    *,
+    incumbent: IncumbentReplay | None = None,
+    locked: LockedYears | None = None,
 ) -> RollingPlanResult:
     """Run unified preventive+rehab rolling planning for 1–30 years."""
     cfg = cfg or load_config()
     req = request or RollingPlanRequest()
+    if incumbent is not None and (req.mode != "unified_milp" or not isfinite(incumbent.original_gap)
+                                  or incumbent.original_gap < 0):
+        raise ValueError("仅限按原多期优化方案核验可行解。")
     h = validate_horizon(req.horizon_years)
+    if locked and (type(locked.count) is not int or not 0 < locked.count < h or req.mode != "unified_milp"
+                   or incumbent is not None):
+        raise ValueError("锁定前期仅适用于仍有待编年份的多期预算优化。")
     for value, upper in ((req.safety_budget_cap_ratio, 1), (req.target_rate_pct, 100),
                          (req.target_mean_pqi, 100), (req.total_budget_yuan, np.inf),
                          *((v, np.inf) for v in (req.annual_caps_yuan or []))):
@@ -1070,10 +1263,23 @@ def run_unified_rolling_plan(
         if u.forecast_origin is not None and u.forecast_origin != req.as_of_year:
             raise ValueError("预测起报年份与规划基期不一致。")
         u_copy = UnifiedUnit(**u.__dict__)
-        u_copy.highway_grade = normalize_grade_code(u.highway_grade)
+        u_copy.highway_grade = _planning_grade(u)
+        if u_copy.highway_grade != "unknown" and (
+                normalize_grade_code(u.highway_grade) == "unknown"
+                or u.grade_source in (INFERRED_GRADE_SOURCE, "project_default")):
+            u_copy.grade_source = INFERRED_GRADE_SOURCE
+            u_copy.l2_missing = [*u.l2_missing, INFERRED_GRADE_GAP]
+            u_copy.l2_verified = False
+        elif (u_copy.highway_grade == "unknown" and u.grade_source != "conflict"
+              and str(u.highway_grade or "").strip().casefold() not in MISSING_GRADE_LABELS):
+            # Keep the rejection after normalisation, even for direct dataclass callers.
+            u_copy.grade_source = "invalid"
+        elif not u_copy.grade_source:
+            u_copy.grade_source = "source_table" if u_copy.highway_grade != "unknown" else "unknown"
         u_copy.pavement_type = normalize_pavement_type(u.pavement_type)
         norm_units.append(u_copy)
     units = norm_units
+    mark_overlapping_intervals(units)
 
     path_metadata = {}
     natural_all = [
@@ -1093,10 +1299,20 @@ def run_unified_rolling_plan(
     mip_gap: float | None = 0.0
     safety_remaining = None if total_cap is None else total_cap * req.safety_budget_cap_ratio
 
-    if req.mode == "unified_milp":
-        assignments, solver_status, mip_gap = _solve_unified_milp(
-            units, eligible_idx, natural_all, cfg, req, total_cap, annual_caps,
-        )
+    funding = {}
+    joint = req.mode == "target_inversion" and getattr(req, "funding_basis", None) in ("minimum", "capped")
+    if req.mode == "unified_milp" or joint:
+        if joint:
+            from . import inverse_funding
+            assignments, funding = inverse_funding.solve(units, eligible_idx, natural_all, cfg, req, annual_caps)
+            if funding["funding_status"] == "minimum_verified":
+                solver_status = "certified"
+            elif funding["funding_status"] == "feasible_bound":
+                mip_gap = funding["funding_gap_yuan"] / max(1., fsum(c for _, _, c in assignments.values()))
+        else:
+            assignments, solver_status, mip_gap = _solve_unified_milp(
+                units, eligible_idx, natural_all, cfg, req, total_cap, annual_caps, incumbent=incumbent, locked=locked,
+            )
         for i, (t, m, _) in assignments.items():
             current_series[i] = treated_component_series(
                 natural_all[i], t, cfg["treatments"][m], h,
@@ -1109,9 +1325,13 @@ def run_unified_rolling_plan(
                 enforce_min_length=False,
             )
             year_sections_count[t] = len(runs_t)
-            year_thresholds.append({"mode": "unified_milp", "trigger_pci": None, "summary": "多期连片优化"})
+            year_thresholds.append({"mode": req.mode, "trigger_pci": None,
+                                    "summary": "逐年可评里程目标联合反求" if joint else "多期连片优化"})
     elif req.mode == "gradient_remediation":
         sched = _gradient_schedule(req, cfg)
+        from . import gradient
+        cutoff = getattr(req, "gradient_pqi_cutoff", None)
+        opening = gradient.opening_stock(units, cutoff) if cutoff is not None else set()
         spent_total = 0.0
         for t in range(h):
             rule = sched[t]
@@ -1121,7 +1341,7 @@ def run_unified_rolling_plan(
             cand_ids: list[int] = []
             cand_methods: dict[int, str] = {}
             cand_prios: dict[int, tuple] = {}
-            for i in eligible_idx:
+            for i in eligible_idx if cutoff is None else ():
                 if i in assignments:
                     continue
                 pci_v = current_series[i]["pci"][t]
@@ -1139,10 +1359,15 @@ def run_unified_rolling_plan(
                         cand_methods[i] = m
                         cand_prios[i] = (1 if units[i].safety_recheck else 0, -pci_v)
             rem_tot = (total_cap - spent_total) if total_cap is not None else None
-            sel_m, sel_c, n_sec = _pack_year_selection(
-                units, cand_ids, cand_methods, cand_prios, cfg, req, annual_caps[t], rem_tot,
-                safety_remaining,
-            )
+            if cutoff is not None:
+                sel_m, sel_c, n_sec, details = gradient.select(
+                    units, eligible_idx, current_series, assignments, cfg, req, t, opening,
+                    annual_caps[t], rem_tot, safety_remaining)
+            else:
+                sel_m, sel_c, n_sec = _pack_year_selection(
+                    units, cand_ids, cand_methods, cand_prios, cfg, req, annual_caps[t], rem_tot,
+                    safety_remaining,
+                )
             if safety_remaining is not None:
                 safety_remaining = max(0.0, safety_remaining - _safety_spend(units, sel_m, sel_c, cfg))
             year_sections_count[t] = n_sec
@@ -1153,6 +1378,12 @@ def run_unified_rolling_plan(
                     natural_all[i], t, cfg["treatments"][m], h,
                     req.decay_model, req.post_decay_mode, cfg, req.life_case, req.freeze_non_pci,
                 )
+            if cutoff is not None:
+                details["poor_remaining_m"] = fsum(
+                    u.length_m for i, u in enumerate(units) if not u.quarantined and u.input_mode != "pci_fallback"
+                    and (v := _pqi_at(u, current_series[i], t, cfg)) is not None and v < cutoff)
+                year_thresholds.append(details)
+                continue
             year_thresholds.append({
                 "mode": "gradient_remediation",
                 "trigger_pci": trig_pci,
@@ -1251,11 +1482,24 @@ def run_unified_rolling_plan(
 
             comp_post = {k: current_series[i][k][t] for k in current_series[i]}
             post_pqi = compute_pqi(comp_post, u.pavement_type, u.highway_grade, cfg)
+            # After intervention initial_pci already follows the new baseline. Keep
+            # the parallel untreated trajectory anchored to the original inspection.
+            natural = {k: path[t] for k, path in natural_all[i].items()}
+            natural_pci = natural["pci"]
+            natural_pqi = compute_pqi(natural, u.pavement_type, u.highway_grade, cfg)
             post_mqi = compute_mqi(post_pqi, u.sci_t, u.bci_t, u.tci_t, cfg,
                                    baseline_mqi=u.mqi_t, baseline_pqi=u.pqi_t)
             post_pqi_by_year[t].append(post_pqi)
             year_records.append({
                 "year": y,
+                "natural_pci": natural_pci if natural_pci is not None and isfinite(natural_pci) else None,
+                "natural_pqi": natural_pqi if natural_pqi is not None and isfinite(natural_pqi) else None,
+                "natural_pqi_bounds": list(pqi_bounds(natural, u.pavement_type, u.highway_grade, cfg))
+                                      if natural_pqi is None and not u.quarantined else None,
+                "post_pqi_bounds": list(pqi_bounds(comp_post, u.pavement_type, u.highway_grade, cfg))
+                                   if post_pqi is None and not u.quarantined else None,
+                "natural_sri": natural["sri"],
+                "natural_pwi": natural["pwi"],
                 "initial_pci": round(init_pci, 2) if init_pci is not None else None,
                 "demand_class": demand_class,
                 "method_id": m_id,
@@ -1280,13 +1524,16 @@ def run_unified_rolling_plan(
             "lane": u.lane,
             "highway_grade": normalize_grade_label(u.highway_grade),
             "highway_grade_code": u.highway_grade,
+            "grade_source": u.grade_source,
+            "grade_note": INFERRED_GRADE_NOTE if u.grade_source == INFERRED_GRADE_SOURCE else None,
             "admin_class": classify_admin_road_class(u.route_id, u.highway_grade),
             "start_m": round(u.start_m, 3),
             "end_m": round(u.end_m, 3),
             "start_stake": format_stake(u.start_m),
             "end_stake": format_stake(u.end_m),
             "length_m": round(u.length_m, 2),
-            "area_m2": round(area_val, 2),
+            # Preserve the pricing basis. Round only display values and monetary cash flows.
+            "area_m2": area_val,
             "area_estimated": area_est,
             "pavement_type": u.pavement_type,
             "raw_pavement_label": u.raw_pavement_label,
@@ -1327,7 +1574,21 @@ def run_unified_rolling_plan(
             "l2_missing": list(dict.fromkeys(l2_gaps)),
             "yearly": year_records,
         }
+        # Test the original precision. Rounding 74.999 to 75.00 must not clear the warning.
+        status, review_years = _safety_review(row_out | {"baseline_sri": u.sri_t, "baseline_pwi": u.pwi_t})
+        row_out.update(safety_status=status, safety_review_required=status in (_SPECIAL_REVIEW, _SKID_REVIEW),
+                       safety_review_years=review_years,
+                       skid_review_limit=_skid_limits().get((u.pavement_type, normalize_grade_code(u.highway_grade))))
         unit_schedule.append(row_out)
+
+    runs_by_year = {}
+    for t, year in enumerate(years):
+        methods = {i: m for i, (year_index, m, _) in assignments.items() if year_index == t}
+        runs = _group_contiguous_runs(units, list(methods), methods, cfg, enforce_min_length=False)
+        if len(runs) != year_sections_count[t]:
+            raise ValueError("施工段计数与求解结果不一致。")
+        runs_by_year[year] = runs
+    attach_evidence(unit_schedule, units, cfg, req, runs_by_year)
 
     # Assemble yearly control panel and per-group assessments.
     yearly_panel: list[dict] = []
@@ -1347,7 +1608,9 @@ def run_unified_rolling_plan(
         r_yuan = sum(r["yearly"][t]["spend_yuan"] for r in unit_schedule if r["yearly"][t]["action_category"] == "rehabilitation")
         yearly_panel.append({
             "year": y,
+            "cap_yuan": annual_caps[t],
             "threshold_summary": year_thresholds[t]["summary"],
+            **{k: v for k, v in year_thresholds[t].items() if k == "trigger_pqi" or k.startswith("poor_")},
             "trigger_pci": year_thresholds[t].get("trigger_pci"),
             "sections": year_sections_count[t],
             "treated_units": sum(1 for r in unit_schedule if r["yearly"][t]["treated_length_m"] > 0),
@@ -1362,14 +1625,20 @@ def run_unified_rolling_plan(
             **overall,
         })
 
+    if joint:
+        inverse_funding.verify_annual_floors(funding, units, post_pqi_by_year, cfg, req, yearly_panel)
     admin_sum = build_admin_summary(unit_schedule, h)
     total_spend = round(sum(y["spend_yuan"] for y in yearly_panel), 2)
     total_km = round(fsum(r["total_treated_m"] for r in unit_schedule) / 1000, 3)
     total_sections = sum(y["sections"] for y in yearly_panel)
 
     forecast_models = sorted({u.forecast_model for u in units if u.forecast_model})
+    safety_counts = safety_status_counts(unit_schedule)
     metadata = dict(cfg["metadata"]) | {
         **path_metadata,
+        **funding,
+        **network_scope(units),
+        **financial_summary(yearly_panel, unit_schedule, cfg),
         "forecast_model": forecast_models[0] if len(forecast_models) == 1 else None,
         "pqi_weights": cfg["pqi_weights"],
         "mqi_weights": cfg["mqi_weights"],
@@ -1382,13 +1651,18 @@ def run_unified_rolling_plan(
         "allow_rehab": req.allow_rehab,
         "enforce_min_length": req.enforce_min_length,
         "include_setup_cost": req.include_setup_cost,
+        "include_ancillary_cost": req.include_ancillary_cost,
+        "annual_caps_yuan": annual_caps,
         "cost_basis": req.cost_basis,
         "total_units": len(units),
+        "scope_inventory_units": sum(safety_counts.values()),
         "eligible_asphalt_units": len(eligible_idx),
-        "cement_isolated_units": sum(1 for u in units if u.pavement_type == "cement"),
-        "special_structure_units": sum(1 for u in units if u.is_special),
-        "quarantined_units": sum(1 for u in units if u.quarantined),
-        "safety_signal_units": sum(1 for u in units if u.safety_recheck),
+        "cement_isolated_units": len({u.segment_id for u in units if u.pavement_type == "cement"}),
+        "special_structure_units": len({u.segment_id for u in units if u.is_special}),
+        "quarantined_units": len({u.segment_id for u in units if u.quarantined}),
+        "safety_signal_units": len({u.segment_id for u in units if u.safety_recheck}),
+        "safety_review_units": safety_counts[_SPECIAL_REVIEW] + safety_counts[_SKID_REVIEW],
+        "safety_status_counts": safety_counts,
     }
     return RollingPlanResult(
         as_of_year=req.as_of_year,
@@ -1457,7 +1731,10 @@ def load_template_workbook_units(xlsx_path: str | Path) -> list[UnifiedUnit]:
                 continue
             route_id = str(route).strip()
             direction = str(get(row, "路幅", 1) or "上行").strip()
-            grade_raw = str(get(row, "公路等级", 2) or "unknown").strip()
+            grade_cell = get(row, "公路等级", 2)
+            grade_raw = str(grade_cell).strip() if grade_cell is not None else ""
+            grade = normalize_grade_code(grade_raw)
+            invalid_grade = grade == "unknown" and grade_raw.casefold() not in MISSING_GRADE_LABELS
             length_m = _num(get(row, "路段长度（m）", 5)) or 0.0
             if length_m <= 0:
                 continue
@@ -1481,7 +1758,9 @@ def load_template_workbook_units(xlsx_path: str | Path) -> list[UnifiedUnit]:
                 route_id=route_id,
                 direction=direction,
                 lane="1",
-                highway_grade=normalize_grade_code(grade_raw),
+                highway_grade=grade,
+                grade_source="invalid" if invalid_grade else None,
+                grade_context=Path(xlsx_path).name,
                 start_m=float(start_m),
                 end_m=float(end_m),
                 length_m=float(length_m),
@@ -1495,7 +1774,8 @@ def load_template_workbook_units(xlsx_path: str | Path) -> list[UnifiedUnit]:
                 rqi_t=_num(row[72] if len(row) > 72 else None),
                 rdi_t=_num(row[73] if len(row) > 73 else None),
                 pbi_t=_num(row[74] if len(row) > 74 else None),
-                pwi_t=_num(row[75] if len(row) > 75 else None),
+                sri_t=_num(get(row, "SRI")),
+                pwi_t=_num(get(row, "PWI", None if col_idx.get("SRI") == 75 else 75)),
                 bci_t=_num(row[78] if len(row) > 78 else None),
                 tci_t=_num(row[79] if len(row) > 79 else None),
             ))

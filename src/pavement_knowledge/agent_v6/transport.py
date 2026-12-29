@@ -8,6 +8,7 @@ from hashlib import sha256
 from html import unescape
 from http.client import HTTPException
 import json
+from math import isfinite
 from pathlib import Path
 import re
 from time import monotonic
@@ -23,7 +24,7 @@ from .guardrails import (KNOWLEDGE_TIERS, PLAN_INPUT_ERRORS, continue_forecast, 
 from .observability import CallUsage
 from .schemas import (ARTIFACT_REF, REDACTED_YEAR, TREATMENT_CODE, ConflictCategory, ConflictSeverity, ConflictTable,
                       DataConflictsSummary, DecisionCheck, DecisionV4Metrics, DecisionV4Option,
-                      DecisionV4Review, FieldSlice, Jtg5310Slot, SupplementalRole,
+                      DecisionV4Review, FieldSlice, ForecastReadinessSummary, Jtg5310Slot, SupplementalRole,
                       ProjectParametersSummary, SupplementalTablesSummary, canonical_treatment_ids,
                       ScopeBinding, ToolReceipt, real_request, split_handoff, split_host_cards)
 from .status_bar import STATUS_BYTES, public_scope
@@ -226,6 +227,10 @@ _COUNTS = _fields("observed observed_zero missing_not_tested not_provided blank 
                   "non_asphalt_excluded quality_blocked_excluded unavailable missing invalid")
 _STATS = _fields("count mean min max total observed missing missing_count raw_observed_count quality_blocked_excluded")
 _STATS["state_counts"] = _COUNTS
+_STATS.update(dict.fromkeys(("weighted_mean", "excellent_rate_pct", "good_rate_pct"),
+                            lambda x: x is None or _forecast_number(x)))
+_STATS.update(dict.fromkeys(("evaluated_m", "evaluated_units", "below_80_units", "below_90_units"),
+                            lambda x: plan_summary.number(x) and x >= 0))
 _LOC = _fields("route section direction lane start_m end_m segment_id source_year")
 _GENERAL = _fields("as_of_year total_segments non_asphalt_excluded quality_blocked_excluded")
 _PROJECT_PARAMETERS = dict.fromkeys(ProjectParametersSummary.model_fields) | {"custom_rate_methods": ()}
@@ -233,6 +238,7 @@ _SUPPLEMENTAL_TABLES = dict.fromkeys(SupplementalTablesSummary.model_fields) | {
     "roles_present": (), "jtg5310_coverage": dict.fromkeys(get_args(Jtg5310Slot))}
 _DATA_CONFLICTS = dict(total_count=None, scoped_to_route=None, by_category=dict.fromkeys(get_args(ConflictCategory)),
                        by_table=dict.fromkeys(get_args(ConflictTable)), by_severity=dict.fromkeys(get_args(ConflictSeverity)))
+_FORECAST_READINESS = dict.fromkeys(ForecastReadinessSummary.model_fields)
 _PLAN = _fields("algorithm available_sections budget_yuan decay_model demand_count effective_budget_yuan "
                 "forecast_backed horizon_years issue library_years metric model monitored_count plan_level "
                 "price_basis priority_rule requested_budget_yuan requested_horizon scheduled_sections selected_available "
@@ -245,6 +251,85 @@ _WORKFLOW = {
                               "verified_count l1_only_count strategy_mismatch_count memory_conflict_count"),
     "hitl_request": _fields("request_id kind status approved timeout fallback_policy replayed expires_at"),
 }
+
+
+def _forecast_number(value, lower=0, upper=100):
+    return type(value) in (int, float) and lower <= value <= upper and isfinite(value)
+
+
+def _cohort_summary(value, *, origin=None, horizon=None, expected_n=None):
+    if (not isinstance(value, dict) or set(value) != {"n", "baseline_mean", "historical", "yearly"}
+            or not _index(value["n"]) or not isinstance(value["historical"], list)
+            or not isinstance(value["yearly"], list) or len(value["yearly"]) > 5
+            or value["baseline_mean"] is not None and not _forecast_number(value["baseline_mean"])
+            or expected_n is not None and value["n"] != expected_n
+            or bool(value["yearly"]) != bool(value["n"])
+            or value["n"] and horizon is not None and len(value["yearly"]) != horizon):
+        return False
+    if origin is not None and not _index(origin):
+        return False
+    previous = 0
+    for key in ("historical", "yearly"):
+        for i, point in enumerate(value[key], 1):
+            required = {"year", "mean", "n"}
+            extra = {"min", "max"} if key == "yearly" else set()
+            if (not isinstance(point, dict) or not required <= point.keys()
+                    or point.keys() - required not in (set(), extra)
+                    or not _index(point["year"]) or not previous < point["year"] <= 2230
+                    or not _index(point["n"]) or not 0 < point["n"] <= value["n"]
+                    or key == "yearly" and point["n"] != value["n"]
+                    or origin is not None and (point["year"] > origin if key == "historical"
+                                               else point["year"] != origin+i)
+                    or not _forecast_number(point["mean"])):
+                return False
+            if "min" in point and not (_forecast_number(point["min"]) and _forecast_number(point["max"])
+                                       and point["min"] <= point["max"]):
+                return False
+            previous = point["year"]
+    return True
+
+
+def _jump_diagnostics(value):
+    # Validate the entire object. Unknown keys and non-finite or boolean numeric values
+    # invalidate it, including when a historic receipt is replayed without a live model.
+    if not isinstance(value, dict) or value.get("natural_decay_primary") is not True:
+        return False
+    required = {"monotonic_violations", "untreated_retention_rate", "ipcw_ess", "ipcw_max_weight",
+                "ipcw_loss_shift", "historical_jump_rate", "implicit_recovery_rate",
+                "implicit_recovery_mean_gain", "small_positive_noise_rate", "measurement_noise_std"}
+    reference = {"observed_habit_mean", "natural_decay_mean", "habit_natural_gap", "predicted_jump_propensity_mean"}
+    if "censored_pairs" in value:
+        required.update(("non_jump_retention_rate", "natural_decay_mean"))
+    if "censored_pairs" not in value or value.keys() & (reference - {"natural_decay_mean"}):
+        required.update(reference)
+    if not required <= value.keys():
+        return False
+    for key, v in value.items():
+        if key == "natural_decay_primary":
+            continue
+        if key in ("monotonic_violations", "n_pairs", "ipcw_fit_n", "censored_pairs"):
+            valid = _index(v)
+        elif key in ("untreated_retention_rate", "historical_jump_rate", "implicit_recovery_rate",
+                     "small_positive_noise_rate", "non_jump_retention_rate", "predicted_jump_propensity_mean"):
+            valid = (v is None and key == "predicted_jump_propensity_mean") or _forecast_number(v, 0, 1)
+        elif key in ("habit_natural_gap", "ipcw_loss_shift"):
+            valid = (v is None and key == "ipcw_loss_shift") or _forecast_number(v, -100, 100)
+        elif key in ("jump_threshold", "observed_habit_mean", "natural_decay_mean", "implicit_recovery_mean_gain"):
+            valid = (v is None and key in ("natural_decay_mean", "implicit_recovery_mean_gain")) or _forecast_number(v)
+        elif key in ("ipcw_max_weight", "ipcw_ess", "measurement_noise_std"):
+            valid = _forecast_number(v, 0, 1e12)
+        else:
+            return False
+        if not valid:
+            return False
+    return True
+
+
+_SELECTION = dict(route_code_count=lambda x: type(x) is int and x >= 0,
+                  management_section_count=lambda x: type(x) is int and x >= 0, project_unit_count=lambda x: type(x) is int and x >= 0,
+                  effective_year=lambda x: x is None or type(x) is int and 1900 <= x <= 2100,
+                  available_years=(lambda x: type(x) is int and 1900 <= x <= 2100,),
+                  selection_status=lambda x: x in ("matched", "no_match", "year_unavailable", "empty_project"))
 _METRICS = {
     **_WORKFLOW,
     "preflight_audit": _fields("verified_count"),
@@ -255,11 +340,12 @@ _METRICS = {
         "is_confirmed_contract_assumed historical_adoption_not_normative_applicability case_source")
         | dict(grade_counts=_fields("A B C D"), pre_pci_quantiles=_QUANTILES,
                observed_pci_delta_quantiles=_QUANTILES, observed_pqi_delta_quantiles=_QUANTILES),
-    "inventory": _GENERAL | _fields("data_version parameter_version project_non_asphalt_excluded raw_observed_count "
+    "inventory": _GENERAL | _SELECTION | _fields("data_version parameter_version project_non_asphalt_excluded raw_observed_count "
         "record_count scoped_exclusions") | dict(state_counts=_COUNTS, years=(), versions=(), routes=(_inventory_route,),
                                                 project_parameters_summary=_PROJECT_PARAMETERS,
-                                                supplemental_tables=_SUPPLEMENTAL_TABLES, data_conflicts_summary=_DATA_CONFLICTS),
-    "measured_query": _STATS | dict(record_count=None, group_by=(), by_score_version={"*": _STATS}),
+                                                supplemental_tables=_SUPPLEMENTAL_TABLES, data_conflicts_summary=_DATA_CONFLICTS,
+                                                forecast_readiness=_FORECAST_READINESS),
+    "measured_query": _STATS | _SELECTION | dict(record_count=None, group_by=(), by_score_version={"*": _STATS}),
     "normative_refs": _fields("verified_anchors as_of_year reranked_count") | dict(
         evidence_subgraph=_fields("node_count edge_count expanded_count used_chars packed_by")),
     "project_documents": _fields("eligible_count as_of_year list_only availability_unknown_excluded reranked_count"),
@@ -268,7 +354,7 @@ _METRICS = {
         levels=_fields("L1 L2 L3"), missing=(), parameter_status=_fields("budget_available width_m project_unit_prices"),
         project_parameters_summary=_PROJECT_PARAMETERS),
     "forecast": _GENERAL | _fields("availability decay_model forecastable_segments horizon_years missing_baseline_segments "
-                                 "model valid_values traffic_scenarios"),
+                                 "model valid_values traffic_scenarios") | dict(cohort_summary=_cohort_summary),
     "plan": _GENERAL | _PLAN | plan_summary.PUBLIC | dict(counts=_fields("储备 待核 拟安排"), support=_fields("projected_units score_units")),
     "screening": _GENERAL | _fields("candidate_count treatment_id voi_budget_yuan voi_objective spent_yuan") | dict(
         triage=_fields("rehab_review_queue preventive_candidate verify_baseline routine_monitoring")),
@@ -429,19 +515,31 @@ def _decision_v4_1_fields(receipt):
                            "mean_lo", "mean_hi", "target_mean_pqi", "trigger_pci", "coverage_pct"), score)
     panel.update(dict.fromkeys(("shortfall_pp", "shortfall_km", "preventive_km", "rehab_km",
                                 "spend_yuan", "preventive_cost_yuan", "rehab_cost_yuan"), amount))
+    panel.update(dict.fromkeys(("good_rate_pct", "excellent_rate_pct", "trigger_pqi", "mean_pqi_exact"), score))
+    panel.update(dict.fromkeys(("evaluated_m", "unknown_m", "present_value_yuan", "treated_km",
+                                "poor_opening_m", "poor_new_m", "poor_remaining_m"), amount))
+    panel.update(sections=_index, treated_units=_index, evaluated_target_met=lambda v: v is None or type(v) is bool)
     panel.update(year=year, target_met=lambda v: v is None or type(v) is bool,
                  kpi_status=("pass", "fail", "undetermined").__contains__,
-                 rate_label=("优等路率", "优良路率", "优等/优良路率").__contains__,
+                 rate_label=("优等路率", "优良路率", "优等/优良路率", "分组考核达标率").__contains__,
                  additional_budget_needed_yuan=lambda v: v == "infeasible" or optional_amount(v),
                  cap_yuan=optional_amount)
     group = dict(admin_class=ADMIN_CLASS_ORDER.__contains__, highway_grade=GRADE_ORDER.__contains__,
                  treated_km=amount, spend_yuan=amount, preventive_km=amount, rehab_km=amount)
     metrics = dict.fromkeys(_V41_FLAGS, lambda v: v is True)
     metrics.update(dict.fromkeys(("scheduled_units", "scheduled_sections", "total_segments", "demand_count",
-                                  "monitored_count", "unmet_safety_recheck_count",
+                                  "monitored_count", "unmet_safety_recheck_count", "unfunded_units",
                                   "non_asphalt_excluded", "quality_blocked_excluded"), _index))
     metrics.update(dict.fromkeys(("spend_yuan", "total_cost_yuan", "preventive_km", "rehab_km",
                                   "preventive_cost_yuan", "rehab_cost_yuan"), amount))
+    metrics.update(dict.fromkeys(("discount_rate", "present_value_yuan", "setup_yuan", "project_managed_km",
+                                  "scoped_lane_km", "evaluated_km", "demand_km", "total_treated_km",
+                                  "unfunded_km"), amount))
+    metrics.update(dict.fromkeys(("minimum_required_yuan", "funding_lower_bound_yuan", "funding_gap_yuan"), optional_amount))
+    metrics.update(area_m2=amount, cost_breakdown=dict(primary_yuan=amount, marking_yuan=amount,
+                   cleaning_yuan=amount, setup_yuan=amount, pretreatment_yuan=lambda v: v is None))
+    metrics.update(funding_status=(None, "minimum_verified", "feasible_bound", "not_evaluable",
+                                   "cap_infeasible", "infeasible").__contains__, rate_cutoff=score)
     metrics.update(decision_version=lambda v: v == "v4_1", policy_mode=_V41_MODES.__contains__,
                    plan_level=("L1", "L2").__contains__, metric=lambda v: v == "PQI",
                    strategy=(*_V41_MODES, "quality", "economy", "performance").__contains__,
@@ -453,6 +551,8 @@ def _decision_v4_1_fields(receipt):
                    library_years=lambda v: _index(v) and 1 <= v <= 30, years=(year,),
                    mip_gap=amount, solver_status=("certified", "time_limit_incumbent", "deterministic_rolling").__contains__,
                    budget_yuan=optional_amount, effective_budget_yuan=optional_amount,
+                   total_budget_yuan=optional_amount, annual_caps_yuan=(optional_amount,),
+                   include_ancillary_cost=lambda v: type(v) is bool, safety_review_units=_index,
                    annual_budget_yuan=optional_amount, target_good_rate=score, target_pqi=score,
                    extrapolated_after_year=lambda v: v is None or year(v),
                    yearly_panel=(panel,), admin_summary=dict(rows=(group,)))
@@ -494,12 +594,15 @@ def valid_decision_v41_header(receipt, *, wire=True):
         return False
     years = list(range(origin+1, origin+h+1))
     panel = m.get("yearly_panel")
+    caps = m.get("annual_caps_yuan")
     after = m.get("extrapolated_after_year")
     targets = {"pass": True, "fail": False, "undetermined": None}
     if (m.get("years") != years or not isinstance(panel, list) or not panel or len(panel) > h
             or after is not None and after not in years[:-1]
             or any(not isinstance(p, dict) for p in panel)
             or [p.get("year") for p in panel] != years[-len(panel):]
+            or caps is not None and (not isinstance(caps, list) or len(caps) != h
+                                     or [p.get("cap_yuan") for p in panel] != caps[-len(panel):])
             or any(not isinstance(p.get("kpi_status"), str) or p["kpi_status"] not in targets
                    or "target_met" not in p or p["target_met"] is not targets[p["kpi_status"]] for p in panel)
             or any(r.get("scheduled_year") != r.get("year")
@@ -541,14 +644,26 @@ def _bound_v41(receipt, byte_limit=TOOL_CONTENT_BYTES):
     receipt.summary = _decision_v4_1_summary(receipt)
     m = receipt.metrics
     m["admin_summary"] = _v41_totals(m.get("admin_summary", {}))
-    for key in ("annual_budget_yuan", "target_good_rate", "target_pqi"):
+    for key in ("annual_budget_yuan", "target_good_rate", "target_pqi", "rate_cutoff", "funding_status",
+                "funding_lower_bound_yuan", "minimum_required_yuan", "funding_gap_yuan"):
         if m.get(key) is None:
             m.pop(key, None)
     page = receipt.pagination
     if not valid_decision_v41_header(receipt, wire=False):
         raise ValueError("融合决策回执的版本、年度或适用性声明无效。")
-    optional = iter(("quality_blocked_excluded", "non_asphalt_excluded", "total_segments",
-                     "budget_yuan", "strategy", "decay_model", "monitored_count", "demand_count"))
+    optional = iter(("cost_breakdown", "area_m2", "setup_yuan", "demand_km", "evaluated_km", "scoped_lane_km", "project_managed_km",
+                     "rate_cutoff", "funding_lower_bound_yuan", "funding_gap_yuan", "quality_blocked_excluded", "non_asphalt_excluded", "total_segments",
+                     "budget_yuan", "strategy", "decay_model", "monitored_count", "demand_count",
+                     "preventive_cost_yuan", "rehab_cost_yuan", "preventive_km", "rehab_km",
+                     "total_cost_yuan", "mip_gap", "solver_status", "unfunded_units", "unfunded_km",
+                     "total_treated_km"))
+    # A full 30-year vector of distinct ceilings can be larger than the rest
+    # of the summary. Keep the budget vector, cursor and final-year evidence.
+    secondary = iter(("mean_pqi_exact", "poor_new_m", "poor_opening_m", "poor_remaining_m", "trigger_pqi", "treated_units",
+                      "treated_km", "unknown_m", "evaluated_m", "present_value_yuan", "trigger_pci", "coverage_pct", "shortfall_pp", "rate_label",
+                      "preventive_km", "rehab_km", "target_rate_pct", "target_mean_pqi",
+                      "preventive_cost_yuan", "rehab_cost_yuan", "mean_lo", "mean_hi",
+                      "rate_lo_pct", "rate_hi_pct", "shortfall_km", "additional_budget_needed_yuan"))
     while True:
         if page:
             cursor = page.offset + len(receipt.preview)
@@ -566,6 +681,8 @@ def _bound_v41(receipt, byte_limit=TOOL_CONTENT_BYTES):
             m["yearly_panel"].pop(0)
         elif key := next(optional, None):
             m.pop(key, None)
+        elif key := next(secondary, None):
+            m["yearly_panel"][-1].pop(key, None)
         elif len(m["admin_summary"]["rows"]) > 1:
             m["admin_summary"]["rows"].pop()
         else:
@@ -607,10 +724,18 @@ def _v34_forecast_fields(receipt, preview):
     fixed = route | dict(metric=metric, model=selected, forecast_release_version="v3_4",
                          availability="按检测年截断，资料实际可用时间未知时不假设当年已知")
     metrics = {k: (v,).__contains__ for k, v in fixed.items()}
+    if selected in (FULL, LITE) and "jump_diagnostics" not in summary and "monotonic_violations" not in summary:
+        # Replay the two published rationales without allowing arbitrary saved prose.
+        old = {FULL: "本地多年度配对，采用三状态分布、全局高斯 Copula 与跨年风险校准。",
+               LITE: "本地单周期配对充足，按空间块分离训练、风险校准和区间校准。"}
+        metrics["selection_rationale"] = (fixed["selection_rationale"], old[selected]).__contains__
     metrics.update(dict.fromkeys((*_GENERAL, "forecastable_segments", "missing_baseline_segments",
                                   "valid_values", "joint_risk_segments", "active_feature_count",
                                   "training_pairs", "training_years"), _index))
     metrics.update(advisory_only=lambda v: v is True, horizon_years=lambda v: _index(v) and 1 <= v <= 5,
+                   cohort_summary=lambda value: _cohort_summary(
+                       value, origin=summary.get("as_of_year"), horizon=summary.get("horizon_years"),
+                       expected_n=summary.get("forecastable_segments")),
                    decay_model=(None, "markov", "modified_s", "exponential").__contains__,
                    joint_any_exceed_prob=probability, model_coverage_counts=dict.fromkeys(models, _index))
     if frozen:
@@ -618,6 +743,7 @@ def _v34_forecast_fields(receipt, preview):
                        forecast_snapshot_sha256=digest, traffic_growth=("baseline", "low", "medium", "high").__contains__)
     else:
         metrics.update(
+            jump_diagnostics=_jump_diagnostics, monotonic_violations=_index,
             data_maturity_tier=("L1_cold_start", "L2_two_year_local", "L3_multi_year_adaptive").__contains__,
             feature_tier=("tier_0_minimal", "tier_1_base", "tier_2_engineering", "tier_3_rich_knowledge").__contains__,
             calibration_mode=(CLUSTERED, TEMPORAL, SPATIAL).__contains__,
@@ -662,7 +788,8 @@ def receipt_fields(receipt):
     metrics = _METRICS.get(kind, {})
     if kind == "inventory":
         for key, model in (("supplemental_tables", SupplementalTablesSummary),
-                           ("data_conflicts_summary", DataConflictsSummary)):
+                           ("data_conflicts_summary", DataConflictsSummary),
+                           ("forecast_readiness", ForecastReadinessSummary)):
             if key in receipt.metrics:
                 try:
                     model.model_validate(receipt.metrics[key])
@@ -706,6 +833,16 @@ def receipt_fields(receipt):
                 point["prob_lt_threshold"] = prob
             preview = preview | dict(yearly=(point,), advisory_only=lambda v: v is True,
                                      field_slice=preview["field_slice"] | dict(items=(point,)))
+    if kind == "forecast":
+        for key in ("cohort_summary", "jump_diagnostics", "monotonic_violations"):
+            if key in metrics and key in receipt.metrics and not metrics[key](receipt.metrics[key]):
+                metrics = {k: v for k, v in metrics.items() if k != key}
+        # No repeated raw observations, single-unit measured series or S03 history on the wire.
+        cohort = receipt.metrics.get("cohort_summary")
+        if ("cohort_summary" in metrics and cohort and (
+                receipt.metrics.get("model") in ("regional_persistence", "same_site_mean_annual_loss")
+                or cohort["n"] < 2 or any(p["n"] < 2 for p in cohort["historical"]))):
+            metrics = {k: v for k, v in metrics.items() if k != "cohort_summary"}
     if kind == "forecast" and (receipt.metrics.get("selected_model") == "regional_persistence"
                                or receipt.metrics.get("model") == "regional_persistence"
                                or receipt.metrics.get("data_status") == "insufficient_local_pairs"):
@@ -950,17 +1087,22 @@ def sanitize_receipt_for_egress(receipt: ToolReceipt, *, byte_limit=TOOL_CONTENT
         data["preview"] = [r for r in _knowledge_values(data["preview"]) if r]
         data["metrics"] = _knowledge_values(data["metrics"])
         data["summary"] = f"{receipt.artifact_kind} · {receipt.status}"
+        if (receipt.tool_name == "propose_project_memory" and data["preview"]
+                and data["preview"][0].get("status") == "confirmed"):
+            data["summary"] = "相同内容已由人工确认，无需再次申请。"
         if page := data["pagination"]:
             page["next_args"] = knowledge_cursor(page["next_args"])
     result = ToolReceipt.model_validate(data)
-    if receipt.artifact_kind == "inventory" and "data_conflicts_summary" in result.metrics:
+    if receipt.artifact_kind == "inventory" and (
+            "data_conflicts_summary" in result.metrics or "forecast_readiness" in result.metrics):
         return _bound_inventory(result, byte_limit)
     return result
 
 
 def tool_content(receipt: ToolReceipt, byte_limit=TOOL_CONTENT_BYTES) -> str:
     """Fit the actual wire envelope without cutting JSON or changing local evidence."""
-    if receipt.artifact_kind == "inventory" and "data_conflicts_summary" in receipt.metrics:
+    if receipt.artifact_kind == "inventory" and (
+            "data_conflicts_summary" in receipt.metrics or "forecast_readiness" in receipt.metrics):
         receipt = sanitize_receipt_for_egress(receipt, byte_limit=byte_limit)
     content = receipt.model_dump_json()
     if len(content.encode("utf-8")) <= byte_limit:

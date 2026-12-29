@@ -168,7 +168,8 @@ def test_first_qwen_session_refreshes_project_without_reopening_frozen_history()
         await flush();
         assert.equal(select("#session-select").value, "s2");
         assert.equal(select("#send").disabled, false);
-        assert.match(select("#forecast-model-status").textContent, /L3/);
+        assert.match(select("#forecast-model-status").textContent, /多年实测/);
+        assert.doesNotMatch(select("#forecast-model-status").textContent, /L[0-3]/);
         assert.match(select("#project-stats").text(), /已叠加更新/);
         assert.ok(!requests.some(([url]) => url === "sessions/s1"));
     """, (UI / "index.html").read_text())

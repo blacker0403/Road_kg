@@ -42,11 +42,17 @@ def _table(text):
             cells = [s.strip() for s in line.strip("|").split(delim)]
             if len(cells) < 2:
                 continue
-            if any(c.casefold() in headings for c in cells):
-                header_shapes.add((delim,len(cells)))
-            if (delim,len(cells)) in header_shapes or delim in ("\t", "|") or any(re.fullmatch(r"-?\d+(?:\.\d+)?|PCI|RQI|路线|方向|里程", c, re.I)
-                                           for c in cells):
-                widths[delim, len(cells)] += 1
+            # A repeated sentence containing the words 路线 and 里程 is not
+            # itself tabular evidence. Require data-shaped cells or a header.
+            shape = delim, len(cells)
+            names = {c.strip('"').casefold() for c in cells}
+            recognized = headings | {"路线", "方向", "里程", "车道", "pci", "rqi", "rdi", "pqi", "sri", "pbi"}
+            header = len(names & recognized) >= 2 and all(len(c) <= 32 and not re.search(r"[。！？?]",c) for c in cells)
+            if header or names & headings:
+                header_shapes.add(shape)
+            if (shape in header_shapes or delim in ("\t", "|")
+                    or any(re.fullmatch(r"-?\d+(?:\.\d+)?%?|K\d+\+\d+(?:\.\d+)?", c, re.I) for c in cells)):
+                widths[shape] += 1
         if len(line.split()) >= 3 and sum(s.replace(".", "").isdecimal() for s in line.split()) >= 2:
             widths["space", len(line.split())] += 1
     return any(n >= 2 for n in widths.values()) or (len(lines) >= 2 and "\t" in text and bool(widths))

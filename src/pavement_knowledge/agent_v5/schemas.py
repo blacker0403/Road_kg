@@ -149,12 +149,49 @@ class LibraryPolicy(Contract):
     effects: dict[str, ProjectEffect] = {}
 
 
+HighwayGradeValue = Literal["expressway", "class_1", "class_2", "class_3", "class_4"]
+
+
+class HighwayGrade(Contract):
+    """A whole-route assumption or an exception covering complete measured intervals."""
+    model_config = ConfigDict(frozen=True, str_strip_whitespace=True)
+    route_id: str = Field(min_length=1)
+    start_m: float | None = Field(None, ge=0, strict=True)
+    end_m: float | None = Field(None, ge=0, strict=True)
+    highway_grade: HighwayGradeValue
+    grade_source: Literal["engineer_confirmed", "route_inferred_l1"]
+
+    @model_validator(mode="after")
+    def check_interval(self):
+        if ((self.start_m is None) != (self.end_m is None)
+                or self.start_m is not None and self.end_m <= self.start_m):
+            raise ValueError("请同时填写起讫桩号，终点应大于起点。")
+        if self.grade_source == "route_inferred_l1" and self.highway_grade != "expressway":
+            raise ValueError("路线推定仅可暂按高速公路初筛，其他等级须由工程师确认。")
+        return self
+
+
 class ProjectParameters(Contract):
     width_m: float | None = Field(3.75, gt=0, strict=True)
     budget_yuan: float | None = Field(None, gt=0, strict=True)
     voi_budget_yuan: float | None = Field(None, ge=0, strict=True)
     rates: dict[str, TreatmentRate] = {}
     planning: LibraryPolicy = Field(default_factory=LibraryPolicy)
+    highway_grades: list[HighwayGrade] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_grade_overlap(self):
+        defaults, ends = set(), {}
+        for item in sorted(self.highway_grades, key=lambda g: g.start_m if g.start_m is not None else -1):
+            if item.start_m is None:
+                if item.route_id in defaults:
+                    raise ValueError("同一路线只能设置一个全线默认等级。")
+                defaults.add(item.route_id)
+            elif item.start_m < ends.get(item.route_id, 0):
+                raise ValueError("同一路线的技术等级区间不能重叠。")
+            else:
+                ends[item.route_id] = item.end_m
+        return self
 
 
 class ProjectMetadata(Contract):

@@ -1,15 +1,72 @@
 """Read-only mapping between the V6 project contract and the rolling decision template."""
-from math import fsum
+from dataclasses import dataclass
+from math import fsum, isfinite
 
 from .schemas import TEMPLATE_CONSTRAINTS
 from ..decision_v4_1 import load_config
 from ..decision_v4_1.admin_summary import ADMIN_CLASS_ORDER, normalize_grade_label
+from ..decision_v4_1.grade_assumptions import INFERRED_GRADE_SOURCE
 from ..decision_v4_1.rolling_unified_planner import RollingPlanRequest, RollingPlanResult
 from ..decision_v4_1.template_exporter import build_template_library
 
 
 def _first(*values):
     return next((v for v in values if v is not None), None)
+
+
+@dataclass
+class _WorkbenchPlanRequest(RollingPlanRequest):
+    """Keep the origin of each amount beside the request until the artifact is sealed."""
+
+    funding_basis: str | None = None
+    gradient_pqi_cutoff: float | None = None
+    budget_source: str | None = None
+    annual_cap_sources: tuple[str | None, ...] = ()
+
+
+def _budget_inputs(args, scope, horizon, parameters):
+    """Resolve each control independently. A one-year project allowance expires at H > 1."""
+    policy = parameters.planning if parameters else None
+    prior = scope if scope.get("horizon_years", horizon) == horizon else {}
+    if "total_budget_yuan" in args and "budget_yuan" in args and args["total_budget_yuan"] != args["budget_yuan"]:
+        raise ValueError("两个规划期总额不一致。")
+    explicit = args.get("total_budget_yuan", args.get("budget_yuan", prior.get("budget_yuan")))
+    total = _first(explicit, policy.total_yuan if policy else None)
+    source = None
+    if explicit is not None:
+        source = "request" if "budget_yuan" in args or "total_budget_yuan" in args else "inherited"
+    elif total is not None:
+        source = "project"
+
+    vector = args.get("annual_caps_yuan")
+    scalar = args.get("annual_budget_yuan")
+    from_prior = not {"annual_caps_yuan", "annual_budget_yuan"}.intersection(args)
+    if from_prior:
+        vector = prior.get("annual_caps_yuan")
+    if vector is not None:
+        if (not isinstance(vector, (list, tuple)) or not 1 <= len(vector) <= horizon
+                or scalar is not None and (len(vector) != horizon or any(v != scalar for v in vector))):
+            raise ValueError("请核对分年上限与规划年限。")
+        caps = list(vector) + [None] * (horizon - len(vector))
+        sources = [("inherited" if from_prior else "request") if v is not None else None for v in caps]
+    else:
+        if from_prior:
+            scalar = prior.get("annual_budget_yuan")
+        if scalar is not None:
+            caps = [scalar] * horizon
+            sources = ["request" if "annual_budget_yuan" in args else "inherited"] * horizon
+        else:
+            configured = policy.annual_yuan if policy else ()
+            caps = [configured[t] if t < len(configured) else None for t in range(horizon)]
+            if horizon == 1 and parameters and explicit is None and caps[0] is None:
+                caps[0] = parameters.budget_yuan
+            sources = ["project" if v is not None else None for v in caps]
+    if any(v is not None and (type(v) not in (int, float) or not isfinite(v) or v < 0)
+           for v in [total, *caps]):
+        raise ValueError("预算金额须为有限非负数。")
+    if total is None and None not in caps:
+        total, source = round(fsum(caps), 2), "annual_sum"
+    return total, caps, source, tuple(sources)
 
 
 def _scoped_targets(cfg, policy, args, rate, mean):
@@ -67,15 +124,14 @@ def planning_inputs(args, scope, origin, horizon, parameters):
         inherited.pop("policy_mode", None)
     # A supplied null clears inherited trial controls. Project limits still
     # apply unless the caller has supplied a replacement scenario value.
-    annual = args.get("annual_budget_yuan", scope.get("annual_budget_yuan"))
-    total = _first(args.get("budget_yuan", scope.get("budget_yuan")), policy.total_yuan if policy else None)
+    total, caps, source, cap_sources = _budget_inputs(args, scope, horizon, parameters)
+    minimum = args.get("funding_basis") == "minimum"
+    if minimum:
+        if any(args.get(k) is not None for k in ("budget_yuan", "total_budget_yuan", "annual_budget_yuan", "annual_caps_yuan")):
+            raise ValueError("最低资金反求与带上限试算须分别指定。")
+        inherited = {}
+        total, caps, source, cap_sources = None, [None]*horizon, None, (None,)*horizon
     args = inherited | {k: v for k, v in args.items() if v is not None}
-    configured = policy.annual_yuan if policy else ()
-    caps = [_first(annual, configured[t] if t < len(configured) else None,
-                   parameters.budget_yuan if parameters else None) for t in range(horizon)]
-    if None not in caps:
-        available = round(fsum(caps), 2)
-        total = min(total, available) if total is not None else available
     target_rate = _first(args.get("target_good_rate"), policy.target_percent
                          if policy and policy.metric == "PQI" else None)
     target_mean = args.get("target_pqi")
@@ -88,9 +144,14 @@ def planning_inputs(args, scope, origin, horizon, parameters):
                                if v is not None), default=None)
         if target_mean is None:
             target_mean = max((r.mean for r in general if r.mean is not None), default=None)
-        if policy.metric == "PQI" and policy.cutoff is not None:
-            for spec in cfg["kpi_targets"].values():
-                spec["cutoff"] = policy.cutoff
+        cfg["discount_rate"] = policy.discount_rate
+    cutoff = args.get("rate_cutoff", policy.cutoff if policy and policy.metric == "PQI" else None)
+    if cutoff is not None:
+        if type(cutoff) not in (int, float) or not 0 <= cutoff <= 100:
+            raise ValueError("评定分界值须在 0 到 100 之间。")
+        for spec in cfg["kpi_targets"].values():
+            spec["cutoff"] = cutoff
+            spec["rate_label"] = {90: "优等路率", 80: "优良路率"}.get(cutoff, f"项目达标率（≥{cutoff:g}）")
 
     strategy = args.get("strategy")
     mode = args.get("policy_mode")
@@ -128,9 +189,19 @@ def planning_inputs(args, scope, origin, horizon, parameters):
                     spec["life_years"] = [effect.life_years] * 2
                 spec["recovery"].update(effect.recovery)
             priced |= bool(rate or scenario)
-    req = RollingPlanRequest(as_of_year=origin, horizon_years=horizon, mode=mode,
+    if minimum and (args.get("target_good_rate") is not None or args.get("target_pqi") is not None):
+        target_mean, target_rate = args.get("target_pqi"), args.get("target_good_rate")
+        for spec in cfg["kpi_targets"].values():
+            if target_mean is None:
+                spec["PQI_mean"] = None
+            if target_rate is None:
+                spec["PQI"] = None
+    req = _WorkbenchPlanRequest(as_of_year=origin, horizon_years=horizon, mode=mode,
+                             funding_basis=args.get("funding_basis"), gradient_pqi_cutoff=args.get("gradient_pqi_cutoff"),
                              decay_model=args.get("decay_model") or "modified_s",
                              total_budget_yuan=total, annual_caps_yuan=caps,
+                             budget_source=source, annual_cap_sources=cap_sources,
+                             include_ancillary_cost=args.get("include_ancillary_cost", False),
                              lane_width_m=parameters.width_m if parameters else None,
                              target_rate_pct=target_rate, target_mean_pqi=target_mean,
                              prefer_template_methods=not priced, cost_basis=policy.cost_basis if policy else "hi")
@@ -247,14 +318,42 @@ def regional_paths(adapter, panel, request):
         from ..prediction_v3_4.dynamic_features import build_causal_regional_panel
         from ..prediction_v3_4.adaptive_long_term import fit_and_predict_long_term
 
-        # Even at H=1, a natural trajectory must not use an annual observed-risk
-        # prediction. Fit the dedicated long-term arm without writing a cache.
-        pairs, current, _ = build_causal_regional_panel(panel, origin=origin)
-        if current.empty:
-            return {}, None
-        fit = fit_and_predict_long_term(pairs, current, origin=origin, horizon_years=knots,
-                                        prefer_exponential=request.decay_model == "exponential")
-        frame = fit.forecasts
+        from ..prediction_v3_4.model_cache import load_cached_forecast
+        from ..prediction_v3_4.universal_selector import _scope_digest
+        # Only the untreated arm enters the rolling plan, even for a one-year trial.
+        # A spatial holdout or an explicit override cannot read or replace the project cache.
+        shared = (adapter.exclude_route_id is None and adapter.exclude_spatial_block_id is None
+                  and request.decay_model == "modified_s")
+        if shared:
+            with adapter._regional_read():
+                source = adapter.manager.units(adapter.project_id, history=True)
+            source = adapter._v34_eligible_panel(source)
+            binding = dict(project_dir=adapter.manager.project_dir(adapter.project_id), project_id=adapter.project_id,
+                           data_version=adapter.data_version, origin=origin)
+            digest = _scope_digest(source, origin)
+            cached = load_cached_forecast(**binding)
+            if cached is not None and cached.metadata.get("scope") == digest:
+                full, model = cached.long_term, cached.metadata["long"][0]
+            else:
+                # Planning is read-only. A cold plan uses the same five-knot fit,
+                # held locally until the forecasting tool publishes a dual cache.
+                key = (adapter.project_id, adapter.data_version, origin, digest)
+                local = getattr(adapter, "_natural_cache", None)
+                if local is None or local[0] != key:
+                    pairs, current, _ = build_causal_regional_panel(source, origin=origin)
+                    if current.empty:
+                        return {}, None
+                    fit = fit_and_predict_long_term(pairs, current, origin=origin, horizon_years=5)
+                    local = adapter._natural_cache = (key, fit.forecasts, fit.selected_model)
+                _, full, model = local
+            frame = full.loc[full.horizon.le(knots)]
+        else:
+            pairs, current, _ = build_causal_regional_panel(panel, origin=origin)
+            if current.empty:
+                return {}, None
+            fit = fit_and_predict_long_term(pairs, current, origin=origin, horizon_years=knots,
+                                            prefer_exponential=request.decay_model == "exponential")
+            frame, model = fit.forecasts, fit.selected_model
         if (not frame.as_of_year.eq(origin).all() or frame.trained_through.gt(origin).any()
                 or not frame.target_year.eq(frame.horizon + origin).all()
                 or frame.duplicated(["segment_id", "horizon"]).any()):
@@ -262,7 +361,7 @@ def regional_paths(adapter, panel, request):
         columns = [k for k in ("pci_standard", "rqi", "rdi", "sri", "pbi", "pwi") if k in frame]
         for sid, values in frame.sort_values("horizon").groupby("segment_id", sort=False):
             paths[sid] = {k: values[k].tolist() for k in columns if values[k].notna().any()}
-        return paths, fit.selected_model
+        return paths, model
 
     if adapter.forecast_version == "v3_3":
         from ..prediction_v3_3.model_selector import regional_forecast
@@ -312,29 +411,56 @@ def decision_metrics(result, req, args):
         year.update(cap_yuan=req.annual_caps_yuan[t],
                     target_met={"pass": True, "fail": False, "undetermined": None}[year["kpi_status"]],
                     preventive_cost_yuan=preventive, rehab_cost_yuan=round(year["spend_yuan"]-preventive, 2))
+    from .engineering_summary import cost_breakdown, plan_overview
     metadata = result.metadata
     last = metadata["extrapolated_after_horizon"]
     totals = result.admin_summary["grand_total"]
+    unfunded = [r for r in rows if r["demand_year"] is not None and r["year"] is None]
+    effective = req.total_budget_yuan
+    if None not in req.annual_caps_yuan:
+        available = round(fsum(req.annual_caps_yuan), 2)
+        effective = min(available, effective) if effective is not None else available
     return dict(
         decision_version="v4_1", policy_mode=req.mode, strategy=args.get("strategy") or req.mode,
-        plan_level="L2" if result.scheduled_sections else "L1", metric="PQI", decay_model=req.decay_model,
+        plan_level="L2" if result.scheduled_sections and not any(
+            r["scheduled_year"] and (r.get("grade_source") == INFERRED_GRADE_SOURCE or not r["l2_verified"])
+            for r in rows
+        ) else "L1", metric="PQI", decay_model=req.decay_model,
         origin=req.as_of_year, as_of_year=req.as_of_year, years=result.years,
         horizon_years=req.horizon_years, library_years=req.horizon_years,
         solver_status=result.solver_status, mip_gap=result.mip_gap, forecast_backed=True,
         forecast_model=metadata["forecast_model"], extrapolated_after_year=req.as_of_year+last if last else None,
-        total_segments=len(rows), quality_blocked_excluded=metadata["quarantined_units"],
-        non_asphalt_excluded=metadata["cement_isolated_units"], scheduled_units=totals["treated_units"],
+        total_segments=len(rows), quality_blocked_excluded=metadata.get("quarantined_units"),
+        non_asphalt_excluded=metadata.get("cement_isolated_units"), scheduled_units=totals["treated_units"],
+        **{k: metadata.get(k) for k in ("cement_isolated_units", "special_structure_units", "quarantined_units",
+                                       "safety_review_units", "safety_status_counts")},
+        **{k: metadata.get(k) for k in ("project_managed_km", "project_lane_km", "managed_length_basis",
+          "route_code_count", "management_section_count", "route_mapping", "discount_rate", "discount_convention",
+          "present_value_yuan", "nominal_yuan", "setup_yuan", "verification_required_units")},
+        route_summary=plan_overview(rows), cost_breakdown=cost_breakdown(rows),
+        area_m2=round(fsum(r["area_m2"] for r in rows if r["scheduled_year"]), 4),
+        scoped_lane_km=round(fsum(r["length_m"] for r in rows) / 1000, 6),
+        demand_km=round(fsum(r["length_m"] for r in rows if r["demand_year"] is not None) / 1000, 6),
+        unfunded_units=len(unfunded), unfunded_km=round(fsum(r["length_m"] for r in unfunded) / 1000, 6),
+        evaluated_km=round(result.yearly_panel[-1]["evaluated_m"] / 1000, 6),
         scheduled_sections=result.scheduled_sections, demand_count=sum(r["demand_year"] is not None for r in rows),
         monitored_count=sum(r["status"] == "监测" for r in rows),
-        unmet_safety_recheck_count=sum(r["safety_recheck"] and r["status"] == "储备" for r in rows),
+        unmet_safety_recheck_count=sum(bool(r.get("safety_review_required", r.get("safety_recheck")))
+                                       and not r["scheduled_year"] for r in rows),
         preventive_km=totals["preventive_km"], rehab_km=totals["rehab_km"], total_treated_km=result.total_treated_km,
         preventive_cost_yuan=round(fsum(r["preventive_spend_yuan"] for r in rows), 2),
         rehab_cost_yuan=round(fsum(r["rehab_spend_yuan"] for r in rows), 2),
         total_cost_yuan=result.total_spend_yuan, spend_yuan=result.total_spend_yuan,
-        requested_budget_yuan=args.get("budget_yuan"), budget_yuan=req.total_budget_yuan,
-        effective_budget_yuan=req.total_budget_yuan,
+        requested_budget_yuan=args.get("total_budget_yuan", args.get("budget_yuan")),
+        total_budget_yuan=req.total_budget_yuan, budget_yuan=req.total_budget_yuan, effective_budget_yuan=effective,
+        annual_caps_yuan=list(req.annual_caps_yuan), include_ancillary_cost=req.include_ancillary_cost,
+        budget_source=req.budget_source, annual_cap_sources=list(req.annual_cap_sources),
         annual_budget_yuan=req.annual_caps_yuan[0] if len(set(req.annual_caps_yuan)) == 1 else None,
         target_good_rate=req.target_rate_pct, target_pqi=req.target_mean_pqi,
+        rate_cutoff=args.get("rate_cutoff"), funding_basis=req.funding_basis,
+        gradient_pqi_cutoff=req.gradient_pqi_cutoff,
+        **{k: metadata.get(k) for k in ("funding_status", "minimum_required_yuan", "funding_constraints",
+                                       "funding_lower_bound_yuan", "funding_gap_yuan")},
         yearly_panel=result.yearly_panel, admin_summary=result.admin_summary,
         group_assessments=result.group_assessments, template_metadata=metadata,
         **{k: metadata[k] for k in ("advisory_only", "is_reference_cost_only", "not_causal_lift",
@@ -349,7 +475,8 @@ def template_from_artifact(rows, metrics):
     result = RollingPlanResult(
         as_of_year=m["as_of_year"], horizon_years=m["horizon_years"], years=m["years"],
         mode=m["policy_mode"], decay_model=m["decay_model"], post_decay_mode=m["template_metadata"]["post_decay_mode"],
-        solver_status=m["solver_status"], mip_gap=m["mip_gap"], total_budget_yuan=m["effective_budget_yuan"],
+        solver_status=m["solver_status"], mip_gap=m["mip_gap"],
+        total_budget_yuan=m.get("total_budget_yuan", m["effective_budget_yuan"]),
         total_spend_yuan=m["spend_yuan"], total_treated_km=m["total_treated_km"],
         scheduled_sections=m["scheduled_sections"], yearly_panel=m["yearly_panel"],
         group_assessments=m["group_assessments"], admin_summary=m["admin_summary"], unit_schedule=rows,

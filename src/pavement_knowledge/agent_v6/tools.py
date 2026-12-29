@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Annotated, Literal, get_args
 
 from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from .async_jobs import ACTIVE, AsyncJobManager, JobOptions, job_lineage, validate_job_artifact
 from .context_manager import bounded_receipt
@@ -122,6 +123,16 @@ class Forecast(Scoped):
     decay_model: Literal["markov", "modified_s", "exponential", "piecewise"] | None = None
 
 
+class ForecastV34(Scoped):
+    """地区 v3.4 无养护自然衰减预测。首年含协变量 IPCW 纠偏与回升诊断，多年按大幅回升删失。"""
+    horizon_years: int = Field(5, ge=1, le=5)
+    decay_model: Literal["markov", "modified_s", "exponential"] | None = None
+    allow_zero_shot_transfer: bool | None = None
+    traffic_growth: Literal["baseline", "low", "medium", "high"] | None = None
+    stress_test: bool | None = None
+    ipcw: bool | None = None
+
+
 class Plan(Scoped):
     decay_model: Literal["markov", "modified_s", "exponential", "piecewise"] | None = None
     scope: BasePlanFilters = Field(default_factory=BasePlanFilters)
@@ -142,13 +153,34 @@ class PlanV41(Plan):
     """Opt-in template planner. Keep the legacy Plan discovery schema immutable."""
     scope: Filters = Field(default_factory=Filters)
     library_years: int | None = Field(None, ge=1, le=30)
+    # Host-only aliases keep the published tool contract and its prefix hash stable.
+    total_budget_yuan: SkipJsonSchema[Money | None] = None
     annual_budget_yuan: Money | None = None
+    annual_caps_yuan: SkipJsonSchema[list[Money | None] | None] = Field(None, min_length=1, max_length=30)
+    include_ancillary_cost: SkipJsonSchema[bool] = False
+    rate_cutoff: SkipJsonSchema[Literal[80, 90] | None] = None
+    funding_basis: SkipJsonSchema[Literal["minimum", "capped"] | None] = None
+    gradient_pqi_cutoff: SkipJsonSchema[float | None] = Field(None, ge=0, le=100)
     target_good_rate: float | None = Field(None, ge=0, le=100)
     target_pqi: float | None = Field(None, ge=0, le=100)
     policy_mode: Literal["target_inversion", "gradient_remediation", "unified_milp"] | None = None
     strategy: Literal["quality", "performance", "economy", "gradient_remediation",
                       "target_inversion", "unified_milp"] | None = None
     decay_model: Literal["modified_s", "exponential", "weibull_template"] | None = None
+
+    @model_validator(mode="after")
+    def budget_aliases(self):
+        if ({"total_budget_yuan", "budget_yuan"} <= self.model_fields_set
+                and self.total_budget_yuan != self.budget_yuan):
+            raise ValueError("两个规划期总额不一致。")
+        vector = self.annual_caps_yuan
+        if vector is not None and self.library_years is not None and len(vector) > self.library_years:
+            raise ValueError("分年上限超出规划期。")
+        if vector is not None and self.annual_budget_yuan is not None and (
+                any(v != self.annual_budget_yuan for v in vector)
+                or self.library_years is not None and len(vector) != self.library_years):
+            raise ValueError("统一年上限与分年上限不一致。")
+        return self
 
 
 class Comparison(Strict):
@@ -294,6 +326,8 @@ _REGISTRY = {
 def _input_schema(name, model, flags):
     if model is Plan and flags.default_decision_version == "v4_1":
         return PlanV41.model_json_schema()
+    if model is Forecast and flags.default_forecast_version == "v3_4":
+        return ForecastV34.model_json_schema()
     if name != "delegate_subagent":
         return model.model_json_schema()
     schema = (model if flags.enable_parallel_subagents else Branch).model_json_schema()
@@ -310,10 +344,19 @@ def _input_schema(name, model, flags):
     return schema
 
 
+def _tool_description(name, use, avoid, example, flags):
+    if name == "run_performance_forecast" and flags.default_forecast_version == "v3_4":
+        use = ("v3.4 逐段预测 PCI/RQI/RDI/SRI/PBI/PQI。默认省略 decay_model。地区配对充足时，"
+               "1 年按协变量和 IPCW 预测无养护自然衰减，同时报告纠偏、回升候选与概率、往年习惯差和测量噪声。"
+               "2–5 年按回升删失和 IPCW 纠偏标定修正 S 或 Markov。单年冷启动默认持平，内置路网沿用冻结快照")
+        avoid = "打开已有表，或在默认自适应路由时擅自强填 decay_model=markov"
+    return f"when_to_use {use}。when_not_to_use {avoid}。example {canonical(example)}"
+
+
 def export_mcp_tools(flags=None):
     flags = flags or FeatureFlags()
     output = ToolReceipt.model_json_schema()
-    return [ToolSpec(name=name, description=f"when_to_use {use}。when_not_to_use {avoid}。example {canonical(example)}",
+    return [ToolSpec(name=name, description=_tool_description(name, use, avoid, example, flags),
                      inputSchema=_input_schema(name, model, flags), outputSchema=output,
                      annotations={"readOnlyHint": name not in {"propose_project_memory", "request_human_confirmation"},
                                   "idempotentHint": name not in {"propose_project_memory", "submit_background_job"},
@@ -348,6 +391,86 @@ def export_openai_tools(flags=None):
 
 class ToolRegistry:
     stack_profile = None
+    _plan_controls = None
+    _trial_totals = None
+    _workbench_location = None
+    _prior_plan = None
+
+    def bind_plan_controls(self, controls, *, state=None):
+        """Bind this workbench turn's explicit commission only. None ends the turn."""
+        self._plan_controls = self._prior_plan = self._workbench_location = None
+        self._trial_totals = None
+        if controls is not None and self.flags.default_decision_version == "v4_1":
+            from .planning_text import selection_patch
+            location = {k: v for k, v in (controls.get("scope") or {}).items() if k in (*SPATIAL, "all_segments")}
+            if location:
+                selection = Filters.model_validate(location).model_dump(exclude_none=True)
+                self._workbench_location = selection_patch(selection)
+            self._trial_totals = controls.get("trial_totals")
+            fields = {"library_years", "budget_yuan", "total_budget_yuan", "annual_budget_yuan",
+                      "annual_caps_yuan", "include_ancillary_cost", "rate_cutoff", "funding_basis",
+                      "target_good_rate", "target_pqi", "policy_mode", "gradient_pqi_cutoff"}
+            explicit = {k: v for k, v in controls.items() if k in fields}
+            self._plan_controls = PlanV41.model_validate(explicit).model_dump(exclude_unset=True)
+            if state is not None and state.session_id == self.session_id:
+                # Only the last committed, active plan can supply a previous trial.
+                # Never infer an annual vector from a total or an interrupted call.
+                current = state.scope_for("plan")
+                for entry in reversed(state.artifact_ledger):
+                    if entry.artifact_kind != "plan" or not entry.deliverable or entry.created_turn > state.turn:
+                        continue
+                    meta = self._meta(entry.artifact_id)
+                    if (meta.tool_name == "generate_maintenance_plan" and meta.scope_digest == current.digest
+                            and meta.key_metrics.get("decision_version") == "v4_1"):
+                        self._prior_plan = current, meta.key_metrics
+                        break
+
+    def _commission_args(self, args):
+        controls = self._plan_controls
+        if not controls or not isinstance(args, dict):
+            return args
+        # An inferred model argument cannot invent a second budget constraint,
+        # exchange the total and annual ceilings, or override an explicit zero.
+        money = {"budget_yuan", "total_budget_yuan", "annual_budget_yuan", "annual_caps_yuan"}
+        if self._trial_totals:
+            total = args.get("budget_yuan", args.get("total_budget_yuan"))
+            if type(total) not in (int, float) or total not in self._trial_totals:
+                raise ValueError("请选择本轮已列明的试算档位。")
+            controls = controls | {"budget_yuan": total}
+            if (caps := self._trial_totals[total]) is not None:
+                controls["annual_caps_yuan"] = caps
+        if money.intersection(controls) or (self._prior_plan and controls.get("library_years") is not None
+                                            and controls["library_years"] != self._prior_plan[0].horizon_years):
+            args = {k: v for k, v in args.items() if k not in money}
+        if controls.get("funding_basis") == "minimum" or controls.get("policy_mode") == "gradient_remediation":
+            # Only the user's explicit ceilings and targets (merged below) or
+            # the project's stored constraints apply to these commissions.
+            args = {k: v for k, v in args.items() if k not in money | {"target_good_rate", "target_pqi", "rate_cutoff"}}
+        if ("rate_cutoff" not in controls and self._prior_plan and
+                controls.get("target_good_rate") is not None and self._prior_plan[1].get("rate_cutoff") in (80, 90)):
+            args = args | {"rate_cutoff": self._prior_plan[1]["rate_cutoff"]}
+        return args | controls
+
+    def _plan_execution_scope(self, active, params):
+        """Recover a same-scope trial after the host has already patched the active horizon."""
+        scope = active.summary()
+        if not self._prior_plan:
+            return scope
+        prior, metrics = self._prior_plan
+        same = prior.horizon_years == active.horizon_years and prior.commission() == active.commission()
+        total = "budget_yuan" in params or "total_budget_yuan" in params
+        annual = "annual_caps_yuan" in params or "annual_budget_yuan" in params
+        if not same or total or annual:
+            scope.pop("annual_budget_yuan", None)
+        if not same or annual or metrics.get("budget_source") in {"project_memory", "annual_sum"}:
+            scope.pop("budget_yuan", None)
+        if same and not (total or annual):
+            sources = metrics.get("annual_cap_sources") or ()
+            if "project_memory" in sources:
+                scope.pop("annual_budget_yuan", None)
+            elif any(s in ("request", "inherited") for s in sources) and metrics.get("annual_caps_yuan"):
+                scope["annual_caps_yuan"] = metrics["annual_caps_yuan"]
+        return scope
 
     def __init__(self, adapter, store, session_id, *, skills=None, flags=None, max_concurrent_jobs=2, overlay_dir=None,
                  stack_profile=None):
@@ -384,6 +507,10 @@ class ToolRegistry:
         self.binding = {k: getattr(adapter, k) for k in ("project_id", "data_version", "parameter_version")}
         self.memory = (ProjectMemoryStore(store.path.parent, backend=self.backend, artifacts=store, **self.binding)
                        if self.flags.enable_project_memory else None)
+        if self.backend == "workspace" and self.memory:
+            adapter.planning_memory = self.memory
+            if getattr(adapter, "_selected", None) is not None:
+                adapter._selected.planning_memory = self.memory
         root = store.path.parent
         self.thread = thread_key(self.backend, adapter.project_id, session_id)
         self.bus = EventBus(root, enable_event_coalescing=self.flags.enable_event_coalescing)
@@ -481,7 +608,7 @@ class ToolRegistry:
         if name == "propose_project_memory":
             for aid in params.get("source_artifact_ids", []):
                 self.validate_knowledge(self._meta(aid), active)
-            if not params.get("scope_summary"):
+            if "scope_summary" not in params:
                 params["scope_summary"] = {k: v for k, v in active.summary().items() if k in SPATIAL}
             event = self.memory.propose_project_memory(source_session_id=self.session_id, source_turn=turn, **params)
             metrics = self.memory.state()._summary(active.summary(), active.as_of_year or active.year)[0]
@@ -716,6 +843,9 @@ class ToolRegistry:
                     "budget_yuan", "voi_budget_yuan", "weight_regime", "cost_basis", "treatment_id"}
         if any(m.key_metrics.get("decision_version") == "v4_1" for m in metas):
             controls.update(TEMPLATE_CONSTRAINTS)
+            controls.update(("include_ancillary_cost", "rate_cutoff", "gradient_pqi_cutoff", "funding_basis"))
+            if any(len(set(m.key_metrics.get("annual_caps_yuan") or ())) > 1 for m in metas):
+                controls.add("annual_caps_yuan")
 
         def fixed(m):
             if m.artifact_kind in {"plan", "forecast", "screening"}:
@@ -724,7 +854,8 @@ class ToolRegistry:
 
         def effective(m):
             metrics = m.scope_summary | m.key_metrics
-            metrics["budget_yuan"] = metrics.get("effective_budget_yuan", metrics.get("budget_yuan"))
+            metrics["budget_yuan"] = metrics.get("total_budget_yuan", metrics.get(
+                "effective_budget_yuan", metrics.get("budget_yuan")))
             if "horizon_years" not in m.key_metrics and "library_years" in metrics:
                 metrics["horizon_years"] = metrics.get("effective_years", metrics["library_years"])
             return {k: metrics.get(k) for k in controls}
@@ -736,7 +867,8 @@ class ToolRegistry:
         # Secant slopes at fixed data version and scope. Never extrapolate an unobserved scenario.
         base = metas[0].key_metrics
         constraints = effective(metas[0])
-        parameter = {"library_years": "horizon_years", "effective_budget_yuan": "budget_yuan"}.get(parameter, parameter)
+        parameter = {"library_years": "horizon_years", "effective_budget_yuan": "budget_yuan",
+                     "total_budget_yuan": "budget_yuan"}.get(parameter, parameter)
         rows = []
         for m in metas[1:]:
             metrics = m.key_metrics
@@ -744,13 +876,22 @@ class ToolRegistry:
                      if type(v) in (float, int) and type(metrics.get(k)) in (float, int)}
             alternative = effective(m)
             changed = sorted(k for k in controls if alternative[k] != constraints[k])
+            # With one financial year, two identical ceilings constrain the
+            # exact same scalar. A different annual limit remains a second factor.
+            if (parameter == "budget_yuan" and changed == ["annual_budget_yuan", "budget_yuan"]
+                    and all(v.get("decision_version") == "v4_1" and v.get("horizon_years") == 1
+                            and v.get("annual_caps_yuan") == [v.get("total_budget_yuan")]
+                            and v.get("annual_budget_yuan") == v.get("total_budget_yuan")
+                            for v in (base, metrics))):
+                changed = [parameter]
             x0, x1 = constraints.get(parameter), alternative.get(parameter)
             dx = x1 - x0 if all(type(x) in (float, int) for x in (x0, x1)) else None
             unavailable = any(v.get("selected_available") is False for v in (base, metrics))
             if unavailable:
                 delta.pop("spend_yuan", None)
             slopes = ({k: v / dx for k, v in delta.items() if k not in controls and k not in {
-                "library_years", "total_yuan", "requested_budget_yuan", "effective_budget_yuan", "requested_horizon"}}
+                "library_years", "total_yuan", "total_budget_yuan", "requested_budget_yuan",
+                "effective_budget_yuan", "requested_horizon"}}
                       if not unavailable and changed == [parameter] and dx else {})
             note = ("方案不可用，不能计算敏感性" if unavailable else "多因素同时变化，仅列情景差值"
                     if len(changed) > 1 else "" if slopes else "缺少单一数值约束的有效变化")
@@ -769,6 +910,8 @@ class ToolRegistry:
         template = self.flags.default_decision_version == "v4_1"
         if template and model is Plan:
             model = PlanV41
+        elif self.flags.default_forecast_version == "v3_4" and model is Forecast:
+            model = ForecastV34
         parsed = None
         try:
             if getattr(self, "stack_profile", None):
@@ -780,8 +923,22 @@ class ToolRegistry:
             if (model is PlanV41 and isinstance(args, dict) and isinstance(args.get("scope"), dict)
                     and args["scope"].get("metric") == "MQI"):
                 return plan_input_failure("metric_mismatch")
+            if model is PlanV41:
+                args = self._commission_args(args)
+            if (self._workbench_location and model in (PlanV41, ForecastV34, Measured)
+                    and isinstance(args, dict) and isinstance(args.get("scope", {}), dict)):
+                selected = self._workbench_location
+                user_scope = args.get("scope", {})
+                if selected.get("route") or selected.get("all_segments"):
+                    user_scope = {k: v for k, v in user_scope.items() if k not in (*SPATIAL, "all_segments")}
+                else:
+                    user_scope = {k: v for k, v in user_scope.items() if k not in ("all_segments", "segment_id")}
+                args = args | {"scope": user_scope | selected}
             parsed = model.model_validate(args)
             params = parsed.model_dump(exclude_none=True)
+            if isinstance(parsed, MemoryProposal) and "scope_summary" not in parsed.model_fields_set:
+                # Omission inherits the active selection. An explicit {} denotes the entire project.
+                params.pop("scope_summary")
             if isinstance(parsed, HistoricalCases) and "case_level" not in parsed.model_fields_set:
                 # Keep the published tool schema. A local pair and a reference corridor have different grains.
                 params.pop("case_level")
@@ -825,20 +982,33 @@ class ToolRegistry:
                 params.pop("scope")
                 if kind in {"forecast", "plan", "screening", "readiness"}:
                     active = active.with_default_cutoff(self.adapter.latest_year)
-            if isinstance(parsed, Forecast):
+            if isinstance(parsed, (Forecast, ForecastV34)):
                 active = active.merge(horizon_years=parsed.horizon_years)
             if isinstance(parsed, Plan):
                 if template and active.metric == "MQI":
                     return plan_input_failure("metric_mismatch")
                 if template:
+                    if (active.inherited_from_turn is not None and
+                            {"budget_yuan", "total_budget_yuan"}.intersection(parsed.model_fields_set)):
+                        active = active.merge(annual_budget_yuan=None)
+                    if (parsed.library_years and parsed.library_years != active.horizon_years
+                            and (active.strategy or active.inherited_from_turn is not None)):
+                        active = active.merge(budget_yuan=None, annual_budget_yuan=None)
+                    if "total_budget_yuan" in parsed.model_fields_set:
+                        params["budget_yuan"] = parsed.total_budget_yuan
                     # Explicit JSON null revokes a previous ceiling. Omitted keys
                     # retain it, including a genuine zero.
                     cleared = {k: None for k in ("annual_budget_yuan", "budget_yuan")
                                if k in parsed.model_fields_set and getattr(parsed, k) is None}
+                    if "annual_caps_yuan" in parsed.model_fields_set:
+                        cleared["annual_budget_yuan"] = None
+                    if "total_budget_yuan" in parsed.model_fields_set and parsed.total_budget_yuan is None:
+                        cleared["budget_yuan"] = None
                     if cleared:
                         active = active.merge(**cleared)
-                        params.update(cleared)
-                if template and parsed.annual_budget_yuan is not None and active.inherited_from_turn is not None:
+                        params.update({k: v for k, v in cleared.items() if k not in params})
+                if (template and (parsed.annual_budget_yuan is not None or parsed.annual_caps_yuan is not None)
+                        and active.inherited_from_turn is not None):
                     # An earlier run's computed total must not suppress a newly specified annual cap.
                     active = active.merge(budget_yuan=None)
                 inherit = template or prior_strategy and active.horizon_years in (1, 5)
@@ -848,7 +1018,8 @@ class ToolRegistry:
                     params["decay_model"] = prior_decay
                 new_objective = template and (parsed.policy_mode is not None or parsed.target_good_rate is not None
                                               or parsed.target_pqi is not None or parsed.budget_yuan is not None
-                                              or parsed.annual_budget_yuan is not None)
+                                              or parsed.annual_budget_yuan is not None or parsed.total_budget_yuan is not None
+                                              or parsed.annual_caps_yuan is not None)
                 if (not new_objective and not parsed.strategy and prior_strategy
                         and prior_strategy not in {"condition_ranking", "mandatory_preempt"}):
                     params["strategy"] = prior_strategy
@@ -880,7 +1051,7 @@ class ToolRegistry:
                         "route_id", "route_display_name", "start_stake_m", "end_stake_m", "filename",
                         "local_locator", "summary_text", "text", "table_footnotes", "contextual_prefix",
                         "footnote_locators", "primary_source_locator", "primary_source_record_id",
-                        "source_record_ids_json", "source_case_id",
+                        "source_record_ids_json", "source_case_id", "historical",
                     })
                     if any(k.casefold() in blocked_private for k in requested_fields) or (
                             (meta.artifact_kind in KNOWLEDGE_TIERS or meta.artifact_kind == "cell_trace"
@@ -928,7 +1099,8 @@ class ToolRegistry:
                     if isinstance(parsed, (Normative, ProjectDocuments, HistoricalCases, MemoryQuery, MemoryProposal)):
                         result = self._knowledge(name, params, active, turn)
                     elif isinstance(parsed, PlanV41):
-                        result = self.adapter.execute(name, params, active.summary(), flags=self.flags)
+                        result = self.adapter.execute(name, params, self._plan_execution_scope(active, params),
+                                                      flags=self.flags)
                     else:
                         result = self.adapter.execute(name, params, active.summary())
                 metrics = result.metrics
@@ -945,7 +1117,7 @@ class ToolRegistry:
                                     "rejected_treatment": "拟安排工法与已确认的项目否决记录冲突，请复核。"}
                         result.issues.extend(dict(code=code, message=guidance[code])
                                              for code in sorted({r["code"] for r in checks}))
-                if isinstance(parsed, Forecast):
+                if isinstance(parsed, (Forecast, ForecastV34)):
                     active = active.merge(decay_model=parsed.decay_model)
                 issues = [IssueItem.model_validate(i) for i in result.issues]
                 meta = self.store.put(self.session_id, turn=turn, position=position, tool_name=name,
@@ -956,10 +1128,15 @@ class ToolRegistry:
             if meta.artifact_kind == "cell_trace":
                 provenance = [ProvenanceRef(**{k: v for k, v in rows[0].items()
                                                if k in ProvenanceRef.model_fields})] if rows else []
+            if meta.artifact_kind == "forecast":
+                # Keep measured curves in local L2 only, before sizing either kind of tool receipt.
+                rows = [{k: v for k, v in row.items() if k != "historical"} for row in rows]
             receipt = ToolReceipt(ok=True, tool_name=name, artifact_id=meta.artifact_id,
                                   artifact_kind=meta.artifact_kind, status=meta.status,
                                   summary=f"{meta.artifact_kind} · {total} 行 · {meta.status}",
                                   metrics=meta.key_metrics, preview=rows, issues=issues, provenance=provenance)
+            if name == "propose_project_memory" and rows and rows[0].get("status") == "confirmed":
+                receipt.summary = "相同内容已由人工确认，无需再次申请。"
             if meta.artifact_kind == "plan" and meta.key_metrics.get("decision_version") == "v4_1":
                 for index, row in enumerate(receipt.preview, offset):
                     row.setdefault("artifact_row_index", index)

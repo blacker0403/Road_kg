@@ -194,6 +194,23 @@ class ProjectParametersSummary(Strict):
         return methods
 
 
+ForecastMaturityTier = Literal["L0_seed_frozen", "L1_cold_start", "L2_two_year_local", "L3_multi_year_adaptive"]
+ForecastModelName = Literal[
+    "annual_v3_3", "appendix_c_modified_s_age", "mechanistic_multi_index_v3_3",
+    "regional_three_state_v3_4", "regional_three_state_lite_v3_4", "zero_shot_transfer_v3_4",
+    "regional_markov", "regional_stratified", "appendix_c_exponential", "regional_persistence",
+]
+
+
+class ForecastReadinessSummary(Strict):
+    """Public aggregate readiness of Plan 1 (v3.4). Never exposes local files, paths or rows."""
+    data_maturity_tier: ForecastMaturityTier
+    years_available: int = Field(ge=0)
+    recommended_short_term: ForecastModelName
+    recommended_long_term: ForecastModelName
+    cached_ready: bool
+
+
 Text = Annotated[str, Field(min_length=1, max_length=160)]
 Metric = Literal["PCI", "PQI", "RQI", "RDI", "SRI", "PBI", "PWI", "PSSI"]
 Status = Literal["complete", "partial", "empty", "superseded"]

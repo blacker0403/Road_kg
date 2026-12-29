@@ -15,6 +15,7 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from pydantic import ConfigDict, Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from .artifact_store import connect, new_reference, session_key, state_path
 from .domain_adapter import DomainResult
@@ -43,6 +44,17 @@ class Budget(_Frozen):
     budget_yuan: float = Field(ge=0)
     horizon_years: int = Field(ge=1, le=5)
     fiscal_year: Year
+    # A local confirmation can bind the complete calendar in one atomic review.
+    # Keep the historical tool schema and serialized single-year drafts unchanged.
+    annual_caps_yuan: SkipJsonSchema[list[Annotated[float, Field(ge=0)] | None] | None] = Field(
+        None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def check_calendar(self):
+        if self.annual_caps_yuan is not None and (
+                len(self.annual_caps_yuan) != self.horizon_years or self.fiscal_year + self.horizon_years - 1 > 2200):
+            raise ValueError("分年资金上限与预算年度范围不一致")
+        return self
 
 
 class Target(_Frozen):
@@ -67,6 +79,22 @@ class Rejection(_Frozen):
 class Note(_Frozen):
     topic: Text
     note: str = Field(min_length=1, max_length=240)
+
+
+GRADE_FIELDS = {"highway_grade", "公路技术等级", "公路等级"}
+
+
+def premise_grade(payload):
+    """Only an explicit grade field and a single recognised value can affect planning."""
+    if isinstance(payload, Definition) and payload.field_name in GRADE_FIELDS:
+        value = payload.canonical_meaning
+    elif isinstance(payload, Note) and payload.topic in GRADE_FIELDS:
+        value = payload.note
+    else:
+        return None
+    from ..decision_v4_1.rolling_unified_planner import normalize_grade_code
+    grade = normalize_grade_code(value)
+    return grade if grade in {"expressway", "class_1", "class_2", "class_3", "class_4"} else None
 
 
 class MemoryScope(_Frozen):
@@ -131,6 +159,15 @@ class MemoryEvent(MemoryProposal):
     supersedes_id: str | None = None
 
     def slot(self):
+        if self.backend == "workspace":
+            if isinstance(self.payload, Budget):
+                # A fiscal-year ceiling and a multi-year envelope may start together.
+                return self.kind, self.payload.fiscal_year, self.payload.horizon_years
+            if premise_grade(self.payload):
+                return ("highway_grade",)
+            if isinstance(self.payload, Note):
+                # Two free-form observations do not assert opposite values of a field.
+                return self.kind, self.payload.topic, self.payload.note
         return self.kind, *(getattr(self.payload, k) for k in _SLOTS[type(self.payload)])
 
     def valid(self, year):
@@ -158,11 +195,46 @@ def _overlap(left, right):
     return True
 
 
+def _independent_bindings(a, b):
+    if a.backend != "workspace":
+        return False
+    if (a.data_version, a.parameter_version) != (b.data_version, b.parameter_version):
+        return True  # stale records remain auditable, but cannot govern this version
+    if a.slot() != ("highway_grade",):
+        return False
+    # A route can refine a project default and an interval can refine a route.
+    # Different values at the same level still require review when they overlap.
+    left, right = a.scope_summary, b.scope_summary
+    return (premise_grade(a.payload) == premise_grade(b.payload)
+            or (left.route is None) != (right.route is None)
+            or (left.start_m is None) != (right.start_m is None))
+
+
 def _conflicts(records):
     return [MemoryConflict(kind=a.kind, event_ids=(a.event_id, b.event_id))
             for a, b in combinations(records, 2) if a.slot() == b.slot() and a.payload != b.payload
+            and not _independent_bindings(a, b)
             and max(a.valid_from_year or 0, b.valid_from_year or 0) <= min(a.valid_until_year or 9999, b.valid_until_year or 9999)
             and _overlap(a.scope_summary.model_dump(), b.scope_summary.model_dump())]
+
+
+def _same_premise(a, b):
+    """An edit replaces the same binding only. Partial overlaps still need review."""
+    return (a.backend == b.backend == "workspace"
+            and (a.data_version, a.parameter_version) == (b.data_version, b.parameter_version)
+            and a.slot() == b.slot() and a.scope_summary == b.scope_summary
+            and (a.valid_from_year, a.valid_until_year) == (b.valid_from_year, b.valid_until_year))
+
+
+def _annual_overruns(event, spend):
+    rule = event.payload
+    for year, cap in enumerate(rule.annual_caps_yuan or (), start=rule.fiscal_year):
+        if cap is None or not event.valid(year):
+            continue
+        actual = spend.get(year, spend.get(str(year)))
+        if actual is not None and round(actual - cap, 2) > 0:
+            yield dict(code="budget_exceeded", event_id=event.event_id,
+                       fiscal_year=year, over_yuan=round(actual - cap, 2))
 
 
 def _atomic_export(path, text):
@@ -231,6 +303,11 @@ class ProjectState:
                     if r_year and event.valid(r_year) and _overlap(scope, r) and cost is not None:
                         rows.append((r, r_year, cost))
                 if isinstance(rule, Budget):
+                    if rule.annual_caps_yuan:
+                        by_year = {}
+                        for _, r_year, cost in rows:
+                            by_year[r_year] = by_year.get(r_year, 0) + cost
+                        hints.extend(_annual_overruns(event, by_year))
                     amount = round(sum(cost for _, r_year, cost in rows
                                        if rule.fiscal_year <= r_year < rule.fiscal_year + rule.horizon_years), 2)
                     if amount > rule.budget_yuan:
@@ -245,6 +322,7 @@ class ProjectState:
             if isinstance(rule, Budget):
                 # A horizon total must not be compared to one year's ceiling.
                 by_year = plan.get("annual_spend_yuan", {})
+                hints.extend(_annual_overruns(event, by_year))
                 amount = (by_year.get(rule.fiscal_year, by_year.get(str(rule.fiscal_year)))
                           if rule.horizon_years == 1 else None)
                 if (amount is None and (year is None or year == rule.fiscal_year)
@@ -428,11 +506,19 @@ class ProjectMemoryStore:
             self.artifacts.read(sid, aid)
         with connect(self.path) as db:
             db.execute("BEGIN IMMEDIATE")
-            version = self._load(db).knowledge_version
+            state = self._load(db)
+            version = state.knowledge_version
             record = MemoryEvent(**proposal.model_dump(), event_id=new_reference("mem"),
                                  backend=self.tenant[0], project_id=self.tenant[1], data_version=self.versions[0],
                                  parameter_version=self.versions[1], source_session_id=sid, source_turn=source_turn,
                                  knowledge_version=version)
+            for prior in reversed(state.records):
+                pending_here = prior.status == "proposed" and prior.source_session_id == sid
+                if ((prior.status == "confirmed" or pending_here) and _same_premise(prior, record)
+                        and (prior.payload == record.payload or (
+                            premise_grade(record.payload) and premise_grade(prior.payload) == premise_grade(record.payload)))
+                        and set(record.source_artifact_ids) <= set(prior.source_artifact_ids)):
+                    return prior
             self._append(db, dict(operation="propose", event_id=record.event_id, knowledge_version=version,
                                   record=record.model_dump()))
             return record
@@ -467,8 +553,13 @@ class ProjectMemoryStore:
 
             changes = {}
             if operation in ("confirm", "reject"):
-                require(target, "proposed")
+                draft = require(target, "proposed")
                 changes[target] = {"status": "confirmed" if operation == "confirm" else "rejected"}
+                if operation == "confirm" and (isinstance(draft.payload, Budget) or premise_grade(draft.payload)):
+                    for old in state.records:
+                        if old.status == "confirmed" and _same_premise(old, draft):
+                            changes[old.event_id] = {"status": "superseded"}
+                            changes[target]["supersedes_id"] = old.event_id
             elif operation == "supersede":
                 old, new = require(target, "confirmed"), require(replacement, "confirmed")
                 if (target == replacement or new.supersedes_id or old.slot() != new.slot() or

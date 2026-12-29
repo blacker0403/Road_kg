@@ -12,6 +12,7 @@ from ..prediction_v3_3.appendix_c_benchmark import anchored_curve, fit_age_curve
 from ..prediction_v3_3.engineering_metrics import GRADES
 from ..prediction_v3_3.model_selector import AGE, METRICS, _local_markov
 from . import CFG, META
+from .jump_diagnostics import jump_summary, stabilized_weights, weight_summary
 
 MARKOV = "regional_markov"
 EXPONENTIAL = "appendix_c_exponential"
@@ -74,7 +75,25 @@ def _markov(x, y, current, horizon, w):
     return np.column_stack(scores)
 
 
-def _project_metric(indicator, pairs, query, steps, pci_weights, prefer_exponential):
+def _censor_jumps(x, y, settings):
+    """Within each starting-score band, estimate retention before deleting large rises."""
+    delta = y - x
+    keep = delta < settings["jump_threshold"]
+    weights = np.ones(int(keep.sum()))
+    if keep.any() and not keep.all():
+        band = np.searchsorted([60., 70., 80., 90.], x, side="right")
+        survivor_band = band[keep]
+        probability = (np.bincount(survivor_band)[survivor_band] /
+                       np.bincount(band)[survivor_band])
+        weights = stabilized_weights(keep.mean(), probability, settings)
+    diag = jump_summary(delta, settings["jump_threshold"])
+    if diag:
+        diag.update(censored_pairs=int((~keep).sum()), non_jump_retention_rate=float(keep.mean()),
+                    **weight_summary(np.maximum(-delta[keep], 0), weights))
+    return keep, weights, diag
+
+
+def _project_metric(indicator, pairs, query, steps, pci_weights, prefer_exponential, settings):
     current = _values(query, indicator + "_t").copy()
     if indicator != PCI:
         current[query.input_mode.eq("pci_fallback").to_numpy(bool)] = np.nan
@@ -83,11 +102,16 @@ def _project_metric(indicator, pairs, query, steps, pci_weights, prefer_exponent
     x, y = (_values(pairs, field) for field in (indicator + "_t", f"target_{indicator}_t1"))
     valid = np.isfinite(x) & np.isfinite(y)
     x, y, t = x[valid], y[valid], _values(pairs, "service_age_years")[valid]
+    keep, jump_weights, diag = _censor_jumps(x, y, settings)
+    # With no large rises, preserve the original fit (including PCI-only roster IPW) exactly.
     w = pci_weights[valid] if indicator == PCI else np.ones(len(x))
+    if not keep.all():
+        x, y, t = x[keep], y[keep], t[keep]
+        w = w[keep] * jump_weights
     known = np.isfinite(t) & (t >= 0)
     params = dict(n=len(x), n_age=int(known.sum()))
     if not len(x) or not np.isfinite(current).any():
-        return path, names, params
+        return path, names, params, diag
     age = _values(query, "service_age_years")
     aged = np.isfinite(current) & np.isfinite(age) & (age >= 0) & known.any()
     if aged.any():
@@ -105,7 +129,7 @@ def _project_metric(indicator, pairs, query, steps, pci_weights, prefer_exponent
         else:
             path[rest] = _markov(x, y, current[rest], len(steps), w)
             names[rest] = MARKOV
-    return path, names, params
+    return path, names, params, diag
 
 
 def fit_and_predict_long_term(transitions: pd.DataFrame, origin_rows: pd.DataFrame, *, origin: int,
@@ -133,10 +157,11 @@ def fit_and_predict_long_term(transitions: pd.DataFrame, origin_rows: pd.DataFra
                 retention[str(year)] = rate
                 weights[idx] = 1 / max(floor, rate)
     steps = np.arange(1, horizon_years + 1)
-    paths, params = {}, {}
+    paths, params, diagnostics = {}, {}, {}
     standalone = origin_rows.attrs.get("standalone_indicator")
     for i in ([standalone] if standalone else SUBINDICES):
-        paths[i], names, params[i] = _project_metric(i, pairs, origin_rows, steps, weights, prefer_exponential)
+        paths[i], names, params[i], diagnostics[i] = _project_metric(
+            i, pairs, origin_rows, steps, weights, prefer_exponential, cfg["ipcw"])
         if i == PCI or standalone:
             models = names
     if not standalone:
@@ -146,7 +171,16 @@ def fit_and_predict_long_term(transitions: pd.DataFrame, origin_rows: pd.DataFra
             weight = _values(origin_rows, column)[:, None]
             pqi += np.where(weight == 0, 0., weight * paths[i])
         pqi[origin_rows.input_mode.eq("pci_fallback").to_numpy(bool)] = np.nan
+        # A reported PQI can be lower than the profile reconstruction. Use
+        # the same physical ceiling as the annual copula for those rows only.
+        ceiling = _values(origin_rows, "pqi_ceiling_t")
+        lower = ceiling < _values(origin_rows, "pqi_t")
+        pqi[lower] = np.minimum(pqi[lower], ceiling[lower, None])
         paths["pqi"] = pqi
+        # PQI is a profile-weighted synthesis. Its historical censoring audit does not fit a sixth path.
+        x, y = _values(pairs, "pqi_t"), _values(pairs, "target_pqi_t1")
+        valid = np.isfinite(x+y)
+        diagnostics["pqi"] = _censor_jumps(x[valid], y[valid], cfg["ipcw"])[2]
 
     keys = ["panel_row_id", "route_id", "segment_id", "identity", "as_of_year", "input_mode"]
     rows = origin_rows[[k for k in keys if k in origin_rows]].copy()
@@ -160,9 +194,16 @@ def fit_and_predict_long_term(transitions: pd.DataFrame, origin_rows: pd.DataFra
     violations = 0
     for i, path in paths.items():
         out[i] = path.ravel()
-        base = _values(origin_rows, i + "_t")[:, None]
-        violations += int((np.diff(path, axis=1, prepend=base) > 1e-9).sum())
+        key = "pqi_ceiling_t" if i == "pqi" and "pqi_ceiling_t" in origin_rows else i + "_t"
+        base = _values(origin_rows, key)[:, None]
+        rises = int((np.diff(path, axis=1, prepend=base) > 1e-9).sum())
+        violations += rises
+        if diagnostics[i]:
+            first = path[:, 0]
+            diagnostics[i].update(monotonic_violations=rises,
+                                  natural_decay_mean=float(np.nanmean(first)) if np.isfinite(first).any() else None)
     metrics = dict(**META, model_coverage_counts=counts, monotonic_violations=violations,
+                   jump_diagnostics={i: d for i, d in diagnostics.items() if d},
                    retention_by_year=retention, data_status="stratified" if selected == STRATIFIED else "local_pairs")
     if selected == PERSISTENCE:
         metrics.update(data_status="insufficient_local_pairs", uncertainty="HIGH_UNSEEN_ROUTE_MODE")

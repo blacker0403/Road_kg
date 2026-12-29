@@ -1,4 +1,4 @@
-"""Plan 1 dispatcher. Annual observed risk and untreated paths are separate estimands."""
+"""Regional natural deterioration dispatcher. Frozen releases retain their own estimands."""
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 
@@ -19,8 +19,8 @@ UNIVERSAL_ROUTES = {
     **v33.ROUTES,
     **{key: dict(selected_model=key, selection_rationale=reason, normative_basis=v33.STANDARD)
        for key, reason in (
-           (FULL, "本地多年度配对，采用三状态分布、全局高斯 Copula 与跨年风险校准。"),
-           (LITE, "本地单周期配对充足，按空间块分离训练、风险校准和区间校准。"),
+           (FULL, "本地多年配对，协变量驱动的 IPCW 纠偏自然衰减，跨年校准、Copula 联合风险、非对称 CQR 与历史回升诊断。"),
+           (LITE, "本地单周期配对，协变量驱动的 IPCW 纠偏自然衰减，空间分块校准、Copula 联合风险、非对称 CQR 与历史回升诊断。"),
            (TRANSFER, "仅有一年观测，经显式启用后借用跨路网先验，扩大区间供初筛。"))}
 }
 UNIVERSAL_ROUTES[v33.AGE] = v33.ROUTES[v33.AGE] | dict(
@@ -105,10 +105,35 @@ def select_universal_model(horizon_years, *, maturity: MaturityAssessment, traff
                                    data_maturity_tier=maturity.data_maturity_tier)
 
 
+def _profile_points(frame, current, *, annual):
+    """Use linearity of expectation for point scores. Preserve joint draws and calibrated intervals."""
+    from ..prediction_v3_1 import SUBINDICES
+    from ..prediction_v3_1.panel_adapter import WEIGHTS
+    if frame.empty or not set(WEIGHTS) <= set(current):
+        return frame
+    suffix = "_mean_forecast" if annual else ""
+    fields = [k + suffix for k in SUBINDICES]
+    if not set(fields) <= set(frame):
+        return frame
+    weights = current.set_index("panel_row_id")[WEIGHTS].reindex(frame.panel_row_id).to_numpy(float)
+    values = frame[fields].to_numpy(float)
+    valid = np.isclose(weights.sum(axis=1), 1, rtol=0, atol=1e-10)
+    missing = np.where(np.isfinite(values), 0., weights).sum(axis=1)
+    lower = (weights * np.nan_to_num(values)).sum(axis=1)
+    complete = valid & (missing == 0) & frame.input_mode.ne("pci_fallback").to_numpy(bool)
+    result = frame.copy()
+    result["pqi_point"] = np.where(complete, np.clip(lower, 0, 100), np.nan)
+    result["pqi_bound_lo"] = np.where(valid, lower, np.nan)
+    result["pqi_bound_hi"] = np.where(valid, np.minimum(100., lower + 100*missing), np.nan)
+    return result
+
+
 def _format_curves(frame, metric, horizon, *, annual, by_identity, stratified):
     """Use the operational column names and omit unsupported indicator/unit pairs."""
     i, name = METRICS[metric], metric.lower()
     col = i + "_mean_forecast" if annual else i
+    if metric == "PQI" and "pqi_point" in frame:
+        col = "pqi_point"
     if col not in frame:
         return {}
     use = frame.horizon.le(horizon) & frame[col].notna()
@@ -121,6 +146,11 @@ def _format_curves(frame, metric, horizon, *, annual, by_identity, stratified):
                       i+"_q50": name+"_q50", "joint_any_exceed_prob": "joint_any_exceed_prob"})
         if metric == "PCI":
             names["prob_lt_threshold"] = "prob_lt_threshold"
+        if by_identity:
+            # The workbench may filter the display after fitting the full project.
+            # Align its reference point and propensity to those same forecastable rows.
+            names.update({i + "_observed_habit_mean": "observed_habit_mean",
+                          i + "_jump_propensity": "jump_propensity"})
     else:
         names.update({i+s: name+s for s in ("_min", "_max")})
         if stratified:
@@ -140,7 +170,7 @@ def _frozen_curves(choice, metric, origin, horizon, growth):
     # Validate the shared full-five cohort through the existing operational reader.
     curves = v33.operational_forecast(choice, metric="PQI" if metric == "PBI" else metric,
                                       origin=origin, horizon_years=horizon, traffic_growth=growth)
-    if metric != "PBI":
+    if metric not in ("PBI", "PQI"):
         return curves
     annual = horizon == 1
     stream, digest = v33._snapshot(v33.ANNUAL_FILE if annual else v33.MULTI_FILE, origin)
@@ -149,6 +179,36 @@ def _frozen_curves(choice, metric, origin, horizon, growth):
     model = choice["selected_model"]
     filters = [("as_of_year", "=", origin), ("model", "=", model), ("horizon", "<=", horizon)]
     columns = ["segment_id", "target_year", "horizon", "input_mode"]
+    if metric == "PQI":
+        # This release covers expressway asphalt only. Reconcile the reported mean
+        # analytically on the immutable component forecasts, retaining the snapshot's
+        # calibrated quantiles and joint risk (different statistical estimands).
+        from ..decision_v4_1 import load_config
+        weights = load_config()["pqi_weights"]["asphalt"]["expressway"]
+        suffix = "_mean_forecast" if annual else ""
+        fields = {METRICS[k.upper()] + suffix: value for k, value in weights.items()}
+        if not annual:
+            filters.append(("scenario", "=", growth if model == v33.MECHANISTIC else "baseline"))
+        rows = pd.read_parquet(stream, columns=columns + list(fields), filters=filters)
+        if rows.duplicated(["segment_id", "target_year"]).any():
+            raise ValueError("Ambiguous frozen component support")
+        if not rows.loc[rows.input_mode.eq("full_5"), list(fields)].apply(lambda col: col.between(0, 100)).all().all():
+            raise ValueError("Invalid frozen component support")
+        lower = rows[list(fields)].fillna(0).dot(pd.Series(fields))
+        missing = rows[list(fields)].isna().astype(float).dot(pd.Series(fields))
+        bounds = {}
+        for sid, year, step, lo, mass in zip(rows.segment_id, rows.target_year, rows.horizon, lower, missing):
+            if mass > 0:
+                bounds.setdefault(sid, []).append(dict(year=int(year), lower=float(lo),
+                                                       upper=min(100., float(lo+100*mass))))
+            elif sid in curves:
+                point = curves[sid][int(step)-1]
+                if point["year"] != year:
+                    raise ValueError("Mismatched frozen component year")
+                point["pqi"] = min(100., float(lo))
+        if bounds:
+            choice["_partial_pqi"] = {k: sorted(v, key=lambda r: r["year"]) for k, v in bounds.items()}
+        return curves
     if annual:
         columns += ["pbi_mean_forecast", "pbi_q50", "pbi_conformal_lo", "pbi_conformal_hi", "joint_any_exceed_prob"]
     else:
@@ -182,6 +242,10 @@ def _regional_result(short, long, info, *, metric, horizon_years, options, by_id
     selection.update(asdict(maturity), **metrics, cache_hit=hit, feature_profile=info["feature_profile"],
                      availability="按检测年截断，资料实际可用时间未知时不假设当年已知",
                      unknown_available_year_rows=info["unknown_available_year_rows"])
+    diagnostic = selection.pop("jump_diagnostics", {}).get(METRICS[metric])
+    if diagnostic:
+        selection["jump_diagnostics"] = diagnostic
+        selection["monotonic_violations"] = diagnostic["monotonic_violations"]
     if annual:
         selection.update(joint_adjustment=v33.JOINT_ADJUSTMENT | dict(lower_bound="calibrated P(PCI < tau_crit)"),
                          model_coverage_counts={name: len(short)}, bundle_summary=info["bundle_summary"])
@@ -197,6 +261,31 @@ def _regional_result(short, long, info, *, metric, horizon_years, options, by_id
             selection["year1_coupling_gap"] = gap
     curves = _format_curves(short if annual else long, metric, horizon_years, annual=annual,
                             by_identity=by_identity, stratified=name == STRATIFIED)
+    if metric == "PQI" and by_identity:
+        frame = short if annual else long
+        if "pqi_point" in frame and "identity" in frame:
+            partial = frame[frame.horizon.le(horizon_years) & frame.pqi_point.isna() & frame.pqi_bound_lo.notna()]
+            bounds = {}
+            for key, year, lo, hi in partial[["identity", "target_year", "pqi_bound_lo", "pqi_bound_hi"]].itertuples(index=False, name=None):
+                bounds.setdefault(tuple(key), []).append(dict(year=int(year), lower=float(lo), upper=float(hi)))
+            if bounds:
+                selection["_partial_pqi"] = bounds
+    if not annual and diagnostic and not short.empty:
+        # The dual cache also contains a strictly one-year habit reference. Keep
+        # the long arm's own score-band weights and compare only the first knot.
+        indicator = METRICS[metric]
+        reference = info["short"][1].get("jump_diagnostics", {}).get(indicator)
+        if reference and diagnostic.get("natural_decay_mean") is not None:
+            habit = reference["observed_habit_mean"]
+            selection["jump_diagnostics"] = diagnostic | dict(
+                observed_habit_mean=habit, habit_natural_gap=diagnostic["natural_decay_mean"] - habit,
+                predicted_jump_propensity_mean=reference["predicted_jump_propensity_mean"])
+            if by_identity:
+                columns = ["identity", indicator+"_observed_habit_mean", indicator+"_jump_propensity"]
+                for identity, mean, propensity in short[columns].itertuples(index=False, name=None):
+                    if identity in curves and pd.notna(mean):
+                        curves[identity][0].update(observed_habit_mean=mean,
+                                                   jump_propensity=propensity if pd.notna(propensity) else None)
     return selection, curves
 
 
@@ -205,7 +294,8 @@ def _scope_digest(source, origin):
     rows = pd.DataFrame(source)
     fields = ("segment_id", "route_id", "route", "section", "direction", "direction_code", "lane", "lane_code",
               "start_m", "start_stake_m", "end_m", "end_stake_m", "score_version", "as_of_year", "year",
-              "available_year", "quality_blocked", "metric", "input_mode", "pavement_type", "identity")
+              "available_year", "quality_blocked", "conflict", "highway_grade", "metric", "input_mode",
+              "pavement_type", "identity", "pci_standard_t", "rqi_t", "rdi_t", "sri_t", "pbi_t", "pqi_t")
     if rows.empty:
         return sha256(b"").hexdigest()
     year = rows["as_of_year" if "as_of_year" in rows else "year"]
@@ -286,7 +376,8 @@ def run_universal_forecast(source_panel, *, metric, origin, horizon_years, seed_
                 short=(short.selected_model, short.metrics) if short else None,
                 bundle_summary=short.bundle_summary if short else {},
                 long=(long.selected_model, long.metrics), fitted_parameters=long.fitted_parameters)
-    annual = short.predictions if short else pd.DataFrame()
+    annual = _profile_points(short.predictions, current, annual=True) if short else pd.DataFrame()
+    long.forecasts = _profile_points(long.forecasts, current, annual=False)
     result = _regional_result(annual, long.forecasts, info, **render, hit=False)
     report(95, 100)
     if caching:

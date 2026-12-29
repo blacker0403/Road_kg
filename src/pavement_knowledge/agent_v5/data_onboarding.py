@@ -13,7 +13,7 @@ from pavement_knowledge.knowledge_v4_1 import load_config
 
 from . import EMPTY, ROAD, ROOT
 from .import_fields import DISTANCES, INDICATORS, REFERENCE_FIELDS, YEAR, field_options, label, normalized
-from . import history_interpolation
+from . import highway_grades, history_interpolation
 from .project_management import available_name
 from .schemas import ProjectMetadata, ProjectParameters, SchemaMappingProposal, SheetMapping
 from .project_parameters import pricing_geometry, validate_methods, version
@@ -162,7 +162,7 @@ def _proposal(df):
     return mapping, hints, flags
 
 
-def _profile(df, mapping, hints, sheet, sheets, first_row):
+def _profile(df, mapping, hints, sheet, sheets, first_row, *, filename=""):
     inverse = {v: k for k, v in mapping.items()}
     keys = [inverse[k] for k in KEY if k in inverse]
     # Profile nested values by content without flattening the stored Parquet columns.
@@ -195,6 +195,7 @@ def _profile(df, mapping, hints, sheet, sheets, first_row):
                 if key == "pci_standard_t":
                     checks[col]["gaps"] = int((bad & _blank(values)).sum())
     return dict(row_count=len(df), columns=df.columns.tolist(), sheet_name=sheet, sheet_names=sheets,
+                highway_grades=highway_grades.proposed_grades(df, mapping, filename, sheet),
                 suggested_year=_sheet_year(sheet), year_columns=years, samples=samples,
                 unit_hints=hints, missingness=missing, required_checks=checks,
                 duplicate_rows=int(comparable.duplicated().sum()), conflicting_rows=conflicts)
@@ -216,12 +217,16 @@ def propose_schema_mapping(file_path, sheet_name=None):
                                  ambiguities=flags, unmapped_columns=[c for c in df if c not in mapping],
                                  missing_fields=sorted(set(CORE)-fields),
                                  profile=_profile(df, mapping, hints, sheet, sheets,
-                                                  1 if Path(file_path).suffix.lower() == ".parquet" else 2))
+                                                  1 if Path(file_path).suffix.lower() == ".parquet" else 2,
+                                                  filename=Path(file_path).name))
 
 
 def _stake(value, unit):
     if pd.isna(value):
         return np.nan
+    if isinstance(value, str):
+        from ..decision_v4_1.network_loader import split_marked_stake
+        value, _ = split_marked_stake(value)
     match = STAKE.fullmatch(str(value).strip())
     if match:
         return 1000*int(match[1]) + float(match[2])
@@ -332,6 +337,8 @@ def _normalize(raw, mapping, overrides, sheet, path):
     for k in ["highway_grade", "pavement_type", "structure_category"]:
         if k not in df and k in overrides:
             df[k] = overrides[k]
+            if k == "highway_grade":
+                df["grade_source"] = "import_override"
     original = df.copy()
     issues = []
 
@@ -354,6 +361,11 @@ def _normalize(raw, mapping, overrides, sheet, path):
         unit = overrides.get("unit_hints", {}).get(src, overrides.get("stake_unit", suggested))
         if unit not in ("km", "m", "K+m") or (field == "segment_length_m" and unit == "K+m"):
             raise ValueError(f"请为「{src}」选择有效的单位。")
+        if field in ("start_m", "end_m") and df[field].dtype == object:
+            from ..decision_v4_1.network_loader import split_marked_stake
+            marked = df[field].map(lambda value: split_marked_stake(value)[1])
+            if marked.notna().any():
+                df["stake_structure_category"] = marked.where(marked.notna(), df.get("stake_structure_category"))
         df[field] = df[field].map(lambda v: _stake(v, unit))
         hints[src] = unit
     if hints:
@@ -363,7 +375,15 @@ def _normalize(raw, mapping, overrides, sheet, path):
                               if pd.notna(v) else None)
         # Keep special-asset labels for the engineering adapter. Never turn an
         # invalid supplied condition into a favourable configured default.
-        if col == "structure_category":
+        if col == "highway_grade":
+            missing = _blank(df[col]) | df[col].isin(highway_grades.PENDING)
+            invalid = ~missing & ~df[col].isin(cfg["domains"][col])
+            if "grade_source" not in df:
+                df["grade_source"] = "source_table"
+            df.loc[missing, ["highway_grade", "grade_source"]] = None
+            df.loc[invalid, "grade_source"] = "invalid"
+            isolate(col, invalid, "unknown_category")
+        elif col == "structure_category":
             isolate(col, df[col].notna() & _blank(df[col]), "missing_category")
         elif col not in cfg["field_defaults"]:
             isolate(col, df[col].notna() & ~df[col].isin(cfg["domains"][col]), "unknown_category")
@@ -527,7 +547,7 @@ def _tier(units, years):
 
 
 def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, projects_root=None, *, sheets=(),
-                       purpose="assessment", parameters=None, display_name=None):
+                       purpose="assessment", parameters=None, display_name=None, _normalized=None):
     manager = WorkspaceManager(projects_root)
     root = manager.project_dir(project_id)
     if project_id in (EMPTY, ROAD) or project_id.casefold() == "_staging" or root.exists():
@@ -536,8 +556,11 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
     if purpose not in ("assessment", "portfolio"):
         raise ValueError("请选择路况分析或项目库。")
     overrides = dict(metadata_overrides or {})
-    default_width = overrides.pop("width_m", 3.75)
-    params = ProjectParameters.model_validate(parameters if parameters is not None else {"width_m": default_width})
+    params = ProjectParameters.model_validate(parameters if parameters is not None else {})
+    if "width_m" in overrides:
+        width = overrides.pop("width_m")
+        if "width_m" not in params.model_fields_set:
+            params = ProjectParameters.model_validate(params.model_dump() | {"width_m": width})
     validate_methods(params, overrides)
     if isinstance(mapping, SchemaMappingProposal):
         if mapping.profile["sheet_name"]:
@@ -545,7 +568,14 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
         mapping = mapping.mapping
     path = _input_path(file_path)
     confirmed = []
-    if sheets:
+    if _normalized is not None:
+        # V6 has already decoded and normalized the selected sheets, including their
+        # physical row numbers and inspection dates. Keep the original byte binding.
+        panel, confirmed, issues = _normalized
+        if panel.empty or not panel.source_file.eq(path.name).all():
+            raise ValueError("检测记录与原件不匹配。")
+        _check_identity(panel)
+    elif sheets:
         if mapping or {"as_of_year", "sheet_name", "unit_hints", "stake_unit"} & overrides.keys():
             raise ValueError("合并时请逐表设置字段、年份和里程单位。")
         panel, confirmed, issues = _combine_sheets(path, [SheetMapping.model_validate(s) for s in sheets], overrides)
@@ -558,9 +588,14 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
     _require_rows(completed, ["pci_standard_t"], "检测记录")
     years = sorted(panel.as_of_year.unique().tolist())
     units = panel[panel.as_of_year.eq(years[-1])]
-    effective = pricing_geometry(units, params.width_m)
+    # A batch validates the complete route set after its other inspections and
+    # section tables have been joined. Never persist inferred grades as measurements.
+    if _normalized is None:
+        params = highway_grades.import_parameters(params, panel)
+    resolved = highway_grades.apply_highway_grades(units, params.highway_grades)
+    effective = pricing_geometry(resolved, params.width_m)
     if purpose == "portfolio":
-        _require_rows(effective, [k for k in RANK_FIELDS if k != "direction_code"], f"{years[-1]} 年项目库")
+        _require_rows(effective, ["start_m", "end_m", "pavement_type"], f"{years[-1]} 年项目库")
     tier, missing = _tier(effective, years)
     markers = sum(i["reason"] == "missing_marker" for i in issues)
     audit = dict(count=len(issues) - markers, excluded_observations=0)
@@ -571,7 +606,7 @@ def confirm_and_ingest(project_id, file_path, mapping, metadata_overrides=None, 
                            input_coverage=input_coverage(effective), parameters=params,
                            estimated_area_count=int(effective.area_estimated.sum()),
                            import_issues=audit,
-                           completeness_tier=tier, missing_fields=missing, columns=list(units),
+                           completeness_tier=tier, missing_fields=missing, columns=list(resolved),
                            overrides=overrides, mapping=mapping, source_file=path.name, source_sha256=sha256(path),
                            sheets=confirmed, history_coverage=history_coverage(panel) | {
                                "interpolation": history_interpolation.summary(interpolations)}, import_purpose=purpose)

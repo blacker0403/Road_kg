@@ -281,6 +281,7 @@ def test_wire_rejects_forged_fields_and_cursor(tmp_path):
                        ("management_unit", "仅本地"), ("model", "TRT_PRIVATE_ALIAS"),
                        ("normative_review_status", "approved"), ("not_administrative_approval", False),
                        ("not_causal_lift", 1), ("years", [2026, 2028]), ("horizon_years", 31),
+                       ("unfunded_km", "项目表格"), ("unfunded_units", True), ("total_treated_km", -1),
                        ("extrapolated_after_year", "已外推"), ("advisory_only", False)):
         forged = public.model_copy(deep=True)
         forged.metrics[key] = value
@@ -449,11 +450,16 @@ def test_invalid_planning_requests_are_rejected_before_turn(tmp_path):
 def assert_book(response, view):
     assert response.status_code == 200, response.content[:250]
     assert response.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    assert re.fullmatch(r'attachment; filename="[A-Za-z0-9_.-]+\.xlsx"', response.headers["content-disposition"])
+    header = response.headers["content-disposition"]
+    legacy, extended = header.split("; filename*=UTF-8''")
+    assert re.fullmatch(r'attachment; filename="[A-Za-z0-9_.-]+\.xlsx"', legacy)
+    assert extended.isascii() and extended.endswith(".xlsx") and "/" not in extended
     book = openpyxl.load_workbook(BytesIO(response.content), data_only=False)
     assert book.sheetnames == ["养护项目库明细", "年度目标与资金看板", "行政上报汇总表", "模型参数与合规声明"]
     detail, panel, admin, notes = book.worksheets
-    assert detail.max_row == view["total"]+1 and detail.max_column == 25+8*view["horizon_years"]
+    from pavement_knowledge.decision_v4_1.template_exporter import ENGINEERING_COLUMNS
+    assert detail.max_row == view["total"]+1 and detail.max_column == 25+8*view["horizon_years"]+len(ENGINEERING_COLUMNS)
+    assert "连续施工段编号" in [c.value for c in detail[1]]
     assert all(detail.cell(1, 21+6*i).value == f"{year}年初始PCI" for i, year in enumerate(view["years"]))
     for sheet in (panel, admin, notes):
         assert any(c.data_type == "f" for row in sheet for c in row)
@@ -511,13 +517,27 @@ def test_paging_filtering_and_committed_scope_guards(tmp_path):
         first, second = (ok(client.get(query+f"&offset={i}")) for i in (0, 1))
         assert first["total"] > 1 and first["next_offset"] == 1
         assert first["unit_schedule"][0]["segment_id"] != second["unit_schedule"][0]["segment_id"]
+        trajectory = first["trajectory_summary"]
+        assert trajectory == second["trajectory_summary"]
+        assert trajectory["total_units"] == trajectory["treated_units"] == first["total"]
+        assert trajectory["all"] == trajectory["treated_only"]
+        assert all(r["route_id"] == "G101" for r in trajectory["treated_samples"])
+        assert all_rows["trajectory_summary"]["total_units"] > trajectory["total_units"]
+        assert "trajectory_summary" not in plan["metrics"]
         assert first["admin_summary"] == all_rows["admin_summary"] and first["yearly_panel"] == all_rows["yearly_panel"]
         assert all(p["unit_schedule"][0]["route_id"] == "G101" for p in (first, second))
         year = first["unit_schedule"][0]["scheduled_year"]
         selected = ok(client.get(url+f"/template_view?year={year}&route=G101"))
+        stats = selected["trajectory_summary"]
+        assert stats["years"] == [2026, 2027, 2028] and stats["as_of_year"] == 2025
+        assert sum(p["treated_units"] for p in stats["all"]["yearly"]) == stats["treated_units"] == selected["total"]
+        assert all(p["treated_km"] == 0 for p in stats["all"]["yearly"] if p["year"] != year)
         assert selected["unit_schedule"] == [r for r in all_rows["unit_schedule"]
                                             if r["route_id"] == "G101" and r["scheduled_year"] == year]
         assert ok(client.get(url + "/template_view?route=none"))["unit_schedule"] == []
+        empty = ok(client.get(url + "/template_view?route=none"))["trajectory_summary"]
+        assert empty["treated_samples"] == [] and empty["total_units"] == empty["treated_units"] == 0
+        assert all(p["post_pci"] is None and p["natural_pci"] is None for p in empty["all"]["yearly"])
         assert ok(client.get(url + "/template_view?offset=999"))["next_offset"] is None
         for invalid in ("limit=0", "limit=201", "offset=-1", "year=2025", "year=2029"):
             assert client.get(url + "/template_view?" + invalid).status_code == 422
@@ -532,6 +552,34 @@ def test_paging_filtering_and_committed_scope_guards(tmp_path):
             assert client.get(url.replace(sid, other) + suffix).status_code == 404
             assert client.get(root + nonplan + suffix).status_code == 422
             assert client.get(root + orphan.artifact_id + suffix).status_code == 422
+
+
+def test_trajectory_summary_matches_denominators_and_samples_distinct_years_and_routes():
+    from pavement_knowledge.agent_v6.server_v6 import _trajectory_summary
+
+    def row(i, length, score, year, route):
+        return dict(segment_id=f"S{i}", route_id=route, scheduled_year=year, scheduled_method_name="薄层罩面",
+                    length_m=length, baseline_pci=score, baseline_pqi=None, private_comment="never sample",
+                    yearly=[dict(year=y, natural_pci=score-2, post_pci=score+5 if year and y >= year else score-2,
+                                 natural_pqi=None, post_pqi=99, spend_yuan=100, private_note="omit",
+                                 treated_length_m=length if y == year else 0) for y in [2026, 2027]])
+    rows = [row(0, 100, 60, 2026, "G1"), row(1, 300, 80, None, "G1"), row(2, 0, 100, None, "G2")]
+    result = _trajectory_summary(rows, 2025, [2026, 2027])
+    assert result["all"]["baseline_pci"] == 75 and result["treated_only"]["baseline_pci"] == 60
+    first, last = result["all"]["yearly"]
+    assert first == dict(year=2026, natural_pci=73, post_pci=74.75, natural_pqi=None, post_pqi=None,
+                         treated_units=1, treated_km=.1)
+    assert last["treated_km"] == last["treated_units"] == 0
+    assert result["treated_only"]["yearly"][1]["post_pci"] == 65
+    many = [row(i, 100, 70, 2026, "G1") for i in range(25)] + [
+        row(25, 100, 70, 2027, "G2"), row(26, 100, 70, 2026, "G3")]
+    many[24]["yearly"][0]["natural_pqi"] = 75
+    samples = _trajectory_summary(many, 2025, [2026, 2027])["treated_samples"]
+    assert len({s["segment_id"] for s in samples}) == len(samples) == 12
+    assert samples[0]["segment_id"] == "S24"  # A paired PQI path beyond the first page.
+    assert {s["scheduled_year"] for s in samples} == {2026, 2027}
+    assert {s["route_id"] for s in samples} == {"G1", "G2", "G3"}
+    assert "private" not in json.dumps(samples)
 
 
 def test_browser_script_and_selector_safety():
@@ -1074,7 +1122,9 @@ def test_full_wire_budget_includes_status_and_recomputes_cursor(tmp_path, h):
 
 
 def test_effective_annual_constraints_from_project_and_scope(tmp_path):
-    manager = regional(tmp_path, parameters={"budget_yuan": 75000, "planning": {"target_percent": 81}})
+    # A recurring cap must be declared as such, independent of the one-year project allowance.
+    manager = regional(tmp_path, parameters={"budget_yuan": 75000,
+                                             "planning": {"target_percent": 81, "annual_yuan": [75000] * 5}})
     registry = ToolRegistry(bound(manager), ArtifactStore(tmp_path / "state"), "effective")
     with registry.jobs:
         result = registry.call(TOOL, {"library_years": 3})

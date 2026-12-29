@@ -1764,6 +1764,7 @@ def test_feed_replaces_pending_card_and_only_formats_assistant_markdown():
             const names = new Set((this.className || "").split(" ").filter(Boolean));
             return {
               contains: (key) => names.has(key),
+              add: (key) => { names.add(key); this.className = [...names].join(" "); },
               toggle: (key, on) => {
                 if (on) names.add(key);
                 else names.delete(key);
@@ -1801,15 +1802,17 @@ def test_feed_replaces_pending_card_and_only_formats_assistant_markdown():
         select("#message-input").value = question;
         select("#composer").events.submit({preventDefault:() => {}});
         assert.equal(byClass("pending-turn").length, 1);
+        assert.equal(select("#workspace-body").inert, true);
         assert.equal(byClass("assistant").length, 1);
         assert.equal(byClass("thinking-dots")[0].children.length, 3);
         assert.equal(byClass("thinking-message")[0].attrs.role, "status");
-        assert.equal(byClass("thinking-message")[0].verbatim(), "正在核对工程数据与规范条款…");
+        assert.equal(byClass("thinking-message")[0].verbatim(), "正在核对项目与本轮问题…");
         const turn = {turn:1, user_text:question, answer:"### 结论\n**路段**需核查", delivery_status:"complete",
                       panels:[], request_ids:[], receipts:[]};
         finish({turn, session:{...snapshot, turns:[turn], selected_turn:1}});
         await new Promise((resolve) => setImmediate(resolve));
         assert.equal(byClass("pending-turn").length, 0);
+        assert.equal(select("#workspace-body").inert, false);
         assert.equal(byClass("user")[0].verbatim(), question);
         assert.equal(byClass("user")[0].children.length, 0);
         const answer = byClass("answer-text")[0];
@@ -1834,7 +1837,7 @@ def test_approval_form_submits_empty_optional_reason(client):
         input("审核人").value = "现场工程师";
         assert.equal(input("复核意见").value, "");
         assert.ok(!input("复核意见").required);
-        const approve = form.all().find((e) => e.tag === "button" && e.textContent === "批准");
+        const approve = form.all().find((e) => e.tag === "button" && e.textContent === "保留备注");
         await approve.events.click();
         assert.equal(calls.length, 1);
         assert.deepEqual(calls[0].body, {action:"approve", reviewer:"现场工程师", reason:"", option:null});

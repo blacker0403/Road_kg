@@ -42,7 +42,160 @@ function selectInput(entries, selected) {
   return control;
 }
 
-function dialogContent(dialog, title, subtitle) {
+const gradeOptions = [
+  ["", "请选择等级"], ["expressway", "高速公路"], ["class_1", "一级公路"],
+  ["class_2", "二级公路"], ["class_3", "三级公路"], ["class_4", "四级公路"],
+];
+
+// Keep drafts for temporarily deselected sheets, but submit only included routes.
+export function highwayGradeEditor(onChange = () => {}) {
+  const element = node("section", null, "grade-editor");
+  const rows = node("div", null, "grade-rows");
+  const head = node("div", null, "table-section-head");
+  const drafts = new Map();
+  const manual = new Set();
+  let visible = [];
+  const key = r => JSON.stringify([r.route_id?.trim(), r.start_m ?? null, r.end_m ?? null]);
+  const infer = route => /(?:^|[^a-z0-9])[GS]\d+(?![a-z0-9])/i.test(route) || route.includes("高速");
+  head.append(node("h3", "公路技术等级核定表"), button("添加路线或区间", () => {
+    const draft = makeRow({});
+    manual.add(draft);
+    render();
+    draft.route.focus();
+    onChange();
+  }, "action-button secondary compact"));
+  element.append(head, node("p", "仅补充缺失的技术等级。起终点均留空表示全线，区间按米填写。预填值待确认，仅供 L1 初筛。手动选择等级即记为工程师确认。", "muted"), rows);
+
+  function makeRow(item) {
+    const box = node("div", null, "grade-row");
+    const route = node("input");
+    route.value = item.route_id || "";
+    route.placeholder = "如 G80";
+    const start = numberInput(item.start_m), end = numberInput(item.end_m);
+    start.placeholder = end.placeholder = "全线";
+    const suggested = infer(route.value.trim()) || infer(item.route_name || "");
+    const grade = selectInput(gradeOptions, item.highway_grade || (suggested ? "expressway" : ""));
+    let confirmed = item.grade_source === "engineer_confirmed";
+    const origin = node("span");
+    const controls = node("div", null, "grade-source");
+    const confirm = button("确认等级", () => {
+      confirmed = true;
+      changed();
+    }, "action-button secondary compact");
+    const draft = { box, route, read };
+    const remove = button("移除", () => {
+      draft.removed = true;
+      manual.delete(draft);
+      render();
+      onChange();
+    }, "text-button");
+    for (const [label, control] of [["路线编码", route], ["起点桩号（米）", start], ["终点桩号（米）", end],
+      ["公路技术等级", grade]]) {
+      control.setAttribute("aria-label", label);
+      box.append(field(label, control));
+    }
+    controls.append(origin, confirm, remove);
+    box.append(controls);
+    function describe() {
+      confirm.hidden = confirmed || !grade.value;
+      origin.className = !confirmed ? "grade-pending" : "grade-confirmed";
+      origin.textContent = !grade.value ? "待补充等级" : confirmed ? "工程师已确认"
+        : "高速公路（待确认） · 按高速编号/名称预填，可修改";
+    }
+    function changed() { describe(); onChange(); }
+    route.addEventListener("input", () => {
+      confirmed = false;
+      grade.value = infer(route.value.trim()) ? "expressway" : "";
+      changed();
+    });
+    grade.addEventListener("change", () => { confirmed = Boolean(grade.value); changed(); });
+    start.addEventListener("input", changed);
+    end.addEventListener("input", changed);
+    describe();
+    function read(strict) {
+      const route_id = route.value.trim();
+      if (!grade.value) {
+        if (strict && (start.value || end.value || (manual.has(draft) && route_id))) {
+          throw new Error(`请为「${route_id || "新增路线"}」选择公路技术等级。`);
+        }
+        return null;
+      }
+      if (!route_id && strict) throw new Error("请填写技术等级对应的路线编码。");
+      const row = { route_id, highway_grade: grade.value,
+        grade_source: confirmed ? "engineer_confirmed" : "route_inferred_l1" };
+      if (start.value !== "" || end.value !== "" || start.validity?.badInput || end.validity?.badInput) {
+        const a = Number(start.value), b = Number(end.value);
+        if (strict && (start.value === "" || end.value === "" || !Number.isFinite(a) || !Number.isFinite(b)
+            || a < 0 || b <= a)) throw new Error(`请核对「${route_id}」的起终点桩号，须同时填写且终点大于起点。`);
+        if (start.value !== "") row.start_m = a;
+        if (end.value !== "") row.end_m = b;
+      }
+      return row;
+    }
+    return draft;
+  }
+  function render() {
+    const active = [...visible, ...manual].filter(d => !d.removed);
+    rows.replaceChildren(...active.map(d => d.box));
+    rows.hidden = !active.length;
+  }
+  function sync(candidates) {
+    const next = new Set();
+    for (const item of candidates || []) {
+      if (!item.route_id) continue;
+      const id = key(item);
+      if (!drafts.has(id)) drafts.set(id, makeRow(item));
+      next.add(drafts.get(id));
+    }
+    visible = [...next];
+    render();
+  }
+  function supplement(candidates) {
+    // Precheck echoes submitted intervals and may discover routes after remapping.
+    // A normalized echo must not duplicate an edited row or reset its confirmation.
+    const known = new Set([...visible, ...manual].map(d => d.route.value.trim()));
+    for (const item of candidates || []) {
+      if (!item.route_id || known.has(item.route_id)) continue;
+      const id = key(item);
+      if (!drafts.has(id)) drafts.set(id, makeRow(item));
+      visible.push(drafts.get(id));
+      known.add(item.route_id);
+    }
+    render();
+  }
+  function entries(strict = true) {
+    const seen = new Set();
+    const result = [];
+    for (const draft of [...visible, ...manual]) {
+      if (draft.removed) continue;
+      const item = draft.read(strict);
+      if (!item) continue;
+      const id = key(item);
+      if (strict && seen.has(id)) throw new Error(`「${item.route_id}」的技术等级范围重复，请核对。`);
+      seen.add(id);
+      result.push(item);
+    }
+    if (strict) {
+      const ends = new Map();
+      for (const row of result.filter(r => r.start_m != null).sort((a, b) => a.start_m - b.start_m)) {
+        if (row.start_m < (ends.get(row.route_id) ?? 0)) throw new Error(`「${row.route_id}」的技术等级区间重复或重叠，请核对。`);
+        ends.set(row.route_id, row.end_m);
+      }
+    }
+    return result;
+  }
+  function reset() { manual.clear(); drafts.clear(); sync([]); }
+  return { element, entries, sync, supplement, reset };
+}
+
+export function gradeSummary(entry) {
+  const range = entry.start_m == null ? "全线" : `${entry.start_m}–${entry.end_m} 米`;
+  const value = gradeOptions.find(([key]) => key && key === entry.highway_grade)?.[1];
+  const source = entry.grade_source === "engineer_confirmed" ? "工程师已确认" : "待确认";
+  return `${entry.route_id} · ${range} · ${value ? value + " · " + source : "等级待补充"}`;
+}
+
+export function dialogContent(dialog, title, subtitle) {
   dialog.classList?.remove("drawer-materials", "drawer-tables");
   const content = dialog.querySelector(`#${dialog.id}-content`);
   const head = node("div", null, "dialog-head");
@@ -188,11 +341,13 @@ export function openFieldPicker(staged, displayName, onDone) {
     sheetBar.append(field("工作表预览", selector), includeLabel, summary);
     form.append(sheetBar);
   }
-  form.append(field("导入用途", purpose), help, fields);
+  const grades = highwayGradeEditor();
+  form.append(field("导入用途", purpose), grades.element, help, fields);
   const { save, error } = formActions(dialog, form, "确认导入", async () => {
     if (!included.size) throw new Error("请至少选择一张工作表。");
     const sheets = [...included].map((name) => sheetSpec(name, drafts.get(name)));
     const payload = { staging_token: staged.staging_token, display_name: displayName, purpose: purpose.value };
+    payload.parameters = { highway_grades: grades.entries() };
     if (sheets.length > 1) payload.sheets = sheets;
     else {
       const { mapping, ...metadata } = sheets[0];
@@ -206,6 +361,7 @@ export function openFieldPicker(staged, displayName, onDone) {
   content.append(form);
 
   function refreshSelection() {
+    grades.sync([...included].flatMap(name => drafts.get(name).profile.highway_grades || []));
     include.checked = included.has(active);
     summary.textContent = `已选 ${included.size} / ${names.length} 张`;
     save.disabled = !included.size;
@@ -412,7 +568,7 @@ function renderRates(container, catalog, params, update) {
   }
 }
 
-export async function openParametersDialog(dialog, projectId, onDone) {
+export async function openParametersDialog(dialog, projectId, onDone, proposal = null) {
   const content = dialogContent(dialog, "项目参数与预算", "保存后将创建新的参数版本。已有会话保留原参数，下次提问将使用新会话。");
   const loading = node("p", "正在读取参数…", "muted");
   content.append(loading);
@@ -427,12 +583,31 @@ export async function openParametersDialog(dialog, projectId, onDone) {
   if (!dialog.open || !loading.isConnected) return;
   loading.remove();
   const form = node("form", null, "dialog-form");
-  const params = structuredClone(data.parameters);
+  if (proposal && proposal.expected_version !== data.expected_version) {
+    content.append(node("p", "参数版本已变化，未带入旧条件。请重新打开参数面板。", "notice"));
+    return;
+  }
+  if (proposal) content.append(node("p", "已带入复核值，尚未写入项目。请核对其他参数，点“保存参数”后下次试排生效。", "notice"));
+  const params = structuredClone(proposal?.parameters || data.parameters);
   const planning = params.planning;
   const grid = node("div", null, "param-grid");
-  const preview = node("pre");
+  const preview = node("div", null, "parameter-summary");
+  const grades = highwayGradeEditor(update);
+  grades.sync(proposal ? params.highway_grades : data.highway_grades ?? params.highway_grades);
   function update() {
-    preview.textContent = JSON.stringify(params, null, 2);
+    params.highway_grades = grades.entries(false);
+    const amount = n => Number.isFinite(n) ? n.toLocaleString("zh-CN") + " 元" : "未单设";
+    const quotes = Object.entries(params.rates || {}).map(([id, r]) =>
+      `${data.catalog[id]?.name || "项目工法"} ${r["price_"+planning.cost_basis] ?? "待核"} 元/㎡`);
+    const confirmed = params.highway_grades.filter(g=>g.grade_source==="engineer_confirmed").length;
+    preview.replaceChildren(...[
+      `年度单列预算 ${amount(params.budget_yuan)} · 五年总预算 ${amount(planning.total_yuan)}`,
+      planning.annual_yuan.map((n,i)=>`第 ${i+1} 年 ${amount(n)}`).join(" · "),
+      `已确认等级 ${confirmed} 条，待确认 ${params.highway_grades.length - confirmed} 条。`,
+      `默认宽度 ${params.width_m ?? "待核"} 米 · 折现率 ${Number((100*planning.discount_rate).toFixed(4))}%`,
+      quotes.length ? `项目报价　${quotes.join("、")}` : "未启用项目报价，按工法情景参考价计价。",
+      "当次明确给出的试算条件优先，实际采用值见方案与年度看板。",
+    ].map(text=>node("p",text,"muted")));
   }
   function number(parent, key, title, target = grid) {
     const control = numberInput(parent[key]);
@@ -459,7 +634,7 @@ export async function openParametersDialog(dialog, projectId, onDone) {
   choice("metric", "考核指标", [["PQI", "路面技术状况 PQI"], ["MQI", "公路技术状况 MQI"]]);
   choice("decay_model", "衰减模型", decayModels);
   choice("cost_basis", "计价口径", [["lo", "下限价"], ["mid", "中位价"], ["hi", "上限价"]]);
-  form.append(grid, node("h3", "分年预算上限（元）"));
+  form.append(grades.element, grid, node("h3", "分年预算上限（元）"));
   const annual = node("div", null, "param-grid annual-grid");
   for (let index = 0; index < 5; index += 1) {
     number(planning.annual_yuan, index, `第 ${index + 1} 年`, annual);
@@ -468,18 +643,20 @@ export async function openParametersDialog(dialog, projectId, onDone) {
   const rates = node("section");
   renderRates(rates, data.catalog, params, update);
   const details = node("details", null, "detail-block");
-  details.append(node("summary", "项目参数明细"), preview);
+  details.append(node("summary", "核对本次参数与计价"), preview);
+  if (proposal) details.open = true;
   form.append(rates, details);
   update();
   formActions(dialog, form, "保存参数", async () => {
+    params.highway_grades = grades.entries();
     for (const [id, rate] of Object.entries(params.rates)) {
       if (!(rate.price_lo > 0 && rate.price_lo <= rate.price_mid && rate.price_mid <= rate.price_hi)) {
         throw new Error(`请核对「${data.catalog[id]?.name || id}」的单价上下限。`);
       }
     }
-    await request(path, { expected_version: data.expected_version, parameters: params });
+    const saved = await request(path, { expected_version: data.expected_version, parameters: params });
     dialog.close();
-    await onDone();
+    await onDone(saved);
   });
   content.append(form);
 }
@@ -778,6 +955,7 @@ export async function openMaterialsDialog(dialog, projectId, onChanged, allowVis
           const hitRow = node("div", null, "material-hit");
           const hitHead = node("div", null, "material-hit-head");
           hitHead.append(node("span", hit.locator || (query ? "命中片段" : "正文预览"), "material-hit-locator"));
+          if (hit.related_method) hitHead.append(node("span", `相关工法 · ${hit.related_method}，适用条件另核`, "badge warn"));
           if (hit.ocr) hitHead.append(node("span", "OCR", "material-hit-ocr"));
           hitRow.append(hitHead, node("p", hit.excerpt || "", "material-hit-excerpt"));
           hitsBox.append(hitRow);
@@ -1227,11 +1405,55 @@ export async function openTablesDialog(dialog, projectId, onDone, onStaged) {
 
   const host = node("div", null, "table-workbench");
   const overviewHost = node("section", null, "table-overview-strip");
+  const gradePanel = node("details", null, "detail-block table-grade-panel");
+  gradePanel.append(node("summary", "按路线或桩号区间核定公路技术等级"));
+  const gradeHost = node("div");
+  gradePanel.append(gradeHost);
+  let gradeLoading = false;
+  gradePanel.addEventListener("toggle", async () => {
+    if (!gradePanel.open || gradeLoading) return;
+    gradeLoading = true;
+    const path = `projects/${encodeURIComponent(projectId)}/parameters`;
+    gradeHost.replaceChildren(node("p", "正在读取等级…", "muted"));
+    try {
+      const data = await request(path);
+      if (!dialog.open || !gradeHost.isConnected) return;
+      const form = node("form", null, "dialog-form");
+      const grades = highwayGradeEditor();
+      grades.sync(data.highway_grades ?? data.parameters.highway_grades);
+      form.append(grades.element, node("p", "单独保存为项目参数版本。已上传的附表和映射会保留，保存后请重新试关联。", "muted"));
+      const message = node("p", "", "table-feedback");
+      message.setAttribute("role", "status");
+      const { save } = formActions(dialog, form, "保存技术等级", async () => {
+        if (wizardBusy || inFlightWrites) throw new Error("请等待当前附表操作完成。");
+        const parameters = { ...data.parameters, highway_grades: grades.entries() };
+        wizardBusy = true;
+        inFlightWrites += 1;
+        try {
+          await request(path, { expected_version: data.expected_version, parameters });
+          invalidatePreview();
+          await notifyDone();
+          if (!dialog.open || !gradeHost.isConnected) return;
+          gradeHost.replaceChildren(message);
+          message.textContent = "技术等级已保存。折叠后重新展开可继续核定。";
+          gradeLoading = false;
+        } finally {
+          inFlightWrites -= 1;
+          wizardBusy = false;
+        }
+      });
+      save.setAttribute("aria-label", "保存技术等级");
+      gradeHost.replaceChildren(form);
+    } catch (error) {
+      gradeLoading = false;
+      gradeHost.replaceChildren(node("p", error.message, "form-error"));
+    }
+  });
   const wizardCard = node("section", null, "table-wizard-card");
   const registrySection = node("section", null, "table-registry");
   const footer = node("div", null, "dialog-actions");
   footer.append(button("关闭", () => dialog.close()));
-  host.append(overviewHost, wizardCard, registrySection);
+  host.append(overviewHost, gradePanel, wizardCard, registrySection);
   content.append(host, footer);
 
   // Persistent wizard status banner (e.g., confirmation or conflict version refresh).
@@ -1341,6 +1563,13 @@ export async function openTablesDialog(dialog, projectId, onDone, onStaged) {
     if ((s.ambiguous_count || 0) > 0) {
       caps.append(node("span", `边界歧义 ${formatTableCount(s.ambiguous_count)} 条`, "badge warn"));
     }
+    if (currentDataVersion) {
+      for (const [file, caption] of [["conflicts", "导出冲突逐桩复核单"], ["cement", "导出水泥独立核查表"]]) {
+        const link = node("a", caption, "action-button secondary compact");
+        link.href = `/api/v6/${basePath}/${file}.csv?data_version=${encodeURIComponent(currentDataVersion)}`;
+        caps.append(link);
+      }
+    }
     overviewHost.append(head, grid, caps);
   }
 
@@ -1441,7 +1670,11 @@ export async function openTablesDialog(dialog, projectId, onDone, onStaged) {
         ["边界歧义", formatTableCount(ambiguous), ambiguous > 0],
       ]
       : [
-        ["源表行数", formatTableCount(preview.row_count), false],
+        ...(role === "distress_detail" ? [
+          ["原表数据行", formatTableCount(preview.item?.source_data_rows), false],
+          ["有病害量的行", formatTableCount(preview.item?.rows_with_measurements), false],
+          ["非空实测项（含零）", formatTableCount(preview.row_count), false],
+        ] : [["源表行数", formatTableCount(preview.row_count), false]]),
         ["关联 / 面板行", `${formatTableCount(preview.matched_rows)} / ${formatTableCount(preview.panel_rows)}`, false],
         ["面板覆盖率", preview.panel_rows > 0 ? `${((preview.matched_rows / preview.panel_rows) * 100).toFixed(1)}%` : "—", false],
         ["字段冲突", formatTableCount(conflicts), conflicts > 0],
@@ -1553,6 +1786,9 @@ export async function openTablesDialog(dialog, projectId, onDone, onStaged) {
         }
         const doneRole = confirmed.role || doneFallbackRole;
         const doneRowCount = confirmed.row_count;
+        const sourceQuantity = doneRole === "distress_detail"
+          ? `原表 ${formatTableCount(confirmed.item?.source_data_rows)} 行，实测 ${formatTableCount(doneRowCount)} 项`
+          : `源表 ${formatTableCount(doneRowCount)} 行`;
         const doneMatched = confirmed.matched_rows;
         const donePanel = confirmed.panel_rows;
         const refreshed = await refreshTables();
@@ -1565,7 +1801,7 @@ export async function openTablesDialog(dialog, projectId, onDone, onStaged) {
         const verTag = currentDataVersion ? currentDataVersion.slice(0, 8) : "已更新";
         wizardStatus.textContent = doneRole === "inspection_append"
           ? `已追加「${doneName}」（${roleLabel(doneRole)}，新增 ${formatTableCount(doneRowCount)} 行，当前面板共 ${formatTableCount(donePanel)} 行，数据版本 ${verTag}）。${refreshed ? "" : "列表刷新失败，请稍后重新打开核对。"}`
-          : `已确认关联「${doneName}」（${roleLabel(doneRole)}，源表 ${formatTableCount(doneRowCount)} 行，匹配 ${formatTableCount(doneMatched)} / ${formatTableCount(donePanel)} 面板行，数据版本 ${verTag}）。${refreshed ? "" : "列表刷新失败，请稍后重新打开核对。"}`;
+          : `已确认关联「${doneName}」（${roleLabel(doneRole)}，${sourceQuantity}，匹配 ${formatTableCount(doneMatched)} / ${formatTableCount(donePanel)} 面板行，数据版本 ${verTag}）。${refreshed ? "" : "列表刷新失败，请稍后重新打开核对。"}`;
         renderStep2();
         renderStep3();
         renderConflictBanner();
@@ -2036,7 +2272,13 @@ export async function openTablesDialog(dialog, projectId, onDone, onStaged) {
     if (item.years?.length) {
       meta.append(node("span", `年份 ${formatTableYears(item.years)}`, "material-meta-item"));
     }
-    if (item.row_count != null) {
+    if (item.role === "distress_detail") {
+      if (item.source_data_rows != null && item.rows_with_measurements != null) {
+        const blank = item.source_data_rows - item.rows_with_measurements;
+        meta.append(node("span", `原表 ${formatTableCount(item.source_data_rows)} 行，${formatTableCount(item.rows_with_measurements)} 行有量，${formatTableCount(blank)} 行无已映射实测量`, "material-meta-item"));
+      }
+      meta.append(node("span", `非空实测 ${formatTableCount(item.row_count)} 项（含零），按单元和年份匹配`, "material-meta-item"));
+    } else if (item.row_count != null) {
       meta.append(node("span", `源表 ${formatTableCount(item.row_count)} 行`, "material-meta-item"));
     }
     if (!isBaseline && item.role !== "inspection_append" && item.matched_rows != null) {
@@ -2283,4 +2525,9 @@ export async function openTablesDialog(dialog, projectId, onDone, onStaged) {
   renderOverview();
   renderRegistry();
   syncStepPills();
+}
+
+export async function deleteRequest(path) {
+  const response = await fetch(`/api/v6/${path}`, { method: "DELETE", headers: { "X-V6-Host-Token": hostToken } });
+  if (!response.ok && response.status !== 404) throw new Error("清理暂存文件失败，请重试。");
 }

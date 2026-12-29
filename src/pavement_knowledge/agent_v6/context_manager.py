@@ -1,5 +1,6 @@
 """Bound incoming receipts once. Compaction builds a new view, never rewriting sent bytes."""
 from functools import partial
+from hashlib import sha256
 from html import unescape
 import json
 
@@ -11,6 +12,8 @@ from .skills import SkillLoader
 from .status_bar import public_scope, render_status
 from .transport import (STATUS_RECEIPT_BYTES, TOOL_CONTENT_BYTES, decision_v4_cursor, sanitize_receipt_for_egress,
                         tool_content, wire_bytes)
+
+_PRE_PLAN_B_FORECAST_TOOL = "ecf68113a32ed6157436f706bc119d7688b0e838b038d0d303922c5946b7834a"
 
 
 class ContextBudgetError(ValueError):
@@ -37,6 +40,35 @@ def _normative_preview(row):
                 for leaf in ast["conditions"]])
             view["matched_rules"].append(compact)
     return view
+
+
+def _trim_forecast_metrics(receipt, byte_limit):
+    """Keep a whole row, the complete cohort and all four diagnostic groups when possible."""
+    metrics = receipt.metrics
+    for key in ("model_cache_sha256", "selection_rationale", "availability", "model_coverage_counts",
+                "year1_coupling_gap", "normative_basis", "model", "active_feature_count", "training_years"):
+        if key in metrics:
+            del metrics[key]
+            return
+    if "cohort_summary" not in metrics:
+        del metrics["jump_diagnostics"]
+        return
+    if "jump_diagnostics" in metrics:
+        # Long survey histories can still fit if we omit secondary model and count
+        # fields. Keep exact nested values for evidence verification and all warnings.
+        compact = metrics.copy()
+        for key in ("decay_model", "total_segments", "quality_blocked_excluded", "calibration_mode",
+                    "feature_tier", "data_status", "missing_baseline_segments", "non_asphalt_excluded",
+                    "data_maturity_tier"):
+            if key not in compact or key == "data_status" and compact[key] != "local_pairs":
+                continue
+            del compact[key]
+            view = receipt.model_copy(update={"metrics": compact})
+            if len(view.model_dump_json().encode()) <= byte_limit:
+                receipt.metrics = compact
+                return
+    # Do not sacrifice other fields if even the compact cohort would not fit.
+    del metrics["cohort_summary"]
 
 
 def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=None, row_char_offset=None,
@@ -67,6 +99,12 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
             byte_limit = STATUS_RECEIPT_BYTES
     data = receipt.model_copy(deep=True)
     data.preview = data.preview[:15]
+    if data.artifact_kind == "forecast" and data.metrics.get("forecast_release_version") == "v3_4":
+        # Full charts live in the local artifact. Size the approved numeric view, not source locators.
+        data = sanitize_receipt_for_egress(data)
+        data.preview = [{k: v for k, v in row.items() if k in ("yearly", "reason", "artifact_row_index")}
+                        for row in data.preview]
+        byte_limit = STATUS_RECEIPT_BYTES
     if data.artifact_kind == "project_documents" and len(data.preview) > 1 and row_char_offset is None:
         # Repeating a whole chunk in its parent excerpt can push the next hit's
         # availability qualification off the page. Keep distinct context intact.
@@ -158,7 +196,8 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
         if fragment is not None:
             page.next_args = dict(artifact_id=data.artifact_id, offset=offset, limit=1, **(options or {}))
             page.next_args["field_offset" if field or normative else "row_char_offset"] = fragment
-        if data.artifact_kind == "inventory" and "data_conflicts_summary" in data.metrics:
+        if data.artifact_kind == "inventory" and (
+                "data_conflicts_summary" in data.metrics or "forecast_readiness" in data.metrics):
             return sanitize_receipt_for_egress(data, byte_limit=STATUS_RECEIPT_BYTES)
         payload = data.model_dump_json()
         if len(payload.encode("utf-8")) <= byte_limit:
@@ -166,6 +205,8 @@ def bounded_receipt(receipt: ToolReceipt, *, total, offset=0, limit=15, options=
         clipped = True
         if len(data.preview) > 1:
             data.preview.pop()
+        elif data.artifact_kind == "forecast" and {"cohort_summary", "jump_diagnostics"} & data.metrics.keys():
+            _trim_forecast_metrics(data, byte_limit)
         elif data.artifact_kind == "plan" and "years" in data.metrics and data.preview:
             row = data.preview[0]
             if "_omitted_fields" not in row:
@@ -311,13 +352,32 @@ def _trim_preview(message):
 
 class ContextManager:
     def __init__(self, tools=None, *, token_budget=65536, skills=None, token_counter=None, flags=None, overlay_dir=None,
-                 saved_system_prompt=None):
+                 saved_system_prompt=None, saved_tools=None):
+        self.flags = flags or FeatureFlags()
+        legacy_forecast_schema = False
         if tools is None:
             from .tools import export_openai_tools
-            tools = export_openai_tools(flags)
-        self.flags = flags or FeatureFlags()
-        self.prompt_snapshot = snapshot = render_prompt_snapshot(self.flags, skills or SkillLoader(), tools, overlay_dir,
-                                                                  saved_system_prompt=saved_system_prompt)
+            tools = export_openai_tools(self.flags)
+            if (saved_tools is not None and self.flags.default_forecast_version == "v3_4"):
+                # Existing v3_4 sessions froze the legacy Forecast tool schema before ForecastV34 existed.
+                legacy = export_openai_tools(self.flags.model_copy(update={"default_forecast_version": "v3_1"}))
+                if saved_tools == legacy:
+                    tools = legacy
+                    # The saved tool catalog also determines which forecast guidance
+                    # belongs in the prefix. Keep the execution engine and flags bound.
+                    legacy_forecast_schema = True
+                elif isinstance(saved_tools, list) and len(saved_tools) == len(tools):
+                    # Restore only the pinned v3.4 definition. Never adopt arbitrary
+                    # saved tool descriptions, ordering or parameter schemas.
+                    for i, tool in enumerate(tools):
+                        if (tool["function"]["name"] == "run_performance_forecast"
+                                and sha256(wire_bytes(saved_tools[i])).hexdigest() == _PRE_PLAN_B_FORECAST_TOOL
+                                and saved_tools[:i] == tools[:i] and saved_tools[i+1:] == tools[i+1:]):
+                            tools[i] = saved_tools[i]
+                            break
+        self.prompt_snapshot = snapshot = render_prompt_snapshot(
+            self.flags, skills or SkillLoader(), tools, overlay_dir, saved_system_prompt=saved_system_prompt,
+            legacy_forecast_schema=legacy_forecast_schema)
         self.system = {"role": "system", "content": snapshot.system_prompt}
         self.tools = snapshot.tools
         self.prefix_bytes = snapshot.prefix_bytes

@@ -14,7 +14,8 @@ from pavement_knowledge.core.manifests import mainline_lock
 from . import EMPTY, MOUNT, ROAD, ROOT, WORKSPACE, mounted_database
 from .schemas import ProjectMetadata
 from .project_management import apply_identity
-from .project_parameters import effective_metadata
+from .project_parameters import effective_metadata, read_parameters
+from .highway_grades import FIELDS as GRADE_FIELDS, apply_highway_grades, legacy_sources, restore_sources
 from .config_v5 import local_db_path_v5
 
 
@@ -147,7 +148,24 @@ class WorkspaceManager:
         path = panel if history and panel.exists() else root / "units.parquet"
         if path.is_symlink():
             raise ValueError("Project files must be local")
-        return pd.read_parquet(path, columns=columns, filters=filters)
+        derived = {"highway_grade", "grade_source"}
+        grade_filter = filters is not None and any(key in str(filters) for key in derived)
+        if columns is not None and not derived.intersection(columns) and not grade_filter:
+            return pd.read_parquet(path, columns=columns, filters=filters)
+        meta = self.imported_metadata(project_id)
+        params = read_parameters(root, meta)
+        fields = None
+        if columns is not None and not grade_filter:
+            available = set(pq.read_schema(path).names)
+            fields = sorted((set(columns) - derived) | available.intersection(GRADE_FIELDS))
+        frame = pd.read_parquet(path, columns=fields, filters=None if grade_filter else filters)
+        frame = restore_sources(frame, legacy_sources(root, meta))
+        resolved = apply_highway_grades(frame, params.highway_grades)
+        if grade_filter:
+            import pyarrow as pa
+            resolved = pa.Table.from_pandas(resolved, preserve_index=False).filter(
+                pq.filters_to_expression(filters)).to_pandas()
+        return resolved if columns is None else resolved[list(columns)]
 
     def segment_routes(self, project_id):
         if project_id == ROAD:

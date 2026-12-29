@@ -60,11 +60,16 @@
           <button id="import-project" class="wide-button"><svg><use href="#icon-upload"/></svg>导入新项目</button>
           <button id="project-parameters" class="wide-button"><svg><use href="#icon-filter"/></svg>项目参数与预算</button>
           <button id="project-materials" class="wide-button"><svg><use href="#icon-file-text"/></svg>项目补充资料</button>
+          <button id="project-libraries" class="wide-button"><svg><use href="#icon-stack"/></svg>项目库版本与续编</button>
+          <button id="project-baselines" class="wide-button"><svg><use href="#icon-chart"/></svg>预测与方案同桩核对</button>
           <button id="project-tables" class="wide-button"><svg><use href="#icon-table-link"/></svg>关联结构化附表</button>
         </div>
       </section>
       <section class="sidebar-card">
-        <label for="session-select"><svg><use href="#icon-chat"/></svg>会话记录</label>
+        <div class="sidebar-head">
+          <label for="session-select"><svg><use href="#icon-chat"/></svg>会话记录</label>
+          <button id="rename-session" class="text-button">重命名</button>
+        </div>
         <select id="session-select" aria-label="会话记录"></select>
         <button id="new-session" class="wide-button primary"><svg><use href="#icon-plus"/></svg>新建会话</button>
         <details id="research-advanced" class="sidebar-advanced">
@@ -79,15 +84,19 @@
           </select>
           <label for="forecast-version"><svg><use href="#icon-chart"/></svg>预测引擎</label>
           <select id="forecast-version" aria-describedby="stack-help">
-            <option value="">随版本组合</option>
-            <option value="v3_4">方案一通用自适应 (v3.4)</option>
+            <option value="v3_4" selected>方案一通用自适应 (v3.4)</option>
+            <option value="v3_3">年度预警与多年推演 (v3.3)</option>
+            <option value="v3_1">基础预测 (v3.1)</option>
+            <option value="" disabled>历史会话 · 自动匹配标准引擎</option>
           </select>
           <label for="decision-version"><svg><use href="#icon-route"/></svg>养护决策</label>
           <select id="decision-version" aria-describedby="stack-help">
-            <option value="">随版本组合</option>
-            <option value="v4_1">融合目标决策模板 (v4.1)</option>
+            <option value="v4_1" selected>融合目标决策模板 (v4.1)</option>
+            <option value="v4">动态规划 (v4)</option>
+            <option value="v3">基础决策 (v3)</option>
+            <option value="" disabled>历史会话 · 自动匹配标准引擎</option>
           </select>
-          <small id="stack-help" class="muted">切换版本组合、预测或决策方式会新建会话</small>
+          <small id="stack-help" class="muted">新会话默认使用 v3.4 和 v4.1。切换任一版本会另开会话。</small>
           <div class="forecast-readiness">
             <small id="forecast-model-status" role="status">正在读取方案一模型状态…</small>
             <button type="button" class="text-button" id="forecast-model-train" hidden>本地训练/刷新缓存</button>
@@ -144,7 +153,8 @@
         <div id="live-delegations" role="status" hidden></div>
         <div id="history-banner" role="status" hidden>
           <span id="history-reason"></span>
-          <button type="button" class="text-button" id="history-new">新建会话</button>
+          <button type="button" class="text-button" id="history-new">带最新参数开启续接会话</button>
+          <button type="button" class="text-button" id="history-compare">对照已存方案</button>
         </div>
         <div id="feedback" role="status" hidden></div>
         <form id="composer">
@@ -153,6 +163,10 @@
             <div id="quick-list" role="listbox" aria-label="工程任务"></div>
           </section>
           <textarea id="message-input" rows="2" placeholder="询问路况、年份或预算，输入 / 查看快捷任务" aria-label="输入工程问题" maxlength="12000"></textarea>
+          <label id="fee-choice" hidden>
+            <input type="checkbox" id="include-ancillary">
+            <span id="fee-choice-text">本轮排程另计标线与清扫费用</span>
+          </label>
           <div class="composer-foot">
             <button id="quick-toggle" type="button" aria-label="快捷任务" aria-controls="quick-menu" aria-expanded="false">/</button>
             <label class="mode-control"><svg><use href="#icon-spark"/></svg>
@@ -176,6 +190,7 @@
           <button id="workspace-close" class="icon-button" aria-label="关闭结果画布"><svg><use href="#icon-close"/></svg></button>
         </div>
       </div>
+      <div id="updating-notice" role="status" hidden>正在更新 · 下方仍是上一轮成果</div>
       <nav id="workspace-tabs" aria-label="本轮结果视图"></nav>
       <div id="workspace-body"></div>
     </aside>

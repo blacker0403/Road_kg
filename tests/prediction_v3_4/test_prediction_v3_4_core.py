@@ -511,3 +511,179 @@ def test_rolling_cutoffs_and_partial_profile(temporal, monkeypatch):
     assert result.predictions.pbi_mean_forecast.isna().all()
     with pytest.raises(ValueError, match="Ineligible"):
         fit_and_predict_short_term(t.assign(after_eval_year=2026), o, f, origin=ORIGIN)
+
+
+@pytest.mark.parametrize("temporal", [False, True])
+def test_parallel_causal_folds_preserve_serial_predictions_and_calibration(temporal, monkeypatch):
+    from pavement_knowledge.prediction_v3_4 import adaptive_short_term as short
+
+    raw = network(5, n=40, full=False)
+    raw.loc[raw.as_of_year.eq(2023) & (raw.index % 3 == 0), "pci_standard_t"] += 3
+    if temporal:
+        raw = raw.drop(columns=["start_m", "end_m"])
+    t, o, profile = build(raw)
+    monkeypatch.setattr(short, "cpu_count", lambda: 4)
+    common = CFG | {"catboost": CFG["catboost"] | {"iterations": 8}}
+    def predict(workers):
+        progress = []
+        cfg = common | {"rolling_fit": dict(min_pairs=1, max_workers=workers)}
+        result = fit_and_predict_short_term(t, o, profile, origin=ORIGIN, cfg=cfg,
+                                            progress=lambda k, n: progress.append((k, n)))
+        assert progress == [(k, 6) for k in range(7)]
+        return result
+
+    serial, parallel = predict(1), predict(3)
+    pd.testing.assert_frame_equal(serial.predictions, parallel.predictions, check_exact=True)
+    assert serial.bundle_summary == parallel.bundle_summary and serial.metrics == parallel.metrics
+
+
+def _jump_network():
+    """85% recoveries below 60. Keep a second low-PCI cohort at the forecast origin."""
+    rows = []
+    for j in range(400):
+        low, k = j < 200, j % 200
+        base = (44 if low else 88) + k % 5
+        gain = (20 if k % 20 < 17 else -(5 + k % 3)) if low else (
+            .5 if k % 20 == 0 else 0 if k % 2 == 0 else -1 - .1 * (k % 3))
+        for year, value in ((2024, base), (2025, base + gain)):
+            rows.append(dict(segment_id=f"pair-{j}", route_id="R", start_m=1000*j, end_m=1000*j+100,
+                             as_of_year=year, pci_standard_t=value, heavy_vehicle_veh_per_day=800+20*j,
+                             annual_rainfall_mm=950+j, surface_thickness_cm=13+j%4, has_alligator_crack=low,
+                             rqi_t=94+gain*.1*(year-2024), rdi_t=95+gain*.1*(year-2024),
+                             pbi_t=96+gain*.05*(year-2024), sri_t=90+gain*.2*(year-2024)))
+    return pd.DataFrame(rows)
+
+
+def test_plan_b_propensity_excludes_the_units_entire_spatial_block():
+    from pavement_knowledge.prediction_v3_4.natural_loss import _cross_fitted_jump
+
+    groups = np.repeat(np.arange(12), 6)
+    x = np.column_stack([groups, np.arange(len(groups)) % 6])
+    base = np.full(len(x), 75.)
+    delta = np.tile([-2., 0., 3.], len(x)//3)
+    params = dict(random_seed=42, iterations=6, depth=3, thread_count=1, verbose=False, allow_writing_files=False)
+    known = _cross_fitted_jump(x, base, delta, groups, params)
+    assert np.isfinite(known).all() and np.all((0 <= known) & (known <= 1))
+    for block in (0, 5, 11):
+        changed = delta.copy()
+        changed[groups == block] = 12.
+        withheld = _cross_fitted_jump(x, base, changed, groups, params)
+        np.testing.assert_array_equal(withheld[groups == block], known[groups == block])
+
+
+def test_plan_b_large_copula_draws_match_pchip_pot_and_zero_atom_at_both_boundaries():
+    from pavement_knowledge.prediction_v3_1.three_state_tail_model import Marginal
+    from pavement_knowledge.prediction_v3_4.natural_loss import NaturalMarginal
+
+    grid = np.asarray(CFG["quantile_grid"])
+    down = np.array([0., .15, .8, 1.])
+    base = np.array([80., 1., 64., 100.])
+    p = np.column_stack([down, 1-down, np.zeros_like(down)])
+    q = np.tile([.01, .3, .3, .4, 1., 1.5, 2., 3., 5.], (len(base), 1))
+    m = NaturalMarginal(base, grid, base, None, p, q, q, (.2, 0.), .5)
+    u = np.r_[0., 1e-12, np.linspace(.005, .995, 199), 1.]
+    samples = m.draws(slice(None), u)
+    np.testing.assert_allclose(samples, Marginal.draws(m, slice(None), u), rtol=0, atol=1e-12)
+    assert (samples[0] == base[0]).all()
+    assert (samples >= 0).all() and (samples <= base[:, None]).all()
+    assert (np.diff(samples, axis=1) >= -1e-12).all()
+
+
+def test_plan_b_ipcw_natural_forecast_and_four_jump_diagnostics(tmp_path):
+    from pavement_knowledge.prediction_v3_1 import INDICES, PCI, qname
+
+    source = _jump_network()
+    t, o, f = build(source)
+    assert (t.target_pci_standard_t1 > t.pci_standard_t)[t.pci_standard_t < 60].mean() == .85
+    assert CFG["cache_schema_version"] == 2
+    assert cache_key("x", 1, ORIGIN) != cache_key("x", 1, ORIGIN, schema_version=1)
+    result = fit_and_predict_short_term(t, o, f, origin=ORIGIN)
+    pred = result.predictions
+    low = o.pci_standard_t < 60
+    assert pred.loc[low, "pci_standard_observed_habit_mean"].mean() > o.loc[low, "pci_standard_t"].mean() + 5
+    assert pred.loc[low, "pci_standard_jump_propensity"].mean() > .5
+    assert pred.loc[low, "pci_standard_mean_forecast"].mean() < o.loc[low, "pci_standard_t"].mean() - 1
+    assert result.metrics["monotonic_violations"] == 0
+    for i in INDICES:
+        base = o[i+"_t"]
+        quantiles = pred[[qname(i, q) for q in CFG["quantile_grid"]]]
+        assert quantiles.ge(0).all().all() and quantiles.le(base, axis=0).all().all()
+        assert (np.diff(quantiles, axis=1) >= -1e-10).all()
+        assert pred[i+"_mean_forecast"].between(0, base).all()
+        assert pred[i+"_conformal_lo"].between(0, pred[i+"_q50"]).all()
+        assert pred[i+"_conformal_hi"].between(pred[i+"_q50"], base).all()
+        assert pred[i+"_jump_propensity"].between(0, 1).all()
+        assert result.metrics["jump_diagnostics"][i]["monotonic_violations"] == 0
+    diag = result.metrics["jump_diagnostics"][PCI]
+    assert diag["natural_decay_primary"] is True
+    assert diag["untreated_retention_rate"] == pytest.approx(.55)
+    assert 0 < diag["ipcw_ess"] < diag["ipcw_fit_n"]
+    assert 1 < diag["ipcw_max_weight"] <= CFG["ipcw"]["weight_cap"]
+    assert diag["ipcw_loss_shift"] > 0
+    assert diag["historical_jump_rate"] == pytest.approx(.45)
+    assert diag["implicit_recovery_rate"] == pytest.approx(.425)
+    assert diag["implicit_recovery_mean_gain"] == pytest.approx(20)
+    assert diag["small_positive_noise_rate"] == pytest.approx(.025)
+    assert diag["measurement_noise_std"] == pytest.approx(.5*np.sqrt(np.pi/2))
+    assert diag["predicted_jump_propensity_mean"] == pytest.approx(pred.pci_standard_jump_propensity.mean())
+    assert diag["observed_habit_mean"] == pytest.approx(pred.pci_standard_observed_habit_mean.mean())
+    assert diag["natural_decay_mean"] == pytest.approx(pred.pci_standard_mean_forecast.mean())
+    assert diag["habit_natural_gap"] == pytest.approx(diag["natural_decay_mean"] - diag["observed_habit_mean"])
+    opts = dict(project_dir=tmp_path, project_id="test", data_version="1")
+    for metric in ("PCI", "RQI", "PQI"):
+        selected, _ = forecast(source, metric=metric, **opts)
+        assert selected["monotonic_violations"] == 0
+        assert selected["jump_diagnostics"] == result.metrics["jump_diagnostics"][policy.METRICS[metric]]
+        assert set(selected["year1_coupling_gap"]) == {
+            "metric", "n", "annual_mean", "natural_mean", "mean_gap", "mean_abs_gap", "within_annual_cqr"}
+
+
+def test_plan_b_local_pqi_uses_reported_ceiling_without_overwriting_component_profile():
+    src = network(2, 48)
+    src["pqi_t"] = np.where(src.as_of_year == ORIGIN, 83., 84.)
+    t, o, profile = build(src)
+    eligible = o.pqi_t.notna()
+    assert (o.loc[eligible, "pqi_t"] > 83).all()
+    assert "pqi_ceiling_t" not in profile.feature_columns
+    assert o.loc[eligible, "pqi_ceiling_t"].eq(83).all()
+    result = fit_and_predict_short_term(t, o, profile, origin=ORIGIN)
+    pred = result.predictions.loc[eligible]
+    assert pred.pqi_mean_forecast.between(0, 83).all()
+    assert pred.pqi_q50.between(pred.pqi_conformal_lo, pred.pqi_conformal_hi).all()
+    assert pred.pqi_conformal_hi.le(83).all()
+    assert result.metrics["monotonic_violations"] == 0
+    long = fit_and_predict_long_term(t, o, origin=ORIGIN, horizon_years=5)
+    levels = long.forecasts.pqi.to_numpy().reshape(len(o), 5)[eligible]
+    assert (levels <= 83.).all() and (np.diff(levels, axis=1) <= 0).all()
+    assert long.metrics["monotonic_violations"] == 0
+
+
+def test_plan_b_long_term_censors_large_gains_and_preserves_small_noise():
+    t, o, _ = build(_jump_network())
+    result = fit_and_predict_long_term(t, o, origin=ORIGIN, horizon_years=5)
+    diag = result.metrics["jump_diagnostics"]["pci_standard"]
+    assert diag["censored_pairs"] == 170 and diag["ipcw_fit_n"] == 230
+    assert diag["non_jump_retention_rate"] == pytest.approx(230/400)
+    assert diag["ipcw_max_weight"] == pytest.approx((230/400)/.15)
+    assert diag["ipcw_loss_shift"] > 0
+    assert result.metrics["monotonic_violations"] == 0
+    low = result.forecasts.query("horizon == 1 and pci_standard < 60")
+    before = o.set_index("segment_id").loc[low.segment_id, "pci_standard_t"]
+    np.testing.assert_allclose(before.to_numpy() - low.pci_standard.to_numpy(), 6)
+    # An entirely censored indicator has no evidence for a fitted loss.
+    only_jumps = t[t.target_pci_standard_t1 - t.pci_standard_t >= 2]
+    result = fit_and_predict_long_term(only_jumps, o, origin=ORIGIN, horizon_years=2)
+    assert result.selected_model == "regional_persistence"
+    np.testing.assert_array_equal(result.forecasts.pci_standard, np.repeat(o.pci_standard_t, 2))
+
+
+def test_plan_b_all_jumps_and_no_decreases_are_safe():
+    for gain in (0, 5):
+        source = network(3, 36, age=False, full=False)
+        source["pci_standard_t"] = 40 + (source.as_of_year - 2023) * gain
+        choice, curves = forecast(source)
+        d = choice["jump_diagnostics"]
+        assert d["monotonic_violations"] == d["measurement_noise_std"] == 0
+        assert d["implicit_recovery_mean_gain"] == (gain or None)
+        assert all(p["pci_min"] <= p["pci_q50"] == p["pci_max"] == p["pci"] == 40 + 2*gain
+                   for path in curves.values() for p in path)

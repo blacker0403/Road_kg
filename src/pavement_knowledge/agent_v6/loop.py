@@ -8,6 +8,7 @@ from time import perf_counter
 import langsmith
 
 from ..agent_v6_4.stack_unification import ProfileName, get_stack_profile
+from . import workbench_status
 from .artifact_store import ArtifactStore
 from .context_manager import ContextBudgetError, ContextManager, strip_noise
 from .feature_flags import FeatureFlags
@@ -102,7 +103,9 @@ def _format_incomplete_answer(state, receipts, rejections, *, prefix=None):
         tip = "可以先问“哪些路段具备规划条件，还需要补充哪些资料？”"
     else:
         tip = "先选一条路线、一个年份和一项指标，例如“只汇总这条路线最近一年的 PCI 实测情况”。"
-    if reason == "本轮工具调用预算不足":
+    if reason == "user_cancelled":
+        why, tip = "已按要求停止后续计算。本轮未完成交付。", "已生成的表格仍可核对，也可修改问题重新试算。"
+    elif reason == "本轮工具调用预算不足":
         why = "继续查询会超出本轮的查询次数预算，剩下的查询没有执行。"
     elif reason == "quota":
         why, tip = "本次会话的可用额度已用完，暂时无法继续回答。", "请确认可用额度，恢复后再重试。"
@@ -135,7 +138,8 @@ class AgentV6Runtime:
                  max_steps=8, max_tool_calls_per_turn=12, token_budget=65536, max_concurrent_jobs=2,
                  flags: FeatureFlags | None = None, emitter: TraceEmitter | None = None,
                  reviewer_transport=None, subagent_transport_factory=None, canary_guid=None, subagent_budget=None,
-                 evolution_db=None, policy_version=None, stack_profile: ProfileName = "legacy", saved_system_prompt=None):
+                 evolution_db=None, policy_version=None, stack_profile: ProfileName = "legacy",
+                 saved_system_prompt=None, saved_tools=None):
         if min(max_steps, max_tool_calls_per_turn) <= 0:
             raise ValueError("预算必须为正")
         adapter.check_output(state_dir)
@@ -164,7 +168,8 @@ class AgentV6Runtime:
         self.reviewer_loop = self.registry.reviewer_loop
         self.reviewer_loop.reviewer_transport = reviewer_transport
         self.context = ContextManager(token_budget=token_budget, skills=self.registry.skills, flags=self.flags,
-                                      overlay_dir=self.policy.overlay_dir, saved_system_prompt=saved_system_prompt)
+                                      overlay_dir=self.policy.overlay_dir, saved_system_prompt=saved_system_prompt,
+                                      saved_tools=saved_tools)
         self.subagent_budget = subagent_budget
         if manager := self.registry.subagents:
             manager.parent_prefix_sha256 = self.context.prefix_sha256
@@ -309,9 +314,11 @@ class AgentV6Runtime:
             return breaker.run(name, args, load if not self.governor else
                                lambda: self.governor.dispatch(self.registry, name, args, active, load))
 
+        live = workbench_status.active()
+
         def one(item):
             started = perf_counter()
-            with langsmith.tracing_context(enabled=False, parent=False):
+            with langsmith.tracing_context(enabled=False, parent=False), workbench_status.tracking(live):
                 receipt = execute(item)
             self.recorder.span("tool_call", state.step, started, tool_name=receipt.tool_name,
                 status=receipt.status, artifact_kind=receipt.artifact_kind, artifact_id=receipt.artifact_id,
@@ -611,6 +618,10 @@ class AgentV6Runtime:
         answer = ""
         status = "incomplete"
         for state.step in range(1, self.max_steps + 1):
+            if workbench_status.cancelled():
+                rejections.append("user_cancelled")
+                break
+            workbench_status.update("整理可核验结论" if receipts else "识别查证范围与任务", step=state.step)
             started = perf_counter()
             try:
                 candidate = pending if frozen is not None else self.context.compact(pending, state)
@@ -656,6 +667,9 @@ class AgentV6Runtime:
             if not replaying:
                 self.recorder.span("llm_call", state.step, started, status="ok",
                                    usage=getattr(self.transport, "last_usage", None))
+            if workbench_status.cancelled():
+                rejections.append("user_cancelled")
+                break
             if private_tool_arguments(reply):
                 return self._blocked(prior, clean)
             try:
@@ -684,13 +698,19 @@ class AgentV6Runtime:
                 if frozen is not None:
                     # The target is the decision itself. No result from its tools is available for grading.
                     break
+                workbench_status.dispatch(calls)
                 batch, observations = self._batch(calls, breaker, scope, inferred=required is None)
+                if progress := workbench_status.active():
+                    progress.finished(batch)
                 try:
                     self.transport.check_egress(observations)
                 except InferenceError:
                     return self._blocked(prior, clean)
                 receipts.extend(batch)
                 pending = [*candidate, reply, *observations]
+                if workbench_status.cancelled():
+                    rejections.append("user_cancelled")
+                    break
                 if ((self.governor or self.flags.prompt_variant == "workbench") and state.step + 1 == self.max_steps
                         or self.governor and self.governor.remaining == 1):
                     pending.append({"role": "user", "content": f"<delivery_check>{_STOP_READING}</delivery_check>"})
@@ -745,6 +765,10 @@ class AgentV6Runtime:
                     rejection, code = "工程红线核验未通过：" + "、".join(errors), "authority"
                 self.recorder.span("delivery_gate", state.step, started,
                     status="rejected" if rejection else "accepted", rejection_code=code)
+            if not rejection and workbench_status.active() and workbench_status.user_answer(answer)[1]:
+                state.validated_artifact_ids = []
+                rejections.append("incomplete")
+                break
             if not rejection:
                 # The raw response is already in the audit log. This is the first encoding
                 # of the accepted answer for a future request. Never edit previously sent bytes.

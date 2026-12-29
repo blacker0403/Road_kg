@@ -1,7 +1,7 @@
 """Host authority, typed completion claims, and per-turn convergence limits."""
 from collections import Counter
 from html import escape
-from math import isclose
+from math import isclose, isfinite
 import re
 from threading import Lock
 from typing import Literal, get_args
@@ -227,7 +227,7 @@ _DIGITS = "零一二三四五六七八九"
 _HORIZONS = {**{_DIGITS[n]: n for n in range(1, 10)}, "两": 2,
              **{("" if n < 20 else _DIGITS[n//10]) + "十" + (_DIGITS[n % 10] if n % 10 else ""): n
                 for n in range(10, 31)}}
-_PERIOD = re.compile(r"(?<![\d.])([+-]?\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百点]+)\s*年")
+_PERIOD = re.compile(r"(?<![\d.])([+-]?\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+(?:点[零〇一二两三四五六七八九]+)?)\s*年")
 
 
 def valid_template_years(metrics, horizon):
@@ -239,23 +239,61 @@ def valid_template_years(metrics, horizon):
         return False
     expected = list(range(origin + 1, origin + horizon + 1))
     years = metrics.get("years")
-    return (years == expected and all(type(y) is int for y in years)
-            and all(isinstance(p, dict) and type(p.get("year")) is int and p["year"] == year
-                    for p, year in zip(panel, expected)))
+    if (years != expected or not all(type(y) is int for y in years)
+            or not all(isinstance(p, dict) and type(p.get("year")) is int and p["year"] == year
+                       for p, year in zip(panel, expected))):
+        return False
+    if "annual_caps_yuan" not in metrics:
+        return True  # Archived views predate the separate vector of annual constraints.
+    caps = metrics["annual_caps_yuan"]
+    total = metrics.get("total_budget_yuan")
+
+    def amount(value):
+        return type(value) in (float, int) and isfinite(value) and value >= 0
+
+    if (not isinstance(caps, list) or len(caps) != horizon
+            or total is not None and not amount(total) or total != metrics.get("budget_yuan")):
+        return False
+    for entry, cap in zip(panel, caps):
+        spent = entry.get("spend_yuan")
+        if ("cap_yuan" not in entry or entry["cap_yuan"] != cap or not amount(spent)
+                or cap is not None and (not amount(cap) or not amount(entry["cap_yuan"]) or spent > cap + 0.005)):
+            return False
+    return total is None or sum(p["spend_yuan"] for p in panel) <= total + 0.005
 
 
-def horizon_in(text, *, strict=False):
+def horizon_in(text, *, strict=False, origin=None):
     """Distinguish a planning duration from the survey year in the same question."""
+    from .planning_text import _CALENDAR_SPAN, _CALENDAR_YEAR
+
+    span = _CALENDAR_SPAN.search(text)
+    years = int(span[2]) - int(span[1]) + 1 if span else None
+    if years is not None and not 1 <= years <= 30:
+        if strict:
+            raise ValueError("规划年限须为 1 至 30 年的整数。")
+        return None
+    text = _CALENDAR_SPAN.sub(" ", text)
     for match in _PERIOD.finditer(text):
         raw = match[1]
-        if re.fullmatch(r"(?:19|20|21|22)\d{2}", raw):
+        if re.fullmatch(r"(?:19|20|21|22)\d{2}", raw) or text[:match.start()].endswith(("第", "每")):
             continue
         value = int(raw) if raw.isdecimal() and len(raw) <= 2 else _HORIZONS.get(raw)
         if value is not None and 1 <= value <= 30:
+            if strict and years is not None and years != value:
+                raise ValueError("规划起止年份和年限不一致。")
             return value
         if strict:
             raise ValueError("规划年限须为 1 至 30 年的整数。")
-    return 1 if "年度" in text else None
+    if years is not None:
+        return years
+    dates = {int(m[1]) for m in _CALENDAR_YEAR.finditer(text)}
+    if origin is not None:
+        dates.discard(origin)
+    if len(dates) > 1 or "多年" in text:
+        return None
+    if "年度" in text or "全年" in text or origin is not None and dates == {origin + 1}:
+        return 1
+    return None
 
 
 def view_only(text):

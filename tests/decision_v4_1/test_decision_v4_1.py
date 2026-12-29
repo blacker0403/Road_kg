@@ -22,6 +22,9 @@ from pavement_knowledge.decision_v4_1.template_exporter import (
 )
 
 BOOK = ROOT / "data/8、/决策设计模板.xlsx"
+if not BOOK.is_file():
+    # The same reference workbook is also kept with the read-only example inputs.
+    BOOK = ROOT / "data/raw/示例/决策设计模板.xlsx"
 MODES = ("target_inversion", "gradient_remediation", "unified_milp")
 THIN = "TRT_TEMPLATE_THIN_OVERLAY"
 CFG = load_config()
@@ -137,6 +140,46 @@ def test_horizon_is_a_bounded_integer_everywhere(bad):
         build_template_library(rows=[], horizon_years=bad)
 
 
+def test_parallel_untreated_path_survives_jump_and_new_baseline_without_changing_excel():
+    u = unit(pci=75., natural_paths={"pci": [73., 71., 69.], "rqi": [78., 76., 74.]})
+    result = plan([u], 3, mode="gradient_remediation", enforce_min_length=False)
+    row, = result.unit_schedule
+    assert row["scheduled_year"] == 2027
+    before, treatment, after = row["yearly"]
+    assert [p["natural_pci"] for p in row["yearly"]] == [73, 71, 69]
+    assert [p["natural_pqi"] for p in row["yearly"]] == [
+        round(compute_pqi(dict(pci=pci, rqi=rqi), u.pavement_type, u.highway_grade, CFG), 2)
+        for pci, rqi in zip([73, 71, 69], [78, 76, 74])]
+    for metric in ("pci", "pqi"):
+        assert before["post_"+metric] == before["natural_"+metric]
+        assert treatment["post_"+metric] > treatment["natural_"+metric]
+        assert treatment["post_"+metric] > after["post_"+metric] > after["natural_"+metric]
+    assert after["initial_pci"] == after["post_pci"] != after["natural_pci"]
+
+    library = build_template_library(result=result)
+    legacy = library | {"unit_schedule": [row | {"yearly": [
+        {k: v for k, v in p.items() if k not in ("natural_pci", "natural_pqi")} for p in row["yearly"]]}]}
+
+    def sheets(data):
+        book = openpyxl.load_workbook(BytesIO(export_template_xlsx(data)), data_only=False)
+        return {s.title: list(s.values) for s in book}
+
+    assert sheets(library) == sheets(legacy)
+    assert export_template_csv(library) == export_template_csv(legacy)
+
+
+def test_legacy_trajectory_uses_only_available_paths():
+    raw = dict(route_id="G25", length_m=400, pci_path=[70., 68.], pci_plan_path=[89., 85.],
+               pqi_path=[75., None], plan_path=[92., 90.], year=2026, method="薄层罩面", allocated_yuan=100)
+    metrics = dict(metric="PQI", as_of_year=2025, horizon_years=2)
+    row, = build_template_library(rows=[raw], metrics=metrics)["unit_schedule"]
+    first, last = row["yearly"]
+    assert (first["natural_pci"], first["natural_pqi"], first["post_pci"], first["post_pqi"]) == (70, 75, 89, 92)
+    assert last["natural_pci"] == 68 and last["natural_pqi"] is None
+    old, = build_template_library(rows=[raw | {"pci_path": None, "pqi_path": []}], metrics=metrics)["unit_schedule"]
+    assert all(p["natural_pci"] is p["natural_pqi"] is None for p in old["yearly"])
+
+
 def test_gradient_presets_and_interpolation_use_configured_endpoints():
     for h in range(1, 31):
         rules = _gradient_schedule(RollingPlanRequest(horizon_years=h), CFG)
@@ -171,7 +214,9 @@ def test_isomorphic_layout_all_horizons(h, mode):
     book = openpyxl.load_workbook(BytesIO(export_template_xlsx(library)))
     assert book.sheetnames == ["养护项目库明细", "年度目标与资金看板", "行政上报汇总表", "模型参数与合规声明"]
     detail, panel, admin, notes = book.worksheets
-    assert (detail.max_row, detail.max_column) == (4, 25 + 8*h)
+    from pavement_knowledge.decision_v4_1.template_exporter import ENGINEERING_COLUMNS, CSV_COMPONENTS
+    assert (detail.max_row, detail.max_column) == (4, 25 + len(ENGINEERING_COLUMNS) + 8*h)
+    assert len(set(c.value for c in detail[1])) == detail.max_column
     assert [panel.cell(t+2, 1).value for t in range(h)] == years
     assert panel.cell(h+2, 1).value == f"{h}年合计"
     assert admin.cell(admin.max_row, 2).value == f"{h}年总计"
@@ -181,7 +226,8 @@ def test_isomorphic_layout_all_horizons(h, mode):
     raw = export_template_csv(library)
     assert raw.startswith(b"\xef\xbb\xbf")
     table = list(csv.reader(StringIO(raw.decode("utf-8-sig"))))
-    assert len(table) == 4 and all(len(r) == 18+8*h for r in table)
+    assert len(table) == 4 and all(len(r) == 18+8*h+len(ENGINEERING_COLUMNS)+len(CSV_COMPONENTS) for r in table)
+    assert len(set(table[0])) == len(table[0])
     assert table[0][-4] == f"{h}年累计养护里程（m）"
     for t, year in enumerate(years):
         assert detail.cell(1, 26+6*t).value == table[0][19+6*t] == f"{year}年设计后PCI"

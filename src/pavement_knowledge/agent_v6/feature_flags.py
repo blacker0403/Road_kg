@@ -106,19 +106,85 @@ class PromptSnapshot:
 
 _ORIGINAL_WORKBENCH_SHA256 = "8f772dd40d57bd57c5189068594bc6c6b21b6a208b4d2066509afe06b48483fa"
 _PREVIOUS_WORKBENCH_SHA256 = "cc651c9673e4dde21cc728abfee41c9d4287cb0d6220d3c30acd27f620ec5af5"
+_V65_WORKBENCH_SHA256 = "8a2f758f88020f0ace1aad376cb5011cbc65e42be07d54ea89a749acd3b16aec"
+_PRE_PLAN_B_V34_SHA256 = {
+    True: "d76835b513db342229bffac2afc63cf7354d605c1e52377209dd94ed83bbc78d",
+    False: "f2abde92499cbeed9d7f07c181da3b74562317c74929093aa71bb156986e9b12",
+}
+_FORECAST_V34_GUIDANCE = (
+    "## 当前预测引擎（方案一通用自适应 v3.4 · Plan B）\n"
+    "- 支持 PCI/RQI/RDI/SRI/PBI/PQI。地区项目配对充足时，1 年主预测为无养护自然衰减。"
+    "本地自适应三态分布估计回升概率和往年习惯参考，以交通、环境、结构、病害、路龄等可用协变量"
+    "驱动 IPCW 逆概率纠偏损失模型。Copula 估计联合风险，CQR 校准区间（L3 多年跨年校准，L2 双年空间分块）。\n"
+    "- jump_diagnostics 分四项说明纠偏权重与有效样本量、隐性养护候选及回升概率、"
+    "无养护与往年习惯均值差、小幅回升测量噪声。评分回升不能确认施工或证明因果净效应。\n"
+    "- 地区 2–5 年将大幅回升配对删失，按评分段做 IPCW 纠偏，采用路龄锚定修正 S 曲线，"
+    "缺路龄时分层使用 Markov（马尔可夫）或负指数。多年度养护决策对照无养护路径与实施年跃升、从新基线再衰减的方案路径。\n"
+    "- L1 单年冷启动默认持平初筛，显式启用迁移才借用跨路网先验并加宽区间。L0 内置路网沿用冻结快照，首年为年度观测预警。"
+    "核实档位和缓存时调用 inspect_project_inventory 读取 forecast_readiness。"
+    "调用 run_performance_forecast 时默认省略 decay_model，按实际回执说明路由。"
+)
+
+_PLAN_V41_GUIDANCE = (
+    "## 本次规划的年限和资金\n"
+    "- 年度、一年期、全年或只编起报年次年的项目库，使用 library_years=1。检测基期与实施年度分开。"
+    "多年规划按明示年限或起止年计算，逐年列出资金上限。\n"
+    "- budget_yuan 表示全期总额，annual_budget_yuan 表示明确的每年上限，单位均为元。"
+    "只给总额时省略年度上限。五年共 5000 万、每年 1000 万时分别填 50000000 和 10000000。"
+    "按回执核对规划期、总额和年度看板。\n"
+    "- 项目技术等级可在项目参数中按路线、桩号确认。预填只供 L1 初筛，须列出 L2 缺项。"
+    "登记等级用 confirmed_field_definition，field_name=highway_grade，canonical_meaning 填 expressway 或 class_1 至 class_4，"
+    "score_version=v1，unit=grade。在 scope_summary 中写明路线及可选的起讫米数。"
+    "年度资金用 annual_budget_cap，fiscal_year 填实施年，horizon_years=1。"
+    "遵守有效期，已确认的相同前提无需重复申请，普通文字备注请引导至项目参数核定。"
+)
 
 
-def render_prompt_snapshot(flags: FeatureFlags, skills, tools, overlay_dir=None, *, saved_system_prompt=None) -> PromptSnapshot:
+_ENGINEERING_GUIDANCE = (
+    "## 养护工程核对\n"
+    "- 查实测先核实项目年份。未指明年份时取最新实测年，历史分年统计除外。筛选无结果不代表项目为空。"
+    "路线编码数和管养分段数分别引用，路线名只用回执原名。未返回分段名称或原格时，引导查看本机分线统计和冲突复核单。\n"
+    "- PQI 优良路率按 80 分、优等路率按 90 分分别统计，项目另定分界须注明。"
+    "按可评里程加权，年度均值优先引用 mean_pqi_exact。不可用分·公里·年除以单元数。"
+    "未评里程、质量隔离和水泥核查单列。同桩核对使用同版同年无养护路径，不将施工后分数与自然衰减混用。\n"
+    "- 全部评定单元、拟实施单元、连续施工段和本次预览行数分开报告。多年项目库分年列名义支出、上限和路况。"
+    "折现现值不作年度支付额。标线清扫按本轮勾选和回执计价，预处理未计价须说明。资料中的相关工法价格只供核对。"
+    "只核旧成果时用原编号查询或引导使用“预测与方案同桩核对”，不重排。\n"
+    "- 反求按所指定的路率、均分和适用年份核对。仅 funding_status=minimum_verified 可称已验证最低投入。"
+    "限时可行解同时说明未证明最优。梯度治差列各年阈值、里程、施工段和费用。"
+    "缺测、上界、不可行和真实零分开说明。工具回执被截断时明确可查范围，完整年度以本机方案看板为准。"
+)
+
+
+def render_prompt_snapshot(flags: FeatureFlags, skills, tools, overlay_dir=None, *, saved_system_prompt=None,
+                           legacy_forecast_schema=False) -> PromptSnapshot:
     from .transport import wire_bytes
     path = {"default": "system_prompt.md", "compact": "prompts/compact.md",
             "workbench": "prompts/workbench.md"}[flags.prompt_variant]
     prompt = (CONFIG_DIR / path).read_text(encoding="utf-8").rstrip()
+    resumed_legacy_base = False
     if flags.prompt_variant == "workbench" and saved_system_prompt:
         # Trust only the exact earlier base. Regenerate the approved overlay, catalog
         # and tools below, then SessionStore still compares the entire frozen prefix.
         previous = saved_system_prompt.partition("\n<skill_catalog>")[0].partition("\n## 已审核操作补充\n")[0]
-        if sha256(previous.encode()).hexdigest() in (_ORIGINAL_WORKBENCH_SHA256, _PREVIOUS_WORKBENCH_SHA256):
+        digest = sha256(previous.encode()).hexdigest()
+        if (digest in (_ORIGINAL_WORKBENCH_SHA256, _PREVIOUS_WORKBENCH_SHA256, _V65_WORKBENCH_SHA256)
+                or flags.default_forecast_version == "v3_4" and digest == _PRE_PLAN_B_V34_SHA256[flags.enable_skills]):
             prompt = previous
+            resumed_legacy_base = True
+    if flags.prompt_variant == "workbench" and not resumed_legacy_base:
+        if flags.default_forecast_version == "v3_4" and not legacy_forecast_schema:
+            prompt += "\n\n" + _FORECAST_V34_GUIDANCE
+        if flags.default_decision_version == "v4_1":
+            # Existing workbench sessions froze precisely this earlier base (with
+            # or without the v3.4 guidance). The final catalog and tools are still
+            # reconstructed and checked against the session's entire prefix.
+            prior = prompt if flags.enable_skills else prompt.replace("，按需 load_skill", "")
+            if not saved_system_prompt or previous != prior:
+                prompt += "\n\n" + _PLAN_V41_GUIDANCE
+                phase_one = prompt if flags.enable_skills else prompt.replace("，按需 load_skill", "")
+                if not saved_system_prompt or previous != phase_one:
+                    prompt += "\n\n" + _ENGINEERING_GUIDANCE
     if flags.prompt_variant != "workbench":
         guidance = ("后台作业编号放 job_ids，人工确认卡放 hitl_request_id；background_job 与 hitl_request "
                     "不列入 deliverables，artifact_ids 仅放 art_ 编号。启用时可委托只读专家并按审校反馈修订。")

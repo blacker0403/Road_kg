@@ -5,7 +5,14 @@ min_training_pairs_three_state: 30
 min_years_lite_three_state: 2
 min_training_pairs_lite: 30
 min_spatial_blocks_clustered_cqr: 6
-cache_schema_version: 1
+cache_schema_version: 2
+rolling_fit: {max_workers: 5, min_pairs: 512}
+ipcw:
+  propensity_floor: 0.05
+  weight_cap: 10.0
+  jump_threshold: 2.0
+  min_untreated_samples: 15
+  min_down_samples: 15
 zero_shot_widen_factor: 1.25
 locked_origin: 2024
 quantile_grid: [0.05, 0.08, 0.10, 0.20, 0.25, 0.50, 0.75, 0.88, 0.90, 0.95]

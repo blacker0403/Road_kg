@@ -347,7 +347,21 @@ class UnifiedProjectManager(WorkspaceManager):
 
     def units(self, project_id, *, history=False, columns=None, filters=None):
         if not self.seed_backed(project_id):
-            return self._base.units(project_id, history=history, columns=columns, filters=filters)
+            from .source_reviews import apply_source_reviews
+            review_fields = {"quality_blocked", "safety_recheck"}
+            by_review = filters is not None and any(k in str(filters) for k in review_fields)
+            if columns is not None and not review_fields.intersection(columns) and not by_review:
+                return self._base.units(project_id, history=history, columns=columns, filters=filters)
+            # Match the survey before projecting away its source coordinates.
+            frame = self._base.units(project_id, history=history, filters=None if by_review else filters)
+            frame = apply_source_reviews(self, self.imported_metadata(project_id), frame)
+            if by_review or columns is not None:
+                for key in review_fields - set(frame):
+                    frame[key] = False
+            if by_review:
+                import pyarrow as pa
+                frame = pa.Table.from_pandas(frame, preserve_index=False).filter(pq.filters_to_expression(filters)).to_pandas()
+            return frame if columns is None else frame[list(columns)]
         if not self.has_overlay(project_id):
             with duckdb.connect(str(mounted_database()), read_only=True) as db:
                 query = _PANEL
@@ -356,6 +370,9 @@ class UnifiedProjectManager(WorkspaceManager):
                 frame = db.execute(query, [str(MOUNT["matrix"])]).df()
             frame = enrich_seed_panel(frame)
             frame["source_file"] = mounted_database().name
+            if columns is not None and "grade_source" in columns:
+                from ..agent_v5.highway_grades import apply_highway_grades
+                frame = apply_highway_grades(frame)
             if filters:
                 import pyarrow as pa
                 from pyarrow.parquet import filters_to_expression
@@ -363,8 +380,18 @@ class UnifiedProjectManager(WorkspaceManager):
             return frame[columns] if columns is not None else frame
         name = "panel.parquet" if history else "units.parquet"
         path = supplemental_tables._local(self.project_dir(project_id) / name)
-        if not {"quality_blocked", "seed_structure_locator"} <= set(pq.read_schema(path).names):
-            frame = enrich_seed_panel(pd.read_parquet(path))
+        legacy = not {"quality_blocked", "seed_structure_locator"} <= set(pq.read_schema(path).names)
+        grade_fields = {"highway_grade", "grade_source"}
+        resolve_grade = columns is None or grade_fields.intersection(columns) or (
+            filters is not None and any(k in str(filters) for k in grade_fields))
+        if legacy or resolve_grade:
+            frame = pd.read_parquet(path)
+            if legacy:
+                frame = enrich_seed_panel(frame)
+            if resolve_grade:
+                from ..agent_v5.highway_grades import apply_highway_grades
+                params = project_parameters.read_parameters(path.parent, self.imported_metadata(project_id))
+                frame = apply_highway_grades(frame, params.highway_grades)
             if filters:
                 import pyarrow as pa
                 frame = pa.Table.from_pandas(frame, preserve_index=False).filter(pq.filters_to_expression(filters)).to_pandas()
@@ -473,6 +500,15 @@ def sectional_library(project, scope, metrics, rows, created_at):
     return data, sections
 
 
+def ordered_forecast_panel(frame):
+    """Use one physical row order for v3.4 training, scope digests and planning."""
+    # Preserve source locators and values. Upload order must not renumber
+    # training groups or MILP variables, or invalidate a matching dual cache.
+    keys = [k for k in ("route_id", "start_m", "end_m", "segment_id", "as_of_year",
+                         "direction_code", "lane_code", "score_version", "metric") if k in frame]
+    return frame.sort_values(keys, kind="stable", ignore_index=True) if keys else frame
+
+
 @lru_cache(maxsize=32)
 def _forecast_assessment(project_root, project_id, data_version, origin):
     """Keep only the aggregate assessment and scope digest, never project rows."""
@@ -484,6 +520,7 @@ def _forecast_assessment(project_root, project_id, data_version, origin):
         if manager.get_project(project_id).data_version != data_version:
             raise project_management.ProjectConflict("项目数据已变化，请刷新后重新核对。")
         panel = manager.units(project_id, history=True)
+    panel = ordered_forecast_panel(panel)
     pairs, current, profile = build_causal_regional_panel(panel, origin=origin)
     return assess_project_maturity(pairs, current, profile), _scope_digest(panel, origin), len(current)
 
@@ -551,7 +588,11 @@ def knowledge_profile(project_dir, meta):
             result = load_vision_summary(project / "materials" / item["id"], item.get("sha256"))
             statuses[result.status if result else "not_requested"] += 1
     forecast = forecast_model_profile(manager, meta)
+    from .planning_text import section_directory
+    names = section_directory(meta.route_ids, manager.imported_names(meta)[0])
     return dict(project_id=meta.project_id, readiness=readiness, seed_backed=seed, has_overlay=overlaid,
+                route_code_count=len({code for _, code, _ in names}), management_section_count=len(names),
+                route_sections=[dict(route=rid, route_code=code, route_name=name) for rid, code, name in names],
                 forecast_readiness={k: forecast[k] for k in ("data_maturity_tier", "years_available",
                     "recommended_short_term", "recommended_long_term", "cached_ready")},
                 conflict_count=conflicts["total_count"], conflict_breakdown=conflicts,

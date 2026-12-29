@@ -698,8 +698,11 @@ class KnowledgeIndex:
                                  include_unknown_availability=False, list_only=False, top_k=5, *,
                                  region=None, segment_id=None):
         issues, rows, texts, eligible, excluded = [], [], [], [], 0
+        from .material_prices import methods, price_pairs, related_terms
         snapshot = {}
         terms = _tokens(query) if query else []
+        related = set(related_terms(query))
+        requested = set(methods(query))
         for item, chunks in _materials(Path(project_dir), list_only):
             match = material_scope_match(item, route=route, region=region, segment_id=segment_id)
             if match is None or kind and item["kind"] != kind:
@@ -733,6 +736,10 @@ class KnowledgeIndex:
                            matched_terms=matches, topic_guidance=guidance, knowledge_kind="project_document",
                            filename=item.get("filename"), contextual_prefix=prefix)
                 if not list_only:
+                    if requested:
+                        original = methods(text)
+                        row["related_methods"] = [n for n in original if n in related]
+                        row["direct_methods"] = [n for n in original if n in requested]
                     parent = part.get("parent_excerpt") or text
                     row.update(text=untrusted_source(text, item["id"], "project_document"), local_locator=locator,
                                section_path=headings, chunk_kind=part.get("chunk_kind", "paragraph"),
@@ -746,8 +753,18 @@ class KnowledgeIndex:
         total, reranked = len(rows), 0
         if rows and query.strip() and not list_only:
             exact = [int(query.casefold() in t.casefold()) + len(r["matched_terms"])
+                     + int(query.casefold() in (r.get("filename") or "").casefold())
+                     + 2*len(r.get("direct_methods", ())) + len(r.get("related_methods", ()))
                      for t, r in zip(texts, rows, strict=True)]
             ranked, reranked = _rank_documents(self, Path(project_dir), query, eligible, texts, exact, top_k, issues)
+            if requested:
+                def priority(entry):
+                    i = entry[0]
+                    evidence = rows[i]
+                    relevant = evidence["direct_methods"] or evidence["related_methods"]
+                    prices = any(n in requested or n in related for n, _ in price_pairs(eligible[i][2]))
+                    return not bool(relevant), not bool(evidence["direct_methods"]), not prices
+                ranked.sort(key=priority)
             # A model call can take seconds. A concurrent withdrawal or scope change wins.
             live = {item["id"] for item, _ in _materials(Path(project_dir), True)
                     if snapshot.get(item["id"]) == item}

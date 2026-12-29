@@ -79,7 +79,7 @@ INDICATORS = {"pci_standard_t", "pqi_t", "mqi_t", "rqi_t", "rdi_t", "sri_t", "pb
 DISTANCES = {"start_m", "end_m", "segment_length_m"}
 ALIASES = {
     "route_id": "路线 路线编号 路线编码 路线ID 道路编号 路线代码 实际编码 实际路线 公路编号 route road_id",
-    "route_name": "道路名称 公路名称", "region_name": "行政区名称 修正政区", "management_unit": "养管单位",
+    "route_name": "道路名称 公路名称 路段名称", "region_name": "行政区名称 修正政区", "management_unit": "养管单位",
     "segment_id": "单元 单元ID 路段ID 路段编号 单元编号 区间ID 检测单元编号 segment unit_id",
     "direction_code": "方向 行车方向 路线方向 检测方向 路幅 direction",
     "lane_code": "车道 车道号 车道编码 车道编号 lane",
