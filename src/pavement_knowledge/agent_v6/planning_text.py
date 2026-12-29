@@ -495,7 +495,53 @@ def plan_controls(text, *, origin=None, strict=True):
 
 # Typed numerical input only. The host never derives prices or grade approvals from free text.
 _FUNDING = re.compile(r"反求|倒算|反演|反推资金|倒推|(?:最低|最少).{0,14}(?:投入|资金|投多少|多少钱)|(?:资金|投入).{0,6}(?:最少|最低)")
-_RATE = re.compile(r"(优良|优等)路?率\s*(?:目标|要求|达到|不低于|至少|为|是|约|提高到|控制在|≥|>=|[=:：]|\s)*(\d+(?:\.\d+)?)\s*[%％]?")
+_COMPARISON = r">=|≥|不低于|至少|达到|>|大于|高于|超过"
+_RATE = re.compile(r"(优良|优等)路?率(?:目标|要求|需要|要|应|为|是|约|提高到|控制在|[=:：]|\s)*"
+                   rf"({_COMPARISON})?\s*(\d+(?:\.\d+)?)\s*[%％]?")
+_RATE_SIGN = re.compile(rf"(?:优良|优等)路?率(?:目标|要求|需要|要|应|为|是|[=:：]|\s)*({_COMPARISON})")
+_SCORE_SIGN = re.compile(rf"(?<![A-Za-z])PQI\s*({_COMPARISON})\s*(\d+(?:\.\d+)?)\s*分?", re.I)
+
+
+def _operator(sign):
+    return "gt" if sign in {">", "大于", "高于", "超过"} else "ge"
+
+
+def _grade_definitions(text, label):
+    return [m for m in _SCORE_SIGN.finditer(text)
+            if not re.search(r"平均\s*$", text[:m.start()]) and
+            (re.match(rf"(?:为|的|算作|计为)?\s*{label}", text[m.end():])
+             or m[1] in {">", ">=", "≥", "大于", "高于", "超过"})]
+
+
+def explicit_grade_threshold(text, cutoff):
+    """Separate a stated PQI definition from an explicit rate-only update."""
+    return bool(_grade_definitions(text.replace("＞", ">").replace("＝", "="), "优良" if cutoff == 80 else "优等"))
+
+
+def _rate_definition(text):
+    """Bind the two inequalities separately. Numeric-only legacy requests stay inclusive."""
+    text = text.replace("＞", ">").replace("＝", "=")
+    matches = list(_RATE.finditer(text))
+    if any(not any(m.start() == op.start() for m in matches) for op in _RATE_SIGN.finditer(text)):
+        raise _PlanConfirmation("请给出路率比较符对应的目标百分比。")
+    rates = {(m[1], _operator(m[2]), Decimal(m[3])) for m in matches}
+    if len(rates) > 1:
+        raise _PlanConfirmation("路率比较符或目标不一致，请确认一组考核条件。")
+    if not rates:
+        return {}, text
+    label, rate_op, number = rates.pop()
+    cutoff = 80 if label == "优良" else 90
+    data = dict(target_good_rate=float(number), rate_cutoff=cutoff)
+    definitions = _grade_definitions(text, label)
+    scores = {(_operator(m[1]), Decimal(m[2])) for m in definitions}
+    if len(scores) > 1 or scores and next(iter(scores))[1] != cutoff:
+        raise _PlanConfirmation("PQI 分界与路率名称或比较符冲突，请核对。")
+    if scores or rate_op == "gt":
+        score_op = next(iter(scores))[0] if scores else "ge"
+        data["assessment_rule"] = f"{score_op}_{rate_op}"
+    for m in reversed(definitions):
+        text = text[:m.start()] + " " + text[m.end():]
+    return data, text
 _MEAN = re.compile(r"(?:平均\s*PQI|PQI\s*(?:均值|平均值|平均分)|PQI(?=\s*(?:目标|要求|达到|不低于|至少|为|≥|>=)))"
                    r"(?:按可评里程加权|按里程加权|加权|都要|都|均需|均要|目标|达到|要求|不低于|至少|为|是|约|提高到|控制在|≥|>=|[=:：]|\s)*"
                    r"(\d+(?:\.\d+)?)(?![.\d]|分?(?:及以上|以上|以下|及以下))", re.I)
@@ -525,21 +571,18 @@ def reported_budget_means(text):
 
 
 def target_controls(text):
-    data = {}
-    rates, means = set(_RATE.findall(text)), set(_MEAN.findall(text))
-    if len(rates) > 1 or len(means) > 1:
+    data, score_text = _rate_definition(text)
+    means = set(_MEAN.findall(score_text))
+    if len(means) > 1:
         raise _PlanConfirmation("一次反求使用一组考核目标，请分别指定路率和平均分。")
-    if rates:
-        label, number = rates.pop()
-        data.update(target_good_rate=float(number), rate_cutoff=80 if label == "优良" else 90)
     if means:
         data["target_pqi"] = float(means.pop())
     if pair := _PAIR.search(text):
         data.setdefault("target_good_rate", float(pair[1]))
         data.setdefault("target_pqi", float(pair[2]))
-    if any(v > 100 for v in data.values()):
+    if any(v > 100 for k, v in data.items() if k != "assessment_rule"):
         raise _PlanConfirmation("路率与平均分均须在 0 至 100 之间。")
-    if _FUNDING.search(text) or data and "考核目标" in text:
+    if _FUNDING.search(text) or data and "考核目标" in text or "assessment_rule" in data:
         data.update(policy_mode="target_inversion", funding_basis="minimum")
     if "梯度治差" in text or "梯度治理" in text:
         data.update(policy_mode="gradient_remediation")

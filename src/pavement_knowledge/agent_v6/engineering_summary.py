@@ -2,7 +2,7 @@
 from collections import defaultdict
 from math import fsum, isfinite
 
-from ..decision_v4_1.engineering import route_identity
+from ..decision_v4_1.engineering import charge_rows, route_identity
 
 
 def route_mapping(rows):
@@ -59,10 +59,11 @@ def plan_overview(rows):
     output = []
     for (code, name, route), items in sorted(by_route.items()):
         scheduled = [item for item in items if item["scheduled_year"]]
+        charges = charge_rows(scheduled)
         output.append(dict(route_code=code, route_name=name, route=route, assessed_units=len(items),
-                           scheduled_units=len(scheduled), scheduled_sections=len({r["construction_section_id"] for r in scheduled}),
-                           length_m=round(fsum(r["length_m"] for r in scheduled), 2),
-                           area_m2=round(fsum(r["area_m2"] for r in scheduled), 2),
+                           scheduled_units=len(scheduled), scheduled_sections=len({r["construction_section_id"] for r in charges}),
+                           length_m=round(fsum(r["length_m"]*len(r.get("interventions") or [r]) for r in scheduled),2),
+                           area_m2=round(fsum(r["area_m2"] for r in charges),2),
                            nominal_yuan=round(fsum(r["nominal_yuan"] for r in scheduled), 2),
                            preventive_units=sum(r["preventive_treated_m"] > 0 for r in scheduled),
                            rehab_units=sum(r["rehab_treated_m"] > 0 for r in scheduled)))
@@ -71,7 +72,7 @@ def plan_overview(rows):
 
 def cost_breakdown(rows):
     """Reconcile row-rounded charges to the cent. Unpriced preparation remains unknown."""
-    work = [r for r in rows if r["scheduled_year"]]
+    work = charge_rows(rows)
     def area_charge(field):
         return round(fsum(r["area_m2"] * r[field] for r in work), 2)
     marking, cleaning = area_charge("marking_yuan_m2"), area_charge("cleaning_yuan_m2")
@@ -82,6 +83,39 @@ def cost_breakdown(rows):
 
 
 def funding_text(metrics):
+    assessment = (metrics.get("template_metadata") or {}).get("assessment")
+    if not assessment:
+        return _funding_status_text(metrics)
+    fees = assessment["funding"]
+    lines = [f"按可评车道公里，{assessment['label']}，逐年核查。"]
+    for key, label in (("indicator_only_yuan", "仅为路率所需的新增工程费"),
+                       ("base_yuan", "保留现有工程条件、放宽路率的支出"),
+                       ("increment_yuan", "同条件路率增量")):
+        if fees.get(key) is not None:
+            lines.append(f"{label} {fees[key]:,.2f} 元。")
+    if fees.get("increment_yuan") is None and fees.get("increment_bounds_yuan"):
+        lo, hi = fees["increment_bounds_yuan"]
+        lines.append(f"同条件路率增量区间 {lo:,.2f} 至 {hi:,.2f} 元。")
+    if exceptions := assessment.get("length_exceptions"):
+        lines.append(f"其中 {len(exceptions)} 段按实体障碍物间短段试排，须现场核验。")
+    if (forecast := assessment.get("forecast")) and forecast["matched_m"]:
+        lines.append(f"首年双模型对照 {forecast['matched_m']/1000:.3f} 车道公里，其中 "
+                     f"{forecast['disagreement_m']/1000:.3f} 车道公里过线判定有分歧，短期结果供逐段复核。")
+    last = assessment["years"][-1]
+    lines.append(f"{last['year']} 年可评 {last['evaluated_m']/1000:.3f}、未评 {last['unknown_m']/1000:.3f} 车道公里，"
+                 f"全清册路率界 {last['gross_lo_pct']:.3f}% 至 {last['gross_hi_pct']:.3f}%。")
+    if watch := metrics.get("route_watch"):
+        worst = min(watch, key=lambda row: (row["upper_can_reach"], row["gross_hi_pct"]))
+        rate = f"可评路率 {worst['rate_pct']:.2f}%" if worst["rate_pct"] is not None else "暂无可评里程"
+        lines.append(f"未设置分路线保底。{worst['route_id']} {worst['year']} 年{rate}，"
+                     f"该范围全清册上界 {worst['gross_hi_pct']:.2f}%，建议单列复核。")
+    if metrics.get("scheduled_sections") == 0 and fees.get("indicator_only_yuan") == 0:
+        lines.append("本次交付零新增核查单，保留日常养护与专项复核。")
+    lines.append(_funding_status_text(metrics))
+    return "".join(lines)
+
+
+def _funding_status_text(metrics):
     status = metrics.get("funding_status")
     if not status:
         return ""
@@ -91,6 +125,8 @@ def funding_text(metrics):
         lower = metrics.get("funding_lower_bound_yuan")
         interval = f"已证下界 {lower:,.2f} 元。" if lower is not None else ""
         return "已找到逐年达标的可行方案，尚未证明投入最低。" + interval
+    if status == "unresolved":
+        return "尚缺可核验的完整解或价格，未证明最低资金，也不能据此判定目标不可达。"
     if status == "not_evaluable":
         return "部分年度或分组无可评里程，未给出最低资金。"
     limits = []
@@ -115,6 +151,11 @@ def yearly_text(metrics):
     for y in panel[:5]:
         condition = (f"平均 PQI {fmt(y.get('mean_pqi_exact', y.get('mean_pqi')))}，优良率 {fmt(y.get('good_rate_pct'), '%')}，"
                      f"优等率 {fmt(y.get('excellent_rate_pct'), '%')}")
+        assessment = (metrics.get("template_metadata") or {}).get("assessment")
+        if assessment:
+            year = next(a for a in assessment["years"] if a["year"] == y["year"])
+            condition = (f"研究路率 {fmt(year['rate_pct'], '%')}，无新增时 {fmt(year['natural_rate_pct'], '%')}，"
+                         f"达标车道公里 {year['good_m']/1000:.3f}")
         if metrics.get("policy_mode") == "gradient_remediation":
             condition = y.get("threshold_summary", "")
             if "poor_remaining_m" in y:

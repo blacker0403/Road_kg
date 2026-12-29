@@ -13,6 +13,7 @@ import openpyxl
 from . import load_config, validate_horizon
 from ..knowledge_v4_1 import load_config as load_screening_config
 from ._section_milp import SectionModel
+from . import assessment_v1
 from .engineering import attach_evidence, financial_summary, mark_overlapping_intervals, network_scope, rate_pair
 from .admin_summary import build_admin_summary, classify_admin_road_class, normalize_grade_label
 from .grade_assumptions import (
@@ -93,6 +94,7 @@ def compute_pqi(components: dict[str, float | None], pavement_type: str, grade_c
     if not weights:
         return None
     total = 0.0
+    precise = [] if cfg.get("assessment") else None
     for key, w in weights.items():
         val = components.get(key)
         if key == "sri" and (val is None or not isfinite(val)):
@@ -101,6 +103,12 @@ def compute_pqi(components: dict[str, float | None], pavement_type: str, grade_c
         if val is None or not isfinite(val):
             return None
         total += float(w) * float(val)
+        if precise is not None:
+            precise.append((w, val))
+    if precise is not None and abs(total - cfg["assessment"].cutoff) < 1e-10:
+        # Re-evaluate close values from the source decimals, without moving the threshold.
+        from decimal import Decimal
+        total = float(sum(Decimal(str(w)) * Decimal(str(v)) for w, v in precise))
     return float(np.clip(total, 0.0, 100.0))
 
 
@@ -235,6 +243,8 @@ class UnifiedUnit:
     requires_pretreatment: bool | None = None
     area_source: str | None = None
     interval_conflict: bool = False
+    structure_category: str | None = None
+    score_version: str | None = None
 
     def has_l2_evidence(self, key):
         # A measurement is evidence, not a favourable engineering verdict.
@@ -449,7 +459,8 @@ def build_natural_paths(unit: UnifiedUnit, horizon_years: int, decay_model: Deca
     }
     for key, origin in base_map.items():
         if (unit.pavement_type != "asphalt" or unit.quarantined
-                or (unit.input_mode == "pci_fallback" and key != "pci")):
+                or (unit.input_mode == "pci_fallback" and key != "pci"
+                    and (not cfg.get("assessment") or origin is None or not isfinite(origin)))):
             out[key] = [None] * horizon_years
             continue
         known = origin is not None and isfinite(origin)
@@ -536,8 +547,13 @@ def treated_component_series(
                 if nat_h is None or not isfinite(nat_h):
                     series[h] = None
                 else:
-                    ret = 1.0 - min(dt / max(life, 1), 1.0) ** alpha
-                    series[h] = float(np.clip(nat_h + gain_0 * ret, 0.0, 100.0))
+                    slope = method_spec.get("post_loss", {}).get(key)
+                    if slope is not None:
+                        # A separately fitted after-treatment slope replaces the default retention loss.
+                        series[h] = max(nat_h, min(nat_h + gain_0, post - float(slope)*dt))
+                    else:
+                        ret = 1.0 - min(dt / max(life, 1), 1.0) ** alpha
+                        series[h] = float(np.clip(nat_h + gain_0 * ret, 0.0, 100.0))
         out[key] = series
     return out
 
@@ -651,6 +667,7 @@ def _group_contiguous_runs(
     enforce_min_length: bool,
 ) -> list[tuple[str, list[int], bool]]:
     """Group selected indices into physically contiguous same-lane same-method runs."""
+    from .corridors_v1 import engineering_key
     by_lane_method: dict[tuple, list[int]] = defaultdict(list)
     for idx in indices:
         u = units[idx]
@@ -669,7 +686,8 @@ def _group_contiguous_runs(
                 continue
             prev_u = units[cur[-1]]
             cur_u = units[i]
-            if abs(cur_u.start_m - prev_u.end_m) <= 1e-7:
+            if (abs(cur_u.start_m - prev_u.end_m) <= 1e-7
+                    and (not cfg.get("assessment") or engineering_key(prev_u) == engineering_key(cur_u))):
                 cur.append(i)
             else:
                 runs.append((m, cur, _run_meets_length(units, cur, m, cfg, enforce_min_length)))
@@ -756,6 +774,8 @@ def _gradient_schedule(req: RollingPlanRequest, cfg: dict) -> list[dict]:
 
 def _target_group(unit: UnifiedUnit, cfg: dict) -> str:
     """Resolve the same target group for optimisation and annual reporting."""
+    if cfg.get("assessment"):
+        return assessment_v1.GROUP
     grade = _planning_grade(unit)
     if unit.pavement_type == "unknown" or grade == "unknown":
         return "路面或等级待核"
@@ -777,7 +797,12 @@ def evaluate_year_kpis(
 ) -> tuple[dict, list[dict]]:
     """Length-weighted KPI with exact Manski [lo, hi] bounds for unknown-PQI units."""
     by_group: dict[str, list[tuple[UnifiedUnit, float | None]]] = defaultdict(list)
+    definition = cfg.get("assessment")
+    metre_digits = 3 if definition else 2
     for u, pqi in zip(units, pqi_values, strict=True):
+        if definition and assessment_v1.category(u) != "evaluated":
+            by_group[assessment_v1.GROUP].append((u, None))
+            continue
         if u.quarantined:
             continue
         g = _target_group(u, cfg)
@@ -810,11 +835,16 @@ def evaluate_year_kpis(
         g_total = fsum(max(0.0, u.length_m) for u, _ in items)
         g_eval = fsum(max(0.0, u.length_m) for u, v in items if v is not None and isfinite(v))
         g_unknown = g_total - g_eval
-        g_pass = fsum(max(0.0, u.length_m) for u, v in items if v is not None and isfinite(v) and v >= cutoff)
+        g_pass = fsum(max(0.0, u.length_m) for u, v in items if v is not None and isfinite(v)
+                      and (definition.good(v) if definition else v >= cutoff))
         g_wsum = fsum(max(0.0, u.length_m) * float(v) for u, v in items if v is not None and isfinite(v))
         # Inversion constrains each grade group. Surplus passing metres in a different
         # group cannot offset its deficit. Defer rounding until after aggregation.
         gap_m = max(0., target_rate * g_eval / 100 - g_pass) if target_rate is not None else 0.
+        if definition and g_eval:
+            scale = cfg["length_scale"]
+            required = definition.minimum(g_eval, scale)
+            gap_m = max(0, round(required*scale)-round(g_pass*scale))/scale
         shortfall_m += gap_m
 
         rate_eval = (100.0 * g_pass / g_eval) if g_eval > 0 else None
@@ -824,7 +854,11 @@ def evaluate_year_kpis(
         mean_lo = (g_wsum / g_total) if g_total > 0 else None
         mean_hi = ((g_wsum + 100.0 * g_unknown) / g_total) if g_total > 0 else None
 
-        if target_rate is None or rate_lo is None:
+        if definition and g_total:
+            minimum = definition.minimum(g_total, cfg["length_scale"])
+            r_status = ("pass" if g_pass >= minimum else "fail"
+                        if g_pass + g_unknown < minimum else "undetermined")
+        elif target_rate is None or rate_lo is None:
             r_status = "undetermined"
         elif rate_lo + 1e-9 >= target_rate:
             r_status = "pass"
@@ -849,9 +883,9 @@ def evaluate_year_kpis(
             "cutoff": cutoff,
             "units": len(items),
             "evaluated_units": sum(1 for _, v in items if v is not None and isfinite(v)),
-            "total_m": round(g_total, 2),
-            "evaluated_m": round(g_eval, 2),
-            "unknown_m": round(g_unknown, 2),
+            "total_m": round(g_total, metre_digits),
+            "evaluated_m": round(g_eval, metre_digits),
+            "unknown_m": round(g_unknown, metre_digits),
             "coverage_pct": round(100.0 * g_eval / g_total, 2) if g_total > 0 else 0.0,
             "rate_pct": round(rate_eval, 2) if rate_eval is not None else None,
             "rate_lo_pct": round(rate_lo, 2) if rate_lo is not None else None,
@@ -917,9 +951,9 @@ def evaluate_year_kpis(
         "target_mean_mqi": None,
         "rate_label": rate_title,
         **rate_pair(item for values in by_group.values() for item in values),
-        "total_m": round(total_len, 2),
-        "evaluated_m": round(eval_len, 2),
-        "unknown_m": round(unknown_len, 2),
+        "total_m": round(total_len, metre_digits),
+        "evaluated_m": round(eval_len, metre_digits),
+        "unknown_m": round(unknown_len, metre_digits),
         "coverage_pct": round(100.0 * eval_len / total_len, 2) if total_len > 0 else 0.0,
         "rate_pct": round(net_rate_eval, 2) if net_rate_eval is not None else None,
         "rate_lo_pct": round(net_rate_lo, 2) if net_rate_lo is not None else None,
@@ -1243,8 +1277,9 @@ def run_unified_rolling_plan(
                                   or incumbent.original_gap < 0):
         raise ValueError("仅限按原多期优化方案核验可行解。")
     h = validate_horizon(req.horizon_years)
-    if locked and (type(locked.count) is not int or not 0 < locked.count < h or req.mode != "unified_milp"
-                   or incumbent is not None):
+    strict_inversion = req.mode == "target_inversion" and cfg.get("assessment")
+    if locked and (type(locked.count) is not int or not 0 < locked.count < h
+                   or (req.mode != "unified_milp" and not strict_inversion) or incumbent is not None):
         raise ValueError("锁定前期仅适用于仍有待编年份的多期预算优化。")
     for value, upper in ((req.safety_budget_cap_ratio, 1), (req.target_rate_pct, 100),
                          (req.target_mean_pqi, 100), (req.total_budget_yuan, np.inf),
@@ -1281,6 +1316,14 @@ def run_unified_rolling_plan(
     units = norm_units
     mark_overlapping_intervals(units)
 
+    if cfg.get("assessment"):
+        from .treatment_v1 import catalog
+        prices = catalog(cfg, req.cost_basis)
+        missing = {m for m, v in prices.items() if not v["priced"]}
+        used_missing = sorted({m for u in units if _is_eligible_asphalt(u)
+                               for m in _allowed_methods(u, cfg, req) if m in missing})
+        cfg = dict(cfg, length_scale=assessment_v1.length_scale(units), method_evidence=prices, _locked=locked,
+                   unpriced_methods=used_missing, treatments={m:v for m,v in cfg["treatments"].items() if m not in missing})
     path_metadata = {}
     natural_all = [
         build_natural_paths(u, h, req.decay_model, cfg, freeze_non_pci=req.freeze_non_pci, metadata=path_metadata)
@@ -1299,7 +1342,9 @@ def run_unified_rolling_plan(
     mip_gap: float | None = 0.0
     safety_remaining = None if total_cap is None else total_cap * req.safety_budget_cap_ratio
 
+    from .action_paths_v1 import actions, amount
     funding = {}
+    timeline = {}
     joint = req.mode == "target_inversion" and getattr(req, "funding_basis", None) in ("minimum", "capped")
     if req.mode == "unified_milp" or joint:
         if joint:
@@ -1308,20 +1353,21 @@ def run_unified_rolling_plan(
             if funding["funding_status"] == "minimum_verified":
                 solver_status = "certified"
             elif funding["funding_status"] == "feasible_bound":
-                mip_gap = funding["funding_gap_yuan"] / max(1., fsum(c for _, _, c in assignments.values()))
+                mip_gap = funding["funding_gap_yuan"] / max(1., amount(assignments))
         else:
             assignments, solver_status, mip_gap = _solve_unified_milp(
                 units, eligible_idx, natural_all, cfg, req, total_cap, annual_caps, incumbent=incumbent, locked=locked,
             )
-        for i, (t, m, _) in assignments.items():
+        for i,t,m,bill in actions(assignments):
+            timeline.setdefault(i,{})[t] = (t,m,bill)
             current_series[i] = treated_component_series(
-                natural_all[i], t, cfg["treatments"][m], h,
+                current_series[i], t, cfg["treatments"][m], h,
                 req.decay_model, req.post_decay_mode, cfg, req.life_case, req.freeze_non_pci,
             )
         for t in range(h):
-            chosen_t = [i for i, (yr, _, _) in assignments.items() if yr == t]
+            chosen_t = [i for i, calendar in timeline.items() if t in calendar]
             runs_t = _group_contiguous_runs(
-                units, chosen_t, {i: assignments[i][1] for i in chosen_t}, cfg,
+                units, chosen_t, {i: timeline[i][t][1] for i in chosen_t}, cfg,
                 enforce_min_length=False,
             )
             year_sections_count[t] = len(runs_t)
@@ -1440,7 +1486,8 @@ def run_unified_rolling_plan(
         for t, y in enumerate(years):
             # Initial PCI before year-t work is either natural (if never treated before t)
             # or decayed from prior intervention (< t).
-            if assigned is not None and assigned[0] < t:
+            action = timeline[i].get(t) if i in timeline else (assigned if assigned and assigned[0] == t else None)
+            if assigned is not None and assigned[0] < t and not action:
                 init_pci = current_series[i]["pci"][t]
                 init_rqi = current_series[i]["rqi"][t]
                 init_rdi = current_series[i]["rdi"][t]
@@ -1453,13 +1500,13 @@ def run_unified_rolling_plan(
             if (u.safety_recheck and demand_class == "无需养护"
                     and (assigned is None or assigned[0] >= t)):
                 demand_class = "安全专项复核"
-            if assigned is not None and assigned[0] == t:
-                m_id = assigned[1]
+            if action is not None:
+                m_id = action[1]
                 m_spec = cfg["treatments"][m_id]
                 action_name = m_spec["name"]
                 cat = m_spec["category"]
                 treated_m = float(u.length_m)
-                cost_yuan = float(assigned[2])
+                cost_yuan = float(action[2])
                 post_pci = current_series[i]["pci"][t]
                 tot_treated_m += treated_m
                 tot_spend += cost_yuan
@@ -1505,7 +1552,7 @@ def run_unified_rolling_plan(
                 "method_id": m_id,
                 "action_name": action_name,
                 "action_category": cat,
-                "treated_length_m": round(treated_m, 2),
+                "treated_length_m": round(treated_m, 3 if cfg.get("assessment") else 2),
                 "spend_yuan": round(cost_yuan, 2),
                 "post_pci": round(post_pci, 2) if post_pci is not None else None,
                 "post_pqi": round(post_pqi, 2) if post_pqi is not None else None,
@@ -1514,6 +1561,12 @@ def run_unified_rolling_plan(
                 # adding columns to the six-column annual template blocks.
                 "post_components": comp_post if post_pqi is not None else None,
             })
+            if cfg.get("assessment") and m_id:
+                year_records[-1].update(
+                    recovery_assumption=cfg["method_evidence"][m_id]["recovery_basis"],
+                    immediate_gain={k:round(comp_post[k]-v, 9) for k,v in natural.items()
+                                    if v is not None and comp_post.get(k) is not None},
+                    post_decay_source="observed_scenario" if m_spec.get("post_loss") else req.post_decay_mode)
 
         end_pqi = post_pqi_by_year[-1][-1]
         unfunded = any(r["action_name"] == "未获资金安排" for r in year_records)
@@ -1531,7 +1584,7 @@ def run_unified_rolling_plan(
             "end_m": round(u.end_m, 3),
             "start_stake": format_stake(u.start_m),
             "end_stake": format_stake(u.end_m),
-            "length_m": round(u.length_m, 2),
+            "length_m": round(u.length_m, 3 if cfg.get("assessment") else 2),
             # Preserve the pricing basis. Round only display values and monetary cash flows.
             "area_m2": area_val,
             "area_estimated": area_est,
@@ -1563,10 +1616,10 @@ def run_unified_rolling_plan(
             "scheduled_method_id": assigned[1] if assigned is not None else None,
             "scheduled_method_name": cfg["treatments"][assigned[1]]["name"] if assigned is not None
                                      else "未获资金安排" if unfunded else year_records[-1]["action_name"],
-            "total_treated_m": round(tot_treated_m, 2),
+            "total_treated_m": round(tot_treated_m, 3 if cfg.get("assessment") else 2),
             "total_spend_yuan": round(tot_spend, 2),
-            "preventive_treated_m": round(prev_m, 2),
-            "rehab_treated_m": round(rehab_m, 2),
+            "preventive_treated_m": round(prev_m, 3 if cfg.get("assessment") else 2),
+            "rehab_treated_m": round(rehab_m, 3 if cfg.get("assessment") else 2),
             "preventive_spend_yuan": round(prev_yuan, 2),
             "rehab_spend_yuan": round(rehab_yuan, 2),
             "end_pqi_grade": pqi_grade_label(end_pqi),
@@ -1583,12 +1636,12 @@ def run_unified_rolling_plan(
 
     runs_by_year = {}
     for t, year in enumerate(years):
-        methods = {i: m for i, (year_index, m, _) in assignments.items() if year_index == t}
+        methods = {i:m for i,k,m,_ in actions(assignments) if k == t}
         runs = _group_contiguous_runs(units, list(methods), methods, cfg, enforce_min_length=False)
         if len(runs) != year_sections_count[t]:
             raise ValueError("施工段计数与求解结果不一致。")
         runs_by_year[year] = runs
-    attach_evidence(unit_schedule, units, cfg, req, runs_by_year)
+    length_exceptions = attach_evidence(unit_schedule, units, cfg, req, runs_by_year)
 
     # Assemble yearly control panel and per-group assessments.
     yearly_panel: list[dict] = []
@@ -1627,6 +1680,9 @@ def run_unified_rolling_plan(
 
     if joint:
         inverse_funding.verify_annual_floors(funding, units, post_pqi_by_year, cfg, req, yearly_panel)
+    if cfg.get("assessment"):
+        assessment_v1.attach_receipt(units, unit_schedule, post_pqi_by_year, cfg, req, yearly_panel, funding,
+                                     length_exceptions=length_exceptions)
     admin_sum = build_admin_summary(unit_schedule, h)
     total_spend = round(sum(y["spend_yuan"] for y in yearly_panel), 2)
     total_km = round(fsum(r["total_treated_m"] for r in unit_schedule) / 1000, 3)

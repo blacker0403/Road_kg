@@ -172,6 +172,9 @@ class Libraries:
             with TemporaryDirectory(dir=base) as tmp:
                 path = Path(tmp)
                 rows.to_parquet(path / "units.parquet", index=False)
+                if summary.get("assessment_rule") and summary.get("decision_version") == "v4_1":
+                    from ..decision_v4_1.assessment_v1 import save_evidence
+                    save_evidence(path, summary)
                 (path / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, allow_nan=False))
                 path.rename(base/summary["id"])
             del self.previews[project, key]

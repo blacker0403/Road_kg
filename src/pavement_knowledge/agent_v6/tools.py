@@ -159,6 +159,7 @@ class PlanV41(Plan):
     annual_caps_yuan: SkipJsonSchema[list[Money | None] | None] = Field(None, min_length=1, max_length=30)
     include_ancillary_cost: SkipJsonSchema[bool] = False
     rate_cutoff: SkipJsonSchema[Literal[80, 90] | None] = None
+    assessment_rule: SkipJsonSchema[Literal["gt_gt", "gt_ge", "ge_gt", "ge_ge"] | None] = None
     funding_basis: SkipJsonSchema[Literal["minimum", "capped"] | None] = None
     gradient_pqi_cutoff: SkipJsonSchema[float | None] = Field(None, ge=0, le=100)
     target_good_rate: float | None = Field(None, ge=0, le=100)
@@ -396,7 +397,7 @@ class ToolRegistry:
     _workbench_location = None
     _prior_plan = None
 
-    def bind_plan_controls(self, controls, *, state=None):
+    def bind_plan_controls(self, controls, *, state=None, score_explicit=True):
         """Bind this workbench turn's explicit commission only. None ends the turn."""
         self._plan_controls = self._prior_plan = self._workbench_location = None
         self._trial_totals = None
@@ -408,7 +409,7 @@ class ToolRegistry:
                 self._workbench_location = selection_patch(selection)
             self._trial_totals = controls.get("trial_totals")
             fields = {"library_years", "budget_yuan", "total_budget_yuan", "annual_budget_yuan",
-                      "annual_caps_yuan", "include_ancillary_cost", "rate_cutoff", "funding_basis",
+                      "annual_caps_yuan", "include_ancillary_cost", "rate_cutoff", "funding_basis", "assessment_rule",
                       "target_good_rate", "target_pqi", "policy_mode", "gradient_pqi_cutoff"}
             explicit = {k: v for k, v in controls.items() if k in fields}
             self._plan_controls = PlanV41.model_validate(explicit).model_dump(exclude_unset=True)
@@ -423,15 +424,40 @@ class ToolRegistry:
                     if (meta.tool_name == "generate_maintenance_plan" and meta.scope_digest == current.digest
                             and meta.key_metrics.get("decision_version") == "v4_1"):
                         self._prior_plan = current, meta.key_metrics
+                        prior_rule = meta.key_metrics.get("assessment_rule")
+                        update = self._plan_controls
+                        if (not score_explicit and prior_rule and update.get("assessment_rule")
+                                and update.get("rate_cutoff") == meta.key_metrics.get("rate_cutoff")):
+                            score = prior_rule.split("_")[0]
+                            update["assessment_rule"] = score + "_" + update["assessment_rule"].split("_")[1]
                         break
 
     def _commission_args(self, args):
         controls = self._plan_controls
-        if not controls or not isinstance(args, dict):
+        if not isinstance(args, dict):
+            return args
+        # Only a bound human commission can switch the versioned comparison.
+        args = {k: v for k, v in args.items() if k != "assessment_rule"}
+        if not controls:
             return args
         # An inferred model argument cannot invent a second budget constraint,
         # exchange the total and annual ceilings, or override an explicit zero.
         money = {"budget_yuan", "total_budget_yuan", "annual_budget_yuan", "annual_caps_yuan"}
+        if self._prior_plan and not self._trial_totals:
+            _, prior = self._prior_plan
+            rule = prior.get("assessment_rule")
+            if (rule and controls.get("assessment_rule") is None
+                    and controls.get("policy_mode") in (None, "target_inversion")
+                    and not money.intersection(controls) and controls.get("target_pqi") is None
+                    and controls.get("rate_cutoff", prior.get("rate_cutoff")) == prior.get("rate_cutoff")):
+                # A new explicit inclusive rate replaces only the rate operator.
+                if controls.get("target_good_rate") is not None:
+                    rule = rule.split("_")[0] + "_ge"
+                controls = dict(policy_mode="target_inversion", funding_basis="minimum",
+                                target_good_rate=prior["target_good_rate"], rate_cutoff=prior["rate_cutoff"],
+                                assessment_rule=rule) | controls
+                if prior.get("target_pqi") is not None:
+                    controls.setdefault("target_pqi", prior["target_pqi"])
         if self._trial_totals:
             total = args.get("budget_yuan", args.get("total_budget_yuan"))
             if type(total) not in (int, float) or total not in self._trial_totals:
@@ -843,7 +869,7 @@ class ToolRegistry:
                     "budget_yuan", "voi_budget_yuan", "weight_regime", "cost_basis", "treatment_id"}
         if any(m.key_metrics.get("decision_version") == "v4_1" for m in metas):
             controls.update(TEMPLATE_CONSTRAINTS)
-            controls.update(("include_ancillary_cost", "rate_cutoff", "gradient_pqi_cutoff", "funding_basis"))
+            controls.update(("include_ancillary_cost", "rate_cutoff", "gradient_pqi_cutoff", "funding_basis", "assessment_rule"))
             if any(len(set(m.key_metrics.get("annual_caps_yuan") or ())) > 1 for m in metas):
                 controls.add("annual_caps_yuan")
 

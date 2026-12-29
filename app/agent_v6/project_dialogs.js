@@ -633,6 +633,13 @@ export async function openParametersDialog(dialog, projectId, onDone, proposal =
   choice("strategy", "规划策略", strategies);
   choice("metric", "考核指标", [["PQI", "路面技术状况 PQI"], ["MQI", "公路技术状况 MQI"]]);
   choice("decay_model", "衰减模型", decayModels);
+  const profile = selectInput([["", "按委托或原项目口径"], ["gd_strict_v1", "广东严格路率 v1 · PQI > 90，路率 > 88%"]], planning.inversion_profile || "");
+  profile.addEventListener("change", () => {
+    if (profile.value) planning.inversion_profile = profile.value;
+    else delete planning.inversion_profile;
+    update();
+  });
+  grid.append(field("未另给目标时的资金反求口径", profile));
   choice("cost_basis", "计价口径", [["lo", "下限价"], ["mid", "中位价"], ["hi", "上限价"]]);
   form.append(grades.element, grid, node("h3", "分年预算上限（元）"));
   const annual = node("div", null, "param-grid annual-grid");

@@ -386,6 +386,7 @@ class AnnualProjectionV33(Strict):
     pqi_q50: _Score | None = None
     prob_lt_threshold: _Probability | None = None
     joint_any_exceed_prob: _Probability | None = None
+    pqi_prob_le90_raw: _Probability | None = None
     selected_model: Literal["annual_v3_3", "appendix_c_modified_s_age", "mechanistic_multi_index_v3_3",
                             "regional_markov", "appendix_c_exponential"] | None = None
 

@@ -653,6 +653,51 @@ def _annual_columns(panel, last, pqi_col, live, index):
                    panel.get("poor_remaining_m")]
 
 
+_REVIEW_HEADERS = ("首年规划自然PQI", "首年短期PQI", "P(PQI≤90)未校准", "首年过线分歧")
+
+
+def _review_values(item):
+    review = item.get("first_year_review") or {}
+    verdict = ("复核" if review["crossing_disagreement"] else "一致") if review else None
+    return (item["yearly"][0].get("natural_pqi"), review.get("short_pqi"),
+            review.get("pqi_prob_le90_raw"), verdict)
+
+
+_EFFECT_FIELDS = ("无新增养护PQI", "养护情景PQI差值", "分项回升与后续衰减", "计价依据", "缺项PQI界（无新增→试排后）", "计划处治类别")
+_PRICE_BASIS = {"proxy":"代理参考价", "reference":"参考价", "project":"项目录入价", "project_scenario":"项目试算价"}
+_EFFECT_BASIS = {"project":"项目参数", "reference":"参考情景", "observational":"观测情景", "retrospective":"回顾情景"}
+_DECAY = {"observed_scenario":"观测损耗情景", "nonlinear_retention":"非线性保留", "reset_redecay":"回升后重算"}
+
+
+def _price_note(spec):
+    if not spec.get("priced"):
+        return "待核价"
+    label = _PRICE_BASIS.get(spec.get("price_basis"), "待核参考价")
+    source = spec.get("source_ref") if spec.get("price_basis") in {"reference", "proxy"} else None
+    return f"{label} {spec['price_yuan_m2']:g} 元/㎡" + (f" · {source}" if source else "")
+
+
+def _effect_values(item, point, assessment):
+    """Use committed, unrounded state differences. Do not impute an unknown or historical score."""
+    condition = price = bounds = None
+    method = point.get("method_id")
+    if method:
+        spec = assessment.get("methods",{}).get(method,{})
+        price = _price_note(spec)
+        movement = point.get("immediate_gain") or {}
+        gains = [f"{k.upper()} {v:+.4g}" for k,v in movement.items() if _safe_num(v) is not None and v]
+        basis = _EFFECT_BASIS.get(point.get("recovery_assumption"), "依据待核")
+        decay = _DECAY.get(point.get("post_decay_source"), "衰减待核")
+        condition = f"{basis} · {decay} · " + ("，".join(gains) if gains else "无可列分项增量")
+    if item.get("pavement_type") == "asphalt" and not item.get("quarantined"):
+        before, after = point.get("natural_pqi_bounds"),point.get("post_pqi_bounds")
+        if (before is not None and after is not None and
+                all(_safe_num(v) is not None for v in (*before,*after))):
+            bounds = f"[{before[0]:.4f}, {before[1]:.4f}] → [{after[0]:.4f}, {after[1]:.4f}]"
+    label = {"preventive":"预防性养护", "rehabilitation":"结构性修复"}.get(point.get("action_category"))
+    return point.get("natural_pqi"),point.get("pqi_scenario_gain"),condition,price,bounds,label
+
+
 def export_template_xlsx(template_library: dict) -> bytes:
     """Export a clean, 4-sheet live-formula Excel workbook matching the engineering template."""
     wb = openpyxl.Workbook()
@@ -720,6 +765,14 @@ def export_template_xlsx(template_library: dict) -> bytes:
         "主要措施大类", *(title for _, title in ENGINEERING_COLUMNS), "期末PQI等级", "L2核验与待补项",
     ])
 
+    assessment = meta.get("assessment")
+    if assessment:
+        headers.extend(f"{y}年研究口径优等车道米" if assessment["cutoff"] == 90
+                       else f"{y}年研究口径优良车道米" for y in years)
+        if assessment.get("forecast"):
+            headers.extend(_REVIEW_HEADERS)
+        headers.extend(f"{y}年{field}" for y in years for field in _EFFECT_FIELDS)
+    first_effect = len(headers) - h*len(_EFFECT_FIELDS) + 1 if assessment else None
     for c_idx, title in enumerate(headers, 1):
         cell = ws1.cell(1, c_idx, title)
         fill = _FILL_BASE
@@ -790,6 +843,12 @@ def export_template_xlsx(template_library: dict) -> bytes:
         for t, y in enumerate(years):
             yrec = item["yearly"][t]
             pqi_col, mqi_col = post_pqi_cols[y], post_mqi_cols[y]
+            if assessment:
+                _style_cell(ws1.cell(r_offset, col_l2_gap+1+t, yrec.get("assessment_good_m")), num_fmt="#,##0.###")
+                start = first_effect + t*len(_EFFECT_FIELDS)
+                for col, value in enumerate(_effect_values(item, yrec, assessment), start):
+                    if value is not None:
+                        _style_cell(ws1.cell(r_offset,col,_safe_text(value)), num_fmt="0.0000" if col < start+2 else None)
             pci_ref = f"{get_column_letter(year_col_map[y]['post_pci'])}{r_offset}"
             pqi_ref = f"{get_column_letter(pqi_col)}{r_offset}"
             pqi = _pqi_formula(item, yrec, r_offset, pci_ref, profiles)
@@ -797,6 +856,9 @@ def export_template_xlsx(template_library: dict) -> bytes:
             _style_cell(ws1.cell(r_offset, pqi_col, pqi), num_fmt="0.00")
             _style_cell(ws1.cell(r_offset, mqi_col, mqi), num_fmt="0.00")
 
+        if assessment and assessment.get("forecast"):
+            for col, value in enumerate(_review_values(item), col_l2_gap + h + 1):
+                _style_cell(ws1.cell(r_offset, col, value), num_fmt="0.0000" if isinstance(value, float) else None)
         # Live row totals across the H planning years.
         ws1.cell(r_offset, col_tot_m, f"=SUM({','.join(m_sum_refs)})")
         _style_cell(ws1.cell(r_offset, col_tot_m), num_fmt="#,##0")
@@ -844,14 +906,23 @@ def export_template_xlsx(template_library: dict) -> bytes:
     for c_idx, title in enumerate(panel_headers, 1):
         _style_cell(ws2.cell(1, c_idx, title), font=_HEADER_FONT, fill=_FILL_BASE)
 
-    cat_col = get_column_letter(col_cat_flag)
-    cat_rng = f"'养护项目库明细'!${cat_col}$2:${cat_col}${last_row}"
     for idx_y, yp in enumerate(template_library["yearly_panel"], start=2):
         y = yp["year"]
         ym = year_col_map[y]
+        # A renewed unit may switch treatment class. Legacy single-action ledgers
+        # retain their original category column and their original formulas.
+        class_index = col_cat_flag
+        if assessment:
+            class_index = first_effect + (idx_y-2)*len(_EFFECT_FIELDS) + _EFFECT_FIELDS.index("计划处治类别")
+        cat_col = get_column_letter(class_index)
+        cat_rng = f"'养护项目库明细'!${cat_col}$2:${cat_col}${last_row}"
         # Older ledgers contain selected work only. Their reported network KPIs
         # cannot be reconstructed from that subset.
-        if n_rows and meta.get("grade_cutoffs"):
+        if assessment:
+            verified = assessment["years"][idx_y-2]
+            rate, lower, upper = (verified[k] for k in ("rate_pct", "gross_lo_pct", "gross_hi_pct"))
+            mean = yp.get("mean_pqi_exact")
+        elif n_rows and meta.get("grade_cutoffs"):
             rate, lower, upper, mean = _dashboard_scores(
                 last_row, post_pqi_cols[y], ym["demand"], template_library["admin_summary"]["grade_columns"],
                 meta["grade_cutoffs"], idx_y,
@@ -875,7 +946,7 @@ def export_template_xlsx(template_library: dict) -> bytes:
             f"=SUM({cost_rng})/10000" if n_rows else 0.0,
             f'=SUMIF({cat_rng},"预防性养护",{cost_rng})/10000' if n_rows else 0,
             f'=SUMIF({cat_rng},"结构性修复",{cost_rng})/10000' if n_rows else 0,
-            _safe_text(yp.get("rate_label") or "考核口径待核"),
+            _safe_text(assessment["label"] if assessment else yp.get("rate_label") or "考核口径待核"),
             rate, lower, upper,
             yp.get("target_rate_pct"),
             mean,
@@ -885,7 +956,7 @@ def export_template_xlsx(template_library: dict) -> bytes:
             annual_limit,
         ]
         vals.extend(_annual_columns(yp, last_row, get_column_letter(post_pqi_cols[y]),
-                                    n_rows and meta.get("grade_cutoffs"), idx_y))
+                                    not assessment and n_rows and meta.get("grade_cutoffs"), idx_y))
         for c_idx, v in enumerate(vals, 1):
             fmt = "0.000" if c_idx in (5, 6, 7) else ("0.00" if c_idx in (8, 9, 10, 12, 13, 14, 15, 16, 18, 19) else None)
             if c_idx in (12, 15, 16, 21, 22, 23, 24, 25):
@@ -1031,7 +1102,9 @@ def export_template_xlsx(template_library: dict) -> bytes:
         ("安全复核单元数（含规划期抗滑待核）", count("safety_review_units")),
         ("自然路径外推", f"最早从第 {boundary+1} 年起按基期至末个预测点的平均年变化外推。"
          if boundary is not None else "未使用路径外推"),
-        ("计算说明", "单元在规划期内最多安排一次。年度判定、目标缺口与追加预算按原方案求解，调整排程后需重新求解。"),
+        ("计算说明", "按工法寿命到期后可再次处治的情景试排，同一单元有效期不重叠。各年措施及费用分别列示。"
+         if assessment and meta.get("post_decay_mode")=="nonlinear_retention" else
+         "单元在规划期内最多安排一次。年度判定、目标缺口与追加预算按原方案求解，调整排程后需重新求解。"),
         ("基年核查范围单元数", count("scope_inventory_units")),
         ("统计口径", "各类按单元编号去重，可交叉，不可相加。已隔离的单元可能不在排程明细内。"
          "历史方案缺完整范围时仅列可核实的数量，其余标为未提供。拟安排不等于已销号。"),
@@ -1049,7 +1122,8 @@ def export_template_xlsx(template_library: dict) -> bytes:
         ("最优性差距", template_library.get("mip_gap") if template_library.get("solver_status") == "time_limit_incumbent" else None),
         ("项目级待核单元数", meta.get("verification_required_units")),
         ("反求结论", {"minimum_verified": "已证最低", "feasible_bound": "可行，最低未证", "infeasible": "目标不可达",
-                  "cap_infeasible": "当前预算不足", "not_evaluable": "可评里程不足"}.get(meta.get("funding_status"), "未作联合反求")),
+                  "cap_infeasible": "当前预算不足", "not_evaluable": "可评里程不足",
+                  "unresolved": "求解或计价待核"}.get(meta.get("funding_status"), "未作联合反求")),
         ("最低名义资金（元）", meta.get("minimum_required_yuan")),
         ("反求下界（元）", meta.get("funding_lower_bound_yuan")),
         ("反求边界", "按各年可评里程和安全优先约束计算。全网覆盖区间另列，单项上限不代表可同时达到。"),
@@ -1059,6 +1133,43 @@ def export_template_xlsx(template_library: dict) -> bytes:
             name = "平均分" if constraint["measure"] == "mean" else "路率"
             notes.append((f"{constraint['year']} 年 {constraint['group']} {name}",
                           f"目标 {constraint['target']:g}，单项上界 {constraint['attainable']:.6f}，缺口 {constraint['gap']:.6f}"))
+    if assessment:
+        fees = assessment["funding"]
+        notes.extend([
+            ("研究考核口径", assessment["label"] + "。按可评车道公里逐年核验，标准等级另列。"),
+            ("核验依据", "采用原精度计算的逐单元优等或优良车道米。看板为试算快照，手工改数后须重新试算。"),
+            ("研究考核摘要", assessment["digest"]),
+            ("仅为路率新增（元）", fees["indicator_only_yuan"]),
+            ("放宽路率后工程基准（元）", fees["base_yuan"]),
+            ("同条件路率增量（元）", fees["increment_yuan"]),
+            ("待核预处理单元", assessment["pending_pretreatment"]),
+        ])
+        from .assessment_v1 import route_watch
+        for route in route_watch(assessment):
+            value = f"{route['rate_pct']:.3f}%" if route["rate_pct"] is not None else "暂无可评里程"
+            notes.append((f"{route['year']} 年分路线提示 · {route['route_id']}",
+                          f"{route['management_unit']}。可评路率 {value}，未评 {route['unknown_m']/1000:.3f} 车道公里，"
+                          f"全清册上界 {route['gross_hi_pct']:.3f}%。仅供复核，未设置分路线保底。"))
+        notes.append(("计划处治类别", "年度预防与修复里程、费用按当年工法分别汇总。同一单元复养时类别可改变。"))
+        notes.append(("养护情景PQI差值", "同年试排后 PQI 减去无新增养护 PQI，含前期措施的剩余作用。缺测留空，分项回升只在实施年列出。"))
+        selected = {point["method_id"] for row in rows for point in row["yearly"] if point.get("method_id")}
+        for method in sorted(selected | set(assessment.get("unpriced_methods",()))):
+            spec = assessment.get("methods",{}).get(method)
+            if spec:
+                notes.append((spec["name"] + " · 试算依据", _price_note(spec) +
+                              f"。寿命情景 {spec['life_years'][0]} 至 {spec['life_years'][1]} 年，"
+                              + _EFFECT_BASIS.get(spec.get("recovery_basis"), "回升待核") + "。"))
+        if (forecast := assessment.get("forecast")):
+            notes.extend([("规划自然模型", forecast["long_model"]), ("首年短期复核模型", forecast["short_model"]),
+                          ("首年同口径比较车道米", forecast["matched_m"]),
+                          ("首年过线分歧车道米", forecast["disagreement_m"]),
+                          ("预测输入摘要", forecast["input_digest"]),
+                          ("复核用途", "短期过线概率取自分项联合抽样，未作本项目独立校准。缺项范围不进入达标分母。")])
+        for item in assessment["years"]:
+            notes.append((f"{item['year']} 年研究口径车道米",
+                          f"优等或优良 {item['good_m']:,.3f}，可评 {item['evaluated_m']:,.3f}，"
+                          f"最低要求 {item['required_m'] if item['required_m'] is not None else '待核'}，"
+                          f"未评 {item['unknown_m']:,.3f}。"))
     _style_cell(ws4.cell(1, 1, "项目"), font=_HEADER_FONT, fill=_FILL_BASE)
     _style_cell(ws4.cell(1, 2, "取值 / 说明"), font=_HEADER_FONT, fill=_FILL_BASE)
     for r_i, (k, v) in enumerate(notes, start=2):
@@ -1094,7 +1205,12 @@ def export_template_xlsx(template_library: dict) -> bytes:
         for col in range(1, ws.max_column+1):
             letter = get_column_letter(col)
             ws.column_dimensions[letter].width = 16 if ws is not ws4 else (36 if letter == "A" else 88 if letter == "B" else 20)
-    ws1.auto_filter.ref = f"A1:{get_column_letter(col_l2_gap)}{last_row}"
+    ws1.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{last_row}"
+    if assessment:
+        ws2.column_dimensions["K"].width = 36
+        for col in range(col_l2_gap+1, len(headers)+1):
+            ws1.column_dimensions[get_column_letter(col)].width = (
+                48 if col >= first_effect and (col-first_effect)%len(_EFFECT_FIELDS)>=2 else 27)
     for i, (key, _) in enumerate(ENGINEERING_COLUMNS, col_extra):
         if key.endswith("_locator") or key in ("change_note", "verification_note", "distress_summary"):
             ws1.column_dimensions[get_column_letter(i)].width = 48
@@ -1134,6 +1250,13 @@ def export_template_csv(template_library: dict) -> bytes:
         headers.append(f"{y}年设计后MQI")
     headers.extend(title for _, title in (*CSV_COMPONENTS, *ENGINEERING_COLUMNS))
     headers.extend([f"{h}年累计养护里程（m）", f"{h}年累计投入资金（元）", "期末PQI等级", "L2核验与待补项"])
+    assessment = template_library.get("metadata", {}).get("assessment")
+    if assessment:
+        headers.append("研究考核口径")
+        headers.extend(f"{y}年研究口径达标车道米" for y in years)
+        if assessment.get("forecast"):
+            headers.extend(_REVIEW_HEADERS)
+        headers.extend(f"{y}年{field}" for y in years for field in _EFFECT_FIELDS)
     writer.writerow(headers)
 
     for item in template_library["unit_schedule"]:
@@ -1165,5 +1288,12 @@ def export_template_csv(template_library: dict) -> bytes:
             _safe_text(item.get("end_pqi_grade")),
             _safe_text(_verification_text(item)),
         ])
+        if assessment:
+            row.append(assessment["label"])
+            row.extend(yr.get("assessment_good_m") for yr in item["yearly"])
+            if assessment.get("forecast"):
+                row.extend(_review_values(item))
+            for point in item["yearly"]:
+                row.extend(_safe_text(v) for v in _effect_values(item,point,assessment))
         writer.writerow(row)
     return stream.getvalue().encode("utf-8-sig")

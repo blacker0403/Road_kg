@@ -15,10 +15,23 @@ def _fen(row):
     return int((Decimal(str(row["total_spend_yuan"])) * 100).to_integral_value(rounding=ROUND_HALF_UP))
 
 
+def event_rows(rows):
+    """Give each renewal a separate audit row, keeping the physical unit identity."""
+    for row in rows:
+        if not row.get("interventions"):
+            yield row
+            continue
+        for n, action in enumerate(row["interventions"]):
+            name = action.get("scheduled_method_name") or next((
+                r["action_name"] for r in row.get("yearly",()) if r["year"] == action["year"]), None)
+            yield dict(row | action, total_spend_yuan=action["nominal_yuan"],
+                       scheduled_method_name=name or action.get("scheduled_method_id"), event_ordinal=n)
+
+
 def _by_lane(rows):
     lanes = defaultdict(list)
     years = Counter()
-    for r in rows:
+    for r in event_rows(rows):
         if r.get("scheduled_year") is None:
             continue
         if not r["start_m"] < r["end_m"]:
@@ -26,7 +39,7 @@ def _by_lane(rows):
         key = tuple(str(r.get(k) or "") for k in ("route_id", "route_name", "management_unit", "direction", "lane"))
         # Known duplicate stationing must never merge two physically ambiguous units.
         identity = str(r["segment_id"]) if r.get("interval_conflict") else ""
-        lanes[key + (identity,)].append(r)
+        lanes[key + (identity,r.get("event_ordinal",0))].append(r)
         years[int(r["scheduled_year"])] += _fen(r)
     for group in lanes.values():
         group.sort(key=lambda r: r["start_m"])
@@ -120,48 +133,82 @@ def _signature(rows, through):
     """Do not silently accept a changed unit geometry, cost or intervention in locked years."""
     keys = ("segment_id", "route_id", "direction", "lane", "start_m", "end_m", "scheduled_year",
             "scheduled_method_id", "total_spend_yuan", "area_m2")
-    return Counter(tuple(r.get(k) for k in keys) for r in rows
+    return Counter(tuple(r.get(k) for k in keys) for r in event_rows(rows)
                    if r.get("scheduled_year") is not None and r["scheduled_year"] <= through)
 
 
-def revise(adapter, parent, rows, controls, now):
-    h, origin = parent["horizon_years"], parent["origin"]
+def remaining(rows, through):
+    """Discard elapsed plans, without treating them as either completed or unpaid work."""
+    out = []
+    for row in rows:
+        if row.get("interventions"):
+            future = [a for a in row["interventions"] if a["year"] > through]
+            if future:
+                out.append(row | {"interventions":future})
+        elif row.get("scheduled_year") and row["scheduled_year"]>through:
+            out.append(row)
+    return out
+
+
+def revise(adapter, parent, rows, controls, now, *, latest_origin=None):
+    h, previous = parent["horizon_years"], parent["origin"]
+    refresh = latest_origin is not None
+    origin = latest_origin if refresh else previous
     count, caps = controls.lock_years, controls.annual_caps_yuan
     total = controls.total_budget_yuan
+    strict = bool(parent.get("assessment_rule") and parent.get("policy_mode") == "target_inversion")
     if (parent.get("decision_version") != "v4_1" or parent.get("model") != "rolling_unified_v4_1"
-            or parent.get("policy_mode") != "unified_milp" or not parent.get("advisory_only")
+            or (not strict and parent.get("policy_mode") != "unified_milp") or not parent.get("advisory_only")
             or not parent.get("not_administrative_approval") or parent.get("is_counterfactual")
             or parent.get("execution_mode") == "counterfactual" or not parent.get("scheduled_sections")):
         raise ValueError("请从已保存的多期预算优化方案开始调整。")
-    if count >= h or len(caps) != h or h < 2:
+    if refresh and (not strict or origin <= previous or count > max(0,previous+h-origin)):
+        raise ValueError("更新基年时只可锁定原方案仍在未来的重叠年度。")
+    if count >= h or len(caps) != h or (h < 2 and not refresh):
         raise ValueError("请逐年填写上限并至少保留一个可调整年份。")
     if any(v is not None and v < 0 for v in [total, *caps]):
         raise ValueError("预算和年度上限不能为负数。")
     through = origin + count
+    elapsed = 0.
+    if refresh:
+        elapsed = round(sum(p["spend_yuan"] for p in parent["yearly_panel"] if p["year"]<=origin),2)
+        rows = remaining(rows,origin)
     frozen = None
     if count:
-        prefix = parent["yearly_panel"][:count]
+        prefix = [p for p in parent["yearly_panel"] if origin < p["year"] <= through]
         if (any(cap is not None and p["spend_yuan"] > cap for p, cap in zip(prefix, caps[:count], strict=True))
                 or total is not None and round(sum(p["spend_yuan"] for p in prefix), 2) > total):
             raise ValueError("新预算低于锁定年度的原定支出，请核对总额和分年上限。")
         choices = frozenset((r["segment_id"], r["scheduled_year"]-origin-1, r["scheduled_method_id"])
-                            for r in rows if r.get("scheduled_year") is not None and r["scheduled_year"] <= through)
+                            for r in event_rows(rows) if r.get("scheduled_year") is not None and r["scheduled_year"] <= through)
         frozen = LockedYears(count, choices)
 
     args = dict(library_years=h, total_budget_yuan=total, annual_caps_yuan=caps, policy_mode="unified_milp",
                 include_ancillary_cost=parent["include_ancillary_cost"], decay_model=parent["decay_model"],
                 metric="PQI", strategy=parent["strategy"])
+    if strict:
+        limited = total is not None or any(c is not None for c in caps)
+        args.update(policy_mode="target_inversion", assessment_rule=parent["assessment_rule"],
+                    funding_basis="capped" if limited else "minimum")
+        if not limited:
+            args.pop("annual_caps_yuan")
+            args.pop("total_budget_yuan")
     for key in ("target_good_rate", "target_pqi", "rate_cutoff"):
         if parent.get(key) is not None:
             args[key] = parent[key]
     scope = ScopeBinding.model_validate(parent["preview_scope"])
     commission = scope.commission()
-    if commission.pop("origin") != origin or h != scope.horizon_years:
+    if commission.pop("origin") != previous or h != scope.horizon_years:
         raise ValueError("保存的规划范围与基年不一致。")
     prior = dict(commission, as_of_year=origin, horizon_years=h, metric="PQI")
     rerun = adapter.execute("generate_maintenance_plan", args, prior, locked=frozen)
     m = rerun.metrics
-    if (m["data_version"] != parent["data_version"] or m["parameter_version"] != parent["parameter_version"]
+    if refresh:
+        if (m["origin"] != origin or m["data_version"] != controls.expected_data_version
+                or m["parameter_version"] != controls.expected_parameter_version
+                or m.get("assessment_rule") != parent.get("assessment_rule")):
+            raise ValueError("更新基年后数据版本或考核口径不一致。")
+    elif (m["data_version"] != parent["data_version"] or m["parameter_version"] != parent["parameter_version"]
             or m.get("forecast_model") != parent.get("forecast_model")
             or Counter(r["segment_id"] for r in rerun.rows) != Counter(r["segment_id"] for r in rows)):
         raise ValueError("数据、参数、预测模型或评定范围已变化，请按最新版本重新试排。")
@@ -180,7 +227,10 @@ def revise(adapter, parent, rows, controls, now):
                    locked_through_year=through if count else None, revision_mode="carry" if count else "rebuild",
                    preview_scope=ScopeBinding.model_validate(scope_data).summary())
     diff = compare(rows, rerun.rows, m["years"])
-    if round(m["spend_yuan"] - parent["spend_yuan"], 2) != diff["spend_change_yuan"]:
+    if refresh:
+        summary.update(previous_origin=previous, revision_mode="new_inspection", elapsed_planned_yuan=elapsed,
+                       previous_data_version=parent["data_version"], actual_execution_known=False)
+    if round(m["spend_yuan"] - parent["spend_yuan"] + elapsed, 2) != diff["spend_change_yuan"]:
         raise ValueError("项目库金额和逐段变更金额不一致。")
     summary["change_counts"] = diff["counts"]
     summary["spend_change_yuan"] = diff["spend_change_yuan"]

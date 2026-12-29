@@ -1701,11 +1701,47 @@ export function artifactTitle(receipt) {
 function fundingReview(m) {
   const outcomes = {
     minimum_verified: "已验证最低名义资金", feasible_bound: "已找到达标方案，最低金额尚未证实",
+    unresolved: "求解或价格待复核，最低金额未证",
     not_evaluable: "部分分组缺少可评里程，最低金额待核", cap_infeasible: "现有资金上限内无法达标",
-    infeasible: "各年目标无法同时满足", unresolved: "求解未完成，尚不能判定是否可达",
+    infeasible: "各年目标无法同时满足",
   };
   const box = el("section", null, "funding-review");
   const verified = m.funding_status === "minimum_verified";
+  const review = m.template_metadata?.assessment;
+  if (review) {
+    const fees = review.funding, parts = review.coverage;
+    box.append(el("h3", review.label + " · 按可评车道公里逐年核查"));
+    if (numeric(fees.indicator_only_yuan)) {
+      box.append(el("strong", "仅为路率所需新增工程费 " + money(fees.indicator_only_yuan)));
+      if (!m.scheduled_sections) box.append(el("p", "零新增核查单已生成。保留专项复核，不生成空施工项目。"));
+    }
+    if (numeric(fees.base_yuan)) box.append(el("p", "放宽路率后保留原工程条件 " + money(fees.base_yuan)));
+    if (numeric(fees.increment_yuan)) box.append(el("p", "同条件路率增量 " + money(fees.increment_yuan)));
+    else if (fees.increment_bounds_yuan) box.append(el("p", "同条件路率增量范围 " + fees.increment_bounds_yuan.map(v=>money(v)).join(" 至 ")));
+    box.append(el("p", `未评车道公里中，沥青缺项 ${fmt(parts.partial_m/1000,3)}，质量隔离 ${fmt(parts.quality_m/1000,3)}，水泥 ${fmt(parts.cement_m/1000,3)}，其他 ${fmt((parts.unclassified_m||0)/1000,3)}。`, "muted"));
+    if (review.length_exceptions?.length) {
+      box.append(el("p", `有 ${review.length_exceptions.length} 段因两端实体障碍物间距不足，按短段试排。请在导出明细的“施工前复核”列核对。`));
+    }
+    if (review.forecast?.matched_m) {
+      const f=review.forecast;
+      box.append(el("p", `首年双模型共同覆盖 ${fmt(f.matched_m/1000,3)} 车道公里，过线判定分歧 ${fmt(f.disagreement_m/1000,3)} 车道公里。短期模型只用于复核，详见导出明细。`));
+    }
+    box.append(table(review.years, [["year","年份"],[r=>fmt(r.natural_rate_pct,4),"无新增路率 (%)"],
+      [r=>fmt(r.rate_pct,4),"试排后路率 (%)"],[r=>fmt(r.good_m,3),"计优车道米"],
+      [r=>fmt(r.required_m,3),"最低要求车道米"],[r=>fmt(r.unknown_m/1000,3),"不可评车道公里"],
+      [r=>numeric(r.natural_gross_lo_pct)?fmt(r.natural_gross_lo_pct,3)+" – "+fmt(r.natural_gross_hi_pct,3):"—","自然全清册界 (%)"],
+      [r=>fmt(r.gross_lo_pct,3)+" – "+fmt(r.gross_hi_pct,3),"试排全清册界 (%)"]]));
+    if (m.route_watch?.length) {
+      const severe=m.route_watch.filter(x=>!x.upper_can_reach);
+      box.append(el("h4","分路线复核 · 未设置分路线保底"));
+      if (severe.length) box.append(el("p", "按本方案，以下部分管养段即使把未评里程全部计优，也不能达到同一路率要求。"));
+      box.append(table(m.route_watch,[["year","年份"],["route_id","路线"],["management_unit","管养单位"],
+        [r=>fmt(r.evaluated_m/1000,3),"可评车道公里"],[r=>fmt(r.unknown_m/1000,3),"未评车道公里"],
+        [r=>numeric(r.rate_pct)?fmt(r.rate_pct,3):"待补测","可评路率 (%)"],
+        [r=>fmt(r.gross_hi_pct,3),"全清册上界 (%)"],[r=>r.upper_can_reach?"建议复核":"上界未达","提示"]]));
+    }
+    box.append(el("p","以下金额含原有工程优先顺序及连片条件。标准优等率仍含等号，研究考核以本表为准。","muted"));
+  }
   box.append(el("h3", outcomes[m.funding_status] || "逐年目标核查"));
   if (verified) box.append(el("strong", money(m.minimum_required_yuan)));
   if (m.funding_status === "feasible_bound") {
@@ -1716,8 +1752,8 @@ function fundingReview(m) {
   box.append(el("p", "逐年按各组可评里程和安全优先约束核验。未评里程另列全网区间。单项上限可能无法同时达到。", "muted"));
   if (m.funding_constraints?.length) box.append(table(m.funding_constraints, [
     ["year","年份"], ["group","考核组"], [r => r.measure === "mean" ? "平均 PQI" :
-      `≥${fmt(r.cutoff)} 分路率（%）`,"指标"], [r => fmt(r.evaluated_m / 1000, 4),"有效车道公里"],
-    [r => fmt(r.target, 6),"目标"], [r => fmt(r.baseline, 6),"无养护"],
+      `${r.score_operator || "≥"}${fmt(r.cutoff)} 分路率（%）`,"指标"], [r => fmt(r.evaluated_m / 1000, 4),"有效车道公里"],
+    [r => (r.rate_operator || "") + fmt(r.target, 6),"目标"], [r => fmt(r.baseline, 6),"无养护"],
     [r => fmt(r.achieved, 6),"实施后"], [r => fmt(r.shortfall, 6),"尚差分值或百分点"],
     [r => numeric(r.attainable) ? (r.ceiling_exact ? "可达上限 " : "理论上界 ") + fmt(r.attainable, 6) : "—","单项上限"],
     [r => fmt(r.gap, 6),"上限仍差"],
@@ -2215,16 +2251,19 @@ function changesView(host, diff, base) {
 }
 
 function revisionControls(item, base, api, refresh) {
+  const latest = item.roll_forward;
+  const origin = latest?.origin ?? item.origin;
+  const available = Math.min(item.horizon-1, item.origin+item.horizon-origin);
   const fields = el("div", null, "revision-fields");
   const issue = el("div");
   issue.setAttribute("role", "status");
   const mode = el("select");
   mode.setAttribute("aria-label", "续编方式");
   mode.append(new Option("全新重编 · 允许调整全部年份", "0"));
-  for (let i = 1; i < item.horizon; i++) {
-    mode.append(new Option(`锁定至 ${item.origin + i} 年 · 仅续编后续年份`, String(i)));
+  for (let i = 1; i <= available; i++) {
+    mode.append(new Option(`锁定至 ${origin + i} 年 · 仅续编后续年份`, String(i)));
   }
-  mode.value = "1";
+  mode.value = latest ? "0" : "1";
   const field = (label, value) => {
     const control = el("input");
     control.type = "number";
@@ -2238,9 +2277,10 @@ function revisionControls(item, base, api, refresh) {
     fields.append(box);
     return control;
   };
-  const total = field("总上限（万元）", item.total_budget_yuan);
-  const caps = item.yearly_panel.map((year, i) => field(`${year.year} 年上限（万元）`, item.annual_caps_yuan?.[i] ?? year.cap_yuan));
-  const expected = {expected_data_version: item.data_version, expected_parameter_version: item.parameter_version};
+  const total = field("总上限（万元）", latest ? null : item.total_budget_yuan);
+  const caps = item.yearly_panel.map((year, i) => field(`${origin+i+1} 年上限（万元）`, latest ? null : (item.annual_caps_yuan?.[i] ?? year.cap_yuan)));
+  const expected = {expected_data_version: latest?.expected_data_version ?? item.data_version,
+    expected_parameter_version: latest?.expected_parameter_version ?? item.parameter_version};
   const hint = el("p", null, "muted");
   const amount = (input) => {
     if (input.validity?.badInput || !input.checkValidity()) throw new Error("金额须为非负数，可留空。");
@@ -2254,7 +2294,8 @@ function revisionControls(item, base, api, refresh) {
     const sum = caps.every(c => c.value !== "") ? caps.reduce((v,c) => v + Number(c.value), 0) : null;
     hint.textContent = (count ? `保留前 ${count} 年的安排、工法与支出，空档也不补排。` : "所有年份重新优化，首年也可能变化。") +
       (numeric(sum) ? `分年上限合计 ${fmt(sum)} 万元。` : "年度空白表示受总包约束。") +
-      "原版保持不变，试排后可另存。锁定只用于情景测算。";
+      "原版保持不变，试排后可另存。锁定只用于情景测算。" +
+      (latest ? "以新检测为起点。已过年份不推定完工，预算须按新规划期核对。锁定仅限重叠的未来年份。" : "");
   }
   mode.addEventListener("change", changed);
   fields.addEventListener("input", changed);
@@ -2265,7 +2306,7 @@ function revisionControls(item, base, api, refresh) {
     run.disabled = true;
     issue.replaceChildren(el("p", "正在复核单元、优化余下年份并核对支出…"));
     try {
-      const result = await api.revision(`${base}/revise`, {...expected, lock_years: Number(mode.value),
+      const result = await api.revision(`${base}/revise`, {...expected, ...(latest ? {rebase_to_latest:true} : {}), lock_years: Number(mode.value),
         total_budget_yuan: amount(total), annual_caps_yuan: caps.map(amount)});
       if (rev !== revision) return;
       const {summary: s, draft_id: draft} = result;
@@ -2291,7 +2332,7 @@ function revisionControls(item, base, api, refresh) {
       run.disabled = false;
     }
   }, "action-button");
-  return details("锁定前期续编 / 全新重编", mode, fields, hint, run, issue);
+  return details(latest ? `按 ${origin} 年新检测续编` : "锁定前期续编 / 全新重编", mode, fields, hint, run, issue);
 }
 
 function solveLabel(m) {
@@ -2325,7 +2366,9 @@ function sectionCheck(base, api) {
       if (rev !== revision) return;
       const shortest = r.shortest;
       results.replaceChildren(
-        el("p", `本版共 ${fmt(r.rows)} 行，拟安排 ${fmt(r.scheduled)} 个单元、${fmt(r.sections)} 个施工段。已按路线、方向、车道和桩号核对 ${fmt(r.positioned)} 个单元，位置不全 ${fmt(r.scheduled-r.positioned)} 个，缺段号 ${fmt(r.unassigned_units)} 个。`),
+        el("p", r.renewal_actions ?
+          `本版共 ${fmt(r.rows)} 行，拟安排 ${fmt(r.physical_scheduled)} 个单元、${fmt(r.sections)} 个施工段。累计 ${fmt(r.scheduled)} 单元次，其中寿命到期后再次处治 ${fmt(r.renewal_actions)} 单元次。位置不全 ${fmt(r.scheduled-r.positioned)} 个，缺段号 ${fmt(r.unassigned_units)} 个。` :
+          `本版共 ${fmt(r.rows)} 行，拟安排 ${fmt(r.scheduled)} 个单元、${fmt(r.sections)} 个施工段。已按路线、方向、车道和桩号核对 ${fmt(r.positioned)} 个单元，位置不全 ${fmt(r.scheduled-r.positioned)} 个，缺段号 ${fmt(r.unassigned_units)} 个。`),
         el("p", `重叠涉及 ${fmt(r.overlap_units)} 个单元，其中跨年 ${fmt(r.cross_year_units)} 个。同桩重复 ${fmt(r.duplicate_units)} 个，非百米 ${fmt(r.nonstandard_units)} 个。段内断点 ${fmt(r.gap_sections)} 段，信息不一致 ${fmt(r.inconsistent_sections)} 段。`),
         el("p", shortest ? `可核连续长度 ${fmt(r.continuous_sections)} 段，最短 ${fmt(shortest.length_m,3)} 米，${shortest.section} · ${shortest.route} ${shortest.name || ""} ${shortest.direction} ${shortest.lane} 车道 ${shortest.start}–${shortest.end}。` : "暂无可核连续长度的施工段。"),
         el("p", `面积 ${area(r.area_m2)}，名义支出 ${money(r.cash)}，其中进场费 ${money(r.setup)}。特殊构造物 ${fmt(r.special_units)} 个，待项目级复核 ${fmt(r.pending_units)} 个。区间检查不代替现场核验或审批。`),
@@ -2363,11 +2406,13 @@ export function renderLibraryHistory(list, pid, api) {
     const rev = ++revision;
     list.replaceChildren(el("p", "正在读取项目库版本…"));
     try {
-      const {libraries, historical_libraries: historical = []} = await api.libraries(pid);
+      const {libraries, historical_libraries: historical = [], evidence_review: flagged = []} = await api.libraries(pid);
       if (rev !== revision) return;
       list.replaceChildren();
       if (message) list.append(el("p", message, "notice"));
-      if (!libraries.length) list.append(el("p", "当前数据版本暂无已存方案。可先试排，在结果底部确认保存。"));
+      if (flagged.length) list.append(notice("以下版本的规划证据缺失或不一致，暂不能续编或导出。请核对归档。"
+        + flagged.map(key=>key.slice(-8)).join("、")));
+      if (!libraries.length) list.append(el("p", "当前数据版本暂无可用的已存方案。可先试排，在结果底部确认保存。"));
       const items = [...libraries, ...historical];
       const label = item => `${item.origin + 1}${item.horizon > 1 ? "–" + (item.origin + item.horizon) : ""} 年 · ${fmt(item.scheduled_sections)} 段 · ${money(item.spend_yuan)} · ${item.id.slice(-8)}`;
       for (const item of items) {
@@ -2418,7 +2463,8 @@ export function renderLibraryHistory(list, pid, api) {
             });
             row.append(details("与其他版本逐段对照", el("p", "选择原版，查看本版相对它的变化。跨版本时请核对数据、范围和实施年份。", "muted"), choose, compare, diff));
           }
-          if (!historical.includes(item) && item.horizon > 1 && item.policy_mode === "unified_milp") {
+          if (item.roll_forward || (!historical.includes(item) && item.horizon > 1 && (item.policy_mode === "unified_milp" ||
+              (item.policy_mode === "target_inversion" && item.assessment_rule)))) {
             row.append(revisionControls(item, base, api, refresh));
           }
         }

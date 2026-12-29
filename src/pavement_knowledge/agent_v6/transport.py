@@ -539,7 +539,7 @@ def _decision_v4_1_fields(receipt):
     metrics.update(area_m2=amount, cost_breakdown=dict(primary_yuan=amount, marking_yuan=amount,
                    cleaning_yuan=amount, setup_yuan=amount, pretreatment_yuan=lambda v: v is None))
     metrics.update(funding_status=(None, "minimum_verified", "feasible_bound", "not_evaluable",
-                                   "cap_infeasible", "infeasible").__contains__, rate_cutoff=score)
+                                   "cap_infeasible", "infeasible", "unresolved").__contains__, rate_cutoff=score)
     metrics.update(decision_version=lambda v: v == "v4_1", policy_mode=_V41_MODES.__contains__,
                    plan_level=("L1", "L2").__contains__, metric=lambda v: v == "PQI",
                    strategy=(*_V41_MODES, "quality", "economy", "performance").__contains__,
@@ -772,6 +772,8 @@ def _v34_forecast_fields(receipt, preview):
         point["selected_model"] = (AGE, MARKOV).__contains__
     if metric == "PCI":
         point["prob_lt_threshold"] = probability
+    if metric == "PQI" and not frozen and selected in (FULL, LITE, TRANSFER):
+        point["pqi_prob_le90_raw"] = probability
     return metrics, preview | dict(
         yearly=(point,), advisory_only=lambda v: v is True, knowledge_kind=lambda v: v == "model_prediction",
         adjacent_pairs=_index, as_of_year=_index, reason=(None, "missing_baseline", "ambiguous_baseline",

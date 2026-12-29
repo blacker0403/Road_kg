@@ -102,7 +102,11 @@ class SectionModel:
                         self.by_year[year].append(first)
                     if zone != x:
                         self.by_year[year].append(zone)
-        self.rows.extend((terms, -np.inf, 1) for terms in by_unit.values() if len(terms) > 1)
+        if cfg.get("assessment"):
+            from .action_paths_v1 import register
+            register(self, by_unit, units, cfg, request)
+        else:
+            self.rows.extend((terms, -np.inf, 1) for terms in by_unit.values() if len(terms) > 1)
 
     def variable(self, *, binary=False, upper=1.0) -> int:
         self.upper.append(upper)
@@ -146,11 +150,19 @@ class SectionModel:
                 values.append(value)
         a = coo_matrix((values, (ii, jj)), shape=(len(rows), n)).tocsc()
         options = {"mip_rel_gap": 0.0}
+        if hasattr(self, "deadline"):
+            from time import monotonic
+            from .action_paths_v1 import SolveLimit
+            time_limit = min(self.deadline-monotonic(), time_limit or float("inf"))
+            if time_limit <= 0.:
+                raise SolveLimit("time_limit")
         if time_limit is not None:
             options.update(time_limit=time_limit, mip_rel_gap=1e-5)
         result = milp(c, integrality=self.integer, bounds=Bounds(0, self.upper),
                       constraints=LinearConstraint(a, lower, upper), options=options)
         if result.status == 1 and result.x is None and time_limit is not None:
+            if hasattr(self, "deadline"):
+                raise SolveLimit("time_limit_no_incumbent")
             retry_options = {"mip_rel_gap": 1e-2, "time_limit": max(60.0, 2.0 * float(time_limit))}
             result = milp(c, integrality=self.integer, bounds=Bounds(0, self.upper),
                           constraints=LinearConstraint(a, lower, upper), options=retry_options)

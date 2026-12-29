@@ -147,13 +147,24 @@ def _component_gains(units, series, cfg, groups, scores, key, row, method, req):
                     if k == "pci":
                         post = np.minimum(np.maximum(pre, spec.get("post_cap_pci", 97.)), post)
                     jump = np.where(np.isfinite(pre), np.clip(post, 0, 100)-pre, 0.)
+                    slope = spec.get("post_loss", {}).get(k)
+                    if slope is not None:
+                        return np.maximum(base, np.minimum(base+jump, post-float(slope)*(target-year)))
                     return np.clip(base + retention*jump, 0, 100)
                 value = projected(name)
                 if name == "sri" and not np.isfinite(value).all():
                     value = np.where(np.isfinite(value), value, projected("pwi"))
                 post_score += weight*value
             if kind == "rate":
-                delta = 100.*((post_score >= row["cutoff"]).astype(int)-(measured >= row["cutoff"]).astype(int))
+                op = np.greater if row.get("score_operator") == ">" else np.greater_equal
+                if cfg.get("assessment"):
+                    # At the threshold use exactly the scalar projection and decimal comparison used in verification.
+                    for pos in np.flatnonzero(np.abs(post_score-row["cutoff"]) < 1e-10):
+                        j = indices[pos]
+                        after = p.treated_component_series(series[j], year, spec, target+1, req.decay_model,
+                                                           req.post_decay_mode, cfg, req.life_case, req.freeze_non_pci)
+                        post_score[pos] = p._pqi_at(units[j], after, target, cfg)
+                delta = 100.*(op(post_score, row["cutoff"]).astype(int)-op(measured, row["cutoff"]).astype(int))
             else:
                 delta = post_score-measured
             gain[year, indices] = lengths*delta

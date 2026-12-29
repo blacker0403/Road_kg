@@ -101,28 +101,63 @@ def attach_evidence(rows, units, cfg, req, runs_by_year):
     rate = float(cfg["discount_rate"])
     fees = cfg["ancillary_per_m2"] if req.include_ancillary_cost else {}
     identifiers = {}
+    exemptions, short_notes = [], defaultdict(list)
     for year, runs in runs_by_year.items():
         def order(run):
             u = units[run[1][0]]
             return u.route_id, u.direction, u.lane, u.start_m, u.segment_id, run[0]
-        for n, (_, members, _) in enumerate(sorted(runs, key=order), 1):
+        for n, (method, members, _) in enumerate(sorted(runs, key=order), 1):
+            sid = f"{year}-{n:04d}"
             for pos, index in enumerate(members):
-                identifiers[index] = (f"{year}-{n:04d}", pos == 0)
+                identifiers[year,index] = (sid, pos == 0)
+            if cfg.get("assessment") and req.enforce_min_length:
+                length = fsum(units[i].length_m for i in members)
+                minimum = float(cfg["treatments"][method]["min_length_m"])
+                if length + 1e-6 < minimum:
+                    first = units[members[0]]
+                    corridor = first.corridor_length_m
+                    if not (corridor and length <= corridor+1e-6 and corridor < minimum and all(
+                            units[i].physical_pocket and units[i].corridor_length_m == corridor for i in members)):
+                        raise ValueError("短施工段缺少可核验的两端实体障碍物证据。")
+                    exemptions.append(dict(year=year,section_id=sid,route_id=first.route_id,method_id=method,
+                                           length_m=length,minimum_m=minimum,corridor_m=corridor))
+                    for i in members:
+                        short_notes[i].append(f"{sid} 两端实体障碍物间仅 {corridor:g} 米，"
+                                              f"试排 {length:g} 米，低于工法最小长度 {minimum:g} 米，须现场复核")
     for i, (row, u) in enumerate(zip(rows, units, strict=True)):
         code, name = route_identity(u.route_id, u.route_name, u.route_code)
         year = row["scheduled_year"]
         method = cfg["treatments"].get(row["scheduled_method_id"])
-        section_id, is_first = identifiers.get(i, (None, False))
+        section_id, is_first = identifiers.get((year,i), (None, False))
         offset = year - req.as_of_year if year else 0
         cost = row["total_spend_yuan"]
         setup = float(method["setup_yuan"]) if is_first and req.include_setup_cost else 0.
         price = float(method["price_" + req.cost_basis]) if method else None
         marking = float(fees.get("marking", 0)) if year else 0.
         cleaning = float(fees.get("cleaning", 0)) if year else 0.
+        interventions = []
         if method:
-            expected = round(round(row["area_m2"] * (price + marking + cleaning), 2) + setup, 2)
-            if abs(cost - expected) > .011 or not section_id:
-                raise ValueError("连续施工段费用与求解结果不一致，请核对单价及进场费。")
+            for point in row["yearly"]:
+                if not point.get("method_id"):
+                    continue
+                y, key = point["year"],point["method_id"]
+                spec = cfg["treatments"][key]
+                sid, starts = identifiers.get((y,i),(None,False))
+                rate_y = float(spec["price_"+req.cost_basis])
+                fixed = float(spec["setup_yuan"]) if starts and req.include_setup_cost else 0.
+                amount = point["spend_yuan"]
+                expected = round(round(row["area_m2"] * (rate_y+marking+cleaning),2)+fixed,2)
+                if abs(amount-expected) > .011 or not sid:
+                    raise ValueError("连续施工段费用与求解结果不一致，请核对单价及进场费。")
+                interventions.append(dict(year=y, scheduled_year=y, method_id=key, scheduled_method_id=key,
+                    scheduled_method_name=spec["name"],
+                    service_life_years=int(spec["life_years"][0 if req.life_case=="lo" else 1]),
+                    construction_section_id=sid, base_price_yuan_m2=rate_y, area_m2=row["area_m2"],
+                    setup_yuan=fixed, variable_cost_yuan=round(amount-fixed,2), nominal_yuan=amount,
+                    marking_yuan_m2=marking, cleaning_yuan_m2=cleaning, mobilizations=int(starts),
+                    present_value_yuan=round(amount/(1+rate)**(y-req.as_of_year),2)))
+            if abs(fsum(a["nominal_yuan"] for a in interventions)-cost) > .005:
+                raise ValueError("分年工法成本与累计投入不一致。")
         area = row["area_m2"]
         note = None
         if method and method["category"] == "preventive":
@@ -134,6 +169,8 @@ def attach_evidence(rows, units, cfg, req, runs_by_year):
                 note = "网级初筛预排，需先核验基层与结构完好性、面层和基层厚度"
         if not note and year and not row["l2_verified"]:
             note = "项目级复核，核对病害、结构和工法适用条件"
+        if i in short_notes:
+            note = "。".join(short_notes[i] + ([note] if note else []))
         if u.interval_conflict:
             note = "同车道桩号重叠，需核对方向和原表" + ("。" + note if note else "")
         if note:
@@ -160,12 +197,22 @@ def attach_evidence(rows, units, cfg, req, runs_by_year):
                    mobilizations=int(is_first), setup_yuan=setup, variable_cost_yuan=round(cost-setup, 2),
                    nominal_yuan=cost, present_value_yuan=round(cost/(1+rate)**offset, 2), discount_rate=rate,
                    implementation_pqi=row["yearly"][offset-1]["post_pqi"] if year else None)
+        if len(interventions)>1:
+            row.update(interventions=interventions, mobilizations=sum(a["mobilizations"] for a in interventions),
+                       setup_yuan=round(fsum(a["setup_yuan"] for a in interventions),2),
+                       variable_cost_yuan=round(fsum(a["variable_cost_yuan"] for a in interventions),2))
+    return exemptions
+
+
+def charge_rows(rows):
+    return [a for row in rows if row.get("scheduled_year") for a in (row.get("interventions") or [row])]
 
 
 def financial_summary(yearly, rows, cfg):
     rate = float(cfg["discount_rate"])
+    ledger = charge_rows(rows)
     for t, panel in enumerate(yearly, 1):
-        funded = [r for r in rows if r["scheduled_year"] == panel["year"]]
+        funded = [r for r in ledger if r["scheduled_year"] == panel["year"]]
         discounted = round(panel["spend_yuan"]/(1+rate)**t, 2)
         panel.update(present_value_yuan=discounted, discount_rate=rate, nominal_yuan=panel["spend_yuan"],
                      setup_yuan=round(fsum(r["setup_yuan"] for r in funded), 2),
@@ -176,6 +223,9 @@ def financial_summary(yearly, rows, cfg):
             if residual:
                 target = max(funded, key=lambda r: r["nominal_yuan"])
                 target["present_value_yuan"] = round(target["present_value_yuan"] + residual, 2)
+    for row in rows:
+        if row.get("interventions"):
+            row["present_value_yuan"] = round(fsum(a["present_value_yuan"] for a in row["interventions"]), 2)
     return dict(discount_rate=rate, discount_convention="以基年末为现值时点，各规划年末支出，逐年折现到分",
                 present_value_yuan=round(fsum(x["present_value_yuan"] for x in yearly), 2),
                 nominal_yuan=round(fsum(x["spend_yuan"] for x in yearly), 2),

@@ -1376,7 +1376,14 @@ class DomainAdapter:
             for unit in units:
                 if (review := reviews.get(unit.segment_id)) and review["is_special"]:
                     unit.is_special, unit.special_kind = True, review["special_kind"]
-            isolated = [r for r in reviews.values() if r["quarantined"]]
+            if config.get("assessment"):
+                # H1 and the released model grid have different support. Restore each missing
+                # observation once before scope selection, never as a forecast or an offer.
+                if withheld:
+                    units.extend(units_from_regional_frame(pd.DataFrame(withheld)))
+                    withheld = []
+            else:
+                isolated = [r for r in reviews.values() if r["quarantined"]]
         else:
             with self._regional_read():
                 panel = self.manager.units(self.project_id, history=True, filters=[("as_of_year", "<=", origin)])

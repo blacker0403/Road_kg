@@ -22,6 +22,9 @@ class _WorkbenchPlanRequest(RollingPlanRequest):
     gradient_pqi_cutoff: float | None = None
     budget_source: str | None = None
     annual_cap_sources: tuple[str | None, ...] = ()
+    assessment_rule: str | None = None
+    forecast_evidence: dict | None = None
+    forecast_comparison: dict | None = None
 
 
 def _budget_inputs(args, scope, horizon, parameters):
@@ -112,9 +115,23 @@ def _scoped_targets(cfg, policy, args, rate, mean):
     return None if use_rate else rate, None if use_mean else mean
 
 
+def project_inversion(args, parameters):
+    """An explicit human commission supersedes the opt-in project default."""
+    policy = parameters.planning if parameters else None
+    if (not policy or getattr(policy,"inversion_profile",None) != "gd_strict_v1"
+            or args.get("policy_mode") not in (None, "target_inversion")
+            or args.get("funding_basis") not in ("minimum", "capped")
+            or any(args.get(k) is not None for k in ("target_pqi", "target_good_rate", "assessment_rule", "rate_cutoff"))):
+        return args
+    if policy.metric != "PQI":
+        raise ValueError("严格路率配置仅适用于 PQI。")
+    return dict(args,policy_mode="target_inversion",target_good_rate=88.,rate_cutoff=90,assessment_rule="gt_gt")
+
+
 def planning_inputs(args, scope, origin, horizon, parameters):
     """A total is a single envelope. An annual ceiling is never silently spent in another year."""
     cfg = load_config()
+    args = project_inversion(args, parameters)
     policy = parameters.planning if parameters else None
     # Scope carries the host's commission on follow-up turns. An explicit
     # objective can change mode independently of the other numerical controls.
@@ -179,24 +196,34 @@ def planning_inputs(args, scope, origin, horizon, parameters):
             effect = policy.effects.get(key) or scenario
             if rate:
                 spec.update(rate.model_dump(exclude={"source"}))
+                spec["price_basis"] = "project"
             if scenario:
-                spec.update(setup_yuan=scenario.setup_yuan,
+                spec.update(setup_yuan=scenario.setup_yuan, price_basis="project_scenario",
                             **dict.fromkeys(("price_lo", "price_mid", "price_hi"), scenario.price_yuan_m2))
             if effect:
                 if effect.min_length_m is not None:
                     spec["min_length_m"] = effect.min_length_m
                 if effect.life_years is not None:
                     spec["life_years"] = [effect.life_years] * 2
+                    spec["life_basis"] = "project"
                 spec["recovery"].update(effect.recovery)
+                if effect.recovery:
+                    spec["recovery_basis"] = "project"
             priced |= bool(rate or scenario)
-    if minimum and (args.get("target_good_rate") is not None or args.get("target_pqi") is not None):
+    rule = args.get("assessment_rule")
+    if (minimum or rule) and (args.get("target_good_rate") is not None or args.get("target_pqi") is not None):
         target_mean, target_rate = args.get("target_pqi"), args.get("target_good_rate")
         for spec in cfg["kpi_targets"].values():
             if target_mean is None:
                 spec["PQI_mean"] = None
             if target_rate is None:
                 spec["PQI"] = None
-    req = _WorkbenchPlanRequest(as_of_year=origin, horizon_years=horizon, mode=mode,
+    if rule is not None:
+        from ..decision_v4_1.assessment_v1 import binding
+        if mode != "target_inversion" or args.get("funding_basis") not in ("minimum", "capped"):
+            raise ValueError("严格路率请使用达标反求，并明确是否有上限。")
+        binding(cfg, rule, cutoff, target_rate, target_mean)
+    req = _WorkbenchPlanRequest(as_of_year=origin, horizon_years=horizon, mode=mode, assessment_rule=rule,
                              funding_basis=args.get("funding_basis"), gradient_pqi_cutoff=args.get("gradient_pqi_cutoff"),
                              decay_model=args.get("decay_model") or "modified_s",
                              total_budget_yuan=total, annual_caps_yuan=caps,
@@ -324,7 +351,11 @@ def regional_paths(adapter, panel, request):
         # A spatial holdout or an explicit override cannot read or replace the project cache.
         shared = (adapter.exclude_route_id is None and adapter.exclude_spatial_block_id is None
                   and request.decay_model == "modified_s")
-        if shared:
+        if getattr(request, "assessment_rule", None) and request.decay_model == "modified_s":
+            from ..prediction_v3_4.planning_v1 import review_pair
+            full, model = review_pair(adapter, panel, request)
+            frame = full.loc[full.horizon.le(knots)]
+        elif shared:
             with adapter._regional_read():
                 source = adapter.manager.units(adapter.project_id, history=True)
             source = adapter._v34_eligible_panel(source)
@@ -407,11 +438,13 @@ def decision_metrics(result, req, args):
                    category=demand["demand_class"] if demand else None,
                    end_pqi=row["yearly"][-1]["post_pqi"], end_mqi=row["yearly"][-1]["post_mqi"])
     for t, year in enumerate(result.yearly_panel):
-        preventive = round(fsum(r["preventive_spend_yuan"] for r in rows if r["year"] == year["year"]), 2)
+        preventive = round(fsum(r["yearly"][t]["spend_yuan"] for r in rows
+                                if r["yearly"][t]["action_category"] == "preventive"),2)
         year.update(cap_yuan=req.annual_caps_yuan[t],
                     target_met={"pass": True, "fail": False, "undetermined": None}[year["kpi_status"]],
                     preventive_cost_yuan=preventive, rehab_cost_yuan=round(year["spend_yuan"]-preventive, 2))
     from .engineering_summary import cost_breakdown, plan_overview
+    from ..decision_v4_1.assessment_v1 import route_watch
     metadata = result.metadata
     last = metadata["extrapolated_after_horizon"]
     totals = result.admin_summary["grand_total"]
@@ -438,7 +471,7 @@ def decision_metrics(result, req, args):
           "route_code_count", "management_section_count", "route_mapping", "discount_rate", "discount_convention",
           "present_value_yuan", "nominal_yuan", "setup_yuan", "verification_required_units")},
         route_summary=plan_overview(rows), cost_breakdown=cost_breakdown(rows),
-        area_m2=round(fsum(r["area_m2"] for r in rows if r["scheduled_year"]), 4),
+        area_m2=round(fsum(r["area_m2"] * len(r.get("interventions") or [r]) for r in rows if r["scheduled_year"]),4),
         scoped_lane_km=round(fsum(r["length_m"] for r in rows) / 1000, 6),
         demand_km=round(fsum(r["length_m"] for r in rows if r["demand_year"] is not None) / 1000, 6),
         unfunded_units=len(unfunded), unfunded_km=round(fsum(r["length_m"] for r in unfunded) / 1000, 6),
@@ -457,7 +490,9 @@ def decision_metrics(result, req, args):
         budget_source=req.budget_source, annual_cap_sources=list(req.annual_cap_sources),
         annual_budget_yuan=req.annual_caps_yuan[0] if len(set(req.annual_caps_yuan)) == 1 else None,
         target_good_rate=req.target_rate_pct, target_pqi=req.target_mean_pqi,
-        rate_cutoff=args.get("rate_cutoff"), funding_basis=req.funding_basis,
+        rate_cutoff=metadata.get("assessment",{}).get("cutoff",args.get("rate_cutoff")), funding_basis=req.funding_basis,
+        **({"assessment_rule": metadata["assessment"]["rule"], "route_watch": route_watch(metadata["assessment"])}
+           if "assessment" in metadata else {}),
         gradient_pqi_cutoff=req.gradient_pqi_cutoff,
         **{k: metadata.get(k) for k in ("funding_status", "minimum_required_yuan", "funding_constraints",
                                        "funding_lower_bound_yuan", "funding_gap_yuan")},

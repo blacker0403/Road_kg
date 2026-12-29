@@ -1,5 +1,5 @@
 """Read-only checks of all rows in one saved trial, independent of chat and page size."""
-from collections import Counter, defaultdict
+from collections import defaultdict
 import csv
 from io import StringIO
 from math import fsum, isfinite
@@ -29,8 +29,9 @@ def _located(r):
 def _overlaps(lanes):
     """Sweep both ways to mark every affected unit, including nested intervals.
 
-    Compare half-open stations across the entire term. Store only one extreme
-    per planning year. Adjacent endpoints are legal. A repeated station with
+    Compare half-open stations across the entire term. Keep two extreme
+    physical records per year, so a valid renewal never hides an unrelated
+    overlap. Adjacent endpoints are legal. A repeated station with
     ambiguous branch identity is a candidate for review, never a forced merge.
     """
     overlap, cross_year = set(), set()
@@ -44,19 +45,39 @@ def _overlaps(lanes):
             for i, row in sequence:
                 year = row["scheduled_year"]
                 edge = row["start_m"] if forward else -row["end_m"]
-                for y, limit in extremes.items():
-                    if limit > edge:
+                physical = row.get("_renewal_group", i)
+                for y, records in extremes.items():
+                    if any(limit > edge and key != physical for key,limit in records.items()):
                         overlap.add(i)
                         if y != year:
                             cross_year.add(i)
                             break
                 candidate = row["end_m"] if forward else -row["start_m"]
-                extremes[year] = max(extremes.get(year, candidate), candidate)
+                records = extremes.setdefault(year,{})
+                records[physical] = max(records.get(physical, candidate), candidate)
+                if len(records)>2:
+                    del records[min(records, key=records.get)]
     return overlap, cross_year
 
 
 def check(rows):
-    scheduled = [r for r in rows if r.get("scheduled_year") is not None]
+    from .rolling_revision import event_rows
+    scheduled, physical_count, renewals = [], 0, set()
+    for index, row in enumerate(rows):
+        events = [r for r in event_rows([row]) if r.get("scheduled_year") is not None]
+        if not events:
+            continue
+        physical_count += 1
+        # Only explicit, non-overlapping actions from the very same stored row
+        # are a renewal. Unknown lifetimes and other records remain reviewable.
+        expires = len(events)>1 and all(
+            _number(prev.get("service_life_years")) and prev["service_life_years"] >= 1
+            and prev["scheduled_year"]+prev["service_life_years"] <= nxt["scheduled_year"]
+            for prev,nxt in zip(events,events[1:]))
+        for n, event in enumerate(events):
+            if expires and n:
+                renewals.add(len(scheduled))
+            scheduled.append(event | {"_renewal_group": (index,0 if expires else n)})
     lanes, sections = defaultdict(list), defaultdict(list)
     located = set()
     for i, row in enumerate(scheduled):
@@ -67,8 +88,11 @@ def check(rows):
         if identifier:
             sections[int(row["scheduled_year"]), str(identifier)].append(i)
     overlaps, cross_year = _overlaps(lanes)
-    identical = Counter((*_lane(scheduled[i]), scheduled[i]["start_m"], scheduled[i]["end_m"]) for i in located)
-    duplicates = sum(n for n in identical.values() if n > 1)
+    identical = defaultdict(list)
+    for i in located:
+        entry = scheduled[i]
+        identical[(*_lane(entry),entry["start_m"],entry["end_m"])].append(entry["_renewal_group"])
+    duplicates = sum(len(records) for records in identical.values() if len(set(records)) > 1)
     items = []
     for (year, code), ids in sorted(sections.items()):
         group = [scheduled[i] for i in ids]
@@ -102,12 +126,14 @@ def check(rows):
                           name=first.get("route_name"), direction=first.get("direction"), lane=first.get("lane"),
                           start=format_stake(start), end=format_stake(end), method=first.get("scheduled_method_name"),
                           length_m=round(end-start, 3) if complete else None, work_m=work_m,
-                          units=len(group), area_m2=_total(group, "area_m2"), setup=_total(group, "setup_yuan"),
+                          units=len(group), renewals=len(renewals.intersection(ids)),
+                          area_m2=_total(group, "area_m2"), setup=_total(group, "setup_yuan"),
                           cash=_total(group, "total_spend_yuan"), mobilizations=_total(group, "mobilizations"),
                           gap=gap, inconsistent=not consistent, issues="、".join(issues), pending=pending,
                           special=special))
     shortest = min((r for r in items if r["length_m"] is not None), key=lambda x: x["length_m"], default=None)
     return dict(rows=len(rows), scheduled=len(scheduled), positioned=len(located), sections=len(items),
+                physical_scheduled=physical_count, renewal_actions=len(renewals),
                 unassigned_units=len(scheduled)-sum(r["units"] for r in items),
                 pending_units=sum(r.get("l2_verified") is not True for r in scheduled),
                 overlap_units=len(overlaps), cross_year_units=len(cross_year), duplicate_units=duplicates,
@@ -133,6 +159,8 @@ def export(result):
                  mobilizations="进场次数", setup="进场费（元）", cash="名义支出（元）",
                  pending="待项目级复核单元数", special="特殊构造物单元数", issues="区间核查提示")
     output = StringIO(newline="")
+    if result.get("renewal_actions"):
+        names["renewals"] = "寿命到期后再次处治单元数"
     writer = csv.writer(output)
     writer.writerow(names.values())
     for item in result["items"]:

@@ -116,7 +116,8 @@ def _profile_points(frame, current, *, annual):
     if not set(fields) <= set(frame):
         return frame
     weights = current.set_index("panel_row_id")[WEIGHTS].reindex(frame.panel_row_id).to_numpy(float)
-    values = frame[fields].to_numpy(float)
+    from .planning_v1 import partial_components
+    values = partial_components(frame, current, frame[fields].to_numpy(float))
     valid = np.isclose(weights.sum(axis=1), 1, rtol=0, atol=1e-10)
     missing = np.where(np.isfinite(values), 0., weights).sum(axis=1)
     lower = (weights * np.nan_to_num(values)).sum(axis=1)
@@ -146,6 +147,8 @@ def _format_curves(frame, metric, horizon, *, annual, by_identity, stratified):
                       i+"_q50": name+"_q50", "joint_any_exceed_prob": "joint_any_exceed_prob"})
         if metric == "PCI":
             names["prob_lt_threshold"] = "prob_lt_threshold"
+        if metric == "PQI" and by_identity:
+            names["pqi_prob_le90_raw"] = "pqi_prob_le90_raw"
         if by_identity:
             # The workbench may filter the display after fitting the full project.
             # Align its reference point and propensity to those same forecastable rows.

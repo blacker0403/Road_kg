@@ -165,9 +165,10 @@ class RevisionVersion(Strict):
 
 
 class ReviseLibrary(RevisionVersion):
+    rebase_to_latest: bool = False
     lock_years: int = Field(ge=0, le=29)
     total_budget_yuan: float | None = Field(ge=0)
-    annual_caps_yuan: list[float | None] = Field(min_length=2, max_length=30)
+    annual_caps_yuan: list[float | None] = Field(min_length=1, max_length=30)
 
 
 class SaveRevision(RevisionVersion):
@@ -2193,7 +2194,9 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                         scope.update({k: args[k] for k in (*TEMPLATE_CONSTRAINTS, "budget_yuan")
                                       if args.get(k) is not None})
                     args["include_ancillary_cost"] = body.include_ancillary_cost
-                    runtime.registry.bind_plan_controls(args, state=runtime.state)
+                    from .planning_text import explicit_grade_threshold
+                    runtime.registry.bind_plan_controls(args, state=runtime.state,
+                        score_explicit=explicit_grade_threshold(body.message, args.get("rate_cutoff")))
                     try:
                         result = runtime.run_turn(body.message, scope=scope or None,
                             required=["plan"] if row["mode"] == "offline" else [], requested_horizon=years)
@@ -2439,6 +2442,13 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                     info = os.fstat(fd)
                     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                         raise ValueError("项目库明细文件无效。")
+                    if ("planning_evidence_sha256" in summary or summary.get("assessment_rule")
+                            or (summary.get("template_metadata") or {}).get("assessment")):
+                        from ..decision_v4_1.assessment_v1 import verify_evidence
+                        try:
+                            verify_evidence(folder, stream, summary)
+                        except (OSError, ValueError, KeyError, TypeError):
+                            raise HTTPException(409, "规划证据和项目库版本不匹配，请核对归档。") from None
                     if summary_only:
                         return summary
                     import pandas as pd
@@ -2448,7 +2458,7 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
 
     @app.get(API + "/projects/{project_id}/libraries")
     def libraries(project_id: str):
-        current, historical = [], []
+        current, historical, evidence_review = [], [], []
         with lock:
             meta = project_meta(project_id)
             if meta.data_source != "read_only_mount":
@@ -2458,16 +2468,31 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                         "decision_version", "plan_level", "yearly_panel", "preview_scope", "total_budget_yuan",
                         "annual_caps_yuan", "effective_budget_yuan", "include_ancillary_cost",
                         "scope_inventory_units", "parent_library_id", "locked_through_year", "policy_mode",
-                        "revision_mode", "spend_change_yuan", "solver_status", "mip_gap", *rolling_library.COUNT_KEYS)
+                        "revision_mode", "spend_change_yuan", "solver_status", "mip_gap", "assessment_rule",
+                        "target_good_rate", "rate_cutoff", "funding_basis", *rolling_library.COUNT_KEYS)
                 for folder in root.glob("lib_*"):
                     if not re.fullmatch(r"lib_[a-f0-9]{32}", folder.name):
                         continue
-                    summary = saved_library(meta, folder.name, summary_only=True)
+                    try:
+                        summary = saved_library(meta, folder.name, summary_only=True)
+                    except HTTPException as exc:
+                        if exc.status_code != 409:
+                            raise
+                        evidence_review.append(folder.name)
+                        continue
                     group = current if summary["data_version"] == meta.data_version else historical
-                    group.append({key: summary[key] for key in keys if key in summary})
+                    item = {key: summary[key] for key in keys if key in summary}
+                    if (group is historical and item.get("assessment_rule") and meta.years
+                            and max(meta.years)>summary["origin"]):
+                        item["roll_forward"] = dict(origin=max(meta.years),expected_data_version=meta.data_version,
+                                                    expected_parameter_version=meta.parameter_version)
+                    group.append(item)
         for group in (current, historical):
             group.sort(key=lambda item: item["created_at"], reverse=True)
-        return dict(libraries=current, saved_libraries=len(current), historical_libraries=historical)
+        result = dict(libraries=current, saved_libraries=len(current), historical_libraries=historical)
+        if evidence_review:
+            result["evidence_review"] = sorted(evidence_review)
+        return result
 
     @app.get(API + "/projects/{project_id}/libraries/{library_id}")
     def library_page(project_id: str, library_id: str, year: int | None = None,
@@ -2489,7 +2514,9 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
         result = check(rolling_library.read_rows(frame))
         return result | dict(library_id=library_id,
             counts_match=result["sections"] == summary.get("scheduled_sections")
-                         and result["scheduled"] == summary.get("scheduled_units")
+                         and result["physical_scheduled"] == summary.get("scheduled_units")
+                         and result["scheduled"] == summary.get("scheduled_units",0) + summary.get(
+                             "template_metadata",{}).get("assessment",{}).get("renewal_actions",0)
                          and result["rows"] == summary.get("unit_count"),
             cost_matches=result["cash"] is not None and result["cash"] == summary.get("spend_yuan"))
 
@@ -2523,10 +2550,14 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
                                 (project_id, summary, library_id))
         return csv_response(library_store.export(summary, frame), summary["id"], (project_id, summary, library_id))
 
-    def revision_guard(project, expected, source):
+    def revision_guard(project, expected, source, *, refresh=False):
         versions = expected.expected_data_version, expected.expected_parameter_version
+        if refresh and (not source.get("assessment_rule") or source.get("policy_mode") != "target_inversion"
+                        or source["data_version"] == project.data_version or not project.years
+                        or max(project.years) <= source["origin"]):
+            raise HTTPException(409, "需要更新的实测年度和已保存的严格路率方案。")
         if (versions != (project.data_version, project.parameter_version)
-                or versions != (source["data_version"], source["parameter_version"])
+                or (not refresh and versions != (source["data_version"], source["parameter_version"]))
                 or project.project_id != source["project_id"]):
             raise HTTPException(409, "数据或参数已更新，请按最新版本重新试排，旧方案仍可对照。")
         if source.get("decision_version") != "v4_1":
@@ -2558,14 +2589,16 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     def revise_library(project_id: str, library_id: str, body: ReviseLibrary, request: Request):
         project, deletion = revision_write(project_id, request)
         parent, frame = saved_library(project, library_id)
-        session, memory = revision_guard(project, body, parent)
+        refresh = body.rebase_to_latest
+        session, memory = revision_guard(project, body, parent, refresh=refresh)
         if not session:
             session = dict(project_id=project_id, stack_profile="legacy", forecast_version="v3_4", decision_version="v4_1")
         adapter = _session_adapter(session, project.data_version)
-        if memory:
+        if memory and not refresh:
             getattr(adapter, "_selected", adapter).planning_memory = memory
-        summary, rows, changes = rolling_revision.revise(adapter, parent, rolling_library.read_rows(frame), body, _now())
-        revision_guard(recheck_material_write(project_id, deletion), body, parent)
+        summary, rows, changes = rolling_revision.revise(adapter, parent, rolling_library.read_rows(frame), body, _now(),
+                                                       latest_origin=max(project.years) if refresh else None)
+        revision_guard(recheck_material_write(project_id, deletion), body, parent, refresh=refresh)
         draft = revisions._stage(project_id, summary | {"revision_epoch": deletion}, rows)["summary"]
         return dict(draft_id=draft["id"], summary=draft, changes=rolling_revision.page(changes))
 
@@ -2573,16 +2606,17 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
     def save_revision(project_id: str, library_id: str, body: SaveRevision, request: Request):
         project, deletion = revision_write(project_id, request)
         parent = saved_library(project, library_id, summary_only=True)
-        revision_guard(project, body, parent)
         with lock:
             draft, _ = revisions.read(project_id, body.draft_id)
+            refresh = draft.get("revision_mode") == "new_inspection"
+            revision_guard(project, body, parent, refresh=refresh)
             if (draft.get("parent_library_id") != library_id or draft.get("revision_epoch") != deletion
                     or draft.get("project_id") != project_id):
                 raise HTTPException(409, "续编草案与原版不符，请重新试排。")
             if draft["scheduled_sections"] <= 0:
                 raise HTTPException(422, "草案没有拟安排施工段，保留预览供核查。")
             current = recheck_material_write(project_id, deletion)
-            revision_guard(current, body, parent)
+            revision_guard(current, body, parent, refresh=refresh)
             revision_guard(current, body, draft)
             saved = revisions.save(project_id, body.draft_id)["summary"]
             saved_revisions[project_id, library_id, body.draft_id, deletion] = saved["id"]
@@ -2604,8 +2638,11 @@ def create_agent_v6_app(state_dir=None, *, default_mode="qwen", surge=False, max
             after, right = saved_library(project, other)
         if any(item.get("decision_version") != "v4_1" for item in (before, after)):
             raise HTTPException(422, "逐段对照需要两份融合滚动决策方案。")
-        return rolling_revision.compare(rolling_library.read_rows(left), rolling_library.read_rows(right),
-            {p["year"] for s in (before, after) for p in s["yearly_panel"]})
+        first, second = rolling_library.read_rows(left), rolling_library.read_rows(right)
+        if after.get("parent_library_id") == library_id and after.get("revision_mode") == "new_inspection":
+            return rolling_revision.compare(rolling_revision.remaining(first,after["origin"]),second,
+                                            [p["year"] for p in after["yearly_panel"]])
+        return rolling_revision.compare(first,second,{p["year"] for s in (before,after) for p in s["yearly_panel"]})
 
     @app.get(API + "/projects/{project_id}/libraries/{library_id}/changes/{other}.csv")
     def export_changes(project_id: str, library_id: str, other: str):

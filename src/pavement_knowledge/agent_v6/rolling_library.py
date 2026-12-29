@@ -12,7 +12,7 @@ from .schemas import TEMPLATE_CONSTRAINTS, canonical
 _CONTROLS = frozenset((*TEMPLATE_CONSTRAINTS, "metric", "strategy", "horizon_years", "decay_model",
                        "budget_yuan", "annual_caps_yuan"))
 _INPUTS = _CONTROLS | {"library_years", "total_budget_yuan", "include_ancillary_cost",
-                      "rate_cutoff", "funding_basis", "gradient_pqi_cutoff"}
+                      "rate_cutoff", "funding_basis", "gradient_pqi_cutoff", "assessment_rule"}
 
 
 def replay_inputs(args, scope):
@@ -78,6 +78,15 @@ def page(summary, frame, *, year=None, status=None, offset=0, limit=50):
     if year is not None:
         if year not in {p["year"] for p in summary["yearly_panel"]}:
             raise ValueError("所选实施年份超出本版规划期。")
+        if "interventions" in frame:
+            from .rolling_revision import event_rows
+            events = [r for r in event_rows(read_rows(frame)) if r["scheduled_year"] == year
+                      and (not status or r["status"] == status)]
+            for row in events:
+                if row.get("interventions"):
+                    row.update(year=year, method_id=row["scheduled_method_id"], method=row["scheduled_method_name"],
+                               allocated_yuan=row["nominal_yuan"], total_cost_yuan=row["nominal_yuan"])
+            return dict(summary=summary,count=len(events),offset=offset,rows=events[offset:offset+limit])
         frame = frame.loc[frame.scheduled_year.eq(year)]
     if status:
         frame = frame.loc[frame.status.eq(status)]

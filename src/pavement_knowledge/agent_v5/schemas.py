@@ -121,6 +121,7 @@ class PlanRequirement(Contract):
 
 
 class LibraryPolicy(Contract):
+    inversion_profile: Literal["gd_strict_v1"] | None = Field(None, exclude_if=lambda v: v is None)
     planning_requirements: list[PlanRequirement] = []
     planning_region: Literal["east", "central", "west"] | None = None
     road_class: Literal["auto", "national", "provincial", "rural"] = "auto"

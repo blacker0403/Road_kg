@@ -101,7 +101,8 @@ def catalog_hits(project, catalog, query):
 
 def applied_prices(rows, config, request, parameters):
     """Persist the priced method and amount from this run, independent of later uploads."""
-    used = Counter((r["scheduled_method_id"], r["base_price_yuan_m2"]) for r in rows if r.get("scheduled_method_id"))
+    used = Counter((r["scheduled_method_id"],r["base_price_yuan_m2"])
+                   for row in rows for r in (row.get("interventions") or [row]) if r.get("scheduled_method_id"))
     basis = {"hi": "上限价", "mid": "中位价", "lo": "下限价"}[request.cost_basis]
     result = []
     for (key, amount), count in sorted(used.items()):
@@ -126,8 +127,10 @@ def compare_prices(project, applied, rows, year):
     from .knowledge_index import _materials
     locations = defaultdict(set)
     for r in rows:
-        if key := r.get("scheduled_method_id"):
-            locations[key].add((r.get("route_id"), r.get("region_name"), r.get("segment_id")))
+        location = (r.get("route_id"), r.get("region_name"), r.get("segment_id"))
+        for action in r.get("interventions") or (r,):
+            if key := action.get("scheduled_method_id"):
+                locations[key].add(location)
     entries = []
     project = Path(project)
     for item, chunks in _materials(project, False):

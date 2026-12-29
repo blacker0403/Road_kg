@@ -115,7 +115,7 @@ def _ensemble(rows, margins, copula, *, joint):
     baseline = rows.get("pqi_ceiling_t", rows.pqi_t).to_numpy(float)
     full = rows.input_mode.eq("full_5").to_numpy()
     active = np.flatnonzero(rows.input_mode.ne("pci_fallback").to_numpy())
-    result = np.full((len(rows), 2 + len(copula.grid)), np.nan)
+    result = np.full((len(rows), 3 + len(copula.grid)), np.nan)
 
     def simulate(offset):
         idx = active[offset:offset + 128]
@@ -134,7 +134,8 @@ def _ensemble(rows, margins, copula, *, joint):
         np.minimum(pqi, ceiling[:, None], out=pqi)
         result[idx, 0] = np.minimum(pqi.mean(axis=1), ceiling)
         result[idx, 1] = event.mean(axis=1)
-        result[idx, 2:] = np.quantile(pqi, copula.grid, axis=1).T
+        result[idx, 2] = (pqi <= 90.).mean(axis=1)
+        result[idx, 3:] = np.quantile(pqi, copula.grid, axis=1).T
 
     batches = range(0, len(active), 128)
     # Uniforms are seeded once. Workers only write disjoint rows, with a bounded working set.
@@ -144,7 +145,7 @@ def _ensemble(rows, margins, copula, *, joint):
     else:
         for offset in batches:
             simulate(offset)
-    names = ["pqi_mean_forecast", "joint_any_exceed_prob_raw", *[qname("pqi", q) for q in copula.grid]]
+    names = ["pqi_mean_forecast", "joint_any_exceed_prob_raw", "pqi_prob_le90_raw", *[qname("pqi", q) for q in copula.grid]]
     frame = pd.DataFrame(result, index=rows.index, columns=names)
     frame.loc[rows.input_mode.ne("full_5"), "joint_any_exceed_prob_raw"] = np.nan
     return frame
